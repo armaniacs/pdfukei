@@ -1,6 +1,11 @@
+use std::collections::BTreeMap;
+
 use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, Stream, dictionary};
-use pdfukei::detector::{KeepReason, SplitDecision, SplitReason};
+use pdfukei::detector::{
+    DetectedDirection, DropReason, HalfKeepReason, KeepReason, PageOverride, SplitDecision,
+    SplitReason,
+};
 use pdfukei::geometry::{PdfRect, Rotation};
 use pdfukei::splitter::{
     SplitOptions, read_page_effective_box, read_page_rotation, split_pdf_bytes, split_pdf_file,
@@ -357,4 +362,289 @@ fn preview_inspection_and_png_rendering_work() {
     assert!(preview.width > 0 && preview.height > 0);
     // Verify PNG signature
     assert_eq!(&preview.png_bytes[..8], b"\x89PNG\r\n\x1a\n");
+}
+
+#[test]
+fn japanese_vertical_exam_pdf_auto_detects_rtl_and_keeps_answer_sheet() {
+    // Build a 3-page Japanese vertical exam PDF (B4 landscape 1031x728):
+    // - Pages 1 & 2: vertical-text spreads (tall narrow columns on left/right, wide white center gutter)
+    // - Page 3: landscape answer sheet with genkoyoshi grid lines
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let mut kids = Vec::new();
+
+    let mut add_page = |ops: Vec<Operation>| {
+        let bytes = Content { operations: ops }.encode().unwrap();
+        let content_id = doc.add_object(Stream::new(dictionary! {}, bytes));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 1031.into(), 728.into()],
+            "Contents" => content_id,
+            "Resources" => dictionary! {},
+        });
+        kids.push(Object::Reference(page_id));
+    };
+
+    // Pages 1 & 2: Vertical Japanese text spreads
+    for _ in 0..2 {
+        let mut ops = Vec::new();
+        // Left page vertical columns (x: 60..440) and right page vertical columns (x: 590..970)
+        for col in 0..10 {
+            let xl = 70.0 + (col as f32) * 36.0;
+            let xr = 600.0 + (col as f32) * 36.0;
+            let y_jitter = ((col * 5) % 19) as f32;
+            for seg in 0..14 {
+                let y = 90.0 + (seg as f32) * 38.0 + y_jitter;
+                push_gray_rect(&mut ops, 0.1, xl, y, 12.0, 22.0);
+                push_gray_rect(&mut ops, 0.1, xr, y, 12.0, 22.0);
+            }
+        }
+        add_page(ops);
+    }
+
+    // Page 3: Answer sheet with genkoyoshi ruled grid (even with a clean center gap)
+    {
+        let mut ops = Vec::new();
+        // 18 thin vertical grid lines across the page (leaving x=505..525 white)
+        for i in 0..20 {
+            let x = 80.0 + (i as f32) * 45.0;
+            if (495.0..=535.0).contains(&x) {
+                continue;
+            }
+            push_gray_rect(&mut ops, 0.45, x, 90.0, 2.0, 540.0);
+        }
+        // 12 thin horizontal grid lines across the page
+        for j in 0..12 {
+            let y = 90.0 + (j as f32) * 48.0;
+            push_gray_rect(&mut ops, 0.45, 80.0, y, 870.0, 2.0);
+        }
+        add_page(ops);
+    }
+
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => kids.clone(),
+            "Count" => kids.len() as i64,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+
+    let mut buf = Vec::new();
+    doc.save_to(&mut buf).unwrap();
+
+    // Default options use DirectionMode::Auto
+    let (out_doc, report) = split_pdf_bytes(buf, SplitOptions::default()).expect("split exam PDF");
+
+    assert_eq!(report.detected_direction, DetectedDirection::VerticalRtl);
+    assert!(
+        report.effective_rtl,
+        "vertical exam PDF must auto-select RTL"
+    );
+    assert_eq!(report.input_pages, 3);
+    assert_eq!(report.split_count, 2);
+    assert_eq!(report.output_pages, 5);
+    assert!(matches!(
+        report.detections[2].decision,
+        SplitDecision::KeepSingle(KeepReason::AnswerSheetGrid { .. })
+    ));
+
+    // Verify RTL output order on Page 1: right half [515.5..1031] comes before left half [0..515.5]
+    let out_pages: Vec<_> = out_doc.get_pages().into_values().collect();
+    assert_eq!(out_pages.len(), 5);
+    assert_rect_approx(
+        read_page_effective_box(&out_doc, out_pages[0]).unwrap(),
+        PdfRect::new(515.5, 0.0, 1031.0, 728.0),
+    );
+    assert_rect_approx(
+        read_page_effective_box(&out_doc, out_pages[1]).unwrap(),
+        PdfRect::new(0.0, 0.0, 515.5, 728.0),
+    );
+    // Page 3 (answer sheet) kept intact as final page
+    assert_rect_approx(
+        read_page_effective_box(&out_doc, out_pages[4]).unwrap(),
+        PdfRect::new(0.0, 0.0, 1031.0, 728.0),
+    );
+}
+
+#[test]
+fn per_page_manual_overrides_override_auto_decisions() {
+    let pdf_bytes = build_mixed_dummy_pdf();
+    let mut overrides = BTreeMap::new();
+    // Page 2 is normally split -> force keep
+    overrides.insert(2, PageOverride::ForceKeep);
+    // Page 3 is normally kept -> force split
+    overrides.insert(3, PageOverride::ForceSplit);
+
+    let options = SplitOptions {
+        page_overrides: overrides,
+        ..Default::default()
+    };
+    let (out_doc, report) = split_pdf_bytes(pdf_bytes, options).unwrap();
+
+    assert_eq!(report.input_pages, 5);
+    assert_eq!(report.split_count, 2); // Page 3 (manual) + Page 4 (auto)
+    assert_eq!(report.output_pages, 7);
+    assert!(matches!(
+        report.detections[1].decision,
+        SplitDecision::KeepSingle(KeepReason::ManualOverride)
+    ));
+    assert!(matches!(
+        report.detections[2].decision,
+        SplitDecision::SplitSpread(SplitReason::ManualOverride)
+    ));
+
+    let out_pages: Vec<_> = out_doc.get_pages().into_values().collect();
+    // Out 2 is Page 2 kept whole [0, 0, 1000, 600]
+    assert_rect_approx(
+        read_page_effective_box(&out_doc, out_pages[1]).unwrap(),
+        PdfRect::new(0.0, 0.0, 1000.0, 600.0),
+    );
+    // Out 3 & 4 are Page 3 manually split into [0, 0, 500, 600] and [500, 0, 1000, 600]
+    assert_rect_approx(
+        read_page_effective_box(&out_doc, out_pages[2]).unwrap(),
+        PdfRect::new(0.0, 0.0, 500.0, 600.0),
+    );
+    assert_rect_approx(
+        read_page_effective_box(&out_doc, out_pages[3]).unwrap(),
+        PdfRect::new(500.0, 0.0, 1000.0, 600.0),
+    );
+}
+
+#[test]
+fn producer_metadata_stamps_pdfukei_version_and_preserves_existing_info() {
+    let expected_tag = pdfukei::splitter::pdfukei_producer_tag();
+
+    // Case 1: Input PDF without /Info gets a fresh /Info with /Producer = "pdfukei <version>"
+    let (out_doc, _report) =
+        split_pdf_bytes(build_mixed_dummy_pdf(), SplitOptions::default()).unwrap();
+    let info_id = out_doc
+        .trailer
+        .get(b"Info")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let info_dict = out_doc.get_dictionary(info_id).unwrap();
+    let producer = info_dict.get(b"Producer").unwrap().as_str().unwrap();
+    assert_eq!(std::str::from_utf8(producer).unwrap(), expected_tag);
+
+    // Case 2: Input PDF with existing /Info preserves Title and appends pdfukei tag to Producer
+    let mut base_doc = Document::load_mem(&build_mixed_dummy_pdf()).unwrap();
+    let existing_info_id = base_doc.add_object(dictionary! {
+        "Title" => Object::string_literal("Exam 2026"),
+        "Producer" => Object::string_literal("macOS Quartz PDFContext"),
+    });
+    base_doc
+        .trailer
+        .set("Info", Object::Reference(existing_info_id));
+    let mut with_info_bytes = Vec::new();
+    base_doc.save_to(&mut with_info_bytes).unwrap();
+
+    let (out_doc2, _) = split_pdf_bytes(with_info_bytes, SplitOptions::default()).unwrap();
+    let info_id2 = out_doc2
+        .trailer
+        .get(b"Info")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let info_dict2 = out_doc2.get_dictionary(info_id2).unwrap();
+    assert_eq!(
+        std::str::from_utf8(info_dict2.get(b"Title").unwrap().as_str().unwrap()).unwrap(),
+        "Exam 2026"
+    );
+    assert_eq!(
+        std::str::from_utf8(info_dict2.get(b"Producer").unwrap().as_str().unwrap()).unwrap(),
+        format!("macOS Quartz PDFContext; {expected_tag}")
+    );
+}
+
+#[test]
+fn drop_blank_pages_drops_blank_half_cover_and_blank_whole_page() {
+    // Page 1: Cover spread (1000x600) — left half has cover text, right half is nearly blank
+    //         (with small staple marks right along the center spine at x=505..515).
+    // Page 2: Completely blank landscape page (1000x600).
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let mut kids = Vec::new();
+
+    let mut add_page = |ops: Vec<Operation>| {
+        let bytes = Content { operations: ops }.encode().unwrap();
+        let content_id = doc.add_object(Stream::new(dictionary! {}, bytes));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 1000.into(), 600.into()],
+            "Contents" => content_id,
+            "Resources" => dictionary! {},
+        });
+        kids.push(Object::Reference(page_id));
+    };
+
+    // Page 1: Left cover + staple marks near center + blank right half
+    {
+        let mut ops = Vec::new();
+        for row in 0..8 {
+            let y = 100.0 + (row as f32) * 50.0;
+            push_gray_rect(&mut ops, 0.1, 80.0, y, 320.0, 22.0);
+        }
+        // Small staple marks just right of center (inside the 4% center exclusion zone)
+        push_gray_rect(&mut ops, 0.1, 508.0, 440.0, 12.0, 26.0);
+        push_gray_rect(&mut ops, 0.1, 508.0, 380.0, 12.0, 26.0);
+        add_page(ops);
+    }
+
+    // Page 2: Blank page
+    {
+        add_page(Vec::new());
+    }
+
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => kids.clone(),
+            "Count" => kids.len() as i64,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+
+    let mut buf = Vec::new();
+    doc.save_to(&mut buf).unwrap();
+
+    let options = SplitOptions {
+        drop_blank_pages: true,
+        ..Default::default()
+    };
+    let (out_doc, report) = split_pdf_bytes(buf, options).unwrap();
+
+    assert_eq!(report.input_pages, 2);
+    assert_eq!(report.output_pages, 1);
+    assert_eq!(report.dropped_count, 2);
+    assert!(report.detections[0].right_half_blank);
+    assert!(!report.detections[0].left_half_blank);
+    assert!(matches!(
+        report.detections[0].decision,
+        SplitDecision::KeepLeftOnly(HalfKeepReason::OtherHalfBlank { .. })
+    ));
+    assert!(matches!(
+        report.detections[1].decision,
+        SplitDecision::DropPage(DropReason::BlankPage { .. })
+    ));
+
+    let out_pages: Vec<_> = out_doc.get_pages().into_values().collect();
+    assert_eq!(out_pages.len(), 1);
+    assert_rect_approx(
+        read_page_effective_box(&out_doc, out_pages[0]).unwrap(),
+        PdfRect::new(0.0, 0.0, 500.0, 600.0),
+    );
 }

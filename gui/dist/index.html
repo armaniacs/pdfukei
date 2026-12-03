@@ -4,81 +4,110 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
-    <title>pdfukei — 見開きPDF自動分割</title>
+    <title>pdfukei</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
     <div class="app-shell">
-      <!-- Left Sidebar: Queue, Dropzone, Options, Run -->
+      <!-- Left Inspector Sidebar: Flat sections separated by 1px hairline dividers -->
       <aside class="sidebar">
         <header class="brand-header">
-          <div class="brand-title-row">
+          <div class="brand-mark-row">
+            <svg class="brand-icon" viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
+              <rect x="2" y="5" width="10.5" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+              <rect x="15.5" y="5" width="10.5" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+              <line x1="14" y1="2.5" x2="14" y2="25.5" stroke="var(--split-color)" stroke-width="1.8" stroke-dasharray="2.5 2.5" stroke-linecap="round" />
+            </svg>
             <h1>pdfukei</h1>
-            <span class="version-pill">v0.1.0</span>
           </div>
-          <p class="brand-sub">見開きPDFを自動判別して無劣化分割</p>
+          <p class="brand-sub">見開きPDFを自動判別し、無劣化で単ページ分割</p>
         </header>
 
-        <section class="panel drop-section">
+        <section class="sidebar-section">
           <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="PDFファイルを追加">
-            <div class="dropzone-icon" aria-hidden="true">📄</div>
-            <div class="dropzone-text">
-              <strong>PDFをここにドロップ</strong>
-              <span>複数ファイル一括処理に対応</span>
+            <svg class="dropzone-svg" viewBox="0 0 44 32" width="44" height="32" aria-hidden="true">
+              <rect x="2" y="4" width="17" height="24" rx="2" fill="none" stroke="currentColor" stroke-width="1.6" />
+              <rect x="25" y="4" width="17" height="24" rx="2" fill="none" stroke="currentColor" stroke-width="1.6" />
+              <line x1="6" y1="11" x2="15" y2="11" stroke="currentColor" stroke-width="1.4" opacity="0.45" />
+              <line x1="6" y1="16" x2="15" y2="16" stroke="currentColor" stroke-width="1.4" opacity="0.45" />
+              <line x1="29" y1="11" x2="38" y2="11" stroke="currentColor" stroke-width="1.4" opacity="0.45" />
+              <line x1="29" y1="16" x2="38" y2="16" stroke="currentColor" stroke-width="1.4" opacity="0.45" />
+              <line x1="22" y1="1" x2="22" y2="31" stroke="var(--split-color)" stroke-width="1.6" stroke-dasharray="3 2.5" />
+            </svg>
+            <div class="dropzone-copy">
+              <strong>PDFをドロップして追加</strong>
+              <span>クリックで選択・複数ファイル対応</span>
             </div>
-            <button type="button" id="btn-add-files" class="btn btn-secondary btn-sm">
-              PDFを選択…
-            </button>
           </div>
         </section>
 
-        <section class="panel queue-section">
+        <section class="sidebar-section queue-section">
           <div class="section-header">
-            <h2>対象ファイル <span id="queue-count" class="count-badge">0</span></h2>
-            <button type="button" id="btn-clear-queue" class="btn-link" disabled>クリア</button>
+            <h2>対象ファイル <span id="queue-count" class="tabular-num">(0)</span></h2>
+            <button type="button" id="btn-clear-queue" class="text-action" disabled>すべて削除</button>
           </div>
           <ul id="file-queue" class="file-queue" aria-live="polite">
-            <li class="queue-empty">PDFを追加すると自動でプレビュー・判定します</li>
+            <li class="queue-empty">PDFを追加すると自動で判定・プレビューします</li>
           </ul>
         </section>
 
-        <section class="panel options-section">
+        <section class="sidebar-section options-section">
           <div class="section-header">
-            <h2>分割オプション</h2>
-            <button type="button" id="btn-reset-options" class="btn-link">初期化</button>
+            <h2>分割設定</h2>
+            <button type="button" id="btn-reset-options" class="text-action">初期値に戻す</button>
           </div>
 
           <form id="options-form" class="options-form">
-            <label class="checkbox-row" for="opt-rtl">
-              <input type="checkbox" id="opt-rtl" class="visually-hidden-fallback" />
-              <span>右開き（縦書き・漫画: 右 → 左）</span>
-            </label>
+            <div class="direction-row">
+              <span class="field-caption">出力順（縦書き・横書き自動検出）</span>
+              <fieldset id="direction-group" class="segmented-control segmented-full">
+                <legend class="sr-only">出力順</legend>
+                <label>
+                  <input type="radio" name="direction-mode" value="auto" checked />
+                  <span>自動</span>
+                </label>
+                <label>
+                  <input type="radio" name="direction-mode" value="rtl" />
+                  <span>右開き</span>
+                </label>
+                <label>
+                  <input type="radio" name="direction-mode" value="ltr" />
+                  <span>左開き</span>
+                </label>
+              </fieldset>
+              <span id="direction-status" class="direction-status">PDFを読み込むと縦書き・横書きを自動判定します</span>
+            </div>
 
             <label class="checkbox-row" for="opt-visual">
-              <input type="checkbox" id="opt-visual" class="visually-hidden-fallback" checked />
-              <span>画像認識で中央ノドを自動判定</span>
+              <input type="checkbox" id="opt-visual" checked />
+              <span>画像認識で中央ノド・解答用紙を判定</span>
+            </label>
+
+            <label class="checkbox-row" for="opt-drop-blank">
+              <input type="checkbox" id="opt-drop-blank" checked />
+              <span>ほぼ白紙のページ・片面を自動削除</span>
             </label>
 
             <div class="slider-row">
               <div class="slider-label">
-                <label for="opt-ratio">アスペクト比しきい値 (<code>--ratio</code>)</label>
-                <output id="val-ratio" for="opt-ratio">1.20</output>
+                <label for="opt-ratio">アスペクト比しきい値</label>
+                <output id="val-ratio" class="tabular-num" for="opt-ratio">1.20</output>
               </div>
               <input type="range" id="opt-ratio" min="1.0" max="2.0" step="0.05" value="1.2" />
             </div>
 
             <div class="slider-row">
               <div class="slider-label">
-                <label for="opt-overlap">中央ノド重なり (<code>--overlap</code>)</label>
-                <output id="val-overlap" for="opt-overlap">0.0%</output>
+                <label for="opt-overlap">中央ノドの重なり</label>
+                <output id="val-overlap" class="tabular-num" for="opt-overlap">0.0%</output>
               </div>
               <input type="range" id="opt-overlap" min="0" max="0.15" step="0.005" value="0" />
             </div>
 
             <div class="slider-row" id="gutter-row">
               <div class="slider-label">
-                <label for="opt-gutter">ノド標準偏差上限 (<code>--gutter-threshold</code>)</label>
-                <output id="val-gutter" for="opt-gutter">18.0</output>
+                <label for="opt-gutter">ノド標準偏差の上限</label>
+                <output id="val-gutter" class="tabular-num" for="opt-gutter">18.0</output>
               </div>
               <input type="range" id="opt-gutter" min="5" max="40" step="1" value="18" />
             </div>
@@ -89,8 +118,8 @@
                 <span id="output-dir-label" class="output-dir-path" title="元PDFと同じフォルダに出力">
                   元PDFと同じフォルダ
                 </span>
-                <button type="button" id="btn-choose-output" class="btn btn-secondary btn-xs">変更</button>
-                <button type="button" id="btn-reset-output" class="btn btn-ghost btn-xs" hidden>解除</button>
+                <button type="button" id="btn-choose-output" class="text-action">変更</button>
+                <button type="button" id="btn-reset-output" class="text-action" hidden>解除</button>
               </div>
             </div>
           </form>
@@ -100,17 +129,17 @@
           <div id="progress-box" class="progress-box" hidden>
             <div class="progress-text-row">
               <span id="progress-label">待機中</span>
-              <span id="progress-percent">0%</span>
+              <span id="progress-percent" class="tabular-num">0%</span>
             </div>
             <progress id="progress-bar" max="100" value="0">0%</progress>
           </div>
-          <button type="button" id="btn-run" class="btn btn-primary btn-run" disabled>
+          <button type="button" id="btn-run" class="btn-primary" disabled>
             分割を実行
           </button>
         </footer>
       </aside>
 
-      <!-- Main Area: Visual Preview & Detection Logs -->
+      <!-- Main Workspace: Printmaker Light Table & Logs -->
       <main class="main-pane">
         <header class="main-toolbar">
           <div class="tab-group" role="tablist" aria-label="表示切替">
@@ -118,69 +147,119 @@
               分割プレビュー
             </button>
             <button type="button" role="tab" id="tab-logs" class="tab-btn" aria-selected="false">
-              判定・処理ログ
+              判定ログ
             </button>
           </div>
 
           <div id="summary-strip" class="summary-strip" hidden>
             <span id="summary-file" class="summary-file"></span>
-            <span id="summary-counts" class="summary-counts"></span>
+            <span id="summary-counts" class="summary-counts tabular-num"></span>
           </div>
         </header>
 
-        <!-- Preview Tab -->
+        <!-- Preview Workspace -->
         <section id="panel-preview" class="tab-panel active" role="tabpanel" aria-labelledby="tab-preview">
           <div class="preview-controls">
             <div class="page-nav">
-              <button type="button" id="btn-prev-page" class="btn btn-secondary btn-sm" disabled>← 前</button>
-              <select id="page-select" class="page-select" disabled aria-label="ページ選択"></select>
-              <button type="button" id="btn-next-page" class="btn btn-secondary btn-sm" disabled>次 →</button>
+              <button type="button" id="btn-prev-page" class="nav-btn" disabled aria-label="前のページ">←</button>
+              <select id="page-select" class="page-select tabular-num" disabled aria-label="ページ選択"></select>
+              <button type="button" id="btn-next-page" class="nav-btn" disabled aria-label="次のページ">→</button>
             </div>
 
-            <div class="filter-group" aria-label="ページ絞り込み">
-              <label for="page-filter" class="sr-only">ページ絞り込み</label>
-              <select id="page-filter" class="filter-select" disabled>
-                <option value="all">全ページ表示</option>
-                <option value="split">分割対象のみ</option>
-                <option value="keep">単ページ維持のみ</option>
-              </select>
-            </div>
+            <fieldset id="page-filter-group" class="segmented-control" disabled>
+              <legend class="sr-only">ページ絞り込み</legend>
+              <label>
+                <input type="radio" name="page-filter" value="all" checked />
+                <span>すべて</span>
+              </label>
+              <label>
+                <input type="radio" name="page-filter" value="split" />
+                <span>分割のみ</span>
+              </label>
+              <label>
+                <input type="radio" name="page-filter" value="keep" />
+                <span>単ページ</span>
+              </label>
+            </fieldset>
           </div>
 
-          <div id="page-verdict-banner" class="verdict-banner" hidden>
-            <span id="verdict-badge" class="badge"></span>
-            <span id="verdict-reason" class="verdict-reason"></span>
-            <span id="verdict-meta" class="verdict-meta"></span>
+          <div id="page-verdict-banner" class="verdict-bar" hidden>
+            <div class="verdict-info">
+              <span id="verdict-status" class="verdict-status"></span>
+              <span id="verdict-reason" class="verdict-reason"></span>
+              <span id="verdict-meta" class="verdict-meta tabular-num"></span>
+            </div>
+            <fieldset id="page-override-group" class="segmented-control" aria-label="このページの出力指定">
+              <legend class="sr-only">このページの出力指定</legend>
+              <label>
+                <input type="radio" name="page-override" value="auto" checked />
+                <span>自動</span>
+              </label>
+              <label>
+                <input type="radio" name="page-override" value="split" />
+                <span>2分割</span>
+              </label>
+              <label>
+                <input type="radio" name="page-override" value="keep" />
+                <span>単ページ</span>
+              </label>
+              <label>
+                <input type="radio" name="page-override" value="left" />
+                <span>左のみ</span>
+              </label>
+              <label>
+                <input type="radio" name="page-override" value="right" />
+                <span>右のみ</span>
+              </label>
+              <label>
+                <input type="radio" name="page-override" value="drop" />
+                <span>削除</span>
+              </label>
+            </fieldset>
           </div>
 
           <div class="preview-stage" id="preview-stage">
             <div id="preview-empty" class="preview-empty">
-              <p>左側のエリアに PDF をドラッグ＆ドロップするか、「PDFを選択…」から追加してください。</p>
-              <p class="hint">各ページの判定結果と中央の分割ライン・ノド重なり領域を事前に確認できます。</p>
+              <svg class="empty-illustration" viewBox="0 0 120 76" width="120" height="76" aria-hidden="true">
+                <rect x="8" y="10" width="46" height="56" rx="3" fill="var(--bg-panel)" stroke="var(--border-strong)" stroke-width="1.5" />
+                <rect x="66" y="10" width="46" height="56" rx="3" fill="var(--bg-panel)" stroke="var(--border-strong)" stroke-width="1.5" />
+                <line x1="18" y1="24" x2="44" y2="24" stroke="var(--border-strong)" stroke-width="2" stroke-linecap="round" />
+                <line x1="18" y1="33" x2="44" y2="33" stroke="var(--border-strong)" stroke-width="2" stroke-linecap="round" />
+                <line x1="18" y1="42" x2="36" y2="42" stroke="var(--border-strong)" stroke-width="2" stroke-linecap="round" />
+                <line x1="76" y1="24" x2="102" y2="24" stroke="var(--border-strong)" stroke-width="2" stroke-linecap="round" />
+                <line x1="76" y1="33" x2="102" y2="33" stroke="var(--border-strong)" stroke-width="2" stroke-linecap="round" />
+                <line x1="76" y1="42" x2="94" y2="42" stroke="var(--border-strong)" stroke-width="2" stroke-linecap="round" />
+                <line x1="60" y1="3" x2="60" y2="73" stroke="var(--split-color)" stroke-width="1.8" stroke-dasharray="4 3" />
+              </svg>
+              <p class="empty-title">プレビュー待機中</p>
+              <p class="empty-desc">左側のドロップ領域にPDFを追加すると、各ページの自動判定と中央の分割位置を確認できます。</p>
             </div>
 
             <div id="preview-loading" class="preview-loading" hidden>
               <span class="spinner" aria-hidden="true"></span>
-              <span>プレビューをレンダリング中…</span>
+              <span>ページを描画しています…</span>
             </div>
 
             <div id="preview-canvas-wrap" class="preview-canvas-wrap" hidden>
               <img id="preview-img" alt="PDFページプレビュー" />
               <div id="split-overlay" class="split-overlay" hidden>
                 <div id="overlap-band" class="overlap-band"></div>
-                <div class="split-line"></div>
-                <span id="badge-left" class="side-badge side-left">出力 1 (左)</span>
-                <span id="badge-right" class="side-badge side-right">出力 2 (右)</span>
+                <div id="drop-mask" class="drop-mask" hidden></div>
+                <div id="crop-mark-top" class="crop-mark crop-mark-top" aria-hidden="true"></div>
+                <div id="split-line" class="split-line"></div>
+                <div id="crop-mark-bottom" class="crop-mark crop-mark-bottom" aria-hidden="true"></div>
+                <span id="badge-left" class="side-label side-left tabular-num">出力 1・左</span>
+                <span id="badge-right" class="side-label side-right tabular-num">出力 2・右</span>
               </div>
             </div>
           </div>
         </section>
 
-        <!-- Logs Tab -->
+        <!-- Logs Panel -->
         <section id="panel-logs" class="tab-panel" role="tabpanel" aria-labelledby="tab-logs" hidden>
           <div class="logs-toolbar">
-            <span id="logs-caption">ページごとの判定ログおよび実行結果が表示されます</span>
-            <button type="button" id="btn-clear-logs" class="btn btn-secondary btn-xs">ログをクリア</button>
+            <span id="logs-caption">ページごとの判定結果と一括処理の履歴</span>
+            <button type="button" id="btn-clear-logs" class="text-action">ログを消去</button>
           </div>
           <div id="log-container" class="log-container" role="log" aria-live="polite"></div>
         </section>

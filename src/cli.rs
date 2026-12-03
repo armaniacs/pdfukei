@@ -1,7 +1,32 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
-use clap::Parser;
+use clap::{Parser, ValueEnum};
+
+use crate::detector::{DirectionMode, PageOverride};
+
+/// CLI reading direction option (`auto` detects vertical vs horizontal layout automatically).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
+pub enum CliDirection {
+    /// Auto-detect vertical (RTL) vs horizontal (LTR) writing direction
+    #[default]
+    Auto,
+    /// Left-to-right (horizontal text: left page -> right page)
+    Ltr,
+    /// Right-to-left (vertical Japanese text / manga: right page -> left page)
+    Rtl,
+}
+
+impl From<CliDirection> for DirectionMode {
+    fn from(value: CliDirection) -> Self {
+        match value {
+            CliDirection::Auto => Self::Auto,
+            CliDirection::Ltr => Self::Ltr,
+            CliDirection::Rtl => Self::Rtl,
+        }
+    }
+}
 
 /// Split two-page spreads in scanned PDFs into single pages without quality loss.
 #[derive(Debug, Clone, Parser)]
@@ -18,9 +43,13 @@ pub struct Cli {
     #[arg(short, long)]
     pub output: Option<PathBuf>,
 
-    /// Right-to-left page order (for vertical Japanese books / manga: right page -> left page)
+    /// Right-to-left page order (shorthand for --direction rtl)
     #[arg(long)]
     pub rtl: bool,
+
+    /// Page reading order: auto (detect vertical/horizontal), ltr, or rtl
+    #[arg(long, value_enum, default_value_t = CliDirection::Auto)]
+    pub direction: CliDirection,
 
     /// Aspect ratio threshold (width / height) to treat a page as a spread candidate
     #[arg(long, default_value_t = 1.2)]
@@ -38,6 +67,22 @@ pub struct Cli {
     #[arg(long, default_value_t = 18.0)]
     pub gutter_threshold: f64,
 
+    /// Automatically drop nearly-blank pages and nearly-blank halves of spreads
+    #[arg(long)]
+    pub drop_blank: bool,
+
+    /// Comma-separated 1-based page numbers to force-keep as single pages (e.g. 1,9)
+    #[arg(long, value_delimiter = ',')]
+    pub keep_pages: Vec<usize>,
+
+    /// Comma-separated 1-based page numbers to force-split into two pages (e.g. 2,5)
+    #[arg(long, value_delimiter = ',')]
+    pub split_pages: Vec<usize>,
+
+    /// Comma-separated 1-based page numbers to force-drop from the output PDF (e.g. 1,10)
+    #[arg(long, value_delimiter = ',')]
+    pub drop_pages: Vec<usize>,
+
     /// Suppress per-page detection logs
     #[arg(short, long)]
     pub quiet: bool,
@@ -50,6 +95,45 @@ impl Cli {
             return out.clone();
         }
         default_output_path(&self.input)
+    }
+
+    /// Resolve effective direction mode (`--rtl` overrides `--direction`).
+    pub fn resolved_direction_mode(&self) -> DirectionMode {
+        if self.rtl {
+            DirectionMode::Rtl
+        } else {
+            self.direction.into()
+        }
+    }
+
+    /// Build the per-page override map from `--keep-pages`, `--split-pages`, and `--drop-pages`.
+    pub fn page_overrides(&self) -> Result<BTreeMap<usize, PageOverride>> {
+        let mut map = BTreeMap::new();
+        for &p in &self.keep_pages {
+            if p == 0 {
+                bail!("--keep-pages expects 1-based page numbers (got 0)");
+            }
+            map.insert(p, PageOverride::ForceKeep);
+        }
+        for &p in &self.split_pages {
+            if p == 0 {
+                bail!("--split-pages expects 1-based page numbers (got 0)");
+            }
+            if map.contains_key(&p) {
+                bail!("Page {p} cannot be specified in multiple override flags");
+            }
+            map.insert(p, PageOverride::ForceSplit);
+        }
+        for &p in &self.drop_pages {
+            if p == 0 {
+                bail!("--drop-pages expects 1-based page numbers (got 0)");
+            }
+            if map.contains_key(&p) {
+                bail!("Page {p} cannot be specified in multiple override flags");
+            }
+            map.insert(p, PageOverride::ForceDrop);
+        }
+        Ok(map)
     }
 
     /// Validate CLI numeric arguments.
@@ -72,6 +156,7 @@ impl Cli {
                 self.gutter_threshold
             );
         }
+        let _ = self.page_overrides()?;
         Ok(())
     }
 }
@@ -123,5 +208,35 @@ mod tests {
         cli.ratio = 1.2;
         cli.gutter_threshold = -1.0;
         assert!(cli.validate().is_err());
+    }
+
+    #[test]
+    fn cli_parses_direction_and_page_overrides() {
+        let cli = Cli::parse_from([
+            "pdfukei",
+            "--direction",
+            "rtl",
+            "--keep-pages",
+            "1,9",
+            "--split-pages",
+            "3",
+            "exam.pdf",
+        ]);
+        assert!(cli.validate().is_ok());
+        assert_eq!(cli.resolved_direction_mode(), DirectionMode::Rtl);
+        let overrides = cli.page_overrides().unwrap();
+        assert_eq!(overrides.get(&1), Some(&PageOverride::ForceKeep));
+        assert_eq!(overrides.get(&9), Some(&PageOverride::ForceKeep));
+        assert_eq!(overrides.get(&3), Some(&PageOverride::ForceSplit));
+
+        let conflicting = Cli::parse_from([
+            "pdfukei",
+            "--keep-pages",
+            "2",
+            "--split-pages",
+            "2",
+            "a.pdf",
+        ]);
+        assert!(conflicting.validate().is_err());
     }
 }

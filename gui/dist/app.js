@@ -6,7 +6,7 @@ const listen = tauri?.event?.listen;
 const dialog = tauri?.dialog;
 
 const state = {
-  /** @type {Array<{path: string, name: string, status: string, inspection: any, outputPath: string|null, error: string|null}>} */
+  /** @type {Array<{path: string, name: string, status: string, inspection: any, overrides: Record<number, "split"|"keep">, outputPath: string|null, error: string|null}>} */
   queue: [],
   selectedPath: null,
   currentPage: 1,
@@ -14,11 +14,12 @@ const state = {
   outputDir: null,
   busy: false,
   options: {
-    rtl: false,
+    directionMode: "auto",
     ratio: 1.2,
     overlap: 0.0,
     noVisual: false,
     gutterThreshold: 18.0,
+    dropBlankPages: true,
   },
   /** Cache rendered PNG data URLs by `${path}::${pageNumber}` */
   previewCache: new Map(),
@@ -27,7 +28,6 @@ const state = {
 // DOM references
 const el = {
   dropzone: document.getElementById("dropzone"),
-  btnAddFiles: document.getElementById("btn-add-files"),
   btnClearQueue: document.getElementById("btn-clear-queue"),
   btnResetOptions: document.getElementById("btn-reset-options"),
   btnChooseOutput: document.getElementById("btn-choose-output"),
@@ -36,8 +36,10 @@ const el = {
   queueCount: document.getElementById("queue-count"),
   fileQueue: document.getElementById("file-queue"),
 
-  optRtl: document.getElementById("opt-rtl"),
+  directionGroup: document.getElementById("direction-group"),
+  directionStatus: document.getElementById("direction-status"),
   optVisual: document.getElementById("opt-visual"),
+  optDropBlank: document.getElementById("opt-drop-blank"),
   optRatio: document.getElementById("opt-ratio"),
   optOverlap: document.getElementById("opt-overlap"),
   optGutter: document.getElementById("opt-gutter"),
@@ -63,11 +65,12 @@ const el = {
   btnPrevPage: document.getElementById("btn-prev-page"),
   btnNextPage: document.getElementById("btn-next-page"),
   pageSelect: document.getElementById("page-select"),
-  pageFilter: document.getElementById("page-filter"),
+  pageFilterGroup: document.getElementById("page-filter-group"),
   verdictBanner: document.getElementById("page-verdict-banner"),
-  verdictBadge: document.getElementById("verdict-badge"),
+  verdictStatus: document.getElementById("verdict-status"),
   verdictReason: document.getElementById("verdict-reason"),
   verdictMeta: document.getElementById("verdict-meta"),
+  pageOverrideGroup: document.getElementById("page-override-group"),
 
   previewEmpty: document.getElementById("preview-empty"),
   previewLoading: document.getElementById("preview-loading"),
@@ -75,6 +78,10 @@ const el = {
   previewImg: document.getElementById("preview-img"),
   splitOverlay: document.getElementById("split-overlay"),
   overlapBand: document.getElementById("overlap-band"),
+  dropMask: document.getElementById("drop-mask"),
+  cropMarkTop: document.getElementById("crop-mark-top"),
+  splitLine: document.getElementById("split-line"),
+  cropMarkBottom: document.getElementById("crop-mark-bottom"),
   badgeLeft: document.getElementById("badge-left"),
   badgeRight: document.getElementById("badge-right"),
 
@@ -106,16 +113,68 @@ function setActiveTab(tabName) {
   el.panelLogs.hidden = isPreview;
 }
 
+function getEffectiveRtl(item) {
+  if (state.options.directionMode === "rtl") return true;
+  if (state.options.directionMode === "ltr") return false;
+  return Boolean(item?.inspection?.effectiveRtl);
+}
+
 function syncOptionLabels() {
   el.valRatio.textContent = state.options.ratio.toFixed(2);
   el.valOverlap.textContent = `${(state.options.overlap * 100).toFixed(1)}%`;
   el.valGutter.textContent = state.options.gutterThreshold.toFixed(1);
   el.gutterRow.classList.toggle("disabled", state.options.noVisual);
   el.optGutter.disabled = state.options.noVisual;
+  updateDirectionStatus();
+}
+
+function updateDirectionStatus() {
+  const item = state.queue.find((q) => q.path === state.selectedPath);
+  if (state.options.directionMode === "rtl") {
+    el.directionStatus.textContent = "手動指定: 右開き（縦書き・漫画: 右 → 左）";
+  } else if (state.options.directionMode === "ltr") {
+    el.directionStatus.textContent = "手動指定: 左開き（横書き: 左 → 右）";
+  } else if (item?.inspection?.directionReason) {
+    el.directionStatus.textContent = item.inspection.directionReason;
+  } else {
+    el.directionStatus.textContent = "PDFを読み込むと縦書き・横書きを自動判定します";
+  }
+}
+
+function recalcInspectionCounts(item) {
+  if (!item?.inspection) return;
+  let splitCount = 0;
+  let droppedCount = 0;
+  let outputPages = 0;
+  for (const pg of item.inspection.pages) {
+    const ov = item.overrides[pg.pageNumber];
+    if (ov === "split" || ov === "keep" || ov === "left" || ov === "right" || ov === "drop") {
+      pg.action = ov;
+      pg.manualOverride = ov;
+    } else {
+      pg.action = pg.autoAction;
+      pg.manualOverride = null;
+    }
+    pg.shouldSplit = pg.action === "split";
+    if (pg.action === "split") {
+      splitCount += 1;
+      outputPages += 2;
+    } else if (pg.action === "left" || pg.action === "right") {
+      droppedCount += 1;
+      outputPages += 1;
+    } else if (pg.action === "drop") {
+      droppedCount += 1;
+    } else {
+      outputPages += 1;
+    }
+  }
+  item.inspection.splitCount = splitCount;
+  item.inspection.droppedCount = droppedCount;
+  item.inspection.outputPages = outputPages;
 }
 
 function renderQueue() {
-  el.queueCount.textContent = String(state.queue.length);
+  el.queueCount.textContent = `(${state.queue.length})`;
   el.btnClearQueue.disabled = state.queue.length === 0 || state.busy;
   el.btnRun.disabled = state.queue.length === 0 || state.busy;
 
@@ -123,7 +182,7 @@ function renderQueue() {
   if (state.queue.length === 0) {
     const li = document.createElement("li");
     li.className = "queue-empty";
-    li.textContent = "PDFを追加すると自動でプレビュー・判定します";
+    li.textContent = "PDFを追加すると自動で判定・プレビューします";
     el.fileQueue.appendChild(li);
     return;
   }
@@ -145,14 +204,17 @@ function renderQueue() {
 
     const meta = document.createElement("div");
     meta.className = "queue-item-meta";
+    const ovCount = Object.keys(item.overrides).length;
+    const ovNote = ovCount > 0 ? ` / 手動${ovCount}p` : "";
     if (item.error) {
       meta.textContent = `エラー: ${item.error}`;
     } else if (item.status === "inspecting") {
       meta.textContent = "判定中…";
     } else if (item.status === "done" && item.inspection) {
-      meta.textContent = `完了: ${item.inspection.inputPages}p → ${item.inspection.outputPages}p`;
+      meta.textContent = `完了: ${item.inspection.inputPages}p → ${item.inspection.outputPages}p${ovNote}`;
     } else if (item.inspection) {
-      meta.textContent = `${item.inspection.inputPages}p (${item.inspection.splitCount}見開き → ${item.inspection.outputPages}p)`;
+      const dirTag = getEffectiveRtl(item) ? "右開き" : "左開き";
+      meta.textContent = `${item.inspection.inputPages}p → ${item.inspection.outputPages}p (${dirTag}${ovNote})`;
     } else {
       meta.textContent = "待機中";
     }
@@ -166,7 +228,7 @@ function renderQueue() {
     if (item.outputPath) {
       const btnFinder = document.createElement("button");
       btnFinder.type = "button";
-      btnFinder.className = "btn btn-secondary btn-xs";
+      btnFinder.className = "text-action";
       btnFinder.textContent = "Finder";
       btnFinder.title = "出力PDFをFinderで表示";
       btnFinder.addEventListener("click", (e) => {
@@ -180,9 +242,9 @@ function renderQueue() {
 
     const btnRemove = document.createElement("button");
     btnRemove.type = "button";
-    btnRemove.className = "btn btn-ghost btn-xs";
+    btnRemove.className = "icon-remove";
     btnRemove.textContent = "×";
-    btnRemove.title = "リストから削除";
+    btnRemove.setAttribute("aria-label", `${item.name} を削除`);
     btnRemove.disabled = state.busy;
     btnRemove.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -209,6 +271,7 @@ async function addFiles(paths) {
       name: basename(p),
       status: "queued",
       inspection: null,
+      overrides: {},
       outputPath: null,
       error: null,
     };
@@ -218,9 +281,7 @@ async function addFiles(paths) {
 
   renderQueue();
 
-  if (!state.selectedPath && firstAdded) {
-    await selectFile(firstAdded);
-  } else if (firstAdded) {
+  if (firstAdded) {
     await selectFile(firstAdded);
   }
 }
@@ -232,6 +293,7 @@ function removeFile(path) {
     state.currentPage = 1;
   }
   renderQueue();
+  updateDirectionStatus();
   if (state.selectedPath) {
     selectFile(state.selectedPath);
   } else {
@@ -247,7 +309,7 @@ function clearPreview() {
   el.previewEmpty.hidden = false;
   el.pageSelect.innerHTML = "";
   el.pageSelect.disabled = true;
-  el.pageFilter.disabled = true;
+  el.pageFilterGroup.disabled = true;
   el.btnPrevPage.disabled = true;
   el.btnNextPage.disabled = true;
 }
@@ -264,6 +326,7 @@ async function selectFile(path) {
     await inspectItem(item);
   }
   if (state.selectedPath === path) {
+    updateDirectionStatus();
     updatePreviewControls();
     await loadCurrentPagePreview();
   }
@@ -279,8 +342,10 @@ async function inspectItem(item) {
     const res = await invoke("inspect_pdf_file", {
       path: item.path,
       options: state.options,
+      pageOverrides: item.overrides,
     });
     item.inspection = res;
+    recalcInspectionCounts(item);
     item.status = item.outputPath ? "done" : "ready";
   } catch (err) {
     item.status = "error";
@@ -288,6 +353,7 @@ async function inspectItem(item) {
     appendLog(`[検査エラー] ${item.name}: ${err}`, "error");
   }
   renderQueue();
+  updateDirectionStatus();
 }
 
 function getFilteredPages(inspection) {
@@ -301,6 +367,21 @@ function getFilteredPages(inspection) {
   return inspection.pages;
 }
 
+function actionShortLabel(action) {
+  switch (action) {
+    case "split":
+      return "2分割";
+    case "left":
+      return "左のみ";
+    case "right":
+      return "右のみ";
+    case "drop":
+      return "削除";
+    default:
+      return "単ページ";
+  }
+}
+
 function updatePreviewControls() {
   const item = state.queue.find((q) => q.path === state.selectedPath);
   if (!item || !item.inspection) {
@@ -308,13 +389,16 @@ function updatePreviewControls() {
     return;
   }
 
+  recalcInspectionCounts(item);
   const ins = item.inspection;
+  const dirLabel = getEffectiveRtl(item) ? "右開き" : "左開き";
+  const dropNote = ins.droppedCount > 0 ? ` / 削除 ${ins.droppedCount}件` : "";
   el.summaryStrip.hidden = false;
   el.summaryFile.textContent = ins.fileName;
-  el.summaryCounts.textContent = `${ins.inputPages}ページ → ${ins.outputPages}ページ（見開き ${ins.splitCount}件）`;
+  el.summaryCounts.textContent = `${ins.inputPages}ページ → ${ins.outputPages}ページ（見開き ${ins.splitCount}件${dropNote} / ${dirLabel}）`;
 
   const filtered = getFilteredPages(ins);
-  el.pageFilter.disabled = false;
+  el.pageFilterGroup.disabled = false;
   el.pageSelect.innerHTML = "";
 
   if (filtered.length === 0) {
@@ -338,8 +422,9 @@ function updatePreviewControls() {
   for (const pg of filtered) {
     const opt = document.createElement("option");
     opt.value = String(pg.pageNumber);
-    const mark = pg.shouldSplit ? "SPLIT" : "KEEP";
-    opt.textContent = `P.${pg.pageNumber} / ${ins.inputPages} [${mark}]`;
+    const label = actionShortLabel(pg.action);
+    const manual = pg.manualOverride ? "・手動" : "";
+    opt.textContent = `P.${pg.pageNumber} / ${ins.inputPages} (${label}${manual})`;
     el.pageSelect.appendChild(opt);
   }
 
@@ -352,7 +437,7 @@ function updatePreviewControls() {
 
   const pageInfo = filtered[idx];
   updateVerdictBanner(pageInfo);
-  updateSplitOverlay(pageInfo);
+  updateSplitOverlay(item, pageInfo);
 }
 
 function updateVerdictBanner(pageInfo) {
@@ -361,32 +446,112 @@ function updateVerdictBanner(pageInfo) {
     return;
   }
   el.verdictBanner.hidden = false;
-  el.verdictBadge.className = `badge ${pageInfo.shouldSplit ? "badge-split" : "badge-keep"}`;
-  el.verdictBadge.textContent = pageInfo.shouldSplit ? "SPLIT (2分割)" : "KEEP (単ページ)";
-  el.verdictReason.textContent = pageInfo.reasonText;
+
+  const action = pageInfo.action;
+  if (action === "drop") {
+    el.verdictStatus.className = "verdict-status is-drop";
+    el.verdictStatus.textContent = "ページ削除";
+  } else if (action === "left") {
+    el.verdictStatus.className = "verdict-status is-split";
+    el.verdictStatus.textContent = "左のみ出力（右削除）";
+  } else if (action === "right") {
+    el.verdictStatus.className = "verdict-status is-split";
+    el.verdictStatus.textContent = "右のみ出力（左削除）";
+  } else if (action === "split") {
+    el.verdictStatus.className = "verdict-status is-split";
+    el.verdictStatus.textContent = "2分割対象";
+  } else {
+    el.verdictStatus.className = "verdict-status is-keep";
+    el.verdictStatus.textContent = "単ページ維持";
+  }
+
+  const manualReasons = {
+    split: "手動指定により2分割",
+    keep: "手動指定により単ページ維持",
+    left: "手動指定により左半分のみ出力（右半分を削除）",
+    right: "手動指定により右半分のみ出力（左半分を削除）",
+    drop: "手動指定によりページ削除",
+  };
+  if (pageInfo.manualOverride && manualReasons[pageInfo.manualOverride]) {
+    el.verdictReason.textContent = manualReasons[pageInfo.manualOverride];
+  } else {
+    let text = pageInfo.reasonText;
+    if (action === "split" && (pageInfo.leftHalfBlank || pageInfo.rightHalfBlank)) {
+      const side = pageInfo.rightHalfBlank ? "右半分" : "左半分";
+      text += `（${side}はほぼ白紙）`;
+    }
+    el.verdictReason.textContent = text;
+  }
+
   el.verdictMeta.textContent =
     `${Math.round(pageInfo.displayWidth)}×${Math.round(pageInfo.displayHeight)}pt` +
-    ` | ratio=${pageInfo.aspectRatio.toFixed(2)}` +
-    (pageInfo.rotationDegrees ? ` | rot=${pageInfo.rotationDegrees}°` : "");
+    ` / 比率 ${pageInfo.aspectRatio.toFixed(2)}` +
+    (pageInfo.rotationDegrees ? ` / 回転 ${pageInfo.rotationDegrees}°` : "");
+
+  const overrideVal = pageInfo.manualOverride ?? "auto";
+  const radio = el.pageOverrideGroup.querySelector(
+    `input[name="page-override"][value="${overrideVal}"]`
+  );
+  if (radio) radio.checked = true;
 }
 
-function updateSplitOverlay(pageInfo) {
-  if (!pageInfo || !pageInfo.shouldSplit) {
+function updateSplitOverlay(item, pageInfo) {
+  if (!pageInfo || pageInfo.action === "keep") {
     el.splitOverlay.hidden = true;
     return;
   }
+
   el.splitOverlay.hidden = false;
-  // Total overlap band width across the center = 2 * overlap * 100%
+  const action = pageInfo.action;
+  const isWholeDrop = action === "drop";
+
+  el.splitLine.hidden = isWholeDrop;
+  el.cropMarkTop.hidden = isWholeDrop;
+  el.cropMarkBottom.hidden = isWholeDrop;
+
   const bandPercent = Math.min(state.options.overlap * 2 * 100, 95);
   el.overlapBand.style.width = `${bandPercent}%`;
-  el.overlapBand.hidden = state.options.overlap <= 0;
+  el.overlapBand.hidden = isWholeDrop || state.options.overlap <= 0;
 
-  if (state.options.rtl) {
-    el.badgeLeft.textContent = "出力 2 (左)";
-    el.badgeRight.textContent = "出力 1 (右)";
+  // Deletion mask
+  el.dropMask.className = "drop-mask";
+  if (action === "drop") {
+    el.dropMask.hidden = false;
+    el.dropMask.classList.add("mask-all");
+  } else if (action === "left") {
+    el.dropMask.hidden = false;
+    el.dropMask.classList.add("mask-right");
+  } else if (action === "right") {
+    el.dropMask.hidden = false;
+    el.dropMask.classList.add("mask-left");
   } else {
-    el.badgeLeft.textContent = "出力 1 (左)";
-    el.badgeRight.textContent = "出力 2 (右)";
+    el.dropMask.hidden = true;
+  }
+
+  // Side labels
+  el.badgeLeft.classList.remove("is-dropped");
+  el.badgeRight.classList.remove("is-dropped");
+  el.badgeLeft.hidden = false;
+  el.badgeRight.hidden = false;
+
+  if (action === "drop") {
+    el.badgeLeft.textContent = "このページは削除";
+    el.badgeLeft.classList.add("is-dropped");
+    el.badgeRight.hidden = true;
+  } else if (action === "left") {
+    el.badgeLeft.textContent = "出力・左";
+    el.badgeRight.textContent = "削除・右";
+    el.badgeRight.classList.add("is-dropped");
+  } else if (action === "right") {
+    el.badgeLeft.textContent = "削除・左";
+    el.badgeLeft.classList.add("is-dropped");
+    el.badgeRight.textContent = "出力・右";
+  } else if (getEffectiveRtl(item)) {
+    el.badgeLeft.textContent = "出力 2・左";
+    el.badgeRight.textContent = "出力 1・右";
+  } else {
+    el.badgeLeft.textContent = "出力 1・左";
+    el.badgeRight.textContent = "出力 2・右";
   }
 }
 
@@ -405,7 +570,7 @@ async function loadCurrentPagePreview() {
     el.previewLoading.hidden = true;
     el.previewImg.src = state.previewCache.get(cacheKey);
     el.previewCanvasWrap.hidden = false;
-    updateSplitOverlay(pageInfo);
+    updateSplitOverlay(item, pageInfo);
     return;
   }
 
@@ -426,7 +591,7 @@ async function loadCurrentPagePreview() {
       el.previewImg.src = res.dataUrl;
       el.previewLoading.hidden = true;
       el.previewCanvasWrap.hidden = false;
-      updateSplitOverlay(pageInfo);
+      updateSplitOverlay(item, pageInfo);
     }
   } catch (err) {
     if (state.selectedPath === requestedPath) {
@@ -442,7 +607,6 @@ function scheduleReinspect() {
   reinspectTimer = setTimeout(async () => {
     const item = state.queue.find((q) => q.path === state.selectedPath);
     if (!item) return;
-    // Invalidate inspection on all items since detection options changed
     for (const q of state.queue) {
       q.inspection = null;
     }
@@ -465,6 +629,13 @@ async function runBatchSplit() {
   el.progressLabel.textContent = "処理を開始しています…";
 
   const files = state.queue.map((item) => item.path);
+  const fileOverrides = {};
+  for (const item of state.queue) {
+    if (Object.keys(item.overrides).length > 0) {
+      fileOverrides[item.path] = item.overrides;
+    }
+  }
+
   appendLog(`=== 一括分割開始 (${files.length} ファイル) ===`, "heading");
 
   try {
@@ -472,6 +643,7 @@ async function runBatchSplit() {
       files,
       outputDir: state.outputDir,
       options: state.options,
+      fileOverrides,
     });
 
     for (const fileRes of res.results) {
@@ -484,14 +656,14 @@ async function runBatchSplit() {
 
       if (fileRes.ok) {
         appendLog(
-          `✔ ${fileRes.fileName}: ${fileRes.inputPages}p → ${fileRes.outputPages}p (${fileRes.splitCount}見開き分割) -> ${fileRes.outputPath}`,
+          `[完了] ${fileRes.fileName}: ${fileRes.inputPages}p -> ${fileRes.outputPages}p (${fileRes.splitCount}見開き分割) -> ${fileRes.outputPath}`,
           "heading"
         );
         for (const line of fileRes.logs) {
           appendLog(`  ${line}`, line.includes("SPLIT") ? "split" : "keep");
         }
       } else {
-        appendLog(`✖ ${fileRes.fileName}: ${fileRes.error}`, "error");
+        appendLog(`[失敗] ${fileRes.fileName}: ${fileRes.error}`, "error");
       }
     }
 
@@ -533,10 +705,6 @@ async function chooseOutputDir() {
 }
 
 function wireEvents() {
-  el.btnAddFiles.addEventListener("click", (e) => {
-    e.stopPropagation();
-    openPdfDialog();
-  });
   el.dropzone.addEventListener("click", () => openPdfDialog());
   el.dropzone.addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") {
@@ -550,19 +718,23 @@ function wireEvents() {
     state.selectedPath = null;
     state.previewCache.clear();
     renderQueue();
+    updateDirectionStatus();
     clearPreview();
   });
 
   el.btnResetOptions.addEventListener("click", () => {
     state.options = {
-      rtl: false,
+      directionMode: "auto",
       ratio: 1.2,
       overlap: 0.0,
       noVisual: false,
       gutterThreshold: 18.0,
+      dropBlankPages: true,
     };
-    el.optRtl.checked = false;
+    const autoDir = el.directionGroup.querySelector('input[name="direction-mode"][value="auto"]');
+    if (autoDir) autoDir.checked = true;
     el.optVisual.checked = true;
+    el.optDropBlank.checked = true;
     el.optRatio.value = "1.2";
     el.optOverlap.value = "0";
     el.optGutter.value = "18";
@@ -570,11 +742,44 @@ function wireEvents() {
     scheduleReinspect();
   });
 
-  el.optRtl.addEventListener("change", () => {
-    state.options.rtl = el.optRtl.checked;
+  el.optDropBlank.addEventListener("change", () => {
+    state.options.dropBlankPages = el.optDropBlank.checked;
+    scheduleReinspect();
+  });
+
+  el.directionGroup.addEventListener("change", (e) => {
+    if (!(e.target instanceof HTMLInputElement) || e.target.name !== "direction-mode") return;
+    state.options.directionMode = e.target.value;
+    updateDirectionStatus();
+    renderQueue();
     const item = state.queue.find((q) => q.path === state.selectedPath);
-    const pg = item?.inspection?.pages.find((p) => p.pageNumber === state.currentPage);
-    updateSplitOverlay(pg);
+    if (item?.inspection) {
+      updatePreviewControls();
+      const pg = item.inspection.pages.find((p) => p.pageNumber === state.currentPage);
+      updateSplitOverlay(item, pg);
+    }
+  });
+
+  el.pageOverrideGroup.addEventListener("change", (e) => {
+    if (!(e.target instanceof HTMLInputElement) || e.target.name !== "page-override") return;
+    const item = state.queue.find((q) => q.path === state.selectedPath);
+    if (!item?.inspection) return;
+    const mode = e.target.value;
+    if (mode === "auto") {
+      delete item.overrides[state.currentPage];
+    } else if (
+      mode === "split" ||
+      mode === "keep" ||
+      mode === "left" ||
+      mode === "right" ||
+      mode === "drop"
+    ) {
+      item.overrides[state.currentPage] = mode;
+    }
+    recalcInspectionCounts(item);
+    renderQueue();
+    updatePreviewControls();
+    loadCurrentPagePreview();
   });
 
   el.optOverlap.addEventListener("input", () => {
@@ -582,7 +787,7 @@ function wireEvents() {
     syncOptionLabels();
     const item = state.queue.find((q) => q.path === state.selectedPath);
     const pg = item?.inspection?.pages.find((p) => p.pageNumber === state.currentPage);
-    updateSplitOverlay(pg);
+    updateSplitOverlay(item, pg);
   });
 
   el.optVisual.addEventListener("change", () => {
@@ -616,10 +821,12 @@ function wireEvents() {
   el.tabPreview.addEventListener("click", () => setActiveTab("preview"));
   el.tabLogs.addEventListener("click", () => setActiveTab("logs"));
 
-  el.pageFilter.addEventListener("change", () => {
-    state.filter = el.pageFilter.value;
-    updatePreviewControls();
-    loadCurrentPagePreview();
+  el.pageFilterGroup.addEventListener("change", (e) => {
+    if (e.target instanceof HTMLInputElement && e.target.name === "page-filter") {
+      state.filter = e.target.value;
+      updatePreviewControls();
+      loadCurrentPagePreview();
+    }
   });
 
   el.pageSelect.addEventListener("change", () => {

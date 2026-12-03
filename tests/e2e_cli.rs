@@ -1,0 +1,304 @@
+use std::process::Command;
+
+use lopdf::content::{Content, Operation};
+use lopdf::{Document, Object, Stream, dictionary};
+use pdfukei::geometry::PdfRect;
+use pdfukei::splitter::read_page_effective_box;
+
+fn pdfukei_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_pdfukei")
+}
+
+fn push_gray_rect(ops: &mut Vec<Operation>, gray: f32, x: f32, y: f32, w: f32, h: f32) {
+    ops.push(Operation::new("g", vec![Object::Real(gray)]));
+    ops.push(Operation::new(
+        "re",
+        vec![
+            Object::Real(x),
+            Object::Real(y),
+            Object::Real(w),
+            Object::Real(h),
+        ],
+    ));
+    ops.push(Operation::new("f", vec![]));
+}
+
+/// Generate a 3-page mixed PDF for CLI E2E testing:
+/// - Page 1: Portrait single page (400x600) -> KEEP
+/// - Page 2: Landscape spread with gutter shadow (1000x600) -> SPLIT
+/// - Page 3: Landscape figure crossing center (1000x600) -> KEEP (SPLIT with --no-visual)
+fn build_e2e_sample_pdf() -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let mut kids = Vec::new();
+
+    let mut add_page = |w: i64, h: i64, ops: Vec<Operation>| {
+        let bytes = Content { operations: ops }.encode().unwrap();
+        let content_id = doc.add_object(Stream::new(dictionary! {}, bytes));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), w.into(), h.into()],
+            "Contents" => content_id,
+            "Resources" => dictionary! {},
+        });
+        kids.push(Object::Reference(page_id));
+    };
+
+    // Page 1: Portrait
+    {
+        let mut ops = Vec::new();
+        push_gray_rect(&mut ops, 0.1, 40.0, 100.0, 320.0, 400.0);
+        add_page(400, 600, ops);
+    }
+
+    // Page 2: Landscape spread with uniform gutter shadow
+    {
+        let mut ops = Vec::new();
+        for row in 0..8 {
+            let y = 90.0 + (row as f32) * 52.0;
+            push_gray_rect(&mut ops, 0.1, 50.0, y, 380.0, 22.0);
+            push_gray_rect(&mut ops, 0.1, 570.0, y, 380.0, 22.0);
+        }
+        push_gray_rect(&mut ops, 0.72, 480.0, 0.0, 40.0, 600.0);
+        add_page(1000, 600, ops);
+    }
+
+    // Page 3: Landscape figure crossing center
+    {
+        let mut ops = Vec::new();
+        for row in 0..8 {
+            let y = 90.0 + (row as f32) * 52.0;
+            push_gray_rect(&mut ops, 0.05, 80.0, y, 840.0, 22.0);
+        }
+        add_page(1000, 600, ops);
+    }
+
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => kids.clone(),
+            "Count" => kids.len() as i64,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+
+    let mut buf = Vec::new();
+    doc.save_to(&mut buf).unwrap();
+    buf
+}
+
+fn assert_rect_approx(actual: PdfRect, expected: PdfRect) {
+    let eps = 1e-2;
+    assert!(
+        (actual.x0 - expected.x0).abs() < eps
+            && (actual.y0 - expected.y0).abs() < eps
+            && (actual.x1 - expected.x1).abs() < eps
+            && (actual.y1 - expected.y1).abs() < eps,
+        "rect mismatch: actual={actual:?}, expected={expected:?}"
+    );
+}
+
+#[test]
+fn e2e_cli_default_output_and_logs() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("sample.pdf");
+    let expected_output = dir.path().join("sample_single.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    let out = Command::new(pdfukei_bin())
+        .arg(&input)
+        .output()
+        .expect("run pdfukei binary");
+
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(expected_output.exists(), "default output PDF should exist");
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("SPLIT"),
+        "stdout should report SPLIT: {stdout}"
+    );
+    assert!(
+        stdout.contains("KEEP"),
+        "stdout should report KEEP: {stdout}"
+    );
+    assert!(stdout.contains("3 input page(s) -> 4 output page(s)"));
+
+    let doc = Document::load(&expected_output).unwrap();
+    let pages: Vec<_> = doc.get_pages().into_values().collect();
+    assert_eq!(pages.len(), 4);
+    assert_rect_approx(
+        read_page_effective_box(&doc, pages[1]).unwrap(),
+        PdfRect::new(0.0, 0.0, 500.0, 600.0),
+    );
+    assert_rect_approx(
+        read_page_effective_box(&doc, pages[2]).unwrap(),
+        PdfRect::new(500.0, 0.0, 1000.0, 600.0),
+    );
+}
+
+#[test]
+fn e2e_cli_rtl_overlap_and_quiet() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("manga.pdf");
+    let output = dir.path().join("out_rtl.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--rtl",
+            "--overlap",
+            "0.02",
+            "-q",
+            "-o",
+            output.to_str().unwrap(),
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei binary");
+
+    assert!(out.status.success());
+    assert!(
+        out.stdout.is_empty(),
+        "quiet mode must suppress stdout, got: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+
+    let doc = Document::load(&output).unwrap();
+    let pages: Vec<_> = doc.get_pages().into_values().collect();
+    assert_eq!(pages.len(), 4);
+    // Right page first with 2% overlap (20pt), then left page
+    assert_rect_approx(
+        read_page_effective_box(&doc, pages[1]).unwrap(),
+        PdfRect::new(480.0, 0.0, 1000.0, 600.0),
+    );
+    assert_rect_approx(
+        read_page_effective_box(&doc, pages[2]).unwrap(),
+        PdfRect::new(0.0, 0.0, 520.0, 600.0),
+    );
+}
+
+#[test]
+fn e2e_cli_no_visual_splits_all_landscape_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("wide.pdf");
+    let output = dir.path().join("wide_out.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--no-visual",
+            "-o",
+            output.to_str().unwrap(),
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei binary");
+
+    assert!(out.status.success());
+    let doc = Document::load(&output).unwrap();
+    // Page 1 kept, Pages 2 and 3 split -> 1 + 2 + 2 = 5 pages
+    assert_eq!(doc.get_pages().len(), 5);
+}
+
+#[test]
+fn e2e_cli_rejects_invalid_arguments_and_missing_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("nonexistent.pdf");
+
+    let out_missing = Command::new(pdfukei_bin())
+        .arg(&missing)
+        .output()
+        .expect("run pdfukei binary");
+    assert!(!out_missing.status.success());
+    assert!(!out_missing.stderr.is_empty());
+
+    let out_bad_overlap = Command::new(pdfukei_bin())
+        .args(["--overlap", "0.5", missing.to_str().unwrap()])
+        .output()
+        .expect("run pdfukei binary");
+    assert!(!out_bad_overlap.status.success());
+    assert!(
+        String::from_utf8_lossy(&out_bad_overlap.stderr).contains("--overlap"),
+        "stderr should mention --overlap"
+    );
+}
+
+#[test]
+fn e2e_cli_keep_pages_and_split_pages_overrides() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("exam.pdf");
+    let output = dir.path().join("exam_out.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    // Page 2 is normally split -> force keep; Page 3 is normally kept -> force split
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--keep-pages",
+            "2",
+            "--split-pages",
+            "3",
+            "-o",
+            output.to_str().unwrap(),
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei binary");
+
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let doc = Document::load(&output).unwrap();
+    let pages: Vec<_> = doc.get_pages().into_values().collect();
+    assert_eq!(pages.len(), 4);
+    // Page 2 kept whole
+    assert_rect_approx(
+        read_page_effective_box(&doc, pages[1]).unwrap(),
+        PdfRect::new(0.0, 0.0, 1000.0, 600.0),
+    );
+    // Page 3 split
+    assert_rect_approx(
+        read_page_effective_box(&doc, pages[2]).unwrap(),
+        PdfRect::new(0.0, 0.0, 500.0, 600.0),
+    );
+}
+
+#[test]
+fn e2e_cli_drop_pages_removes_specified_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("drop_in.pdf");
+    let output = dir.path().join("drop_out.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    // Sample PDF: P1 keep, P2 split (2p), P3 keep -> normally 4p; dropping P1 gives 3p
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--drop-pages",
+            "1",
+            "-o",
+            output.to_str().unwrap(),
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei binary");
+
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let doc = Document::load(&output).unwrap();
+    assert_eq!(doc.get_pages().len(), 3);
+}

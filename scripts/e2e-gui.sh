@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+APP_BUNDLE="$ROOT_DIR/dist/pdfukei.app"
+
+echo "==> [GUI E2E 1/4] Checking frontend assets..."
+for f in index.html styles.css app.js; do
+  if [[ ! -s "$ROOT_DIR/gui/dist/$f" ]]; then
+    echo "FAIL: missing or empty gui/dist/$f" >&2
+    exit 1
+  fi
+done
+node --check "$ROOT_DIR/gui/dist/app.js"
+
+echo "==> [GUI E2E 2/4] Running pdfukei-gui backend tests..."
+cargo test -p pdfukei-gui --manifest-path "$ROOT_DIR/Cargo.toml"
+
+echo "==> [GUI E2E 3/4] Building macOS .app bundle..."
+"$ROOT_DIR/scripts/build-macos-app.sh"
+
+echo "==> [GUI E2E 4/4] Verifying .app bundle integrity..."
+PLIST="$APP_BUNDLE/Contents/Info.plist"
+EXEC_BIN="$APP_BUNDLE/Contents/MacOS/pdfukei"
+ICON_FILE="$APP_BUNDLE/Contents/Resources/icon.icns"
+
+plutil -lint "$PLIST"
+
+if [[ ! -x "$EXEC_BIN" ]]; then
+  echo "FAIL: executable missing or not executable: $EXEC_BIN" >&2
+  exit 1
+fi
+file "$EXEC_BIN" | grep -q "Mach-O"
+
+if [[ ! -s "$ICON_FILE" ]]; then
+  echo "FAIL: icon.icns missing: $ICON_FILE" >&2
+  exit 1
+fi
+file "$ICON_FILE" | grep -q "Mac OS X icon"
+
+echo "==> GUI E2E passed: $APP_BUNDLE"
