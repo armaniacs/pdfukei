@@ -43,3 +43,18 @@ jobs:
         run: |
           node --check gui/dist/app.js
           bash -n scripts/build-macos-app.sh
+          bash -n scripts/e2e-gui.sh
+
+  check-workspace-windows:
+    name: Workspace CLI + Tauri GUI (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy (workspace)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test (workspace)
+        run: cargo test --workspace

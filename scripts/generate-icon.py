@@ -14,6 +14,7 @@ OUT_DIR = os.path.join(
 )
 OUT_PNG = os.path.join(OUT_DIR, "icon.png")
 OUT_ICNS = os.path.join(OUT_DIR, "icon.icns")
+OUT_ICO = os.path.join(OUT_DIR, "icon.ico")
 
 
 def encode_png(width: int, height: int, rgba: bytes) -> bytes:
@@ -64,6 +65,24 @@ def write_icns(path: str, entries: list[tuple[bytes, bytes]]) -> None:
     with open(path, "wb") as f:
         f.write(header)
         f.write(body)
+
+
+def write_ico(path: str, entries: list[tuple[int, bytes]]) -> None:
+    header = struct.pack("<HHH", 0, 1, len(entries))
+    offset = 6 + 16 * len(entries)
+    directory = bytearray()
+    payload = bytearray()
+    for size, png_bytes in entries:
+        w_byte = 0 if size >= 256 else size
+        directory.extend(
+            struct.pack("<BBBBHHII", w_byte, w_byte, 0, 0, 1, 32, len(png_bytes), offset)
+        )
+        payload.extend(png_bytes)
+        offset += len(png_bytes)
+    with open(path, "wb") as f:
+        f.write(header)
+        f.write(directory)
+        f.write(payload)
 
 
 def rounded_rect_alpha(x: float, y: float, x0: float, y0: float, x1: float, y1: float, r: float) -> float:
@@ -177,17 +196,35 @@ def main() -> None:
     w512, h512, rgba_512 = downsample_half(SIZE, SIZE, rgba_1024)
     w256, h256, rgba_256 = downsample_half(w512, h512, rgba_512)
     w128, h128, rgba_128 = downsample_half(w256, h256, rgba_256)
+    w64, h64, rgba_64 = downsample_half(w128, h128, rgba_128)
+    w32, h32, rgba_32 = downsample_half(w64, h64, rgba_64)
+    w16, h16, rgba_16 = downsample_half(w32, h32, rgba_32)
+
+    png_256 = encode_png(w256, h256, rgba_256)
+    png_128 = encode_png(w128, h128, rgba_128)
 
     write_icns(
         OUT_ICNS,
         [
-            (b"ic07", encode_png(w128, h128, rgba_128)),
-            (b"ic08", encode_png(w256, h256, rgba_256)),
+            (b"ic07", png_128),
+            (b"ic08", png_256),
             (b"ic09", encode_png(w512, h512, rgba_512)),
             (b"ic10", png_1024),
         ],
     )
     print(f"Generated {OUT_ICNS}")
+
+    write_ico(
+        OUT_ICO,
+        [
+            (16, encode_png(w16, h16, rgba_16)),
+            (32, encode_png(w32, h32, rgba_32)),
+            (64, encode_png(w64, h64, rgba_64)),
+            (128, png_128),
+            (256, png_256),
+        ],
+    )
+    print(f"Generated {OUT_ICO}")
 
 
 if __name__ == "__main__":

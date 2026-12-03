@@ -12,7 +12,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  release-macos:
+  build-macos:
     name: Build macOS CLI & .app Bundle
     runs-on: macos-latest
     steps:
@@ -26,7 +26,7 @@ jobs:
       - name: Build macOS .app bundle
         run: ./scripts/build-macos-app.sh
 
-      - name: Package release archives
+      - name: Package macOS release archives
         run: |
           mkdir -p release-assets
           cp target/release/pdfukei release-assets/pdfukei
@@ -34,10 +34,56 @@ jobs:
           rm release-assets/pdfukei
           ditto -c -k --sequesterRsrc --keepParent dist/pdfukei.app "release-assets/pdfukei-gui-macos-arm64.app.zip"
 
+      - name: Upload macOS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: release-assets/*
+
+  build-windows:
+    name: Build Windows CLI & GUI
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build CLI release binary
+        run: cargo build --release -p pdfukei
+
+      - name: Build GUI release binary
+        run: cargo build --release -p pdfukei-gui
+
+      - name: Package Windows release archives
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          New-Item -ItemType Directory -Force -Path staging-gui | Out-Null
+          Compress-Archive -Path target/release/pdfukei.exe -DestinationPath release-assets/pdfukei-cli-windows-x86_64.zip -Force
+          Copy-Item target/release/pdfukei-gui.exe staging-gui/pdfukei.exe
+          Compress-Archive -Path staging-gui/pdfukei.exe -DestinationPath release-assets/pdfukei-gui-windows-x86_64.zip -Force
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: release-assets/*
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: |
-            release-assets/pdfukei-cli-macos-arm64.tar.gz
-            release-assets/pdfukei-gui-macos-arm64.app.zip
+          files: release-assets/*

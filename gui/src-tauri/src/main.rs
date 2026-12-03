@@ -465,10 +465,18 @@ fn reveal_in_finder(path: String) -> Result<(), String> {
             .map_err(|e| format!("Finder を開けませんでした: {e}"))?;
         Ok(())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .args(["/select,", &path])
+            .spawn()
+            .map_err(|e| format!("エクスプローラーを開けませんでした: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = path;
-        Err("reveal_in_finder is only supported on macOS".to_string())
+        Err("reveal_in_finder is only supported on macOS and Windows".to_string())
     }
 }
 
