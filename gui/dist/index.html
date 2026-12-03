@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>pdfukei — 見開きPDF自動分割</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <!-- Left Sidebar: Queue, Dropzone, Options, Run -->
+      <aside class="sidebar">
+        <header class="brand-header">
+          <div class="brand-title-row">
+            <h1>pdfukei</h1>
+            <span class="version-pill">v0.1.0</span>
+          </div>
+          <p class="brand-sub">見開きPDFを自動判別して無劣化分割</p>
+        </header>
+
+        <section class="panel drop-section">
+          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="PDFファイルを追加">
+            <div class="dropzone-icon" aria-hidden="true">📄</div>
+            <div class="dropzone-text">
+              <strong>PDFをここにドロップ</strong>
+              <span>複数ファイル一括処理に対応</span>
+            </div>
+            <button type="button" id="btn-add-files" class="btn btn-secondary btn-sm">
+              PDFを選択…
+            </button>
+          </div>
+        </section>
+
+        <section class="panel queue-section">
+          <div class="section-header">
+            <h2>対象ファイル <span id="queue-count" class="count-badge">0</span></h2>
+            <button type="button" id="btn-clear-queue" class="btn-link" disabled>クリア</button>
+          </div>
+          <ul id="file-queue" class="file-queue" aria-live="polite">
+            <li class="queue-empty">PDFを追加すると自動でプレビュー・判定します</li>
+          </ul>
+        </section>
+
+        <section class="panel options-section">
+          <div class="section-header">
+            <h2>分割オプション</h2>
+            <button type="button" id="btn-reset-options" class="btn-link">初期化</button>
+          </div>
+
+          <form id="options-form" class="options-form">
+            <label class="checkbox-row" for="opt-rtl">
+              <input type="checkbox" id="opt-rtl" class="visually-hidden-fallback" />
+              <span>右開き（縦書き・漫画: 右 → 左）</span>
+            </label>
+
+            <label class="checkbox-row" for="opt-visual">
+              <input type="checkbox" id="opt-visual" class="visually-hidden-fallback" checked />
+              <span>画像認識で中央ノドを自動判定</span>
+            </label>
+
+            <div class="slider-row">
+              <div class="slider-label">
+                <label for="opt-ratio">アスペクト比しきい値 (<code>--ratio</code>)</label>
+                <output id="val-ratio" for="opt-ratio">1.20</output>
+              </div>
+              <input type="range" id="opt-ratio" min="1.0" max="2.0" step="0.05" value="1.2" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-label">
+                <label for="opt-overlap">中央ノド重なり (<code>--overlap</code>)</label>
+                <output id="val-overlap" for="opt-overlap">0.0%</output>
+              </div>
+              <input type="range" id="opt-overlap" min="0" max="0.15" step="0.005" value="0" />
+            </div>
+
+            <div class="slider-row" id="gutter-row">
+              <div class="slider-label">
+                <label for="opt-gutter">ノド標準偏差上限 (<code>--gutter-threshold</code>)</label>
+                <output id="val-gutter" for="opt-gutter">18.0</output>
+              </div>
+              <input type="range" id="opt-gutter" min="5" max="40" step="1" value="18" />
+            </div>
+
+            <div class="output-dir-row">
+              <span class="field-caption">出力先フォルダ</span>
+              <div class="output-dir-controls">
+                <span id="output-dir-label" class="output-dir-path" title="元PDFと同じフォルダに出力">
+                  元PDFと同じフォルダ
+                </span>
+                <button type="button" id="btn-choose-output" class="btn btn-secondary btn-xs">変更</button>
+                <button type="button" id="btn-reset-output" class="btn btn-ghost btn-xs" hidden>解除</button>
+              </div>
+            </div>
+          </form>
+        </section>
+
+        <footer class="run-footer">
+          <div id="progress-box" class="progress-box" hidden>
+            <div class="progress-text-row">
+              <span id="progress-label">待機中</span>
+              <span id="progress-percent">0%</span>
+            </div>
+            <progress id="progress-bar" max="100" value="0">0%</progress>
+          </div>
+          <button type="button" id="btn-run" class="btn btn-primary btn-run" disabled>
+            分割を実行
+          </button>
+        </footer>
+      </aside>
+
+      <!-- Main Area: Visual Preview & Detection Logs -->
+      <main class="main-pane">
+        <header class="main-toolbar">
+          <div class="tab-group" role="tablist" aria-label="表示切替">
+            <button type="button" role="tab" id="tab-preview" class="tab-btn active" aria-selected="true">
+              分割プレビュー
+            </button>
+            <button type="button" role="tab" id="tab-logs" class="tab-btn" aria-selected="false">
+              判定・処理ログ
+            </button>
+          </div>
+
+          <div id="summary-strip" class="summary-strip" hidden>
+            <span id="summary-file" class="summary-file"></span>
+            <span id="summary-counts" class="summary-counts"></span>
+          </div>
+        </header>
+
+        <!-- Preview Tab -->
+        <section id="panel-preview" class="tab-panel active" role="tabpanel" aria-labelledby="tab-preview">
+          <div class="preview-controls">
+            <div class="page-nav">
+              <button type="button" id="btn-prev-page" class="btn btn-secondary btn-sm" disabled>← 前</button>
+              <select id="page-select" class="page-select" disabled aria-label="ページ選択"></select>
+              <button type="button" id="btn-next-page" class="btn btn-secondary btn-sm" disabled>次 →</button>
+            </div>
+
+            <div class="filter-group" aria-label="ページ絞り込み">
+              <label for="page-filter" class="sr-only">ページ絞り込み</label>
+              <select id="page-filter" class="filter-select" disabled>
+                <option value="all">全ページ表示</option>
+                <option value="split">分割対象のみ</option>
+                <option value="keep">単ページ維持のみ</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="page-verdict-banner" class="verdict-banner" hidden>
+            <span id="verdict-badge" class="badge"></span>
+            <span id="verdict-reason" class="verdict-reason"></span>
+            <span id="verdict-meta" class="verdict-meta"></span>
+          </div>
+
+          <div class="preview-stage" id="preview-stage">
+            <div id="preview-empty" class="preview-empty">
+              <p>左側のエリアに PDF をドラッグ＆ドロップするか、「PDFを選択…」から追加してください。</p>
+              <p class="hint">各ページの判定結果と中央の分割ライン・ノド重なり領域を事前に確認できます。</p>
+            </div>
+
+            <div id="preview-loading" class="preview-loading" hidden>
+              <span class="spinner" aria-hidden="true"></span>
+              <span>プレビューをレンダリング中…</span>
+            </div>
+
+            <div id="preview-canvas-wrap" class="preview-canvas-wrap" hidden>
+              <img id="preview-img" alt="PDFページプレビュー" />
+              <div id="split-overlay" class="split-overlay" hidden>
+                <div id="overlap-band" class="overlap-band"></div>
+                <div class="split-line"></div>
+                <span id="badge-left" class="side-badge side-left">出力 1 (左)</span>
+                <span id="badge-right" class="side-badge side-right">出力 2 (右)</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Logs Tab -->
+        <section id="panel-logs" class="tab-panel" role="tabpanel" aria-labelledby="tab-logs" hidden>
+          <div class="logs-toolbar">
+            <span id="logs-caption">ページごとの判定ログおよび実行結果が表示されます</span>
+            <button type="button" id="btn-clear-logs" class="btn btn-secondary btn-xs">ログをクリア</button>
+          </div>
+          <div id="log-container" class="log-container" role="log" aria-live="polite"></div>
+        </section>
+      </main>
+    </div>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

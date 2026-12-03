@@ -1,0 +1,24 @@
+[workspace]
+members = [".", "gui/src-tauri"]
+resolver = "2"
+
+[package]
+name = "pdfukei"
+version = "0.1.0"
+edition = "2024"
+description = "Automatically detect and split two-page spreads in scanned PDFs without quality loss"
+license = "Apache-2.0"
+repository = "https://github.com/armaniacs/pdfukei"
+readme = "README.md"
+keywords = ["pdf", "spread", "split", "scan", "cli"]
+categories = ["command-line-utilities", "multimedia::images"]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+hayro = "0.9"
+lopdf = "0.47"
+rayon = "1"
+
+[dev-dependencies]
+tempfile = "3"

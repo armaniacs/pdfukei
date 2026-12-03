@@ -1,0 +1,100 @@
+# pdfukei
+
+見開きページと単ページが混在するスキャンPDFを自動判別し、見開きページだけを無劣化で左右の単ページに分割する Rust 製 CLI ツールです。
+
+名前は日本神話の「誓約（うけい）」に由来します。1つのページを受け取り、見開きか単ページかを見極めて分割し、新たな単ページ群を生み出します。
+
+## 特徴
+
+- **無劣化クロップ分割 (`lopdf`)**: 画像の再圧縮・再エンコードを一切行わず、元ページ辞書を複製して `CropBox`（未設定時は `MediaBox` フォールバック）を書き換えることで画質劣化・ファイルサイズ増大を防ぎます。
+- **2段階の見開き自動判定 (`hayro` + `rayon`)**:
+  1. **アスペクト比判定**: `/Rotate`（0 / 90 / 180 / 270度）考慮後の表示アスペクト比（幅 ÷ 高さ）が `--ratio`（デフォルト `1.2`）未満なら単ページとして維持します。
+  2. **中央ノド画像認識判定**: ピュア Rust の PDF レンダラ `hayro` で 72dpi 相当のグレースケール画像を生成し、上下 10%（ヘッダ・ノンブル）を除外した中央縦帯（全幅の約 4%）の各列輝度標準偏差を計算します。ノドの影や白い余白（最小標準偏差 `<= --gutter-threshold`）を検出した場合のみ分割し、中央をまたぐ横長図表や白紙ページは維持します。
+- **外部システムライブラリ不要**: ピュア Rust で完結しているため、`libpdfium` などの外部バイナリなしで単一バイナリとして動作します。
+- **右開き（縦書き書籍・漫画）対応**: `--rtl` オプションで右ページ → 左ページの順に出力できます。
+
+## インストール
+
+Rust ツールチェーン（1.85 以降）が必要です。
+
+```bash
+# リポジトリから直接インストール
+cargo install --path .
+
+# またはリリースビルドのみ実行
+cargo build --release
+```
+
+## 使い方
+
+```bash
+pdfukei [OPTIONS] <INPUT>
+```
+
+### オプション
+
+| オプション | デフォルト | 説明 |
+| --- | --- | --- |
+| `<INPUT>` | (必須) | 入力 PDF ファイルパス |
+| `-o, --output <OUTPUT>` | `<入力名>_single.pdf` | 出力 PDF ファイルパス |
+| `--rtl` | `false` | 右開き（縦書き書籍・漫画向け: 右ページ → 左ページの順で出力） |
+| `--ratio <FLOAT>` | `1.2` | 見開き候補とみなすアスペクト比（表示幅 ÷ 表示高さ）のしきい値 |
+| `--overlap <FLOAT>` | `0.0` | 中央ノドの重なり割合（例: `0.02` で全幅の 2% 分を左右両方に残す） |
+| `--no-visual` | `false` | 画像認識をスキップし、アスペクト比のみで判定する |
+| `--gutter-threshold <FLOAT>` | `18.0` | ノド判定の縦方向輝度標準偏差の上限値 |
+| `-q, --quiet` | `false` | ページごとの判定ログ出力を抑制する |
+
+### 使用例
+
+```bash
+# 基本実行（出力は book_single.pdf）
+pdfukei book.pdf
+
+# 縦書き書籍・漫画（右開き）で中央に 2% の重なりを残して分割
+pdfukei --rtl --overlap 0.02 manga.pdf -o manga_out.pdf
+
+# 画像認識をスキップしてアスペクト比のみで高速分割
+pdfukei --no-visual --ratio 1.3 scan.pdf
+
+# ログ出力を抑制してバッチ処理
+pdfukei -q input.pdf -o output.pdf
+```
+
+## macOS GUI アプリ (Tauri)
+
+`pdfukei-gui` として macOS 向けのデスクトップ GUI アプリを同梱しています。
+
+### GUI の主な機能
+
+- **ドラッグ＆ドロップ & 複数 PDF 一括処理**: Finder から複数 PDF をドロップして順番に一括分割し、完了後はワンクリックで出力ファイルを Finder 表示
+- **分割位置のビジュアルプレビュー**: `hayro` でレンダリングしたページ画像上に、中央の分割ライン・`--overlap` 重なり帯・出力ページ順バッジ（`--rtl` 連動）をリアルタイム表示
+- **オプション設定 UI**: 右開き (`--rtl`)、画像認識 ON/OFF、`--ratio`、`--overlap`、`--gutter-threshold`、出力先フォルダを直感的に変更可能
+- **ページ別判定ログ & リアルタイム進捗**: 全ページの `SPLIT` / `KEEP` 判定理由と処理進捗を表示
+
+### GUI の起動・`.app` バンドル作成
+
+```bash
+# 開発モードで直接起動
+cargo run -p pdfukei-gui
+
+# macOS .app バンドル (dist/pdfukei.app) を作成
+./scripts/build-macos-app.sh
+open dist/pdfukei.app
+
+# Tauri CLI を使って .app と .dmg をまとめて生成する場合
+npx @tauri-apps/cli build --config gui/src-tauri/tauri.conf.json
+```
+
+## 開発・テスト
+
+```bash
+# ワークスペース全体のテスト実行
+cargo test --workspace
+
+# Clippy による静的解析
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+## ライセンス
+
+[Apache License 2.0](LICENSE) © 2026 Yasuhiro ARAKI

@@ -1,0 +1,20 @@
+# Rust build artifacts
+/target
+**/target/
+
+# macOS .app / .dmg build output
+/dist
+gui/src-tauri/target/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Local test PDFs and temporary artifacts
+*.tmp
+*.log

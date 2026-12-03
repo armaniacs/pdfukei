@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+APP_NAME="pdfukei"
+BUNDLE_ID="dev.pdfukei.app"
+VERSION="0.1.0"
+
+ICON_PNG="$ROOT_DIR/gui/src-tauri/icons/icon.png"
+ICON_ICNS="$ROOT_DIR/gui/src-tauri/icons/icon.icns"
+DIST_DIR="$ROOT_DIR/dist"
+APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
+
+echo "==> Checking app icons..."
+if [[ ! -f "$ICON_PNG" || ! -f "$ICON_ICNS" ]]; then
+  python3 "$ROOT_DIR/scripts/generate-icon.py"
+fi
+
+echo "==> Building pdfukei-gui (release)..."
+cargo build --release -p pdfukei-gui --manifest-path "$ROOT_DIR/Cargo.toml"
+
+BIN_PATH="$ROOT_DIR/target/release/pdfukei-gui"
+if [[ ! -f "$BIN_PATH" ]]; then
+  echo "Error: release binary not found at $BIN_PATH" >&2
+  exit 1
+fi
+
+echo "==> Assembling $APP_BUNDLE..."
+rm -rf "$APP_BUNDLE"
+mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
+
+cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+chmod +x "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+cp "$ICON_ICNS" "$APP_BUNDLE/Contents/Resources/icon.icns"
+
+cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>ja</string>
+  <key>CFBundleDisplayName</key>
+  <string>$APP_NAME</string>
+  <key>CFBundleExecutable</key>
+  <string>$APP_NAME</string>
+  <key>CFBundleIconFile</key>
+  <string>icon.icns</string>
+  <key>CFBundleIdentifier</key>
+  <string>$BUNDLE_ID</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>$APP_NAME</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>$VERSION</string>
+  <key>CFBundleVersion</key>
+  <string>$VERSION</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>11.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>pdf</string>
+      </array>
+      <key>CFBundleTypeName</key>
+      <string>PDF Document</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+    </dict>
+  </array>
+</dict>
+</plist>
+PLIST
+
+echo "==> Done! Created: $APP_BUNDLE"
+echo "    Run with: open \"$APP_BUNDLE\""

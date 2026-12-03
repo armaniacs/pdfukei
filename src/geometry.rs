@@ -1,0 +1,170 @@
+/// Axis-aligned rectangle in PDF user-space coordinates (`[x0, y0, x1, y1]`).
+/// Origin is at the bottom-left; `+X` points right and `+Y` points up.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PdfRect {
+    pub x0: f64,
+    pub y0: f64,
+    pub x1: f64,
+    pub y1: f64,
+}
+
+impl PdfRect {
+    /// Construct a normalized rectangle ensuring `x0 <= x1` and `y0 <= y1`.
+    pub fn new(x0: f64, y0: f64, x1: f64, y1: f64) -> Self {
+        Self {
+            x0: x0.min(x1),
+            y0: y0.min(y1),
+            x1: x0.max(x1),
+            y1: y0.max(y1),
+        }
+    }
+
+    pub fn width(self) -> f64 {
+        self.x1 - self.x0
+    }
+
+    pub fn height(self) -> f64 {
+        self.y1 - self.y0
+    }
+
+    /// Display `(width, height)` after applying clockwise `/Rotate`.
+    pub fn display_size(self, rotation: Rotation) -> (f64, f64) {
+        match rotation {
+            Rotation::Deg0 | Rotation::Deg180 => (self.width(), self.height()),
+            Rotation::Deg90 | Rotation::Deg270 => (self.height(), self.width()),
+        }
+    }
+
+    /// Display aspect ratio (`display_width / display_height`).
+    pub fn display_aspect_ratio(self, rotation: Rotation) -> f64 {
+        let (w, h) = self.display_size(rotation);
+        if h <= 0.0 { 0.0 } else { w / h }
+    }
+
+    /// Split this rectangle into visual `(left_page, right_page)` CropBoxes,
+    /// accounting for clockwise `/Rotate` and center `overlap` (fraction of full display width).
+    pub fn split_visual_left_right(self, rotation: Rotation, overlap: f64) -> (PdfRect, PdfRect) {
+        let overlap = overlap.clamp(0.0, 0.499);
+        match rotation {
+            Rotation::Deg0 => {
+                let w = self.width();
+                let mid = self.x0 + w * 0.5;
+                let ov = w * overlap;
+                let left = PdfRect::new(self.x0, self.y0, (mid + ov).min(self.x1), self.y1);
+                let right = PdfRect::new((mid - ov).max(self.x0), self.y0, self.x1, self.y1);
+                (left, right)
+            }
+            Rotation::Deg180 => {
+                // Rotated 180 deg: user-space +X is visual left, -X is visual right.
+                let w = self.width();
+                let mid = self.x0 + w * 0.5;
+                let ov = w * overlap;
+                let left = PdfRect::new((mid - ov).max(self.x0), self.y0, self.x1, self.y1);
+                let right = PdfRect::new(self.x0, self.y0, (mid + ov).min(self.x1), self.y1);
+                (left, right)
+            }
+            Rotation::Deg90 => {
+                // Rotated 90 deg clockwise: user-space +Y maps to visual right,
+                // so smaller Y is visual left and larger Y is visual right.
+                let h = self.height();
+                let mid = self.y0 + h * 0.5;
+                let ov = h * overlap;
+                let left = PdfRect::new(self.x0, self.y0, self.x1, (mid + ov).min(self.y1));
+                let right = PdfRect::new(self.x0, (mid - ov).max(self.y0), self.x1, self.y1);
+                (left, right)
+            }
+            Rotation::Deg270 => {
+                // Rotated 270 deg clockwise (90 deg CCW): user-space +Y maps to visual left,
+                // so larger Y is visual left and smaller Y is visual right.
+                let h = self.height();
+                let mid = self.y0 + h * 0.5;
+                let ov = h * overlap;
+                let left = PdfRect::new(self.x0, (mid - ov).max(self.y0), self.x1, self.y1);
+                let right = PdfRect::new(self.x0, self.y0, self.x1, (mid + ov).min(self.y1));
+                (left, right)
+            }
+        }
+    }
+}
+
+/// Normalized clockwise page rotation from PDF `/Rotate`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Rotation {
+    #[default]
+    Deg0,
+    Deg90,
+    Deg180,
+    Deg270,
+}
+
+impl Rotation {
+    /// Normalize an arbitrary integer degree value (multiples of 90, including negative).
+    pub fn from_degrees(deg: i64) -> Self {
+        match deg.rem_euclid(360) {
+            90 => Self::Deg90,
+            180 => Self::Deg180,
+            270 => Self::Deg270,
+            _ => Self::Deg0,
+        }
+    }
+
+    pub fn degrees(self) -> i64 {
+        match self {
+            Self::Deg0 => 0,
+            Self::Deg90 => 90,
+            Self::Deg180 => 180,
+            Self::Deg270 => 270,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_deg0_no_overlap() {
+        let r = PdfRect::new(0.0, 0.0, 1000.0, 700.0);
+        let (left, right) = r.split_visual_left_right(Rotation::Deg0, 0.0);
+        assert_eq!(left, PdfRect::new(0.0, 0.0, 500.0, 700.0));
+        assert_eq!(right, PdfRect::new(500.0, 0.0, 1000.0, 700.0));
+    }
+
+    #[test]
+    fn split_deg0_with_overlap() {
+        let r = PdfRect::new(0.0, 0.0, 1000.0, 700.0);
+        let (left, right) = r.split_visual_left_right(Rotation::Deg0, 0.02);
+        assert_eq!(left, PdfRect::new(0.0, 0.0, 520.0, 700.0));
+        assert_eq!(right, PdfRect::new(480.0, 0.0, 1000.0, 700.0));
+    }
+
+    #[test]
+    fn split_deg90_and_display_size() {
+        // User-space portrait 700x1000 rotated 90 deg CW -> visually 1000x700 landscape.
+        let r = PdfRect::new(0.0, 0.0, 700.0, 1000.0);
+        assert_eq!(r.display_size(Rotation::Deg90), (1000.0, 700.0));
+        let (left, right) = r.split_visual_left_right(Rotation::Deg90, 0.0);
+        assert_eq!(left, PdfRect::new(0.0, 0.0, 700.0, 500.0));
+        assert_eq!(right, PdfRect::new(0.0, 500.0, 700.0, 1000.0));
+    }
+
+    #[test]
+    fn split_deg180_and_deg270() {
+        let r = PdfRect::new(10.0, 20.0, 1010.0, 720.0);
+        let (left180, right180) = r.split_visual_left_right(Rotation::Deg180, 0.0);
+        assert_eq!(left180, PdfRect::new(510.0, 20.0, 1010.0, 720.0));
+        assert_eq!(right180, PdfRect::new(10.0, 20.0, 510.0, 720.0));
+
+        let r2 = PdfRect::new(0.0, 0.0, 700.0, 1000.0);
+        let (left270, right270) = r2.split_visual_left_right(Rotation::Deg270, 0.0);
+        assert_eq!(left270, PdfRect::new(0.0, 500.0, 700.0, 1000.0));
+        assert_eq!(right270, PdfRect::new(0.0, 0.0, 700.0, 500.0));
+    }
+
+    #[test]
+    fn rotation_normalization() {
+        assert_eq!(Rotation::from_degrees(-90), Rotation::Deg270);
+        assert_eq!(Rotation::from_degrees(450), Rotation::Deg90);
+        assert_eq!(Rotation::from_degrees(360), Rotation::Deg0);
+    }
+}
