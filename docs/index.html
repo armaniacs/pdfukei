@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="見開きと単ページが混在するスキャンPDFを自動判別し、見開きだけを無劣化で左右分割する macOS アプリおよび Rust ツール pdfukei。" />
+    <title>pdfukei | 見開きPDFを無劣化で自動分割</title>
+    <link rel="icon" type="image/png" href="assets/icon.png" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="header-inner">
+        <a href="index.html" class="brand-link" aria-label="pdfukei home">
+          <svg viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
+            <rect x="2" y="5" width="10.5" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+            <rect x="15.5" y="5" width="10.5" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+            <line x1="14" y1="2.5" x2="14" y2="25.5" stroke="var(--trim)" stroke-width="1.8" stroke-dasharray="2.5 2.5" stroke-linecap="round" />
+          </svg>
+          <span>pdfukei</span>
+        </a>
+
+        <div class="nav-right">
+          <nav class="nav-links" aria-label="Main navigation">
+            <a href="index.html" aria-current="page" data-ja="概要" data-en="Overview">概要</a>
+            <a href="guide.html" data-ja="利用ガイド" data-en="User Guide">利用ガイド</a>
+            <a href="https://github.com/armaniacs/pdfukei" target="_blank" rel="noopener" data-ja="GitHub" data-en="GitHub">GitHub</a>
+          </nav>
+
+          <fieldset class="segmented" aria-label="Language">
+            <legend class="sr-only">Language</legend>
+            <label>
+              <input type="radio" name="site-lang" value="ja" checked />
+              <span>JA</span>
+            </label>
+            <label>
+              <input type="radio" name="site-lang" value="en" />
+              <span>EN</span>
+            </label>
+          </fieldset>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <!-- Opening Hero: Centered monumental headline + wide interactive app stage -->
+      <section class="hero-surface">
+        <div class="hero-inner">
+          <h1
+            data-ja="見開きPDFだけを、無劣化で正確に切り分ける。"
+            data-en="Split scanned spreads cleanly, without losing a pixel."
+          >
+            見開きPDFだけを、無劣化で正確に切り分ける。
+          </h1>
+
+          <p
+            class="hero-lead"
+            data-ja="縦書き・横書きの自動判別、試験解答用紙の保護、白紙片面の自動削除まで。スキャンPDFをドロップするだけで、読める単ページへ整える macOS アプリです。"
+            data-en="Drop scanned books or Japanese exam PDFs into pdfukei. It detects vertical or horizontal reading order, preserves landscape answer sheets, drops blank halves, and splits spreads losslessly."
+          >
+            縦書き・横書きの自動判別、試験解答用紙の保護、白紙片面の自動削除まで。スキャンPDFをドロップするだけで、読める単ページへ整える macOS アプリです。
+          </p>
+
+          <div class="hero-actions">
+            <a
+              href="guide.html"
+              class="btn-primary"
+              data-ja="macOS GUI 利用ガイドを見る"
+              data-en="Read the macOS GUI Guide"
+            >
+              macOS GUI 利用ガイドを見る
+            </a>
+          </div>
+
+          <div class="stage-showcase">
+            <fieldset class="segmented stage-controls" aria-label="App preview scenes">
+              <legend class="sr-only">App preview scenes</legend>
+              <label>
+                <input type="radio" name="hero-scene" value="spread" checked />
+                <span data-ja="縦書き見開き" data-en="Vertical spread">縦書き見開き</span>
+              </label>
+              <label>
+                <input type="radio" name="hero-scene" value="cover" />
+                <span data-ja="表紙＋白紙削除" data-en="Blank-half drop">表紙＋白紙削除</span>
+              </label>
+              <label>
+                <input type="radio" name="hero-scene" value="answer" />
+                <span data-ja="解答用紙の保護" data-en="Answer sheet">解答用紙の保護</span>
+              </label>
+              <label>
+                <input type="radio" name="hero-scene" value="overlap" />
+                <span data-ja="ノド重なり調整" data-en="Gutter overlap">ノド重なり調整</span>
+              </label>
+              <label>
+                <input type="radio" name="hero-scene" value="logs" />
+                <span data-ja="一括処理ログ" data-en="Batch logs">一括処理ログ</span>
+              </label>
+            </fieldset>
+
+            <div class="mac-frame">
+              <div class="mac-titlebar">
+                <span class="mac-dots" aria-hidden="true">
+                  <i class="d-close"></i>
+                  <i class="d-min"></i>
+                  <i class="d-max"></i>
+                </span>
+                <span id="stage-caption" class="mac-caption">縦書き見開き問題ページの自動分割プレビュー</span>
+                <span class="mac-spacer" aria-hidden="true"></span>
+              </div>
+              <img
+                id="stage-img"
+                src="assets/shot-spread.png"
+                alt="縦書き見開き問題ページの自動分割プレビュー"
+                width="2360"
+                height="1560"
+              />
+            </div>
+
+            <p id="stage-note" class="stage-note">
+              縦書き本文の行間リズムから右開き（右 → 左）を自動判定し、中央ノドに朱色の裁断ラインを表示します。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Editorial Walkthrough of Core Workflows -->
+      <section class="band band-surface">
+        <div class="band-inner">
+          <h2
+            data-ja="スキャンPDF特有の悩みを、画面で確認しながら解決する"
+            data-en="Built for the messy realities of scanned PDFs"
+          >
+            スキャンPDF特有の悩みを、画面で確認しながら解決する
+          </h2>
+          <p
+            class="band-intro"
+            data-ja="単ページと見開きが混在する過去問や書籍PDFでも、実行前にすべてのページの判定結果をプレビューできます。"
+            data-en="Every page is inspected before writing a single file, so you can verify trim lines, blank removal, and page order at a glance."
+          >
+            単ページと見開きが混在する過去問や書籍PDFでも、実行前にすべてのページの判定結果をプレビューできます。
+          </p>
+
+          <div class="feature-row">
+            <div class="feature-copy">
+              <h3
+                data-ja="縦書きと横書きを見分けて、ページ順を自動で合わせる"
+                data-en="Automatic vertical and horizontal reading-order detection"
+              >
+                縦書きと横書きを見分けて、ページ順を自動で合わせる
+              </h3>
+              <p
+                data-ja="国語の入試問題や縦書き文庫なら「右開き（右 → 左）」、数学や技術書なら「左開き（左 → 右）」を本文の行間構造から自動判定します。必要に応じて左パネルから手動で切り替えることもできます。"
+                data-en="pdfukei inspects PDF metadata and text-line projection anisotropy to distinguish vertical Japanese layouts (right-to-left) from horizontal layouts (left-to-right), with instant manual override in the sidebar."
+              >
+                国語の入試問題や縦書き文庫なら「右開き（右 → 左）」、数学や技術書なら「左開き（左 → 右）」を本文の行間構造から自動判定します。必要に応じて左パネルから手動で切り替えることもできます。
+              </p>
+            </div>
+            <figure class="shot-figure">
+              <img
+                src="assets/shot-spread.png"
+                alt="縦書き見開きページの自動判定と右開き分割ガイド"
+                loading="lazy"
+                width="2360"
+                height="1560"
+              />
+              <figcaption
+                data-ja="縦書き本文を検出し、右ページを「出力 1」、左ページを「出力 2」として自動配置した状態"
+                data-en="Vertical text detected automatically: right half becomes Output 1, left half becomes Output 2."
+              >
+                縦書き本文を検出し、右ページを「出力 1」、左ページを「出力 2」として自動配置した状態
+              </figcaption>
+            </figure>
+          </div>
+
+          <div class="feature-row reverse">
+            <div class="feature-copy">
+              <h3
+                data-ja="表紙の反対側にある白紙ページを自動で取り除く"
+                data-en="Remove nearly blank pages and blank back covers automatically"
+              >
+                表紙の反対側にある白紙ページを自動で取り除く
+              </h3>
+              <p
+                data-ja="冊子を見開きスキャンすると、表紙の隣に白紙の裏表紙やホチキスの影が写り込むことがよくあります。pdfukei は内側の余白密度を解析し、白紙の片面だけを斜線マスクで明示して出力から除外します。"
+                data-en="Booklet scans often pair a printed cover with a blank back cover and spine staple shadows. pdfukei detects blank halves while ignoring staple edges, marks them clearly in the preview, and outputs only the printed side."
+              >
+                冊子を見開きスキャンすると、表紙の隣に白紙の裏表紙やホチキスの影が写り込むことがよくあります。pdfukei は内側の余白密度を解析し、白紙の片面だけを斜線マスクで明示して出力から除外します。
+              </p>
+            </div>
+            <figure class="shot-figure">
+              <img
+                src="assets/shot-cover-blank.png"
+                alt="表紙と白紙裏表紙の見開きで右半分が自動削除対象になっているプレビュー"
+                loading="lazy"
+                width="2360"
+                height="1560"
+              />
+              <figcaption
+                data-ja="右半分の白紙領域を自動検出し、表紙の左半分だけを出力対象にしたプレビュー"
+                data-en="Blank right half flagged for removal so only the left cover page is kept."
+              >
+                右半分の白紙領域を自動検出し、表紙の左半分だけを出力対象にしたプレビュー
+              </figcaption>
+            </figure>
+          </div>
+
+          <div class="feature-row">
+            <div class="feature-copy">
+              <h3
+                data-ja="原稿用紙や解答用紙を誤って真っ二つにしない"
+                data-en="Keep landscape exam answer sheets intact"
+              >
+                原稿用紙や解答用紙を誤って真っ二つにしない
+              </h3>
+              <p
+                data-ja="日本の試験問題PDFでは、問題ページは見開きでも末尾の解答用紙だけは横長1ページという構成が一般的です。縦横の罫線グリッド構造や中央を横断する枠線を認識し、解答用紙を自動で単ページ維持します。"
+                data-en="Japanese exam packets frequently end with a single landscape answer sheet filled with genkoyoshi grids. pdfukei detects ruled grid structures and center-crossing borders to keep answer sheets whole."
+              >
+                日本の試験問題PDFでは、問題ページは見開きでも末尾の解答用紙だけは横長1ページという構成が一般的です。縦横の罫線グリッド構造や中央を横断する枠線を認識し、解答用紙を自動で単ページ維持します。
+              </p>
+            </div>
+            <figure class="shot-figure">
+              <img
+                src="assets/shot-answer-sheet.png"
+                alt="原稿用紙グリッドの国語模擬解答用紙が単ページ維持と判定されているプレビュー"
+                loading="lazy"
+                width="2360"
+                height="1560"
+              />
+              <figcaption
+                data-ja="解答用紙のグリッド構造を検出し、分割ラインを引かず1ページのまま保護した状態"
+                data-en="Ruled answer-sheet grid recognized and preserved as a single landscape page."
+              >
+                解答用紙のグリッド構造を検出し、分割ラインを引かず1ページのまま保護した状態
+              </figcaption>
+            </figure>
+          </div>
+
+          <div class="feature-row reverse">
+            <div class="feature-copy">
+              <h3
+                data-ja="複数PDFを一括処理し、Finderの入手先情報も失わない"
+                data-en="Batch-process folders and keep macOS metadata intact"
+              >
+                複数PDFを一括処理し、Finderの入手先情報も失わない
+              </h3>
+              <p
+                data-ja="複数のPDFをまとめてドロップして一括分割できます。出力ファイルには macOS の「入手先」拡張属性や Finder タグを引き継ぎ、PDF 詳細情報のエンコードソフトウェアに pdfukei のバージョンも記録します。"
+                data-en="Drop multiple PDFs to process them sequentially with live progress and per-page logs. Output files preserve macOS Where From metadata and Finder tags, and stamp the pdfukei version into PDF Producer metadata."
+              >
+                複数のPDFをまとめてドロップして一括分割できます。出力ファイルには macOS の「入手先」拡張属性や Finder タグを引き継ぎ、PDF 詳細情報のエンコードソフトウェアに pdfukei のバージョンも記録します。
+              </p>
+            </div>
+            <figure class="shot-figure">
+              <img
+                src="assets/shot-batch-logs.png"
+                alt="複数PDFの一括処理完了と判定ログ表示画面"
+                loading="lazy"
+                width="2360"
+                height="1560"
+              />
+              <figcaption
+                data-ja="複数PDFの処理結果とページごとの判定ログ。各行の Finder ボタンからすぐ出力先を開けます"
+                data-en="Batch completion view with per-page verdict logs and one-click Finder reveal."
+              >
+                複数PDFの処理結果とページごとの判定ログ。各行の Finder ボタンからすぐ出力先を開けます
+              </figcaption>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <!-- Technical Principles (Flat 3-column hairline grid) -->
+      <section class="band">
+        <div class="band-inner">
+          <h2
+            data-ja="画質も、環境も、シンプルに保つ設計"
+            data-en="Lossless by design, self-contained on macOS"
+          >
+            画質も、環境も、シンプルに保つ設計
+          </h2>
+          <p
+            class="band-intro"
+            data-ja="すべての処理はローカルの Mac 上で完結します。外部サーバーへのアップロードや再圧縮は一切行いません。"
+            data-en="Everything runs locally on your Mac with zero cloud uploads and zero image re-encoding."
+          >
+            すべての処理はローカルの Mac 上で完結します。外部サーバーへのアップロードや再圧縮は一切行いません。
+          </p>
+
+          <div class="principles-grid">
+            <div class="principle">
+              <h3 data-ja="再圧縮なしの無劣化クロップ" data-en="True lossless CropBox splitting">
+                再圧縮なしの無劣化クロップ
+              </h3>
+              <p
+                data-ja="元ページの画像ストリームを再エンコードせず、ページ辞書を複製して CropBox のみを書き換えます。ファイルサイズも画質もそのままです。"
+                data-en="Instead of rasterizing and re-compressing scans, pdfukei duplicates page dictionaries and rewrites only CropBox coordinates, keeping original image streams untouched."
+              >
+                元ページの画像ストリームを再エンコードせず、ページ辞書を複製して CropBox のみを書き換えます。ファイルサイズも画質もそのままです。
+              </p>
+            </div>
+
+            <div class="principle">
+              <h3 data-ja="回転ページも正確に計算" data-en="Accurate rotation handling">
+                回転ページも正確に計算
+              </h3>
+              <p
+                data-ja="90度・180度・270度の /Rotate が付いたスキャンPDFでも、表示上の向きに合わせて左右の分割座標と出力順を正しく算出します。"
+                data-en="Pages rotated by 90, 180, or 270 degrees are normalized in display coordinates before splitting, keeping visual left and right pages exact."
+              >
+                90度・180度・270度の /Rotate が付いたスキャンPDFでも、表示上の向きに合わせて左右の分割座標と出力順を正しく算出します。
+              </p>
+            </div>
+
+            <div class="principle">
+              <h3 data-ja="外部ライブラリ不要のピュアRust" data-en="Pure Rust, zero external libraries">
+                外部ライブラリ不要のピュアRust
+              </h3>
+              <p
+                data-ja="PDF解析とレンダリングを Rust だけで完結させています。CLI で自動化したい場合は GitHub リポジトリからコマンドライン版も利用できます。"
+                data-en="Built in pure Rust with Tauri v2 and hayro, requiring no system PDFium install. Need shell automation? Grab the matching CLI from GitHub."
+              >
+                PDF解析とレンダリングを Rust だけで完結させています。CLI で自動化したい場合は GitHub リポジトリからコマンドライン版も利用できます。
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Quick Start CTA Band -->
+      <section class="band band-surface">
+        <div class="band-inner">
+          <h2
+            data-ja="今すぐ macOS アプリを使い始める"
+            data-en="Get started with the macOS app"
+          >
+            今すぐ macOS アプリを使い始める
+          </h2>
+          <p
+            class="band-intro"
+            data-ja="ソースからのインストール手順、画面ごとの詳しい操作方法、解答用紙や白紙ページの手動調整まで、利用ガイドにすべてまとめています。"
+            data-en="Walk through installation, every GUI control, per-page overrides, and batch workflows in the complete user guide."
+          >
+            ソースからのインストール手順、画面ごとの詳しい操作方法、解答用紙や白紙ページの手動調整まで、利用ガイドにすべてまとめています。
+          </p>
+
+          <pre class="cmd-block"><code>git clone https://github.com/armaniacs/pdfukei.git
+cd pdfukei
+make install-app
+open /Applications/pdfukei.app</code></pre>
+
+          <div class="hero-actions">
+            <a
+              href="guide.html"
+              class="btn-primary"
+              data-ja="完全利用ガイドへ進む"
+              data-en="Open the Complete User Guide"
+            >
+              完全利用ガイドへ進む
+            </a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <span>pdfukei (Apache-2.0)</span>
+        <div class="footer-links">
+          <a href="guide.html" data-ja="利用ガイド" data-en="User Guide">利用ガイド</a>
+          <a href="https://github.com/armaniacs/pdfukei" target="_blank" rel="noopener" data-ja="GitHub (CLI・ソースコード)" data-en="GitHub (CLI & Source)">GitHub (CLI・ソースコード)</a>
+          <a href="https://github.com/armaniacs/pdfukei/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0</a>
+        </div>
+      </div>
+    </footer>
+
+    <script type="module" src="site.js"></script>
+  </body>
+</html>

@@ -1,6 +1,8 @@
 # pdfukei
 
-見開きページと単ページが混在するスキャンPDFを自動判別し、見開きページだけを無劣化で左右の単ページに分割する Rust 製 CLI ツールです。
+見開きページと単ページが混在するスキャンPDFを自動判別し、見開きページだけを無劣化で左右の単ページに分割する Rust 製 CLI & macOS GUI ツールです。
+
+- **Web サイト・macOS GUI 利用ガイド (GitHub Pages)**: https://armaniacs.github.io/pdfukei/
 
 名前は日本神話の「誓約（うけい）」に由来します。1つのページを受け取り、見開きか単ページかを見極めて分割し、新たな単ページ群を生み出します。
 
@@ -18,11 +20,17 @@
 Rust ツールチェーン（1.85 以降）が必要です。
 
 ```bash
-# リポジトリから直接インストール
-cargo install --path .
+# CLI を ~/.local/bin/pdfukei にインストール
+make install-cli
 
-# またはリリースビルドのみ実行
-cargo build --release
+# CLI (~/.local/bin/pdfukei) と macOS アプリ (/Applications/pdfukei.app) をまとめてインストール
+make install
+
+# インストール先を変更する場合
+make install BIN_DIR="$HOME/.local/bin" APP_DIR="$HOME/Applications"
+
+# cargo install を使う場合 (~/.cargo/bin/pdfukei)
+cargo install --path .
 ```
 
 ## 使い方
@@ -37,11 +45,16 @@ pdfukei [OPTIONS] <INPUT>
 | --- | --- | --- |
 | `<INPUT>` | (必須) | 入力 PDF ファイルパス |
 | `-o, --output <OUTPUT>` | `<入力名>_single.pdf` | 出力 PDF ファイルパス |
-| `--rtl` | `false` | 右開き（縦書き書籍・漫画向け: 右ページ → 左ページの順で出力） |
+| `--direction <MODE>` | `auto` | ページ出力順（`auto`: 縦書き/横書きを自動検出、`rtl`: 右開き、`ltr`: 左開き） |
+| `--rtl` | `false` | 右開きを強制指定（`--direction rtl` の短縮指定） |
 | `--ratio <FLOAT>` | `1.2` | 見開き候補とみなすアスペクト比（表示幅 ÷ 表示高さ）のしきい値 |
 | `--overlap <FLOAT>` | `0.0` | 中央ノドの重なり割合（例: `0.02` で全幅の 2% 分を左右両方に残す） |
 | `--no-visual` | `false` | 画像認識をスキップし、アスペクト比のみで判定する |
 | `--gutter-threshold <FLOAT>` | `18.0` | ノド判定の縦方向輝度標準偏差の上限値 |
+| `--drop-blank` | `false` | ほぼ白紙のページおよび見開きのほぼ白紙な片面を自動削除する |
+| `--keep-pages <PAGES>` | (なし) | カンマ区切り 1 始まりのページ番号を強制的に単ページ維持（例: `1,9`） |
+| `--split-pages <PAGES>` | (なし) | カンマ区切り 1 始まりのページ番号を強制的に 2 分割（例: `2,5`） |
+| `--drop-pages <PAGES>` | (なし) | カンマ区切り 1 始まりのページ番号を出力から強制削除（例: `1,10`） |
 | `-q, --quiet` | `false` | ページごとの判定ログ出力を抑制する |
 
 ### 使用例
@@ -87,12 +100,24 @@ npx @tauri-apps/cli build --config gui/src-tauri/tauri.conf.json
 
 ## 開発・テスト
 
-```bash
-# ワークスペース全体のテスト実行
-cargo test --workspace
+`Makefile` からビルド・静的チェック・テスト・E2E・ローカルインストールを実行できます（`make help` で一覧表示）。
 
-# Clippy による静的解析
-cargo clippy --workspace --all-targets -- -D warnings
+```bash
+# デバッグビルド / リリースビルド
+make build
+make release
+
+# フォーマット・Clippy・JS/シェルスクリプト構文チェック
+make check
+
+# ユニットテスト・結合テスト
+make test
+
+# E2E テスト（CLI 実バイナリ E2E + macOS .app バンドル E2E）
+make e2e
+
+# ローカル CI 一括実行 (check + test + e2e)
+make ci
 ```
 
 ## ライセンス
