@@ -27,6 +27,7 @@ const state = {
 
 // DOM references
 const el = {
+  appVersion: document.getElementById("app-version"),
   dropzone: document.getElementById("dropzone"),
   btnClearQueue: document.getElementById("btn-clear-queue"),
   btnResetOptions: document.getElementById("btn-reset-options"),
@@ -890,3 +891,13 @@ function wireEvents() {
 syncOptionLabels();
 wireEvents();
 renderQueue();
+
+if (invoke && el.appVersion) {
+  invoke("get_app_version")
+    .then((ver) => {
+      if (typeof ver === "string" && ver.length > 0) {
+        el.appVersion.textContent = `v${ver}`;
+      }
+    })
+    .catch(() => {});
+}
