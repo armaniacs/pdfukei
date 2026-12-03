@@ -1,0 +1,43 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release-macos:
+    name: Build macOS CLI & .app Bundle
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build CLI release binary
+        run: cargo build --release -p pdfukei
+
+      - name: Build macOS .app bundle
+        run: ./scripts/build-macos-app.sh
+
+      - name: Package release archives
+        run: |
+          mkdir -p release-assets
+          cp target/release/pdfukei release-assets/pdfukei
+          tar -czf "release-assets/pdfukei-cli-macos-arm64.tar.gz" -C release-assets pdfukei
+          rm release-assets/pdfukei
+          ditto -c -k --sequesterRsrc --keepParent dist/pdfukei.app "release-assets/pdfukei-gui-macos-arm64.app.zip"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/pdfukei-cli-macos-arm64.tar.gz
+            release-assets/pdfukei-gui-macos-arm64.app.zip
