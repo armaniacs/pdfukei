@@ -64,10 +64,20 @@
 
           <div class="hero-actions">
             <a
-              href="guide.html"
+              href="https://github.com/armaniacs/pdfukei/releases/latest"
+              target="_blank"
+              rel="noopener"
               class="btn-primary"
+              data-ja="最新版をダウンロード"
+              data-en="Download Latest Release"
+            >
+              最新版をダウンロード
+            </a>
+            <a
+              href="guide.html"
+              class="btn-secondary"
               data-ja="GUI 利用ガイドを見る"
-              data-en="Read the Desktop GUI Guide"
+              data-en="Read the User Guide"
             >
               GUI 利用ガイドを見る
             </a>
@@ -339,30 +349,89 @@
           </h2>
           <p
             class="band-intro"
-            data-ja="GitHub Releases のビルド済みパッケージ（macOS / Windows）やソースからのビルド手順、画面ごとの操作方法まで、利用ガイドにすべてまとめています。"
-            data-en="Find prebuilt GitHub Releases for macOS and Windows, source build steps, every GUI control, and batch workflows in the complete user guide."
+            data-ja="macOS・Windows 向けのビルド済みアプリを GitHub Releases から無料でダウンロードできます。外部サーバーへの送信は一切なく、展開してすぐにお使いいただけます。"
+            data-en="Download free prebuilt apps for macOS and Windows directly from GitHub Releases. Unpack and run locally with zero cloud uploads."
           >
-            GitHub Releases のビルド済みパッケージ（macOS / Windows）やソースからのビルド手順、画面ごとの操作方法まで、利用ガイドにすべてまとめています。
+            macOS・Windows 向けのビルド済みアプリを GitHub Releases から無料でダウンロードできます。外部サーバーへの送信は一切なく、展開してすぐにお使いいただけます。
           </p>
 
-          <pre class="cmd-block"><code># macOS: ソースからビルドして /Applications/pdfukei.app に導入
+          <div class="cta-actions">
+            <a
+              href="https://github.com/armaniacs/pdfukei/releases/latest"
+              target="_blank"
+              rel="noopener"
+              class="btn-primary"
+              data-ja="GitHub Releases からダウンロード"
+              data-en="Download from GitHub Releases"
+            >
+              GitHub Releases からダウンロード
+            </a>
+            <a
+              href="guide.html"
+              class="btn-secondary"
+              data-ja="詳しい利用ガイドを見る"
+              data-en="Open the User Guide"
+            >
+              詳しい利用ガイドを見る
+            </a>
+          </div>
+
+          <div class="install-paths">
+            <div class="install-path">
+              <h3 data-ja="macOS (Apple Silicon)" data-en="macOS (Apple Silicon)">
+                macOS (Apple Silicon)
+              </h3>
+              <p
+                data-ja="pdfukei-gui-macos-arm64.app.zip を展開し、pdfukei.app を「アプリケーション」フォルダへ入れて起動します。"
+                data-en="Unzip pdfukei-gui-macos-arm64.app.zip, move pdfukei.app into Applications, and launch it."
+              >
+                pdfukei-gui-macos-arm64.app.zip を展開し、pdfukei.app を「アプリケーション」フォルダへ入れて起動します。
+              </p>
+            </div>
+            <div class="install-path">
+              <h3 data-ja="Windows (64-bit)" data-en="Windows (64-bit)">
+                Windows (64-bit)
+              </h3>
+              <p
+                data-ja="pdfukei-gui-windows-x86_64.zip を展開し、中の pdfukei.exe を実行します。"
+                data-en="Extract pdfukei-gui-windows-x86_64.zip and run pdfukei.exe."
+              >
+                pdfukei-gui-windows-x86_64.zip を展開し、中の pdfukei.exe を実行します。
+              </p>
+            </div>
+          </div>
+
+          <p class="cta-note">
+            <span
+              data-ja="Apache-2.0 オープンソース・無料・完全ローカル処理。未署名アプリのため初回起動時は Gatekeeper（macOS）または SmartScreen（Windows）の許可が必要です。"
+              data-en="Open-source (Apache-2.0), free, and 100% local processing. Unsigned binaries may prompt Gatekeeper (macOS) or SmartScreen (Windows) on first launch."
+            >
+              Apache-2.0 オープンソース・無料・完全ローカル処理。未署名アプリのため初回起動時は Gatekeeper（macOS）または SmartScreen（Windows）の許可が必要です。
+            </span>
+            <a
+              href="guide.html#first-launch"
+              data-ja="初回起動の手順を見る →"
+              data-en="See first-launch steps →"
+            >
+              初回起動の手順を見る →
+            </a>
+          </p>
+
+          <details class="dev-source-build">
+            <summary
+              data-ja="開発者・Intel Mac・Linux 向け: ソースからビルドする"
+              data-en="For developers, Intel Macs, and Linux: Build from source"
+            >
+              開発者・Intel Mac・Linux 向け: ソースからビルドする
+            </summary>
+            <pre class="cmd-block"><code># macOS: ソースからビルドして /Applications/pdfukei.app に導入
 git clone https://github.com/armaniacs/pdfukei.git
 cd pdfukei
 make install-app
 
-# Windows: GitHub Releases の zip を展開、またはソースからビルド
+# Windows: リリースビルド
 cargo build --release -p pdfukei-gui</code></pre>
-
-          <div class="hero-actions">
-            <a
-              href="guide.html"
-              class="btn-primary"
-              data-ja="完全利用ガイドへ進む"
-              data-en="Open the Complete User Guide"
-            >
-              完全利用ガイドへ進む
-            </a>
-          </div>
+          </details>
         </div>
       </section>
     </main>
@@ -371,6 +440,7 @@ cargo build --release -p pdfukei-gui</code></pre>
       <div class="footer-inner">
         <span>pdfukei (Apache-2.0)</span>
         <div class="footer-links">
+          <a href="https://github.com/armaniacs/pdfukei/releases/latest" target="_blank" rel="noopener" data-ja="ダウンロード (Releases)" data-en="Releases">ダウンロード (Releases)</a>
           <a href="guide.html" data-ja="利用ガイド" data-en="User Guide">利用ガイド</a>
           <a href="https://github.com/armaniacs/pdfukei" target="_blank" rel="noopener" data-ja="GitHub (CLI・ソースコード)" data-en="GitHub (CLI & Source)">GitHub (CLI・ソースコード)</a>
           <a href="https://github.com/armaniacs/pdfukei/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0</a>

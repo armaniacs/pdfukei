@@ -121,6 +121,18 @@
           <h3 data-ja="GitHub Releases から導入する" data-en="Install from GitHub Releases">
             GitHub Releases から導入する
           </h3>
+          <div class="cta-actions">
+            <a
+              href="https://github.com/armaniacs/pdfukei/releases/latest"
+              target="_blank"
+              rel="noopener"
+              class="btn-primary"
+              data-ja="GitHub Releases の最新配布ページを開く"
+              data-en="Open Latest GitHub Releases"
+            >
+              GitHub Releases の最新配布ページを開く
+            </a>
+          </div>
           <ul>
             <li
               data-ja="macOS: Releases から pdfukei-gui-macos-arm64.app.zip をダウンロードして展開し、pdfukei.app を「アプリケーション」フォルダへ移動して起動します。"
@@ -135,6 +147,82 @@
               Windows: Releases から pdfukei-gui-windows-x86_64.zip をダウンロードして展開し、中の pdfukei.exe を実行します。
             </li>
           </ul>
+
+          <h3 id="first-launch" data-ja="初回起動時に警告が出た場合（macOS / Windows）" data-en="First-launch security prompts (macOS & Windows)">
+            初回起動時に警告が出た場合（macOS / Windows）
+          </h3>
+          <p
+            data-ja="GitHub Releases のビルド済みバイナリはコード署名を付けていないため、初回起動時のみ OS のセキュリティ確認が表示されます。一度許可すれば、2 回目以降は通常のアプリと同じく起動します。"
+            data-en="Prebuilt GitHub Releases binaries are currently unsigned open-source builds, so your OS asks for confirmation once on first launch. Subsequent launches open normally."
+          >
+            GitHub Releases のビルド済みバイナリはコード署名を付けていないため、初回起動時のみ OS のセキュリティ確認が表示されます。一度許可すれば、2 回目以降は通常のアプリと同じく起動します。
+          </p>
+
+          <h4 data-ja="macOS（Gatekeeper）" data-en="macOS (Gatekeeper)">macOS（Gatekeeper）</h4>
+          <ol>
+            <li
+              data-ja="pdfukei.app をダブルクリックし、ブロックの警告が表示されたら「完了」で閉じます。"
+              data-en="Double-click pdfukei.app and close the security prompt."
+            >
+              pdfukei.app をダブルクリックし、ブロックの警告が表示されたら「完了」で閉じます。
+            </li>
+            <li
+              data-ja="「システム設定」から「プライバシーとセキュリティ」を開き、下へスクロールします。"
+              data-en="Open System Settings -> Privacy & Security and scroll down to the Security section."
+            >
+              「システム設定」から「プライバシーとセキュリティ」を開き、下へスクロールします。
+            </li>
+            <li
+              data-ja="pdfukei.app がブロックされた旨の表示の横にある「このまま開く」をクリックし、認証後に「開く」を選びます。"
+              data-en="Click Open Anyway next to pdfukei.app, authenticate, and confirm Open."
+            >
+              pdfukei.app がブロックされた旨の表示の横にある「このまま開く」をクリックし、認証後に「開く」を選びます。
+            </li>
+          </ol>
+          <p
+            data-ja="「壊れているため開けません」と表示される場合やターミナルから許可したい場合は、隔離属性（quarantine）を外してください。"
+            data-en="If macOS shows 'app is damaged' or you prefer Terminal, clear the quarantine attribute:"
+          >
+            「壊れているため開けません」と表示される場合やターミナルから許可したい場合は、隔離属性（quarantine）を外してください。
+          </p>
+          <pre class="cmd-block"><code>xattr -dr com.apple.quarantine /Applications/pdfukei.app</code></pre>
+
+          <h4 data-ja="Windows（SmartScreen）" data-en="Windows (SmartScreen)">Windows（SmartScreen）</h4>
+          <ol>
+            <li
+              data-ja="pdfukei.exe をダブルクリックします。"
+              data-en="Double-click pdfukei.exe."
+            >
+              pdfukei.exe をダブルクリックします。
+            </li>
+            <li
+              data-ja="「Windows によって PC が保護されました」と表示されたら「詳細情報」をクリックします。"
+              data-en="When Windows protected your PC appears, click More info."
+            >
+              「Windows によって PC が保護されました」と表示されたら「詳細情報」をクリックします。
+            </li>
+            <li
+              data-ja="下に表示される「実行」をクリックします。"
+              data-en="Click Run anyway."
+            >
+              下に表示される「実行」をクリックします。
+            </li>
+          </ol>
+
+          <h3 id="verify-release" data-ja="チェックサム・ビルド来歴の確認（任意）" data-en="Verify checksums and build provenance (optional)">
+            チェックサム・ビルド来歴の確認（任意）
+          </h3>
+          <p
+            data-ja="ダウンロードしたアーカイブが GitHub Actions で公開ソースからビルドされたものか確認したい場合は、Release に添付される SHA256SUMS.txt やビルド証明（Attestation）を検証できます。"
+            data-en="To verify that downloaded archives match official GitHub Actions builds from this repository, check SHA256SUMS.txt or GitHub Artifact Attestations attached to the release:"
+          >
+            ダウンロードしたアーカイブが GitHub Actions で公開ソースからビルドされたものか確認したい場合は、Release に添付される SHA256SUMS.txt やビルド証明（Attestation）を検証できます。
+          </p>
+          <pre class="cmd-block"><code># SHA-256 チェックサムの検証（macOS / Linux）
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+
+# GitHub CLI によるビルド来歴（Attestation）の検証
+gh attestation verify pdfukei-gui-macos-arm64.app.zip --repo armaniacs/pdfukei</code></pre>
 
           <h3 data-ja="ソースからビルドする" data-en="Build from source">
             ソースからビルドする
@@ -453,6 +541,7 @@ cargo build --release -p pdfukei-gui
       <div class="footer-inner">
         <span>pdfukei (Apache-2.0)</span>
         <div class="footer-links">
+          <a href="https://github.com/armaniacs/pdfukei/releases/latest" target="_blank" rel="noopener" data-ja="ダウンロード (Releases)" data-en="Releases">ダウンロード (Releases)</a>
           <a href="index.html" data-ja="トップページ" data-en="Home">トップページ</a>
           <a href="https://github.com/armaniacs/pdfukei" target="_blank" rel="noopener" data-ja="GitHub" data-en="GitHub">GitHub</a>
           <a href="https://github.com/armaniacs/pdfukei/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0</a>
