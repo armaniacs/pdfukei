@@ -305,25 +305,59 @@ pre {
 
 .hero-actions {
   margin-top: 28px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
 }
 
-.btn-primary {
+.cta-actions {
+  margin-top: 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.btn-primary,
+.btn-secondary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 12px 24px;
   border-radius: 8px;
-  background: var(--brand);
-  color: var(--brand-text);
   font-size: var(--text-body);
   font-weight: 600;
   text-decoration: none;
-  transition: background-color 160ms var(--ease-out), transform 160ms var(--ease-out);
+  transition:
+    background-color 160ms var(--ease-out),
+    border-color 160ms var(--ease-out),
+    color 160ms var(--ease-out),
+    transform 160ms var(--ease-out);
+}
+
+.btn-primary {
+  border: 1px solid transparent;
+  background: var(--brand);
+  color: var(--brand-text);
 }
 
 .btn-primary:hover {
   background: var(--brand-hover);
   color: var(--brand-text);
+  text-decoration: none;
+  transform: translateY(-1px);
+}
+
+.btn-secondary {
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.btn-secondary:hover {
+  border-color: var(--brand);
+  color: var(--brand);
   text-decoration: none;
   transform: translateY(-1px);
 }
@@ -525,6 +559,64 @@ pre {
   color: var(--text-muted);
 }
 
+/* Install paths & developer source disclosure in Quick Start CTA */
+.install-paths {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px;
+  margin-top: 28px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border);
+}
+
+.install-path h3 {
+  margin: 0 0 8px;
+  font-size: var(--text-body);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.install-path p {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.cta-note {
+  margin: 18px 0 0;
+  max-width: 65ch;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.cta-note a {
+  margin-left: 6px;
+  white-space: nowrap;
+}
+
+.dev-source-build {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+
+.dev-source-build summary {
+  cursor: pointer;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.dev-source-build summary:hover {
+  color: var(--text-primary);
+}
+
+.dev-source-build[open] summary {
+  margin-bottom: 12px;
+  color: var(--text-primary);
+}
+
 /* Code / Command blocks */
 .cmd-block {
   margin: 16px 0;
@@ -618,6 +710,14 @@ pre {
   margin: 24px 0 8px;
   font-size: var(--text-body);
   font-weight: 700;
+  scroll-margin-top: 84px;
+}
+
+.guide-section h4 {
+  margin: 18px 0 8px;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--text-primary);
 }
 
 .guide-section p {
@@ -728,7 +828,8 @@ pre {
     order: 0;
   }
 
-  .principles-grid {
+  .principles-grid,
+  .install-paths {
     grid-template-columns: 1fr;
     gap: 24px;
   }
