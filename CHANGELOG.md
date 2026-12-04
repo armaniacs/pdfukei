@@ -7,10 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-04
+
 ### Added
 - Windows 版アプリ用アイコン生成 (`gui/src-tauri/icons/icon.ico`)
 - Windows GUI で出力 PDF をエクスプローラー表示する機能 (`explorer /select,`)
 - GitHub Actions CI (`check-workspace-windows`) および Release (`build-windows`) の Windows 自動ビルド対応
+- GitHub Releases 公開時の `SHA256SUMS.txt` 生成および `actions/attest-build-provenance@v2` によるビルド来歴証明
+- GitHub Pages への最新 Release 直接ダウンロード導線および初回起動手順（macOS Gatekeeper / Windows SmartScreen / チェックサム・Attestation 検証）の追加
+
+### Changed
+- `thiserror` による型付きドメインエラー (`PdfukeiError`) を導入し、CLI・GUI・コアライブラリ間で設定バリデーションを共有化
+- 肥大化していた `detector` をサブモジュール（`mod.rs` / `image.rs` / `direction.rs`）へ分割し、試験解答用紙グリッド検出を行方向の単一シーケンシャル走査へ最適化
+- PDF `/Producer` 記録と macOS `xattr` 処理を `metadata.rs` へ分離して全 `unsafe` 不変条件を明文化し、`&SplitOptions` / `&'static str` 中心の借用 API・結合テスト・doctest を強化
+- `README.md`・`CONTRIBUTING.md`・`AGENTS.md`・`docs/architecture.md`・GitHub Pages に macOS / Windows / Linux の動作条件・配布構成を明記し、日本語表現を推敲
 
 ## [0.9.0] - 2026-12-04
 

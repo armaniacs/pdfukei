@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="pdfukei"
 BUNDLE_ID="dev.pdfukei.app"
-VERSION="0.9.0"
+VERSION="0.9.1"
 
 ICON_PNG="$ROOT_DIR/gui/src-tauri/icons/icon.png"
 ICON_ICNS="$ROOT_DIR/gui/src-tauri/icons/icon.icns"
