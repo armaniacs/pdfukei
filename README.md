@@ -17,7 +17,7 @@
 
 ## インストール
 
-Rust ツールチェーン（1.85 以降）が必要です。
+Rust ツールチェーン（1.85 以降）が必要です。macOS (arm64) および Windows (x86_64) 向けのビルド済みアーカイブは [GitHub Releases](https://github.com/armaniacs/pdfukei/releases) からダウンロードできます。
 
 ```bash
 # CLI を ~/.local/bin/pdfukei にインストール
@@ -73,13 +73,13 @@ pdfukei --no-visual --ratio 1.3 scan.pdf
 pdfukei -q input.pdf -o output.pdf
 ```
 
-## macOS GUI アプリ (Tauri)
+## デスクトップ GUI アプリ (Tauri: macOS / Windows)
 
-`pdfukei-gui` として macOS 向けのデスクトップ GUI アプリを同梱しています。
+`pdfukei-gui` として macOS および Windows 向けのデスクトップ GUI アプリを同梱しています。
 
 ### GUI の主な機能
 
-- **ドラッグ＆ドロップ & 複数 PDF 一括処理**: Finder から複数 PDF をドロップして順番に一括分割し、完了後はワンクリックで出力ファイルを Finder 表示
+- **ドラッグ＆ドロップ & 複数 PDF 一括処理**: 複数 PDF をドロップして順番に一括分割し、完了後はワンクリックで出力ファイルを Finder / エクスプローラー表示
 - **分割位置のビジュアルプレビュー**: `hayro` でレンダリングしたページ画像上に、中央の分割ライン・`--overlap` 重なり帯・出力ページ順バッジ（`--rtl` 連動）をリアルタイム表示
 - **オプション設定 UI**: 右開き (`--rtl`)、画像認識 ON/OFF、`--ratio`、`--overlap`、`--gutter-threshold`、出力先フォルダを直感的に変更可能
 - **ページ別判定ログ & リアルタイム進捗**: 全ページの `SPLIT` / `KEEP` 判定理由と処理進捗を表示

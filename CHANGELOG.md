@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Windows 版アプリ用アイコン生成 (`gui/src-tauri/icons/icon.ico`)
+- Windows GUI での出力 PDF エクスプローラー表示対応 (`explorer /select,`)
+- GitHub Actions CI (`check-workspace-windows`) および Release (`build-windows`) の Windows 自動ビルド対応
+
 ## [0.9.0] - 2026-12-04
 
 ### Added

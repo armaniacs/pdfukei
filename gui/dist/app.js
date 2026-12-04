@@ -4,6 +4,7 @@ const tauri = window.__TAURI__;
 const invoke = tauri?.core?.invoke;
 const listen = tauri?.event?.listen;
 const dialog = tauri?.dialog;
+const isWindows = navigator.userAgent.includes("Windows");
 
 const state = {
   /** @type {Array<{path: string, name: string, status: string, inspection: any, overrides: Record<number, "split"|"keep">, outputPath: string|null, error: string|null}>} */
@@ -230,12 +231,12 @@ function renderQueue() {
       const btnFinder = document.createElement("button");
       btnFinder.type = "button";
       btnFinder.className = "text-action";
-      btnFinder.textContent = "Finder";
-      btnFinder.title = "出力PDFをFinderで表示";
+      btnFinder.textContent = isWindows ? "Explorer" : "Finder";
+      btnFinder.title = isWindows ? "出力PDFをエクスプローラーで表示" : "出力PDFをFinderで表示";
       btnFinder.addEventListener("click", (e) => {
         e.stopPropagation();
         invoke?.("reveal_in_finder", { path: item.outputPath }).catch((err) => {
-          appendLog(`Finder表示エラー: ${err}`, "error");
+          appendLog(`${isWindows ? "Explorer" : "Finder"}表示エラー: ${err}`, "error");
         });
       });
       actions.appendChild(btnFinder);
