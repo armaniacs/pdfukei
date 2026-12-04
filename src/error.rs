@@ -1,0 +1,78 @@
+use std::path::PathBuf;
+
+use thiserror::Error;
+
+/// Crate-wide result type for `pdfukei` core operations.
+pub type Result<T> = std::result::Result<T, PdfukeiError>;
+
+/// Domain error type for `pdfukei` configuration, PDF parsing, and splitting operations.
+#[derive(Debug, Error)]
+pub enum PdfukeiError {
+    /// `--ratio` is non-finite or `<= 0.0`.
+    #[error("--ratio must be a finite positive number (got {0})")]
+    InvalidRatio(f64),
+
+    /// `--overlap` is outside `[0.0, 0.5)`.
+    #[error("--overlap must be in the range [0.0, 0.5) (got {0})")]
+    InvalidOverlap(f64),
+
+    /// `--gutter-threshold` is non-finite or negative.
+    #[error("--gutter-threshold must be a finite non-negative number (got {0})")]
+    InvalidGutterThreshold(f64),
+
+    /// A 0 page number was passed to a 1-based override flag.
+    #[error("{flag} expects 1-based page numbers (got 0)")]
+    ZeroPageNumber { flag: &'static str },
+
+    /// Same page specified in multiple override flags.
+    #[error("Page {0} cannot be specified in multiple override flags")]
+    ConflictingPageOverride(usize),
+
+    /// Unrecognized reading direction string.
+    #[error("Invalid reading direction mode: {0}")]
+    InvalidDirectionMode(String),
+
+    /// Unrecognized per-page override action string.
+    #[error("Invalid page override for page {page}: {value}")]
+    InvalidPageOverride { page: usize, value: String },
+
+    /// Filesystem I/O failure when reading an input file.
+    #[error("Failed to read PDF '{}': {source}", path.display())]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    /// `lopdf` failed to parse the input PDF.
+    #[error("Failed to parse input PDF with lopdf: {0}")]
+    PdfParse(#[source] lopdf::Error),
+
+    /// Failed to write the output PDF file.
+    #[error("Failed to save output PDF '{}': {source}", path.display())]
+    PdfSave {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    /// Malformed or missing required PDF object / dictionary structure.
+    #[error("{0}")]
+    PdfStructure(String),
+
+    /// Input PDF has zero pages.
+    #[error("Input PDF contains no pages")]
+    EmptyPdf,
+
+    /// Every page in the document was dropped, leaving 0 output pages.
+    #[error("All pages were dropped; output PDF would contain 0 pages")]
+    AllPagesDropped,
+
+    /// Requested 1-based page number exceeds total page count.
+    #[error("Page {page} out of range (total {total})")]
+    PageOutOfRange { page: usize, total: usize },
+
+    /// `hayro` failed to parse or encode visual preview / analysis output.
+    #[error("{0}")]
+    VisualRender(String),
+}

@@ -1,0 +1,669 @@
+//! Two-stage spread detection, writing-direction detection, and blank-page analysis.
+
+mod direction;
+mod image;
+
+use std::collections::BTreeMap;
+use std::str::FromStr;
+use std::sync::Arc;
+
+use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_syntax::Pdf;
+use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+use lopdf::Document;
+use rayon::prelude::*;
+
+use crate::{PdfukeiError, Result};
+
+pub use direction::analyze_writing_direction_vote;
+use direction::{aggregate_direction_votes, detect_direction_from_pdf_metadata};
+pub use image::{
+    analyze_grayscale_gutter, analyze_region_blankness, analyze_spread_halves_blankness,
+    rgba_premul_to_grayscale_on_white,
+};
+
+/// Blank-page overall luminance standard-deviation threshold.
+pub const BLANK_PAGE_STDDEV_THRESHOLD: f64 = 10.0;
+
+/// User-specified page reading/splitting order mode.
+///
+/// ```
+/// use pdfukei::detector::DirectionMode;
+///
+/// assert_eq!("auto".parse::<DirectionMode>().unwrap(), DirectionMode::Auto);
+/// assert_eq!("rtl".parse::<DirectionMode>().unwrap(), DirectionMode::Rtl);
+/// assert!("invalid".parse::<DirectionMode>().is_err());
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DirectionMode {
+    /// Automatically detect whether the PDF is vertical (RTL) or horizontal (LTR).
+    #[default]
+    Auto,
+    /// Force left-to-right (horizontal text: left page -> right page).
+    Ltr,
+    /// Force right-to-left (vertical Japanese text / manga: right page -> left page).
+    Rtl,
+}
+
+impl FromStr for DirectionMode {
+    type Err = PdfukeiError;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "auto" => Ok(Self::Auto),
+            "ltr" => Ok(Self::Ltr),
+            "rtl" => Ok(Self::Rtl),
+            other => Err(PdfukeiError::InvalidDirectionMode(other.to_string())),
+        }
+    }
+}
+
+/// Automatically detected writing direction of the document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetectedDirection {
+    VerticalRtl,
+    HorizontalLtr,
+    Unknown,
+}
+
+impl DetectedDirection {
+    /// Return `true` when the detected direction is right-to-left.
+    pub fn is_rtl(self) -> bool {
+        matches!(self, Self::VerticalRtl)
+    }
+
+    /// Stable machine-readable identifier used in GUI IPC responses.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::VerticalRtl => "vertical_rtl",
+            Self::HorizontalLtr => "horizontal_ltr",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// Per-page manual override chosen by the user.
+///
+/// ```
+/// use pdfukei::detector::PageOverride;
+///
+/// let ov: PageOverride = "keep".parse().unwrap();
+/// assert_eq!(ov, PageOverride::ForceKeep);
+/// assert_eq!(ov.as_code(), "keep");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageOverride {
+    ForceSplit,
+    ForceKeep,
+    ForceLeftOnly,
+    ForceRightOnly,
+    ForceDrop,
+}
+
+impl PageOverride {
+    /// Return the stable action string (`"split"`, `"keep"`, `"left"`, `"right"`, or `"drop"`).
+    pub fn as_code(self) -> &'static str {
+        match self {
+            Self::ForceSplit => "split",
+            Self::ForceKeep => "keep",
+            Self::ForceLeftOnly => "left",
+            Self::ForceRightOnly => "right",
+            Self::ForceDrop => "drop",
+        }
+    }
+}
+
+impl FromStr for PageOverride {
+    type Err = ();
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        match s {
+            "split" => Ok(Self::ForceSplit),
+            "keep" => Ok(Self::ForceKeep),
+            "left" => Ok(Self::ForceLeftOnly),
+            "right" => Ok(Self::ForceRightOnly),
+            "drop" => Ok(Self::ForceDrop),
+            _ => Err(()),
+        }
+    }
+}
+
+/// Configuration for the spread and document-layout detector.
+#[derive(Debug, Clone)]
+pub struct DetectorConfig {
+    pub ratio: f64,
+    pub no_visual: bool,
+    pub gutter_threshold: f64,
+    pub direction_mode: DirectionMode,
+    /// Automatically drop nearly-blank pages and nearly-blank halves of spreads.
+    pub drop_blank_pages: bool,
+    pub page_overrides: BTreeMap<usize, PageOverride>,
+}
+
+impl Default for DetectorConfig {
+    fn default() -> Self {
+        Self {
+            ratio: 1.2,
+            no_visual: false,
+            gutter_threshold: 18.0,
+            direction_mode: DirectionMode::Auto,
+            drop_blank_pages: false,
+            page_overrides: BTreeMap::new(),
+        }
+    }
+}
+
+/// Geometry summary for a single PDF page used during detection.
+#[derive(Debug, Clone, Copy)]
+pub struct PageMetrics {
+    /// 1-based page number.
+    pub page_number: usize,
+    /// Display width after `/Rotate`.
+    pub display_width: f64,
+    /// Display height after `/Rotate`.
+    pub display_height: f64,
+}
+
+impl PageMetrics {
+    /// Display aspect ratio (`display_width / display_height`).
+    pub fn aspect_ratio(self) -> f64 {
+        if self.display_height <= 0.0 {
+            0.0
+        } else {
+            self.display_width / self.display_height
+        }
+    }
+}
+
+/// Reason why a page is kept as a single page.
+#[derive(Debug, Clone, PartialEq)]
+pub enum KeepReason {
+    AspectRatioBelowThreshold,
+    BlankPage {
+        page_stddev: f64,
+    },
+    ContentAcrossCenter {
+        min_col_stddev: f64,
+        page_stddev: f64,
+    },
+    /// Japanese exam answer sheet / ruled grid / form crossing the center.
+    AnswerSheetGrid {
+        vertical_rules: usize,
+        horizontal_rules: usize,
+        crossing_lines: usize,
+    },
+    /// Narrow 1-2px whitespace gap (e.g. between grid cells) rather than a true spread gutter.
+    NarrowGapNotGutter {
+        contiguous_cols: usize,
+        required_cols: usize,
+    },
+    ManualOverride,
+    RenderError {
+        message: String,
+    },
+}
+
+/// Reason why a page is split into two single pages.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SplitReason {
+    AspectRatioOnly,
+    VisualGutter {
+        min_col_stddev: f64,
+        page_stddev: f64,
+    },
+    ManualOverride,
+}
+
+/// Reason why a page or half-page is dropped.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DropReason {
+    BlankPage { page_stddev: f64 },
+    ManualOverride,
+}
+
+/// Reason why only one half of a spread is kept (the other half is dropped).
+#[derive(Debug, Clone, PartialEq)]
+pub enum HalfKeepReason {
+    OtherHalfBlank { blank_half_stddev: f64 },
+    ManualOverride,
+}
+
+/// Final classification for a page.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SplitDecision {
+    KeepSingle(KeepReason),
+    SplitSpread(SplitReason),
+    KeepLeftOnly(HalfKeepReason),
+    KeepRightOnly(HalfKeepReason),
+    DropPage(DropReason),
+}
+
+impl SplitDecision {
+    /// Return `true` when this decision splits the page into two single pages.
+    pub fn should_split(&self) -> bool {
+        matches!(self, Self::SplitSpread(_))
+    }
+
+    /// Number of output pages produced for this input page (`0`, `1`, or `2`).
+    ///
+    /// ```
+    /// use pdfukei::detector::{DropReason, KeepReason, SplitDecision, SplitReason};
+    ///
+    /// assert_eq!(SplitDecision::SplitSpread(SplitReason::ManualOverride).output_page_count(), 2);
+    /// assert_eq!(SplitDecision::KeepSingle(KeepReason::ManualOverride).output_page_count(), 1);
+    /// assert_eq!(SplitDecision::DropPage(DropReason::ManualOverride).output_page_count(), 0);
+    /// ```
+    pub fn output_page_count(&self) -> usize {
+        match self {
+            Self::SplitSpread(_) => 2,
+            Self::KeepSingle(_) | Self::KeepLeftOnly(_) | Self::KeepRightOnly(_) => 1,
+            Self::DropPage(_) => 0,
+        }
+    }
+
+    /// Machine-readable action code (`"split"`, `"keep"`, `"left"`, `"right"`, or `"drop"`).
+    pub fn action_code(&self) -> &'static str {
+        match self {
+            Self::SplitSpread(_) => "split",
+            Self::KeepSingle(_) => "keep",
+            Self::KeepLeftOnly(_) => "left",
+            Self::KeepRightOnly(_) => "right",
+            Self::DropPage(_) => "drop",
+        }
+    }
+}
+
+/// Detection outcome for one input page.
+#[derive(Debug, Clone)]
+pub struct PageDetection {
+    pub page_number: usize,
+    pub aspect_ratio: f64,
+    pub decision: SplitDecision,
+    /// The automatic decision before any manual override was applied.
+    pub auto_decision: SplitDecision,
+    pub manual_override: Option<PageOverride>,
+    /// Whether the entire page was detected as nearly blank.
+    pub whole_page_blank: bool,
+    /// Whether the visual left half of the page was detected as nearly blank.
+    pub left_half_blank: bool,
+    /// Whether the visual right half of the page was detected as nearly blank.
+    pub right_half_blank: bool,
+}
+
+impl PageDetection {
+    /// Format a concise human-readable log line for this page.
+    pub fn format_log(&self) -> String {
+        match &self.decision {
+            SplitDecision::KeepSingle(KeepReason::AspectRatioBelowThreshold) => format!(
+                "Page {:>4}: KEEP  (ratio={:.2}, below threshold)",
+                self.page_number, self.aspect_ratio
+            ),
+            SplitDecision::KeepSingle(KeepReason::BlankPage { page_stddev }) => format!(
+                "Page {:>4}: KEEP  (ratio={:.2}, blank page: stddev={:.2})",
+                self.page_number, self.aspect_ratio, page_stddev
+            ),
+            SplitDecision::KeepSingle(KeepReason::ContentAcrossCenter {
+                min_col_stddev,
+                page_stddev,
+            }) => format!(
+                "Page {:>4}: KEEP  (ratio={:.2}, content across center: min_col_stddev={:.2}, page_stddev={:.2})",
+                self.page_number, self.aspect_ratio, min_col_stddev, page_stddev
+            ),
+            SplitDecision::KeepSingle(KeepReason::AnswerSheetGrid {
+                vertical_rules,
+                horizontal_rules,
+                crossing_lines,
+            }) => format!(
+                "Page {:>4}: KEEP  (ratio={:.2}, answer sheet/grid detected: v_rules={}, h_rules={}, crossing={})",
+                self.page_number,
+                self.aspect_ratio,
+                vertical_rules,
+                horizontal_rules,
+                crossing_lines
+            ),
+            SplitDecision::KeepSingle(KeepReason::NarrowGapNotGutter {
+                contiguous_cols,
+                required_cols,
+            }) => format!(
+                "Page {:>4}: KEEP  (ratio={:.2}, narrow center gap: {}px < {}px)",
+                self.page_number, self.aspect_ratio, contiguous_cols, required_cols
+            ),
+            SplitDecision::KeepSingle(KeepReason::ManualOverride) => format!(
+                "Page {:>4}: KEEP  (ratio={:.2}, manual override)",
+                self.page_number, self.aspect_ratio
+            ),
+            SplitDecision::KeepSingle(KeepReason::RenderError { message }) => format!(
+                "Page {:>4}: KEEP  (ratio={:.2}, visual render failed: {})",
+                self.page_number, self.aspect_ratio, message
+            ),
+            SplitDecision::SplitSpread(SplitReason::AspectRatioOnly) => format!(
+                "Page {:>4}: SPLIT (ratio={:.2}, visual check skipped)",
+                self.page_number, self.aspect_ratio
+            ),
+            SplitDecision::SplitSpread(SplitReason::VisualGutter {
+                min_col_stddev,
+                page_stddev,
+            }) => format!(
+                "Page {:>4}: SPLIT (ratio={:.2}, gutter detected: min_col_stddev={:.2}, page_stddev={:.2})",
+                self.page_number, self.aspect_ratio, min_col_stddev, page_stddev
+            ),
+            SplitDecision::SplitSpread(SplitReason::ManualOverride) => format!(
+                "Page {:>4}: SPLIT (ratio={:.2}, manual override)",
+                self.page_number, self.aspect_ratio
+            ),
+            SplitDecision::KeepLeftOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
+                format!(
+                    "Page {:>4}: LEFT  (ratio={:.2}, right half nearly blank: stddev={:.2})",
+                    self.page_number, self.aspect_ratio, blank_half_stddev
+                )
+            }
+            SplitDecision::KeepLeftOnly(HalfKeepReason::ManualOverride) => format!(
+                "Page {:>4}: LEFT  (ratio={:.2}, manual override: drop right)",
+                self.page_number, self.aspect_ratio
+            ),
+            SplitDecision::KeepRightOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
+                format!(
+                    "Page {:>4}: RIGHT (ratio={:.2}, left half nearly blank: stddev={:.2})",
+                    self.page_number, self.aspect_ratio, blank_half_stddev
+                )
+            }
+            SplitDecision::KeepRightOnly(HalfKeepReason::ManualOverride) => format!(
+                "Page {:>4}: RIGHT (ratio={:.2}, manual override: drop left)",
+                self.page_number, self.aspect_ratio
+            ),
+            SplitDecision::DropPage(DropReason::BlankPage { page_stddev }) => format!(
+                "Page {:>4}: DROP  (ratio={:.2}, nearly blank page: stddev={:.2})",
+                self.page_number, self.aspect_ratio, page_stddev
+            ),
+            SplitDecision::DropPage(DropReason::ManualOverride) => format!(
+                "Page {:>4}: DROP  (ratio={:.2}, manual override)",
+                self.page_number, self.aspect_ratio
+            ),
+        }
+    }
+}
+
+/// Combined document-level detection result (per-page decisions + writing direction).
+#[derive(Debug, Clone)]
+pub struct DocumentAnalysis {
+    pub detections: Vec<PageDetection>,
+    pub detected_direction: DetectedDirection,
+    pub effective_rtl: bool,
+    pub direction_reason: String,
+}
+
+/// Per-page vertical vs horizontal text projection vote.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OrientationVote {
+    pub vertical_score: f64,
+    pub horizontal_score: f64,
+    pub usable: bool,
+}
+
+/// Blankness statistics for a rectangular region of a grayscale page image.
+#[derive(Debug, Clone, Copy)]
+pub struct RegionBlankness {
+    pub stddev: f64,
+    pub dark_ratio: f64,
+    pub is_blank: bool,
+}
+
+/// Number of leading pages sampled for visual writing-direction voting.
+const DIRECTION_SAMPLE_LIMIT: usize = 6;
+
+/// Run the full detection pipeline across all pages (including writing direction and exam-format heuristics).
+pub fn analyze_document(
+    doc: &Document,
+    pdf_bytes: Arc<Vec<u8>>,
+    metrics: &[PageMetrics],
+    config: &DetectorConfig,
+) -> Result<DocumentAnalysis> {
+    let needs_visual_spread = !config.no_visual
+        && (config.drop_blank_pages || metrics.iter().any(|m| m.aspect_ratio() >= config.ratio));
+    let metadata_direction = detect_direction_from_pdf_metadata(doc);
+    let needs_visual_direction = !config.no_visual
+        && config.direction_mode == DirectionMode::Auto
+        && metadata_direction.is_none();
+
+    let hayro_pdf = if needs_visual_spread || needs_visual_direction {
+        Some(Pdf::new(pdf_bytes).map_err(|e| {
+            PdfukeiError::VisualRender(format!("Failed to parse PDF for visual analysis: {e:?}"))
+        })?)
+    } else {
+        None
+    };
+
+    let render_ctx = VisualRenderContext {
+        pdf: hayro_pdf.as_ref(),
+        interpreter: InterpreterSettings::default(),
+        render: RenderSettings::default(),
+        pixmap: PixmapSettings {
+            x_scale: 1.0,
+            y_scale: 1.0,
+            ..Default::default()
+        },
+    };
+
+    let per_page: Vec<(PageDetection, OrientationVote)> = metrics
+        .par_iter()
+        .enumerate()
+        .map_init(RenderCache::new, |cache, (idx, m)| {
+            analyze_single_page(idx, m, config, &render_ctx, cache, needs_visual_direction)
+        })
+        .collect();
+
+    let mut detections = Vec::with_capacity(per_page.len());
+    let mut total_v = 0.0;
+    let mut total_h = 0.0;
+    let mut usable_pages = 0usize;
+
+    for (det, vote) in per_page {
+        detections.push(det);
+        if vote.usable {
+            total_v += vote.vertical_score;
+            total_h += vote.horizontal_score;
+            usable_pages += 1;
+        }
+    }
+
+    let (detected_direction, auto_reason) = metadata_direction
+        .unwrap_or_else(|| aggregate_direction_votes(total_v, total_h, usable_pages));
+
+    let (effective_rtl, direction_reason) = match config.direction_mode {
+        DirectionMode::Auto => (detected_direction.is_rtl(), auto_reason),
+        DirectionMode::Rtl => (true, "手動指定: 右開き（右 → 左）".to_string()),
+        DirectionMode::Ltr => (false, "手動指定: 左開き（左 → 右）".to_string()),
+    };
+
+    Ok(DocumentAnalysis {
+        detections,
+        detected_direction,
+        effective_rtl,
+        direction_reason,
+    })
+}
+
+struct VisualRenderContext<'a> {
+    pdf: Option<&'a Pdf>,
+    interpreter: InterpreterSettings,
+    render: RenderSettings,
+    pixmap: PixmapSettings,
+}
+
+impl<'a> VisualRenderContext<'a> {
+    fn render_grayscale(
+        &self,
+        cache: &RenderCache<'a>,
+        idx: usize,
+    ) -> std::result::Result<(Vec<f64>, usize, usize), String> {
+        let pdf = self.pdf.ok_or_else(|| "renderer unavailable".to_string())?;
+        let pages = pdf.pages();
+        let page = pages
+            .get(idx)
+            .ok_or_else(|| format!("page index {idx} out of range"))?;
+        let pixmap = render(page, cache, &self.interpreter, &self.render, &self.pixmap);
+        let width = pixmap.width() as usize;
+        let height = pixmap.height() as usize;
+        let gray = rgba_premul_to_grayscale_on_white(pixmap.data_as_u8_slice());
+        Ok((gray, width, height))
+    }
+}
+
+fn analyze_single_page<'a>(
+    idx: usize,
+    metric: &PageMetrics,
+    config: &DetectorConfig,
+    render_ctx: &VisualRenderContext<'a>,
+    cache: &RenderCache<'a>,
+    needs_visual_direction: bool,
+) -> (PageDetection, OrientationVote) {
+    let aspect_ratio = metric.aspect_ratio();
+    let override_val = config.page_overrides.get(&metric.page_number).copied();
+
+    let mut rendered_gray: Option<(Vec<f64>, usize, usize)> = None;
+    let mut whole_page_blank = false;
+    let mut left_half_blank = false;
+    let mut right_half_blank = false;
+
+    let auto_decision = if aspect_ratio < config.ratio {
+        if config.drop_blank_pages && !config.no_visual {
+            match render_ctx.render_grayscale(cache, idx) {
+                Ok((gray, w, h)) => {
+                    let blank = analyze_region_blankness(&gray, w, h, 0.04, 0.96, 0.04, 0.96);
+                    rendered_gray = Some((gray, w, h));
+                    if blank.is_blank {
+                        whole_page_blank = true;
+                        SplitDecision::DropPage(DropReason::BlankPage {
+                            page_stddev: blank.stddev,
+                        })
+                    } else {
+                        SplitDecision::KeepSingle(KeepReason::AspectRatioBelowThreshold)
+                    }
+                }
+                Err(_) => SplitDecision::KeepSingle(KeepReason::AspectRatioBelowThreshold),
+            }
+        } else {
+            SplitDecision::KeepSingle(KeepReason::AspectRatioBelowThreshold)
+        }
+    } else if config.no_visual {
+        SplitDecision::SplitSpread(SplitReason::AspectRatioOnly)
+    } else {
+        match render_ctx.render_grayscale(cache, idx) {
+            Ok((gray, w, h)) => {
+                let base_dec = analyze_grayscale_gutter(&gray, w, h, config.gutter_threshold);
+                let (l_blank, r_blank) = analyze_spread_halves_blankness(&gray, w, h);
+                left_half_blank = l_blank.is_blank;
+                right_half_blank = r_blank.is_blank;
+
+                let final_dec = refine_wide_page_decision(
+                    base_dec,
+                    config.drop_blank_pages,
+                    l_blank,
+                    r_blank,
+                    &mut whole_page_blank,
+                );
+                rendered_gray = Some((gray, w, h));
+                final_dec
+            }
+            Err(message) => SplitDecision::KeepSingle(KeepReason::RenderError { message }),
+        }
+    };
+
+    let mut vote = OrientationVote::default();
+    if needs_visual_direction && idx < DIRECTION_SAMPLE_LIMIT {
+        let skip_for_dir = whole_page_blank
+            || matches!(
+                auto_decision,
+                SplitDecision::KeepSingle(
+                    KeepReason::BlankPage { .. } | KeepReason::AnswerSheetGrid { .. }
+                ) | SplitDecision::DropPage(_)
+            );
+        if !skip_for_dir {
+            if rendered_gray.is_none()
+                && let Ok(r) = render_ctx.render_grayscale(cache, idx)
+            {
+                rendered_gray = Some(r);
+            }
+            if let Some((ref gray, w, h)) = rendered_gray {
+                let is_spread = matches!(
+                    auto_decision,
+                    SplitDecision::SplitSpread(_)
+                        | SplitDecision::KeepLeftOnly(_)
+                        | SplitDecision::KeepRightOnly(_)
+                );
+                vote = analyze_writing_direction_vote(gray, w, h, is_spread);
+            }
+        }
+    }
+
+    let decision = apply_manual_override(override_val, &auto_decision);
+
+    (
+        PageDetection {
+            page_number: metric.page_number,
+            aspect_ratio,
+            decision,
+            auto_decision,
+            manual_override: override_val,
+            whole_page_blank,
+            left_half_blank,
+            right_half_blank,
+        },
+        vote,
+    )
+}
+
+fn refine_wide_page_decision(
+    base: SplitDecision,
+    drop_blank_pages: bool,
+    left_blank: RegionBlankness,
+    right_blank: RegionBlankness,
+    whole_page_blank: &mut bool,
+) -> SplitDecision {
+    match base {
+        SplitDecision::KeepSingle(KeepReason::BlankPage { page_stddev }) => {
+            *whole_page_blank = true;
+            if drop_blank_pages {
+                SplitDecision::DropPage(DropReason::BlankPage { page_stddev })
+            } else {
+                SplitDecision::KeepSingle(KeepReason::BlankPage { page_stddev })
+            }
+        }
+        SplitDecision::SplitSpread(reason) if drop_blank_pages => {
+            match (left_blank.is_blank, right_blank.is_blank) {
+                (true, true) => {
+                    *whole_page_blank = true;
+                    SplitDecision::DropPage(DropReason::BlankPage {
+                        page_stddev: left_blank.stddev.max(right_blank.stddev),
+                    })
+                }
+                (false, true) => SplitDecision::KeepLeftOnly(HalfKeepReason::OtherHalfBlank {
+                    blank_half_stddev: right_blank.stddev,
+                }),
+                (true, false) => SplitDecision::KeepRightOnly(HalfKeepReason::OtherHalfBlank {
+                    blank_half_stddev: left_blank.stddev,
+                }),
+                (false, false) => SplitDecision::SplitSpread(reason),
+            }
+        }
+        other => other,
+    }
+}
+
+fn apply_manual_override(
+    override_val: Option<PageOverride>,
+    auto_decision: &SplitDecision,
+) -> SplitDecision {
+    match override_val {
+        Some(PageOverride::ForceSplit) => SplitDecision::SplitSpread(SplitReason::ManualOverride),
+        Some(PageOverride::ForceKeep) => SplitDecision::KeepSingle(KeepReason::ManualOverride),
+        Some(PageOverride::ForceLeftOnly) => {
+            SplitDecision::KeepLeftOnly(HalfKeepReason::ManualOverride)
+        }
+        Some(PageOverride::ForceRightOnly) => {
+            SplitDecision::KeepRightOnly(HalfKeepReason::ManualOverride)
+        }
+        Some(PageOverride::ForceDrop) => SplitDecision::DropPage(DropReason::ManualOverride),
+        None => auto_decision.clone(),
+    }
+}
