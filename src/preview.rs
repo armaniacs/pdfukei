@@ -1,17 +1,19 @@
+//! Non-destructive PDF page inspection and PNG preview rendering for GUI/library consumers.
+
 use std::path::Path;
 use std::sync::Arc;
 
-use anyhow::{Context, Result, anyhow, bail};
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 use lopdf::Document;
 
 use crate::detector::{
-    DetectedDirection, DetectorConfig, DropReason, HalfKeepReason, KeepReason, PageMetrics,
-    PageOverride, SplitDecision, SplitReason, analyze_document,
+    DetectedDirection, DropReason, HalfKeepReason, KeepReason, PageMetrics, PageOverride,
+    SplitDecision, SplitReason, analyze_document,
 };
 use crate::splitter::{SplitOptions, read_page_effective_box, read_page_rotation};
+use crate::{PdfukeiError, Result};
 
 /// Per-page inspection result suitable for GUI previews and tables.
 #[derive(Debug, Clone)]
@@ -58,29 +60,36 @@ pub struct RenderedPreview {
 }
 
 /// Inspect a PDF file and classify every page without modifying or saving any file.
-pub fn inspect_pdf_file(input: &Path, options: SplitOptions) -> Result<PdfInspection> {
-    let raw_bytes =
-        std::fs::read(input).with_context(|| format!("Failed to read PDF: {}", input.display()))?;
+pub fn inspect_pdf_file(input: &Path, options: &SplitOptions) -> Result<PdfInspection> {
+    options.validate()?;
+    let raw_bytes = std::fs::read(input).map_err(|source| PdfukeiError::Io {
+        path: input.to_path_buf(),
+        source,
+    })?;
     inspect_pdf_bytes(raw_bytes, options)
 }
 
 /// In-memory PDF inspection.
-pub fn inspect_pdf_bytes(raw_bytes: Vec<u8>, options: SplitOptions) -> Result<PdfInspection> {
+pub fn inspect_pdf_bytes(raw_bytes: Vec<u8>, options: &SplitOptions) -> Result<PdfInspection> {
+    options.validate()?;
+
     let pdf_bytes = Arc::new(raw_bytes);
-    let doc = Document::load_mem(&pdf_bytes).context("Failed to parse PDF with lopdf")?;
+    let doc = Document::load_mem(&pdf_bytes).map_err(PdfukeiError::PdfParse)?;
     let page_map = doc.get_pages();
     if page_map.is_empty() {
-        bail!("Input PDF contains no pages");
+        return Err(PdfukeiError::EmptyPdf);
     }
 
     let mut metrics = Vec::with_capacity(page_map.len());
     let mut rotations = Vec::with_capacity(page_map.len());
 
     for (page_num, page_id) in page_map {
-        let effective_box = read_page_effective_box(&doc, page_id)
-            .with_context(|| format!("Failed to read page box on page {page_num}"))?;
-        let rotation = read_page_rotation(&doc, page_id)
-            .with_context(|| format!("Failed to read /Rotate on page {page_num}"))?;
+        let effective_box = read_page_effective_box(&doc, page_id).map_err(|e| {
+            PdfukeiError::PdfStructure(format!("Failed to read page box on page {page_num}: {e}"))
+        })?;
+        let rotation = read_page_rotation(&doc, page_id).map_err(|e| {
+            PdfukeiError::PdfStructure(format!("Failed to read /Rotate on page {page_num}: {e}"))
+        })?;
         let (display_width, display_height) = effective_box.display_size(rotation);
         metrics.push(PageMetrics {
             page_number: page_num as usize,
@@ -90,14 +99,7 @@ pub fn inspect_pdf_bytes(raw_bytes: Vec<u8>, options: SplitOptions) -> Result<Pd
         rotations.push(rotation.degrees());
     }
 
-    let config = DetectorConfig {
-        ratio: options.ratio,
-        no_visual: options.no_visual,
-        gutter_threshold: options.gutter_threshold,
-        direction_mode: options.resolved_direction_mode(),
-        drop_blank_pages: options.drop_blank_pages,
-        page_overrides: options.page_overrides.clone(),
-    };
+    let config = options.to_detector_config();
     let analysis = analyze_document(&doc, pdf_bytes, &metrics, &config)?;
 
     let mut split_count = 0usize;
@@ -133,8 +135,8 @@ pub fn inspect_pdf_bytes(raw_bytes: Vec<u8>, options: SplitOptions) -> Result<Pd
             rotation_degrees: rot_deg,
             should_split,
             auto_should_split: det.auto_decision.should_split(),
-            action: decision_action_code(&det.decision),
-            auto_action: decision_action_code(&det.auto_decision),
+            action: det.decision.action_code(),
+            auto_action: det.auto_decision.action_code(),
             whole_page_blank: det.whole_page_blank,
             left_half_blank: det.left_half_blank,
             right_half_blank: det.right_half_blank,
@@ -166,10 +168,14 @@ pub fn render_page_preview_png(
     max_width: f32,
 ) -> Result<RenderedPreview> {
     if page_number == 0 {
-        bail!("page_number must be 1-based");
+        return Err(PdfukeiError::ZeroPageNumber {
+            flag: "page_number",
+        });
     }
-    let raw_bytes =
-        std::fs::read(input).with_context(|| format!("Failed to read PDF: {}", input.display()))?;
+    let raw_bytes = std::fs::read(input).map_err(|source| PdfukeiError::Io {
+        path: input.to_path_buf(),
+        source,
+    })?;
     render_page_preview_png_bytes(raw_bytes, page_number, max_width)
 }
 
@@ -180,14 +186,20 @@ pub fn render_page_preview_png_bytes(
     max_width: f32,
 ) -> Result<RenderedPreview> {
     if page_number == 0 {
-        bail!("page_number must be 1-based");
+        return Err(PdfukeiError::ZeroPageNumber {
+            flag: "page_number",
+        });
     }
-    let pdf = Pdf::new(Arc::new(raw_bytes))
-        .map_err(|e| anyhow!("Failed to parse PDF for preview rendering: {e:?}"))?;
+    let pdf = Pdf::new(Arc::new(raw_bytes)).map_err(|e| {
+        PdfukeiError::VisualRender(format!("Failed to parse PDF for preview rendering: {e:?}"))
+    })?;
     let pages = pdf.pages();
     let page = pages
         .get(page_number - 1)
-        .ok_or_else(|| anyhow!("Page {page_number} out of range (total {})", pages.len()))?;
+        .ok_or(PdfukeiError::PageOutOfRange {
+            page: page_number,
+            total: pages.len(),
+        })?;
 
     let (base_w, _base_h) = page.render_dimensions();
     let target_w = max_width.clamp(200.0, 2000.0);
@@ -214,23 +226,13 @@ pub fn render_page_preview_png_bytes(
     let height = pixmap.height() as u32;
     let png_bytes = pixmap
         .into_png()
-        .map_err(|e| anyhow!("Failed to encode preview PNG: {e:?}"))?;
+        .map_err(|e| PdfukeiError::VisualRender(format!("Failed to encode preview PNG: {e:?}")))?;
 
     Ok(RenderedPreview {
         png_bytes,
         width,
         height,
     })
-}
-
-fn decision_action_code(decision: &SplitDecision) -> &'static str {
-    match decision {
-        SplitDecision::SplitSpread(_) => "split",
-        SplitDecision::KeepSingle(_) => "keep",
-        SplitDecision::KeepLeftOnly(_) => "left",
-        SplitDecision::KeepRightOnly(_) => "right",
-        SplitDecision::DropPage(_) => "drop",
-    }
 }
 
 fn describe_decision(decision: &SplitDecision) -> (&'static str, String) {

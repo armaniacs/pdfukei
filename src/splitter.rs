@@ -1,15 +1,19 @@
+//! Lossless `CropBox`-based PDF spread splitting via `lopdf`.
+
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use anyhow::{Context, Result, anyhow, bail};
-use lopdf::{Dictionary, Document, Object, ObjectId};
+use lopdf::{Document, Object, ObjectId};
 
 use crate::detector::{
     DetectedDirection, DetectorConfig, DirectionMode, PageDetection, PageMetrics, PageOverride,
     SplitDecision, analyze_document,
 };
 use crate::geometry::{PdfRect, Rotation};
+pub use crate::metadata::pdfukei_producer_tag;
+use crate::metadata::{preserve_file_metadata, stamp_pdfukei_producer};
+use crate::{PdfukeiError, Result};
 
 /// Options controlling PDF spread detection and splitting.
 #[derive(Debug, Clone)]
@@ -52,6 +56,47 @@ impl SplitOptions {
             self.direction_mode
         }
     }
+
+    /// Validate all numeric bounds and 1-based page override keys.
+    ///
+    /// ```
+    /// use pdfukei::splitter::SplitOptions;
+    ///
+    /// let mut opts = SplitOptions::default();
+    /// assert!(opts.validate().is_ok());
+    ///
+    /// opts.overlap = 0.5;
+    /// assert!(opts.validate().is_err());
+    /// ```
+    pub fn validate(&self) -> Result<()> {
+        if !self.ratio.is_finite() || self.ratio <= 0.0 {
+            return Err(PdfukeiError::InvalidRatio(self.ratio));
+        }
+        if !self.overlap.is_finite() || !(0.0..0.5).contains(&self.overlap) {
+            return Err(PdfukeiError::InvalidOverlap(self.overlap));
+        }
+        if !self.gutter_threshold.is_finite() || self.gutter_threshold < 0.0 {
+            return Err(PdfukeiError::InvalidGutterThreshold(self.gutter_threshold));
+        }
+        if self.page_overrides.contains_key(&0) {
+            return Err(PdfukeiError::ZeroPageNumber {
+                flag: "page_overrides",
+            });
+        }
+        Ok(())
+    }
+
+    /// Convert into [`DetectorConfig`] for document analysis.
+    pub fn to_detector_config(&self) -> DetectorConfig {
+        DetectorConfig {
+            ratio: self.ratio,
+            no_visual: self.no_visual,
+            gutter_threshold: self.gutter_threshold,
+            direction_mode: self.resolved_direction_mode(),
+            drop_blank_pages: self.drop_blank_pages,
+            page_overrides: self.page_overrides.clone(),
+        }
+    }
 }
 
 /// Summary report produced after splitting a PDF.
@@ -87,12 +132,17 @@ struct ResolvedPageInfo {
 /// Read `input` PDF, detect spreads, split them losslessly by rewriting `CropBox`,
 /// stamp `pdfukei` version into PDF `/Info` `/Producer`, write to `output`,
 /// and preserve macOS extended metadata (`kMDItemWhereFroms` etc.).
-pub fn split_pdf_file(input: &Path, output: &Path, options: SplitOptions) -> Result<SplitReport> {
-    let raw_bytes = std::fs::read(input)
-        .with_context(|| format!("Failed to read input PDF: {}", input.display()))?;
+pub fn split_pdf_file(input: &Path, output: &Path, options: &SplitOptions) -> Result<SplitReport> {
+    options.validate()?;
+    let raw_bytes = std::fs::read(input).map_err(|source| PdfukeiError::Io {
+        path: input.to_path_buf(),
+        source,
+    })?;
     let (mut doc, report) = split_pdf_bytes(raw_bytes, options)?;
-    doc.save(output)
-        .with_context(|| format!("Failed to save output PDF: {}", output.display()))?;
+    doc.save(output).map_err(|source| PdfukeiError::PdfSave {
+        path: output.to_path_buf(),
+        source,
+    })?;
     preserve_file_metadata(input, output);
     Ok(report)
 }
@@ -100,15 +150,17 @@ pub fn split_pdf_file(input: &Path, output: &Path, options: SplitOptions) -> Res
 /// In-memory PDF splitting entry point (convenient for tests and library callers).
 pub fn split_pdf_bytes(
     raw_bytes: Vec<u8>,
-    options: SplitOptions,
+    options: &SplitOptions,
 ) -> Result<(Document, SplitReport)> {
+    options.validate()?;
+
     let pdf_bytes = Arc::new(raw_bytes);
-    let mut doc = Document::load_mem(&pdf_bytes).context("Failed to parse input PDF with lopdf")?;
+    let mut doc = Document::load_mem(&pdf_bytes).map_err(PdfukeiError::PdfParse)?;
 
     let pages_root_id = find_pages_root_id(&doc)?;
     let page_map = doc.get_pages();
     if page_map.is_empty() {
-        bail!("Input PDF contains no pages");
+        return Err(PdfukeiError::EmptyPdf);
     }
 
     let mut page_infos = Vec::with_capacity(page_map.len());
@@ -125,14 +177,7 @@ pub fn split_pdf_bytes(
         page_infos.push(info);
     }
 
-    let detector_config = DetectorConfig {
-        ratio: options.ratio,
-        no_visual: options.no_visual,
-        gutter_threshold: options.gutter_threshold,
-        direction_mode: options.resolved_direction_mode(),
-        drop_blank_pages: options.drop_blank_pages,
-        page_overrides: options.page_overrides.clone(),
-    };
+    let detector_config = options.to_detector_config();
     let analysis = analyze_document(&doc, pdf_bytes, &metrics, &detector_config)?;
     let effective_rtl = analysis.effective_rtl;
 
@@ -149,7 +194,12 @@ pub fn split_pdf_bytes(
         // Materialize any inherited attributes onto the page dictionary before flattening `/Pages`.
         let mut base_dict = doc
             .get_dictionary(info.page_id)
-            .with_context(|| format!("Missing page dictionary for page {}", info.page_number))?
+            .map_err(|_| {
+                PdfukeiError::PdfStructure(format!(
+                    "Missing page dictionary for page {}",
+                    info.page_number
+                ))
+            })?
             .clone();
 
         if !base_dict.has(b"MediaBox")
@@ -219,19 +269,21 @@ pub fn split_pdf_bytes(
                     .insert(info.page_id, Object::Dictionary(base_dict));
                 new_kids.push(Object::Reference(info.page_id));
             }
-            SplitDecision::DropPage(_) => unreachable!(),
+            SplitDecision::DropPage(_) => {
+                debug_assert!(false, "DropPage handled before dictionary lookup");
+            }
         }
     }
 
     if new_kids.is_empty() {
-        bail!("All pages were dropped; output PDF would contain 0 pages");
+        return Err(PdfukeiError::AllPagesDropped);
     }
 
     let output_pages = new_kids.len();
     {
-        let pages_dict = doc
-            .get_dictionary_mut(pages_root_id)
-            .context("Failed to get root /Pages dictionary")?;
+        let pages_dict = doc.get_dictionary_mut(pages_root_id).map_err(|_| {
+            PdfukeiError::PdfStructure("Failed to get root /Pages dictionary".to_string())
+        })?;
         pages_dict.set("Kids", Object::Array(new_kids));
         pages_dict.set("Count", Object::Integer(output_pages as i64));
     }
@@ -255,22 +307,28 @@ pub fn split_pdf_bytes(
 /// Read the effective `CropBox` (or fallback `MediaBox`) of a page from a `lopdf::Document`.
 pub fn read_page_effective_box(doc: &Document, page_id: ObjectId) -> Result<PdfRect> {
     if let Some(obj) = get_inheritable_attr(doc, page_id, b"CropBox") {
-        return parse_pdf_rect(doc, &obj);
+        return parse_pdf_rect(doc, obj);
     }
     if let Some(obj) = get_inheritable_attr(doc, page_id, b"MediaBox") {
-        return parse_pdf_rect(doc, &obj);
+        return parse_pdf_rect(doc, obj);
     }
-    bail!("Page {page_id:?} has neither CropBox nor MediaBox")
+    Err(PdfukeiError::PdfStructure(format!(
+        "Page {page_id:?} has neither CropBox nor MediaBox"
+    )))
 }
 
 /// Read the normalized `/Rotate` of a page from a `lopdf::Document`.
 pub fn read_page_rotation(doc: &Document, page_id: ObjectId) -> Result<Rotation> {
     if let Some(obj) = get_inheritable_attr(doc, page_id, b"Rotate") {
-        let resolved = deref_object(doc, &obj)?;
+        let resolved = deref_object(doc, obj)?;
         let deg = match resolved {
             Object::Integer(i) => *i,
             Object::Real(f) => *f as i64,
-            other => bail!("Invalid /Rotate value on page {page_id:?}: {other:?}"),
+            other => {
+                return Err(PdfukeiError::PdfStructure(format!(
+                    "Invalid /Rotate value on page {page_id:?}: {other:?}"
+                )));
+            }
         };
         return Ok(Rotation::from_degrees(deg));
     }
@@ -282,29 +340,33 @@ fn resolve_page_info(
     page_number: usize,
     page_id: ObjectId,
 ) -> Result<ResolvedPageInfo> {
-    let effective_box = read_page_effective_box(doc, page_id)
-        .with_context(|| format!("Failed to read page box on page {page_number}"))?;
-    let rotation = read_page_rotation(doc, page_id)
-        .with_context(|| format!("Failed to read /Rotate on page {page_number}"))?;
+    let effective_box = read_page_effective_box(doc, page_id).map_err(|e| {
+        PdfukeiError::PdfStructure(format!(
+            "Failed to read page box on page {page_number}: {e}"
+        ))
+    })?;
+    let rotation = read_page_rotation(doc, page_id).map_err(|e| {
+        PdfukeiError::PdfStructure(format!("Failed to read /Rotate on page {page_number}: {e}"))
+    })?;
 
-    let page_dict = doc
-        .get_dictionary(page_id)
-        .with_context(|| format!("Missing dictionary for page {page_number}"))?;
+    let page_dict = doc.get_dictionary(page_id).map_err(|_| {
+        PdfukeiError::PdfStructure(format!("Missing dictionary for page {page_number}"))
+    })?;
 
     let inherited_media_box = if page_dict.has(b"MediaBox") {
         None
     } else {
-        get_inheritable_attr(doc, page_id, b"MediaBox")
+        get_inheritable_attr(doc, page_id, b"MediaBox").cloned()
     };
     let inherited_resources = if page_dict.has(b"Resources") {
         None
     } else {
-        get_inheritable_attr(doc, page_id, b"Resources")
+        get_inheritable_attr(doc, page_id, b"Resources").cloned()
     };
     let inherited_rotate = if page_dict.has(b"Rotate") {
         None
     } else {
-        get_inheritable_attr(doc, page_id, b"Rotate")
+        get_inheritable_attr(doc, page_id, b"Rotate").cloned()
     };
 
     Ok(ResolvedPageInfo {
@@ -319,26 +381,32 @@ fn resolve_page_info(
 }
 
 fn find_pages_root_id(doc: &Document) -> Result<ObjectId> {
-    let catalog = doc
-        .catalog()
-        .context("PDF is missing a Catalog dictionary")?;
-    let pages_ref = catalog
-        .get(b"Pages")
-        .context("PDF Catalog is missing /Pages entry")?;
-    pages_ref
-        .as_reference()
-        .context("PDF Catalog /Pages entry is not an indirect reference")
+    let catalog = doc.catalog().map_err(|e| {
+        PdfukeiError::PdfStructure(format!("PDF is missing a Catalog dictionary: {e}"))
+    })?;
+    let pages_ref = catalog.get(b"Pages").map_err(|e| {
+        PdfukeiError::PdfStructure(format!("PDF Catalog is missing /Pages entry: {e}"))
+    })?;
+    pages_ref.as_reference().map_err(|e| {
+        PdfukeiError::PdfStructure(format!(
+            "PDF Catalog /Pages entry is not an indirect reference: {e}"
+        ))
+    })
 }
 
-/// Walk up `/Parent` pointers to look up an inheritable PDF page attribute.
-fn get_inheritable_attr(doc: &Document, start_id: ObjectId, key: &[u8]) -> Option<Object> {
+/// Walk up `/Parent` pointers to look up an inheritable PDF page attribute by reference.
+fn get_inheritable_attr<'a>(
+    doc: &'a Document,
+    start_id: ObjectId,
+    key: &[u8],
+) -> Option<&'a Object> {
     let mut current_id = Some(start_id);
     // Guard against malformed cyclic parent references.
     for _ in 0..64 {
         let id = current_id?;
-        let dict: &Dictionary = doc.get_dictionary(id).ok()?;
+        let dict = doc.get_dictionary(id).ok()?;
         if let Ok(val) = dict.get(key) {
-            return Some(val.clone());
+            return Some(val);
         }
         current_id = dict.get(b"Parent").ok().and_then(|o| o.as_reference().ok());
     }
@@ -349,28 +417,35 @@ fn deref_object<'a>(doc: &'a Document, obj: &'a Object) -> Result<&'a Object> {
     match obj {
         Object::Reference(id) => doc
             .get_object(*id)
-            .map_err(|e| anyhow!("Failed to dereference {id:?}: {e}")),
+            .map_err(|e| PdfukeiError::PdfStructure(format!("Failed to dereference {id:?}: {e}"))),
         other => Ok(other),
     }
 }
 
 fn parse_pdf_rect(doc: &Document, obj: &Object) -> Result<PdfRect> {
     let resolved = deref_object(doc, obj)?;
-    let arr = resolved.as_array().context("PDF box is not an array")?;
+    let arr = resolved
+        .as_array()
+        .map_err(|_| PdfukeiError::PdfStructure("PDF box is not an array".to_string()))?;
     if arr.len() != 4 {
-        bail!("PDF box array must have 4 elements, got {}", arr.len());
+        return Err(PdfukeiError::PdfStructure(format!(
+            "PDF box array must have 4 elements, got {}",
+            arr.len()
+        )));
     }
-    let coords: Vec<f64> = arr
-        .iter()
-        .map(|item| {
-            let v = deref_object(doc, item)?;
-            match v {
-                Object::Integer(i) => Ok(*i as f64),
-                Object::Real(f) => Ok(*f as f64),
-                other => bail!("Non-numeric coordinate in PDF box: {other:?}"),
+    let mut coords = [0.0f64; 4];
+    for (dst, item) in coords.iter_mut().zip(arr.iter()) {
+        let v = deref_object(doc, item)?;
+        *dst = match v {
+            Object::Integer(i) => *i as f64,
+            Object::Real(f) => *f as f64,
+            other => {
+                return Err(PdfukeiError::PdfStructure(format!(
+                    "Non-numeric coordinate in PDF box: {other:?}"
+                )));
             }
-        })
-        .collect::<Result<Vec<_>>>()?;
+        };
+    }
     Ok(PdfRect::new(coords[0], coords[1], coords[2], coords[3]))
 }
 
@@ -381,232 +456,4 @@ fn rect_to_pdf_array(r: PdfRect) -> Object {
         Object::Real(r.x1 as f32),
         Object::Real(r.y1 as f32),
     ])
-}
-
-/// Tag identifying this build of `pdfukei` in PDF `/Info` `/Producer`.
-pub fn pdfukei_producer_tag() -> String {
-    format!("pdfukei {}", env!("CARGO_PKG_VERSION"))
-}
-
-/// Append `pdfukei <version>` to the PDF trailer `/Info` `/Producer` entry
-/// while preserving any existing `/Info` fields (Title, Author, Creator, Producer, etc.).
-fn stamp_pdfukei_producer(doc: &mut Document) {
-    let tag = pdfukei_producer_tag();
-
-    let info_id = match doc.trailer.get(b"Info") {
-        Ok(Object::Reference(id)) => Some(*id),
-        Ok(Object::Dictionary(dict)) => {
-            let cloned = dict.clone();
-            let id = doc.add_object(Object::Dictionary(cloned));
-            doc.trailer.set("Info", Object::Reference(id));
-            Some(id)
-        }
-        _ => None,
-    };
-
-    let info_id = match info_id {
-        Some(id) if doc.get_dictionary(id).is_ok() => id,
-        _ => {
-            let id = doc.add_object(Object::Dictionary(Dictionary::new()));
-            doc.trailer.set("Info", Object::Reference(id));
-            id
-        }
-    };
-
-    let existing_producer = doc
-        .get_dictionary(info_id)
-        .ok()
-        .and_then(|d| d.get(b"Producer").ok())
-        .and_then(|obj| deref_object(doc, obj).ok())
-        .and_then(decode_pdf_text_string);
-
-    let new_producer = match existing_producer {
-        Some(prev) if !prev.trim().is_empty() => {
-            if prev.contains(&tag) {
-                prev
-            } else {
-                format!("{}; {}", prev.trim(), tag)
-            }
-        }
-        _ => tag,
-    };
-
-    if let Ok(info_dict) = doc.get_dictionary_mut(info_id) {
-        info_dict.set("Producer", encode_pdf_text_string(&new_producer));
-    }
-}
-
-/// Decode a PDF string object (UTF-16BE with BOM or ASCII/Latin-1/UTF-8).
-fn decode_pdf_text_string(obj: &Object) -> Option<String> {
-    let bytes = match obj {
-        Object::String(b, _) => b.as_slice(),
-        _ => return None,
-    };
-    if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
-        let u16s: Vec<u16> = bytes[2..]
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&pair| u16::from_be_bytes(pair))
-            .collect();
-        return Some(String::from_utf16_lossy(&u16s));
-    }
-    if let Ok(s) = std::str::from_utf8(bytes) {
-        return Some(s.to_string());
-    }
-    Some(bytes.iter().map(|&b| b as char).collect())
-}
-
-/// Encode a string into a PDF string object (ASCII literal if pure ASCII, UTF-16BE with BOM otherwise).
-fn encode_pdf_text_string(text: &str) -> Object {
-    if text.is_ascii() {
-        Object::string_literal(text.as_bytes())
-    } else {
-        let mut bytes = Vec::with_capacity(2 + text.len() * 2);
-        bytes.extend_from_slice(&[0xFE, 0xFF]);
-        for code_unit in text.encode_utf16() {
-            bytes.extend_from_slice(&code_unit.to_be_bytes());
-        }
-        Object::string_literal(bytes)
-    }
-}
-
-/// Preserve OS-level file metadata from `input` onto `output` (best-effort; never fails splitting).
-///
-/// On macOS, copies Spotlight/Finder extended attributes such as
-/// `com.apple.metadata:kMDItemWhereFroms` ("入手先" / "Where from"),
-/// Finder tags (`_kMDItemUserTags`), and Finder comments (`kMDItemFinderComment`).
-fn preserve_file_metadata(input: &Path, output: &Path) {
-    #[cfg(target_os = "macos")]
-    {
-        const PRESERVED_XATTRS: &[&str] = &[
-            "com.apple.metadata:kMDItemWhereFroms",
-            "com.apple.metadata:_kMDItemUserTags",
-            "com.apple.metadata:kMDItemFinderComment",
-        ];
-        for name in PRESERVED_XATTRS {
-            if let Some(value) = macos_get_xattr(input, name) {
-                let _ = macos_set_xattr(output, name, &value);
-            }
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (input, output);
-    }
-}
-
-#[cfg(target_os = "macos")]
-mod macos_xattr {
-    use std::ffi::{CString, c_char, c_void};
-    use std::os::unix::ffi::OsStrExt;
-    use std::path::Path;
-
-    unsafe extern "C" {
-        fn getxattr(
-            path: *const c_char,
-            name: *const c_char,
-            value: *mut c_void,
-            size: usize,
-            position: u32,
-            options: i32,
-        ) -> isize;
-
-        fn setxattr(
-            path: *const c_char,
-            name: *const c_char,
-            value: *const c_void,
-            size: usize,
-            position: u32,
-            options: i32,
-        ) -> i32;
-    }
-
-    pub fn get(path: &Path, name: &str) -> Option<Vec<u8>> {
-        let c_path = CString::new(path.as_os_str().as_bytes()).ok()?;
-        let c_name = CString::new(name).ok()?;
-        // First query required buffer length.
-        let len = unsafe {
-            getxattr(
-                c_path.as_ptr(),
-                c_name.as_ptr(),
-                std::ptr::null_mut(),
-                0,
-                0,
-                0,
-            )
-        };
-        if len <= 0 {
-            return None;
-        }
-        let mut buf = vec![0u8; len as usize];
-        let read_len = unsafe {
-            getxattr(
-                c_path.as_ptr(),
-                c_name.as_ptr(),
-                buf.as_mut_ptr().cast::<c_void>(),
-                buf.len(),
-                0,
-                0,
-            )
-        };
-        if read_len < 0 {
-            return None;
-        }
-        buf.truncate(read_len as usize);
-        Some(buf)
-    }
-
-    pub fn set(path: &Path, name: &str, value: &[u8]) -> bool {
-        let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) else {
-            return false;
-        };
-        let Ok(c_name) = CString::new(name) else {
-            return false;
-        };
-        let rc = unsafe {
-            setxattr(
-                c_path.as_ptr(),
-                c_name.as_ptr(),
-                value.as_ptr().cast::<c_void>(),
-                value.len(),
-                0,
-                0,
-            )
-        };
-        rc == 0
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn macos_get_xattr(path: &Path, name: &str) -> Option<Vec<u8>> {
-    macos_xattr::get(path, name)
-}
-
-#[cfg(target_os = "macos")]
-fn macos_set_xattr(path: &Path, name: &str, value: &[u8]) -> bool {
-    macos_xattr::set(path, name, value)
-}
-
-#[cfg(all(test, target_os = "macos"))]
-mod macos_xattr_tests {
-    use super::*;
-
-    #[test]
-    fn preserves_where_froms_xattr_on_macos() {
-        let dir = tempfile::tempdir().unwrap();
-        let src = dir.path().join("src.pdf");
-        let dst = dir.path().join("dst.pdf");
-        std::fs::write(&src, b"dummy").unwrap();
-        std::fs::write(&dst, b"dummy").unwrap();
-
-        let attr = "com.apple.metadata:kMDItemWhereFroms";
-        let payload = b"bplist00_example_https://example.edu/kokugo.pdf";
-        assert!(macos_set_xattr(&src, attr, payload));
-
-        preserve_file_metadata(&src, &dst);
-
-        let copied = macos_get_xattr(&dst, attr).expect("xattr should be preserved on output");
-        assert_eq!(copied, payload);
-    }
 }

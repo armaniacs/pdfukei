@@ -1,3 +1,5 @@
+//! PDF display-space rectangle and `/Rotate` coordinate math.
+
 /// Axis-aligned rectangle in PDF user-space coordinates (`[x0, y0, x1, y1]`).
 /// Origin is at the bottom-left; `+X` points right and `+Y` points up.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -10,6 +12,14 @@ pub struct PdfRect {
 
 impl PdfRect {
     /// Construct a normalized rectangle ensuring `x0 <= x1` and `y0 <= y1`.
+    ///
+    /// ```
+    /// use pdfukei::geometry::PdfRect;
+    ///
+    /// let r = PdfRect::new(100.0, 200.0, 10.0, 20.0);
+    /// assert_eq!(r.width(), 90.0);
+    /// assert_eq!(r.height(), 180.0);
+    /// ```
     pub fn new(x0: f64, y0: f64, x1: f64, y1: f64) -> Self {
         Self {
             x0: x0.min(x1),
@@ -19,10 +29,12 @@ impl PdfRect {
         }
     }
 
+    /// Rectangle width in PDF user-space points.
     pub fn width(self) -> f64 {
         self.x1 - self.x0
     }
 
+    /// Rectangle height in PDF user-space points.
     pub fn height(self) -> f64 {
         self.y1 - self.y0
     }
@@ -43,6 +55,15 @@ impl PdfRect {
 
     /// Split this rectangle into visual `(left_page, right_page)` CropBoxes,
     /// accounting for clockwise `/Rotate` and center `overlap` (fraction of full display width).
+    ///
+    /// ```
+    /// use pdfukei::geometry::{PdfRect, Rotation};
+    ///
+    /// let rect = PdfRect::new(0.0, 0.0, 1000.0, 700.0);
+    /// let (left, right) = rect.split_visual_left_right(Rotation::Deg0, 0.02);
+    /// assert_eq!(left, PdfRect::new(0.0, 0.0, 520.0, 700.0));
+    /// assert_eq!(right, PdfRect::new(480.0, 0.0, 1000.0, 700.0));
+    /// ```
     pub fn split_visual_left_right(self, rotation: Rotation, overlap: f64) -> (PdfRect, PdfRect) {
         let overlap = overlap.clamp(0.0, 0.499);
         match rotation {
@@ -99,6 +120,13 @@ pub enum Rotation {
 
 impl Rotation {
     /// Normalize an arbitrary integer degree value (multiples of 90, including negative).
+    ///
+    /// ```
+    /// use pdfukei::geometry::Rotation;
+    ///
+    /// assert_eq!(Rotation::from_degrees(-90), Rotation::Deg270);
+    /// assert_eq!(Rotation::from_degrees(450), Rotation::Deg90);
+    /// ```
     pub fn from_degrees(deg: i64) -> Self {
         match deg.rem_euclid(360) {
             90 => Self::Deg90,
@@ -108,6 +136,7 @@ impl Rotation {
         }
     }
 
+    /// Return rotation angle in degrees (`0`, `90`, `180`, or `270`).
     pub fn degrees(self) -> i64 {
         match self {
             Self::Deg0 => 0,
@@ -159,6 +188,19 @@ mod tests {
         let (left270, right270) = r2.split_visual_left_right(Rotation::Deg270, 0.0);
         assert_eq!(left270, PdfRect::new(0.0, 500.0, 700.0, 1000.0));
         assert_eq!(right270, PdfRect::new(0.0, 0.0, 700.0, 500.0));
+    }
+
+    #[test]
+    fn split_clamps_overlap_and_preserves_nonzero_origin() {
+        let r = PdfRect::new(10.0, 20.0, 1010.0, 720.0);
+        let (l_neg, r_neg) = r.split_visual_left_right(Rotation::Deg0, -0.5);
+        assert_eq!(l_neg, PdfRect::new(10.0, 20.0, 510.0, 720.0));
+        assert_eq!(r_neg, PdfRect::new(510.0, 20.0, 1010.0, 720.0));
+
+        let (l_big, r_big) = r.split_visual_left_right(Rotation::Deg270, 0.9);
+        // height = 700, mid = 370, clamped ov = 700 * 0.499 = 349.3
+        assert!((l_big.y0 - (370.0 - 349.3)).abs() < 1e-6);
+        assert!((r_big.y1 - (370.0 + 349.3)).abs() < 1e-6);
     }
 
     #[test]

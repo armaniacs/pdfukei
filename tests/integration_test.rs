@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, Stream, dictionary};
+use pdfukei::PdfukeiError;
 use pdfukei::detector::{
     DetectedDirection, DropReason, HalfKeepReason, KeepReason, PageOverride, SplitDecision,
     SplitReason,
@@ -141,7 +142,7 @@ fn assert_rect_approx(actual: PdfRect, expected: PdfRect) {
 #[test]
 fn mixed_pdf_ltr_visual_detection() {
     let pdf_bytes = build_mixed_dummy_pdf();
-    let (out_doc, report) = split_pdf_bytes(pdf_bytes, SplitOptions::default())
+    let (out_doc, report) = split_pdf_bytes(pdf_bytes, &SplitOptions::default())
         .expect("split_pdf_bytes should succeed");
 
     assert_eq!(report.input_pages, 5);
@@ -226,7 +227,7 @@ fn mixed_pdf_rtl_and_overlap() {
         ..Default::default()
     };
     let (out_doc, report) =
-        split_pdf_bytes(pdf_bytes, options).expect("split_pdf_bytes should succeed");
+        split_pdf_bytes(pdf_bytes, &options).expect("split_pdf_bytes should succeed");
 
     assert_eq!(report.output_pages, 7);
     let out_pages: Vec<_> = out_doc.get_pages().into_values().collect();
@@ -262,7 +263,7 @@ fn mixed_pdf_no_visual_splits_all_wide_pages() {
         ..Default::default()
     };
     let (out_doc, report) =
-        split_pdf_bytes(pdf_bytes, options).expect("split_pdf_bytes should succeed");
+        split_pdf_bytes(pdf_bytes, &options).expect("split_pdf_bytes should succeed");
 
     // Pages 2, 3, 4, 5 are all wider than ratio 1.2 -> 1 + 2*4 = 9 pages
     assert_eq!(report.input_pages, 5);
@@ -284,7 +285,7 @@ fn file_roundtrip_produces_valid_pdf() {
     std::fs::write(&input_path, build_mixed_dummy_pdf()).expect("write input PDF");
 
     let report =
-        split_pdf_file(&input_path, &output_path, SplitOptions::default()).expect("split file");
+        split_pdf_file(&input_path, &output_path, &SplitOptions::default()).expect("split file");
     assert_eq!(report.output_pages, 7);
 
     // Reload saved PDF with both lopdf and hayro to confirm structural validity.
@@ -336,7 +337,7 @@ fn rotated_90_figure_crossing_center_is_kept() {
     let mut buf = Vec::new();
     doc.save_to(&mut buf).unwrap();
 
-    let (_out_doc, report) = split_pdf_bytes(buf, SplitOptions::default()).unwrap();
+    let (_out_doc, report) = split_pdf_bytes(buf, &SplitOptions::default()).unwrap();
     assert_eq!(report.output_pages, 1);
     assert_eq!(report.split_count, 0);
     assert!(matches!(
@@ -349,7 +350,7 @@ fn rotated_90_figure_crossing_center_is_kept() {
 fn preview_inspection_and_png_rendering_work() {
     let pdf_bytes = build_mixed_dummy_pdf();
     let inspection =
-        pdfukei::preview::inspect_pdf_bytes(pdf_bytes.clone(), SplitOptions::default())
+        pdfukei::preview::inspect_pdf_bytes(pdf_bytes.clone(), &SplitOptions::default())
             .expect("inspect_pdf_bytes should succeed");
     assert_eq!(inspection.input_pages, 5);
     assert_eq!(inspection.split_count, 2);
@@ -440,7 +441,7 @@ fn japanese_vertical_exam_pdf_auto_detects_rtl_and_keeps_answer_sheet() {
     doc.save_to(&mut buf).unwrap();
 
     // Default options use DirectionMode::Auto
-    let (out_doc, report) = split_pdf_bytes(buf, SplitOptions::default()).expect("split exam PDF");
+    let (out_doc, report) = split_pdf_bytes(buf, &SplitOptions::default()).expect("split exam PDF");
 
     assert_eq!(report.detected_direction, DetectedDirection::VerticalRtl);
     assert!(
@@ -486,7 +487,7 @@ fn per_page_manual_overrides_override_auto_decisions() {
         page_overrides: overrides,
         ..Default::default()
     };
-    let (out_doc, report) = split_pdf_bytes(pdf_bytes, options).unwrap();
+    let (out_doc, report) = split_pdf_bytes(pdf_bytes, &options).unwrap();
 
     assert_eq!(report.input_pages, 5);
     assert_eq!(report.split_count, 2); // Page 3 (manual) + Page 4 (auto)
@@ -523,7 +524,7 @@ fn producer_metadata_stamps_pdfukei_version_and_preserves_existing_info() {
 
     // Case 1: Input PDF without /Info gets a fresh /Info with /Producer = "pdfukei <version>"
     let (out_doc, _report) =
-        split_pdf_bytes(build_mixed_dummy_pdf(), SplitOptions::default()).unwrap();
+        split_pdf_bytes(build_mixed_dummy_pdf(), &SplitOptions::default()).unwrap();
     let info_id = out_doc
         .trailer
         .get(b"Info")
@@ -546,7 +547,7 @@ fn producer_metadata_stamps_pdfukei_version_and_preserves_existing_info() {
     let mut with_info_bytes = Vec::new();
     base_doc.save_to(&mut with_info_bytes).unwrap();
 
-    let (out_doc2, _) = split_pdf_bytes(with_info_bytes, SplitOptions::default()).unwrap();
+    let (out_doc2, _) = split_pdf_bytes(with_info_bytes, &SplitOptions::default()).unwrap();
     let info_id2 = out_doc2
         .trailer
         .get(b"Info")
@@ -625,7 +626,7 @@ fn drop_blank_pages_drops_blank_half_cover_and_blank_whole_page() {
         drop_blank_pages: true,
         ..Default::default()
     };
-    let (out_doc, report) = split_pdf_bytes(buf, options).unwrap();
+    let (out_doc, report) = split_pdf_bytes(buf, &options).unwrap();
 
     assert_eq!(report.input_pages, 2);
     assert_eq!(report.output_pages, 1);
@@ -647,4 +648,58 @@ fn drop_blank_pages_drops_blank_half_cover_and_blank_whole_page() {
         read_page_effective_box(&out_doc, out_pages[0]).unwrap(),
         PdfRect::new(0.0, 0.0, 500.0, 600.0),
     );
+}
+
+#[test]
+fn split_and_inspect_reject_invalid_options_and_all_pages_dropped() {
+    let pdf_bytes = build_mixed_dummy_pdf();
+
+    let bad_ratio = SplitOptions {
+        ratio: f64::NAN,
+        ..Default::default()
+    };
+    assert!(matches!(
+        split_pdf_bytes(pdf_bytes.clone(), &bad_ratio),
+        Err(PdfukeiError::InvalidRatio(_))
+    ));
+    assert!(matches!(
+        pdfukei::preview::inspect_pdf_bytes(pdf_bytes.clone(), &bad_ratio),
+        Err(PdfukeiError::InvalidRatio(_))
+    ));
+
+    let bad_overlap = SplitOptions {
+        overlap: 0.5,
+        ..Default::default()
+    };
+    assert!(matches!(
+        split_pdf_bytes(pdf_bytes.clone(), &bad_overlap),
+        Err(PdfukeiError::InvalidOverlap(_))
+    ));
+
+    let bad_gutter = SplitOptions {
+        gutter_threshold: -1.0,
+        ..Default::default()
+    };
+    assert!(matches!(
+        pdfukei::preview::inspect_pdf_bytes(pdf_bytes.clone(), &bad_gutter),
+        Err(PdfukeiError::InvalidGutterThreshold(_))
+    ));
+
+    let mut zero_override = SplitOptions::default();
+    zero_override
+        .page_overrides
+        .insert(0, PageOverride::ForceKeep);
+    assert!(matches!(
+        split_pdf_bytes(pdf_bytes.clone(), &zero_override),
+        Err(PdfukeiError::ZeroPageNumber { .. })
+    ));
+
+    let mut drop_all = SplitOptions::default();
+    for p in 1..=5 {
+        drop_all.page_overrides.insert(p, PageOverride::ForceDrop);
+    }
+    assert!(matches!(
+        split_pdf_bytes(pdf_bytes, &drop_all),
+        Err(PdfukeiError::AllPagesDropped)
+    ));
 }

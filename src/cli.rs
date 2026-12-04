@@ -1,10 +1,13 @@
+//! Command-line argument definitions and validation for the `pdfukei` binary.
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
 use clap::{Parser, ValueEnum};
 
 use crate::detector::{DirectionMode, PageOverride};
+use crate::splitter::SplitOptions;
+use crate::{PdfukeiError, Result};
 
 /// CLI reading direction option (`auto` detects vertical vs horizontal layout automatically).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
@@ -109,59 +112,64 @@ impl Cli {
     /// Build the per-page override map from `--keep-pages`, `--split-pages`, and `--drop-pages`.
     pub fn page_overrides(&self) -> Result<BTreeMap<usize, PageOverride>> {
         let mut map = BTreeMap::new();
-        for &p in &self.keep_pages {
-            if p == 0 {
-                bail!("--keep-pages expects 1-based page numbers (got 0)");
+        let groups: [(&str, &[usize], PageOverride); 3] = [
+            ("--keep-pages", &self.keep_pages, PageOverride::ForceKeep),
+            ("--split-pages", &self.split_pages, PageOverride::ForceSplit),
+            ("--drop-pages", &self.drop_pages, PageOverride::ForceDrop),
+        ];
+        for (flag, pages, action) in groups {
+            for &p in pages {
+                if p == 0 {
+                    return Err(PdfukeiError::ZeroPageNumber { flag });
+                }
+                if let Some(prev) = map.insert(p, action)
+                    && prev != action
+                {
+                    return Err(PdfukeiError::ConflictingPageOverride(p));
+                }
             }
-            map.insert(p, PageOverride::ForceKeep);
-        }
-        for &p in &self.split_pages {
-            if p == 0 {
-                bail!("--split-pages expects 1-based page numbers (got 0)");
-            }
-            if map.contains_key(&p) {
-                bail!("Page {p} cannot be specified in multiple override flags");
-            }
-            map.insert(p, PageOverride::ForceSplit);
-        }
-        for &p in &self.drop_pages {
-            if p == 0 {
-                bail!("--drop-pages expects 1-based page numbers (got 0)");
-            }
-            if map.contains_key(&p) {
-                bail!("Page {p} cannot be specified in multiple override flags");
-            }
-            map.insert(p, PageOverride::ForceDrop);
         }
         Ok(map)
     }
 
-    /// Validate CLI numeric arguments.
+    /// Build and validate core [`SplitOptions`] from parsed CLI arguments.
+    pub fn to_split_options(&self) -> Result<SplitOptions> {
+        let options = SplitOptions {
+            rtl: self.rtl,
+            direction_mode: self.resolved_direction_mode(),
+            ratio: self.ratio,
+            overlap: self.overlap,
+            no_visual: self.no_visual,
+            gutter_threshold: self.gutter_threshold,
+            drop_blank_pages: self.drop_blank,
+            page_overrides: self.page_overrides()?,
+        };
+        options.validate()?;
+        Ok(options)
+    }
+
+    /// Validate CLI numeric arguments and page override flags.
     pub fn validate(&self) -> Result<()> {
-        if !self.ratio.is_finite() || self.ratio <= 0.0 {
-            bail!(
-                "--ratio must be a finite positive number (got {})",
-                self.ratio
-            );
-        }
-        if !self.overlap.is_finite() || !(0.0..0.5).contains(&self.overlap) {
-            bail!(
-                "--overlap must be in the range [0.0, 0.5) (got {})",
-                self.overlap
-            );
-        }
-        if !self.gutter_threshold.is_finite() || self.gutter_threshold < 0.0 {
-            bail!(
-                "--gutter-threshold must be a finite non-negative number (got {})",
-                self.gutter_threshold
-            );
-        }
-        let _ = self.page_overrides()?;
+        let _ = self.to_split_options()?;
         Ok(())
     }
 }
 
 /// Build the default output path `<input_stem>_single.pdf` alongside `input`.
+///
+/// ```
+/// use std::path::{Path, PathBuf};
+/// use pdfukei::cli::default_output_path;
+///
+/// assert_eq!(
+///     default_output_path(Path::new("/tmp/book.pdf")),
+///     PathBuf::from("/tmp/book_single.pdf")
+/// );
+/// assert_eq!(
+///     default_output_path(Path::new("scan.pdf")),
+///     PathBuf::from("scan_single.pdf")
+/// );
+/// ```
 pub fn default_output_path(input: &Path) -> PathBuf {
     let stem = input
         .file_stem()
@@ -196,18 +204,27 @@ mod tests {
         assert!(cli.validate().is_ok());
 
         cli.overlap = 0.5;
-        assert!(cli.validate().is_err());
+        assert!(matches!(
+            cli.validate(),
+            Err(PdfukeiError::InvalidOverlap(_))
+        ));
 
         cli.overlap = -0.01;
-        assert!(cli.validate().is_err());
+        assert!(matches!(
+            cli.validate(),
+            Err(PdfukeiError::InvalidOverlap(_))
+        ));
 
         cli.overlap = 0.02;
         cli.ratio = 0.0;
-        assert!(cli.validate().is_err());
+        assert!(matches!(cli.validate(), Err(PdfukeiError::InvalidRatio(_))));
 
         cli.ratio = 1.2;
         cli.gutter_threshold = -1.0;
-        assert!(cli.validate().is_err());
+        assert!(matches!(
+            cli.validate(),
+            Err(PdfukeiError::InvalidGutterThreshold(_))
+        ));
     }
 
     #[test]
@@ -224,7 +241,7 @@ mod tests {
         ]);
         assert!(cli.validate().is_ok());
         assert_eq!(cli.resolved_direction_mode(), DirectionMode::Rtl);
-        let overrides = cli.page_overrides().unwrap();
+        let overrides = cli.page_overrides().expect("valid overrides should parse");
         assert_eq!(overrides.get(&1), Some(&PageOverride::ForceKeep));
         assert_eq!(overrides.get(&9), Some(&PageOverride::ForceKeep));
         assert_eq!(overrides.get(&3), Some(&PageOverride::ForceSplit));
@@ -237,6 +254,17 @@ mod tests {
             "2",
             "a.pdf",
         ]);
-        assert!(conflicting.validate().is_err());
+        assert!(matches!(
+            conflicting.validate(),
+            Err(PdfukeiError::ConflictingPageOverride(2))
+        ));
+
+        let zero_page = Cli::parse_from(["pdfukei", "--drop-pages", "0", "a.pdf"]);
+        assert!(matches!(
+            zero_page.validate(),
+            Err(PdfukeiError::ZeroPageNumber {
+                flag: "--drop-pages"
+            })
+        ));
     }
 }

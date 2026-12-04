@@ -3,9 +3,11 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use pdfukei::PdfukeiError;
 use pdfukei::cli::default_output_path;
 use pdfukei::detector::{DirectionMode, PageOverride};
 use pdfukei::preview::{inspect_pdf_file as core_inspect_pdf, render_page_preview_png};
@@ -30,12 +32,23 @@ fn default_direction_mode() -> String {
     "auto".to_string()
 }
 
-fn parse_direction_mode(raw: &str) -> Result<DirectionMode, String> {
-    match raw {
-        "auto" => Ok(DirectionMode::Auto),
-        "ltr" => Ok(DirectionMode::Ltr),
-        "rtl" => Ok(DirectionMode::Rtl),
-        other => Err(format!("不正な出力順モードです: {other}")),
+fn format_gui_error(err: PdfukeiError) -> String {
+    match err {
+        PdfukeiError::InvalidDirectionMode(raw) => format!("不正な出力順モードです: {raw}"),
+        PdfukeiError::InvalidRatio(v) => {
+            format!("アスペクト比しきい値は正の数値にしてください ({v})")
+        }
+        PdfukeiError::InvalidOverlap(v) => {
+            format!("重なり割合は 0.0 以上 0.5 未満にしてください ({v})")
+        }
+        PdfukeiError::InvalidGutterThreshold(v) => {
+            format!("ノド判定しきい値は 0 以上の数値にしてください ({v})")
+        }
+        PdfukeiError::ZeroPageNumber { .. } => "ページ番号は 1 以上で指定してください".to_string(),
+        PdfukeiError::InvalidPageOverride { page, value } => {
+            format!("不正なページ上書き指定です (P.{page}): {value}")
+        }
+        other => other.to_string(),
     }
 }
 
@@ -48,27 +61,20 @@ fn parse_page_overrides(
     };
     for (page, val) in map {
         if page == 0 {
-            return Err("ページ番号は 1 以上で指定してください".to_string());
+            return Err(format_gui_error(PdfukeiError::ZeroPageNumber {
+                flag: "page_overrides",
+            }));
         }
-        match val.as_str() {
-            "split" => {
-                out.insert(page, PageOverride::ForceSplit);
-            }
-            "keep" => {
-                out.insert(page, PageOverride::ForceKeep);
-            }
-            "left" => {
-                out.insert(page, PageOverride::ForceLeftOnly);
-            }
-            "right" => {
-                out.insert(page, PageOverride::ForceRightOnly);
-            }
-            "drop" => {
-                out.insert(page, PageOverride::ForceDrop);
-            }
-            "auto" => {}
-            other => return Err(format!("不正なページ上書き指定です (P.{page}): {other}")),
+        if val == "auto" {
+            continue;
         }
+        let parsed = PageOverride::from_str(&val).map_err(|()| {
+            format_gui_error(PdfukeiError::InvalidPageOverride {
+                page,
+                value: val.clone(),
+            })
+        })?;
+        out.insert(page, parsed);
     }
     Ok(out)
 }
@@ -78,26 +84,9 @@ impl GuiSplitOptions {
         &self,
         page_overrides: BTreeMap<usize, PageOverride>,
     ) -> Result<SplitOptions, String> {
-        let direction_mode = parse_direction_mode(&self.direction_mode)?;
-        if !self.ratio.is_finite() || self.ratio <= 0.0 {
-            return Err(format!(
-                "アスペクト比しきい値は正の数値にしてください ({})",
-                self.ratio
-            ));
-        }
-        if !self.overlap.is_finite() || !(0.0..0.5).contains(&self.overlap) {
-            return Err(format!(
-                "重なり割合は 0.0 以上 0.5 未満にしてください ({})",
-                self.overlap
-            ));
-        }
-        if !self.gutter_threshold.is_finite() || self.gutter_threshold < 0.0 {
-            return Err(format!(
-                "ノド判定しきい値は 0 以上の数値にしてください ({})",
-                self.gutter_threshold
-            ));
-        }
-        Ok(SplitOptions {
+        let direction_mode =
+            DirectionMode::from_str(&self.direction_mode).map_err(format_gui_error)?;
+        let options = SplitOptions {
             rtl: direction_mode == DirectionMode::Rtl,
             direction_mode,
             ratio: self.ratio,
@@ -106,7 +95,9 @@ impl GuiSplitOptions {
             gutter_threshold: self.gutter_threshold,
             drop_blank_pages: self.drop_blank_pages,
             page_overrides,
-        })
+        };
+        options.validate().map_err(format_gui_error)?;
+        Ok(options)
     }
 }
 
@@ -120,13 +111,13 @@ struct PageInspectionDto {
     rotation_degrees: i64,
     should_split: bool,
     auto_should_split: bool,
-    action: String,
-    auto_action: String,
+    action: &'static str,
+    auto_action: &'static str,
     whole_page_blank: bool,
     left_half_blank: bool,
     right_half_blank: bool,
-    manual_override: Option<String>,
-    reason_code: String,
+    manual_override: Option<&'static str>,
+    reason_code: &'static str,
     reason_text: String,
     log_line: String,
 }
@@ -140,7 +131,7 @@ struct InspectResponse {
     split_count: usize,
     dropped_count: usize,
     output_pages: usize,
-    detected_direction: String,
+    detected_direction: &'static str,
     effective_rtl: bool,
     direction_reason: String,
     pages: Vec<PageInspectionDto>,
@@ -162,7 +153,7 @@ struct ProgressEvent {
     total_files: usize,
     file_path: String,
     file_name: String,
-    stage: String,
+    stage: &'static str,
     message: String,
 }
 
@@ -180,6 +171,24 @@ struct FileProcessResult {
     effective_rtl: bool,
     direction_reason: String,
     logs: Vec<String>,
+}
+
+impl FileProcessResult {
+    fn failed(input_path: String, file_name: String, error: String) -> Self {
+        Self {
+            input_path,
+            output_path: None,
+            file_name,
+            ok: false,
+            error: Some(error),
+            input_pages: 0,
+            output_pages: 0,
+            split_count: 0,
+            effective_rtl: false,
+            direction_reason: String::new(),
+            logs: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -221,7 +230,7 @@ async fn inspect_pdf_file(
     let core_opts = options.to_core(overrides)?;
     tauri::async_runtime::spawn_blocking(move || {
         let p = PathBuf::from(&path);
-        let inspection = core_inspect_pdf(&p, core_opts).map_err(|e| format!("{e:#}"))?;
+        let inspection = core_inspect_pdf(&p, &core_opts).map_err(|e| format!("{e:#}"))?;
         let pages = inspection
             .pages
             .into_iter()
@@ -233,19 +242,13 @@ async fn inspect_pdf_file(
                 rotation_degrees: pg.rotation_degrees,
                 should_split: pg.should_split,
                 auto_should_split: pg.auto_should_split,
-                action: pg.action.to_string(),
-                auto_action: pg.auto_action.to_string(),
+                action: pg.action,
+                auto_action: pg.auto_action,
                 whole_page_blank: pg.whole_page_blank,
                 left_half_blank: pg.left_half_blank,
                 right_half_blank: pg.right_half_blank,
-                manual_override: pg.manual_override.map(|ov| match ov {
-                    PageOverride::ForceSplit => "split".to_string(),
-                    PageOverride::ForceKeep => "keep".to_string(),
-                    PageOverride::ForceLeftOnly => "left".to_string(),
-                    PageOverride::ForceRightOnly => "right".to_string(),
-                    PageOverride::ForceDrop => "drop".to_string(),
-                }),
-                reason_code: pg.reason_code.to_string(),
+                manual_override: pg.manual_override.map(PageOverride::as_code),
+                reason_code: pg.reason_code,
                 reason_text: pg.reason_text,
                 log_line: pg.log_line,
             })
@@ -257,7 +260,7 @@ async fn inspect_pdf_file(
             split_count: inspection.split_count,
             dropped_count: inspection.dropped_count,
             output_pages: inspection.output_pages,
-            detected_direction: inspection.detected_direction.code().to_string(),
+            detected_direction: inspection.detected_direction.code(),
             effective_rtl: inspection.effective_rtl,
             direction_reason: inspection.direction_reason,
             pages,
@@ -323,7 +326,7 @@ async fn process_batch(
                     total_files,
                     file_path: file_str.clone(),
                     file_name: file_name.clone(),
-                    stage: "processing".to_string(),
+                    stage: "processing",
                     message: format!("処理中 ({}/{}) : {}", idx + 1, total_files, file_name),
                 },
             );
@@ -332,19 +335,7 @@ async fn process_batch(
                 Ok(ov) => ov,
                 Err(err_msg) => {
                     failed += 1;
-                    results.push(FileProcessResult {
-                        input_path: file_str,
-                        output_path: None,
-                        file_name,
-                        ok: false,
-                        error: Some(err_msg),
-                        input_pages: 0,
-                        output_pages: 0,
-                        split_count: 0,
-                        effective_rtl: false,
-                        direction_reason: String::new(),
-                        logs: Vec::new(),
-                    });
+                    results.push(FileProcessResult::failed(file_str, file_name, err_msg));
                     continue;
                 }
             };
@@ -353,24 +344,12 @@ async fn process_batch(
                 Ok(o) => o,
                 Err(err_msg) => {
                     failed += 1;
-                    results.push(FileProcessResult {
-                        input_path: file_str,
-                        output_path: None,
-                        file_name,
-                        ok: false,
-                        error: Some(err_msg),
-                        input_pages: 0,
-                        output_pages: 0,
-                        split_count: 0,
-                        effective_rtl: false,
-                        direction_reason: String::new(),
-                        logs: Vec::new(),
-                    });
+                    results.push(FileProcessResult::failed(file_str, file_name, err_msg));
                     continue;
                 }
             };
 
-            match split_pdf_file(&input_path, &output_path, core_opts) {
+            match split_pdf_file(&input_path, &output_path, &core_opts) {
                 Ok(report) => {
                     succeeded += 1;
                     let mut logs = Vec::with_capacity(report.detections.len() + 1);
@@ -384,7 +363,7 @@ async fn process_batch(
                             total_files,
                             file_path: file_str.clone(),
                             file_name: file_name.clone(),
-                            stage: "done".to_string(),
+                            stage: "done",
                             message: format!(
                                 "完了: {} ({}p -> {}p, {}見開き分割)",
                                 file_name,
@@ -418,23 +397,11 @@ async fn process_batch(
                             total_files,
                             file_path: file_str.clone(),
                             file_name: file_name.clone(),
-                            stage: "error".to_string(),
+                            stage: "error",
                             message: format!("失敗: {}: {}", file_name, err_msg),
                         },
                     );
-                    results.push(FileProcessResult {
-                        input_path: file_str,
-                        output_path: None,
-                        file_name,
-                        ok: false,
-                        error: Some(err_msg),
-                        input_pages: 0,
-                        output_pages: 0,
-                        split_count: 0,
-                        effective_rtl: false,
-                        direction_reason: String::new(),
-                        logs: Vec::new(),
-                    });
+                    results.push(FileProcessResult::failed(file_str, file_name, err_msg));
                 }
             }
         }
@@ -456,11 +423,11 @@ fn get_app_version() -> String {
 }
 
 #[tauri::command]
-fn reveal_in_finder(path: String) -> Result<(), String> {
+fn reveal_in_finder(path: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open")
-            .args(["-R", &path])
+            .args(["-R", path])
             .spawn()
             .map_err(|e| format!("Finder を開けませんでした: {e}"))?;
         Ok(())
@@ -468,7 +435,7 @@ fn reveal_in_finder(path: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         std::process::Command::new("explorer")
-            .args(["/select,", &path])
+            .args(["/select,", path])
             .spawn()
             .map_err(|e| format!("エクスプローラーを開けませんでした: {e}"))?;
         Ok(())
@@ -558,7 +525,7 @@ mod tests {
         raw.insert(9, "keep".to_string());
         raw.insert(3, "split".to_string());
         raw.insert(2, "auto".to_string());
-        let parsed = parse_page_overrides(Some(raw)).unwrap();
+        let parsed = parse_page_overrides(Some(raw)).expect("valid overrides should parse");
         assert_eq!(parsed.get(&9), Some(&PageOverride::ForceKeep));
         assert_eq!(parsed.get(&3), Some(&PageOverride::ForceSplit));
         assert!(!parsed.contains_key(&2));
