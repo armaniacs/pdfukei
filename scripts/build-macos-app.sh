@@ -4,7 +4,21 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="pdfukei"
 BUNDLE_ID="dev.pdfukei.app"
-VERSION="0.9.1"
+VERSION="$(awk '
+  /^\[package\]$/ { in_pkg = 1; next }
+  /^\[/ { in_pkg = 0 }
+  in_pkg && /^version[[:space:]]*=[[:space:]]*"/ {
+    sub(/^[^"]*"/, "")
+    sub(/".*$/, "")
+    print
+    exit
+  }
+' "$ROOT_DIR/Cargo.toml")"
+
+if [[ -z "$VERSION" ]]; then
+  echo "FAIL: could not extract [package].version from $ROOT_DIR/Cargo.toml" >&2
+  exit 1
+fi
 
 ICON_PNG="$ROOT_DIR/gui/src-tauri/icons/icon.png"
 ICON_ICNS="$ROOT_DIR/gui/src-tauri/icons/icon.icns"
