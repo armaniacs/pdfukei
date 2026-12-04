@@ -1,8 +1,8 @@
 # pdfukei
 
-見開きページと単ページが混在するスキャンPDFを自動判別し、見開きページだけを無劣化で左右の単ページに分割する Rust 製 CLI & macOS GUI ツールです。
+見開きページと単ページが混在するスキャンPDFを自動判別し、見開きページだけを無劣化で左右の単ページに分割する Rust 製 CLI & デスクトップ GUI（macOS / Windows）ツールです。
 
-- **Web サイト・macOS GUI 利用ガイド (GitHub Pages)**: https://armaniacs.github.io/pdfukei/
+- **Web サイト・GUI 利用ガイド (GitHub Pages)**: https://armaniacs.github.io/pdfukei/
 
 名前は日本神話の「誓約（うけい）」に由来します。1つのページを受け取り、見開きか単ページかを見極めて分割し、新たな単ページ群を生み出します。
 
@@ -15,21 +15,37 @@
 - **外部システムライブラリ不要**: ピュア Rust で完結しているため、`libpdfium` などの外部バイナリなしで単一バイナリとして動作します。
 - **右開き（縦書き書籍・漫画）対応**: `--rtl` オプションで右ページ → 左ページの順に出力できます。
 
+## 対応環境・GitHub Releases 配布物
+
+`pdfukei` は外部 PDF ライブラリ（`libpdfium` 等）に依存しないピュア Rust 構成です。GitHub Actions による検証対象とリリース配布物は以下の通りです。
+
+| プラットフォーム | GitHub Releases 配布物 (`v*` タグ) | GitHub Actions CI | 動作条件・補足 |
+| --- | --- | --- | --- |
+| **macOS (Apple Silicon / arm64)** | `pdfukei-cli-macos-arm64.tar.gz`<br>`pdfukei-gui-macos-arm64.app.zip` | CLI + GUI | macOS 11 以降（標準 WKWebView）。Intel Mac はソースビルドに対応。未署名のため初回起動時は Gatekeeper の許可が必要です。 |
+| **Windows (x86_64)** | `pdfukei-cli-windows-x86_64.zip`<br>`pdfukei-gui-windows-x86_64.zip` | CLI + GUI | Windows 10 / 11 (64-bit) + WebView2 Runtime（Windows 11 は標準搭載）。未署名のため初回は SmartScreen の確認が出る場合があります。 |
+| **Linux** | （配布アーカイブなし・ソースビルドのみ） | CLI のみ | CLI はピュア Rust で単体動作。GUI をソースビルドする場合は WebKitGTK (`webkit2gtk-4.1` / `gtk3`) の開発パッケージが必要です。 |
+
+### OS ごとの機能差
+
+- **PDF 自動判定・無劣化分割・プレビュー・PDF `/Producer` バージョン記録**: macOS / Windows / Linux すべてで共通動作します。
+- **出力ファイルのフォルダ表示**: macOS は Finder (`open -R`)、Windows は エクスプローラー (`explorer /select,`) に対応しています（Linux GUI は未対応）。
+- **OS 拡張メタデータの自動引き継ぎ**: macOS のみ `kMDItemWhereFroms`（「入手先」）・Finder タグ・コメントを出力ファイルへ引き継ぎます（Windows / Linux ではスキップ）。
+
 ## インストール
 
 Rust ツールチェーン（1.85 以降）が必要です。macOS (arm64) および Windows (x86_64) 向けのビルド済みアーカイブは [GitHub Releases](https://github.com/armaniacs/pdfukei/releases) からダウンロードできます。
 
 ```bash
-# CLI を ~/.local/bin/pdfukei にインストール
+# macOS / Linux: CLI を ~/.local/bin/pdfukei にインストール
 make install-cli
 
-# CLI (~/.local/bin/pdfukei) と macOS アプリ (/Applications/pdfukei.app) をまとめてインストール
+# macOS: CLI (~/.local/bin/pdfukei) と macOS アプリ (/Applications/pdfukei.app) をまとめてインストール
 make install
 
 # インストール先を変更する場合
 make install BIN_DIR="$HOME/.local/bin" APP_DIR="$HOME/Applications"
 
-# cargo install を使う場合 (~/.cargo/bin/pdfukei)
+# 全 OS 共通: cargo install で CLI をインストール (~/.cargo/bin/pdfukei)
 cargo install --path .
 ```
 
@@ -84,17 +100,20 @@ pdfukei -q input.pdf -o output.pdf
 - **オプション設定 UI**: 右開き (`--rtl`)、画像認識 ON/OFF、`--ratio`、`--overlap`、`--gutter-threshold`、出力先フォルダを直感的に変更可能
 - **ページ別判定ログ & リアルタイム進捗**: 全ページの `SPLIT` / `KEEP` 判定理由と処理進捗を表示
 
-### GUI の起動・`.app` バンドル作成
+### GUI の起動・ビルド
 
 ```bash
-# 開発モードで直接起動
+# 開発モードで直接起動 (macOS / Windows 共通)
 cargo run -p pdfukei-gui
 
-# macOS .app バンドル (dist/pdfukei.app) を作成
+# Windows: リリースビルド (target/release/pdfukei-gui.exe)
+cargo build --release -p pdfukei-gui
+
+# macOS: .app バンドル (dist/pdfukei.app) を作成
 ./scripts/build-macos-app.sh
 open dist/pdfukei.app
 
-# Tauri CLI を使って .app と .dmg をまとめて生成する場合
+# Tauri CLI を使って各 OS のインストーラ等を生成する場合
 npx @tauri-apps/cli build --config gui/src-tauri/tauri.conf.json
 ```
 

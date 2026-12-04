@@ -17,8 +17,8 @@ pdfukei (root workspace)
 ├── tests/              # 動的生成ダミー PDF による結合テスト
 ├── gui/
 │   ├── dist/           # ゼロビルド Vanilla HTML/CSS/JS フロントエンド
-│   └── src-tauri/      # Tauri v2 macOS GUI バックエンド (`pdfukei-gui`)
-└── scripts/            # アイコン生成・macOS .app バンドル作成
+│   └── src-tauri/      # Tauri v2 デスクトップ GUI バックエンド (`pdfukei-gui`: macOS / Windows)
+└── scripts/            # アイコン生成 (png/icns/ico)・macOS .app バンドル作成・E2E 検証
 ```
 
 CLI と GUI は両方ともルートクレート `pdfukei` のロジックを直接利用しており、判定結果や分割座標が完全に一致します。
@@ -63,6 +63,6 @@ PDF ユーザー空間（左下原点、`+X` 右、`+Y` 上）に対し、時計
 | `inspect_pdf_file(path, options)` | Frontend → Rust | 全ページの判定結果・サイズ・回転角を非同期 (`spawn_blocking`) で取得 |
 | `render_page_preview(path, pageNumber, maxWidth)` | Frontend → Rust | 指定ページを `hayro` で PNG 化し Data URL として返却 |
 | `process_batch(files, outputDir, options)` | Frontend → Rust | 複数 PDF を順次分割し、結果サマリーとページ別ログを返却 |
-| `reveal_in_finder(path)` | Frontend → Rust | macOS の `open -R` で出力ファイルを Finder 表示 |
+| `reveal_in_finder(path)` | Frontend → Rust | macOS の `open -R` / Windows の `explorer /select,` で出力ファイルをファイルマネージャ表示 |
 | `pdfukei://progress` | Rust → Frontend | バッチ処理中のファイル単位進捗をリアルタイム通知 |
-| `tauri://drag-drop` | Tauri → Frontend | Finder からの複数 PDF ドロップを受け取りキューへ追加 |
+| `tauri://drag-drop` | Tauri → Frontend | Finder / エクスプローラーからの複数 PDF ドロップを受け取りキューへ追加 |

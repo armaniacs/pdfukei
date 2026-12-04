@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="description" content="macOS アプリ pdfukei の完全利用ガイド。インストール、ドラッグ＆ドロップ、縦書き自動判定、解答用紙保護、白紙片面削除、ページ別手動切替をスナップショット付きで解説します。" />
-    <title>pdfukei | macOS GUI 利用ガイド</title>
+    <meta name="description" content="デスクトップアプリ pdfukei（macOS / Windows）の完全利用ガイド。対応環境、GitHub Releases 導入、ドラッグ＆ドロップ、縦書き自動判定、解答用紙保護、白紙片面削除、ページ別手動切替を解説します。" />
+    <title>pdfukei | デスクトップ GUI 利用ガイド</title>
     <link rel="icon" type="image/png" href="assets/icon.png" />
     <link rel="stylesheet" href="styles.css" />
   </head>
@@ -62,42 +62,100 @@
       <!-- Complete Self-Contained GUI User Guide -->
       <article class="guide-article">
         <h1
-          data-ja="pdfukei macOS GUI 利用ガイド"
-          data-en="pdfukei macOS GUI User Guide"
+          data-ja="pdfukei デスクトップ GUI 利用ガイド"
+          data-en="pdfukei Desktop GUI User Guide"
         >
-          pdfukei macOS GUI 利用ガイド
+          pdfukei デスクトップ GUI 利用ガイド
         </h1>
         <p
           class="guide-lead"
-          data-ja="このページだけで、pdfukei のインストールから日常の分割作業、日本の試験問題PDFの細かな調整まで一通り完結します。"
-          data-en="Everything you need to install pdfukei on macOS, inspect scanned PDFs, fine-tune individual pages, and export lossless single-page PDFs."
+          data-ja="このページだけで、macOS・Windows での導入と動作条件から、日常の分割作業、日本の試験問題PDFの細かな調整まで一通り完結します。"
+          data-en="Everything you need to install pdfukei on macOS or Windows, inspect scanned PDFs, fine-tune individual pages, and export lossless single-page PDFs."
         >
-          このページだけで、pdfukei のインストールから日常の分割作業、日本の試験問題PDFの細かな調整まで一通り完結します。
+          このページだけで、macOS・Windows での導入と動作条件から、日常の分割作業、日本の試験問題PDFの細かな調整まで一通り完結します。
         </p>
 
         <!-- 1. Install -->
         <section id="install" class="guide-section">
           <h2 data-ja="1. インストールと起動" data-en="1. Install and Launch">1. インストールと起動</h2>
           <p
-            data-ja="macOS 11 以降と Rust ツールチェーン（1.85 以降）があれば、外部ライブラリを追加することなく単体の macOS アプリとしてビルド・配置できます。"
-            data-en="With macOS 11 or later and Rust 1.85+, you can build and install pdfukei as a standalone macOS application with zero external libraries."
+            data-ja="pdfukei は外部 PDF ライブラリ（PDFium など）を必要としないピュア Rust 製アプリです。GitHub Releases のビルド済みアーカイブをダウンロードするか、Rust 1.85 以降でソースからビルドして利用できます。"
+            data-en="pdfukei is built in pure Rust with zero external PDF libraries such as PDFium. Download prebuilt archives from GitHub Releases or build from source with Rust 1.85+."
           >
-            macOS 11 以降と Rust ツールチェーン（1.85 以降）があれば、外部ライブラリを追加することなく単体の macOS アプリとしてビルド・配置できます。
+            pdfukei は外部 PDF ライブラリ（PDFium など）を必要としないピュア Rust 製アプリです。GitHub Releases のビルド済みアーカイブをダウンロードするか、Rust 1.85 以降でソースからビルドして利用できます。
           </p>
 
-          <pre class="cmd-block"><code># リポジトリを取得して /Applications/pdfukei.app にインストール
+          <h3 data-ja="対応環境・GitHub Releases 配布物" data-en="Supported platforms and GitHub Release artifacts">
+            対応環境・GitHub Releases 配布物
+          </h3>
+
+          <div class="spec-table-wrap">
+            <table class="spec-table">
+              <thead>
+                <tr>
+                  <th data-ja="OS / アーキテクチャ" data-en="OS / Arch">OS / アーキテクチャ</th>
+                  <th data-ja="動作条件" data-en="Requirements">動作条件</th>
+                  <th data-ja="GitHub Releases 配布物" data-en="Release Artifacts">GitHub Releases 配布物</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td data-ja="macOS (Apple Silicon / arm64)" data-en="macOS (Apple Silicon / arm64)">macOS (Apple Silicon / arm64)</td>
+                  <td data-ja="macOS 11 以降（標準 WKWebView）。Intel Mac はソースビルドに対応。未署名のため初回起動時は Gatekeeper の許可が必要です。" data-en="macOS 11+ (built-in WKWebView). Intel Macs can build from source. Unsigned app: allow on first launch in Gatekeeper.">macOS 11 以降（標準 WKWebView）。Intel Mac はソースビルドに対応。未署名のため初回起動時は Gatekeeper の許可が必要です。</td>
+                  <td><code>pdfukei-gui-macos-arm64.app.zip</code><br /><code>pdfukei-cli-macos-arm64.tar.gz</code></td>
+                </tr>
+                <tr>
+                  <td data-ja="Windows (64-bit / x86_64)" data-en="Windows (64-bit / x86_64)">Windows (64-bit / x86_64)</td>
+                  <td data-ja="Windows 10 / 11 (64-bit) と WebView2 Runtime（Windows 11 は標準搭載）。未署名のため初回は SmartScreen の確認が出る場合があります。" data-en="Windows 10 / 11 (64-bit) with Microsoft Edge WebView2 Runtime (preinstalled on Windows 11). Unsigned binary may prompt SmartScreen on first launch.">Windows 10 / 11 (64-bit) と WebView2 Runtime（Windows 11 は標準搭載）。未署名のため初回は SmartScreen の確認が出る場合があります。</td>
+                  <td><code>pdfukei-gui-windows-x86_64.zip</code><br /><code>pdfukei-cli-windows-x86_64.zip</code></td>
+                </tr>
+                <tr>
+                  <td data-ja="Linux (x86_64 など)" data-en="Linux (x86_64, etc.)">Linux (x86_64 など)</td>
+                  <td data-ja="CLI はピュア Rust でソースビルド可能（CI で検証済み）。GUI のソースビルドには WebKitGTK (webkit2gtk-4.1 / gtk3) が必要で、Releases 配布は行っていません。" data-en="CLI builds cleanly from source in pure Rust (verified in CI). GUI source build requires WebKitGTK (webkit2gtk-4.1 / gtk3); no prebuilt Linux Release binaries are published.">CLI はピュア Rust でソースビルド可能（CI で検証済み）。GUI のソースビルドには WebKitGTK (webkit2gtk-4.1 / gtk3) が必要で、Releases 配布は行っていません。</td>
+                  <td data-ja="ソースビルドのみ" data-en="Source build only">ソースビルドのみ</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3 data-ja="GitHub Releases から導入する（推奨）" data-en="Install from GitHub Releases (recommended)">
+            GitHub Releases から導入する（推奨）
+          </h3>
+          <ul>
+            <li
+              data-ja="macOS: Releases から pdfukei-gui-macos-arm64.app.zip をダウンロードして展開し、pdfukei.app を「アプリケーション」フォルダへ移動して起動します。"
+              data-en="macOS: Download and unzip pdfukei-gui-macos-arm64.app.zip from Releases, move pdfukei.app into Applications, and launch it."
+            >
+              macOS: Releases から pdfukei-gui-macos-arm64.app.zip をダウンロードして展開し、pdfukei.app を「アプリケーション」フォルダへ移動して起動します。
+            </li>
+            <li
+              data-ja="Windows: Releases から pdfukei-gui-windows-x86_64.zip をダウンロードして展開し、中の pdfukei.exe を実行します。"
+              data-en="Windows: Download and extract pdfukei-gui-windows-x86_64.zip from Releases and run pdfukei.exe."
+            >
+              Windows: Releases から pdfukei-gui-windows-x86_64.zip をダウンロードして展開し、中の pdfukei.exe を実行します。
+            </li>
+          </ul>
+
+          <h3 data-ja="ソースからビルドする" data-en="Build from source">
+            ソースからビルドする
+          </h3>
+          <pre class="cmd-block"><code># リポジトリを取得
 git clone https://github.com/armaniacs/pdfukei.git
 cd pdfukei
-make install-app
 
-# Finder またはターミナルから起動
-open /Applications/pdfukei.app</code></pre>
+# macOS: /Applications/pdfukei.app にインストールして起動
+make install-app
+open /Applications/pdfukei.app
+
+# Windows (PowerShell): GUI をリリースビルドして起動
+cargo build --release -p pdfukei-gui
+.\target\release\pdfukei-gui.exe</code></pre>
 
           <p
-            data-ja="インストールせずにすぐ試したい場合は make run-gui で開発モード起動できます。ユーザ専用の ~/Applications に入れたい場合は APP_DIR=~/Applications make install-app を実行してください。"
-            data-en="To try the app without installing, run make run-gui. To install into your user Applications folder instead, run APP_DIR=~/Applications make install-app."
+            data-ja="macOS でインストールせずに試したい場合は make run-gui（各 OS 共通では cargo run -p pdfukei-gui）で起動できます。macOS でユーザ専用の ~/Applications に入れたい場合は APP_DIR=~/Applications make install-app を実行してください。"
+            data-en="To run without installing, execute cargo run -p pdfukei-gui (or make run-gui on macOS). On macOS, use APP_DIR=~/Applications make install-app to install into your user Applications folder."
           >
-            インストールせずにすぐ試したい場合は <code>make run-gui</code> で開発モード起動できます。ユーザ専用の <code>~/Applications</code> に入れたい場合は <code>APP_DIR=~/Applications make install-app</code> を実行してください。
+            macOS でインストールせずに試したい場合は make run-gui（各 OS 共通では cargo run -p pdfukei-gui）で起動できます。macOS でユーザ専用の ~/Applications に入れたい場合は APP_DIR=~/Applications make install-app を実行してください。
           </p>
         </section>
 
@@ -107,7 +165,7 @@ open /Applications/pdfukei.app</code></pre>
           <ol>
             <li
               data-ja="左上のドロップ領域へ PDF ファイルをドラッグ＆ドロップします（クリックしてファイル選択ダイアログから複数選ぶこともできます）。"
-              data-en="Drag and drop one or more PDF files onto the top-left dropzone (or click it to open the macOS file picker)."
+              data-en="Drag and drop one or more PDF files onto the top-left dropzone (or click it to open the file picker)."
             >
               左上のドロップ領域へ PDF ファイルをドラッグ＆ドロップします（クリックしてファイル選択ダイアログから複数選ぶこともできます）。
             </li>
@@ -320,7 +378,7 @@ open /Applications/pdfukei.app</code></pre>
           </figure>
         </section>
 
-        <!-- 7. Batch Processing, Logs & macOS Metadata -->
+        <!-- 7. Batch Processing, Logs & Metadata -->
         <section id="batch-metadata" class="guide-section">
           <h2 data-ja="7. 一括処理・ログ確認・メタデータ保持" data-en="7. Batch Processing, Logs, and Metadata">
             7. 一括処理・ログ確認・メタデータ保持
@@ -341,26 +399,26 @@ open /Applications/pdfukei.app</code></pre>
               height="1560"
             />
             <figcaption
-              data-ja="完了したファイルには Finder リンクが表示され、ワンクリックで出力PDFの場所を開けます"
-              data-en="Completed files show a Finder link to reveal the exported PDF immediately."
+              data-ja="完了したファイルには Finder / Explorer リンクが表示され、ワンクリックで出力PDFの場所を開けます"
+              data-en="Completed files show a Finder (macOS) or Explorer (Windows) link to reveal the exported PDF immediately."
             >
-              完了したファイルには Finder リンクが表示され、ワンクリックで出力PDFの場所を開けます
+              完了したファイルには Finder / Explorer リンクが表示され、ワンクリックで出力PDFの場所を開けます
             </figcaption>
           </figure>
 
-          <h3 data-ja="macOS 詳細情報の引き継ぎ" data-en="Preserved macOS Finder metadata">macOS 詳細情報の引き継ぎ</h3>
+          <h3 data-ja="詳細情報と OS メタデータの引き継ぎ" data-en="Preserved PDF and OS metadata">詳細情報と OS メタデータの引き継ぎ</h3>
           <ul>
             <li
-              data-ja="元のPDFに付いている Finder「入手先」（kMDItemWhereFroms）、Finderタグ、コメントを出力ファイルへ自動引き継ぎします。"
-              data-en="Automatically copies macOS Where From (kMDItemWhereFroms), Finder tags, and Finder comments from the source file."
+              data-ja="全 OS 共通: PDF の詳細情報（エンコードソフトウェア / Producer）に元のタイトル・作成者・Producer を残したまま pdfukei のバージョンを追記します。"
+              data-en="All OSes: Appends the pdfukei version to the PDF Producer field while keeping existing Title, Author, and Producer metadata."
             >
-              元のPDFに付いている Finder「入手先」（<code>kMDItemWhereFroms</code>）、Finderタグ、コメントを出力ファイルへ自動引き継ぎします。
+              全 OS 共通: PDF の詳細情報（エンコードソフトウェア / Producer）に元のタイトル・作成者・Producer を残したまま pdfukei のバージョンを追記します。
             </li>
             <li
-              data-ja="PDF の詳細情報（エンコードソフトウェア / Producer）には元の情報を残したまま pdfukei のバージョンを追記します。"
-              data-en="Appends the pdfukei version to the PDF Producer field while keeping existing Title, Author, and Producer metadata."
+              data-ja="macOS のみ: 元のPDFに付いている Finder「入手先」（kMDItemWhereFroms）、Finderタグ、コメントを出力ファイルへ自動引き継ぎします（Windows / Linux ではスキップされます）。"
+              data-en="macOS only: Automatically copies Where From (kMDItemWhereFroms), Finder tags, and Finder comments from the source file (skipped on Windows and Linux)."
             >
-              PDF の詳細情報（エンコードソフトウェア / Producer）には元の情報を残したまま <code>pdfukei</code> のバージョンを追記します。
+              macOS のみ: 元のPDFに付いている Finder「入手先」（kMDItemWhereFroms）、Finderタグ、コメントを出力ファイルへ自動引き継ぎします（Windows / Linux ではスキップされます）。
             </li>
           </ul>
         </section>

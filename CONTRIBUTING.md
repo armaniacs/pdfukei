@@ -6,9 +6,11 @@
 
 - **Rust**: 1.85 以降（Rust 2024 edition）
 - **macOS GUI ビルド**: macOS 11 以降（Xcode Command Line Tools）
+- **Windows GUI ビルド**: Windows 10 / 11 (x86_64 MSVC ツールチェーン + WebView2 Runtime)
+- **Linux**: CLI はピュア Rust でそのままビルド可。GUI をソースビルドする場合は WebKitGTK (`webkit2gtk-4.1` / `gtk3`) 等のシステムパッケージが必要
 - **Node.js**（任意）: `gui/dist/app.js` の構文チェックや Tauri CLI 実行用
 
-外部システムライブラリ（`libpdfium` 等）は不要です。
+PDF 処理コアに外部システムライブラリ（`libpdfium` 等）は不要です。
 
 ## ローカル検証手順
 

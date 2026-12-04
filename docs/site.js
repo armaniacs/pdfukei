@@ -35,8 +35,8 @@ const SCENES = {
     src: "assets/shot-batch-logs.png",
     captionJa: "複数PDFの一括処理と詳細判定ログ",
     captionEn: "Multi-PDF batch processing and per-page verdict log",
-    noteJa: "複数のPDFをまとめて無劣化分割し、完了後はFinderボタンから出力ファイルを即座に開けます。",
-    noteEn: "Batch-split multiple PDFs losslessly and reveal each output file directly in macOS Finder.",
+    noteJa: "複数のPDFをまとめて無劣化分割し、完了後は Finder / Explorer ボタンから出力ファイルを即座に開けます。",
+    noteEn: "Batch-split multiple PDFs losslessly and reveal each output file directly in macOS Finder or Windows Explorer.",
   },
 };
 
