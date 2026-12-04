@@ -16,11 +16,11 @@ AI コーディングエージェントおよび開発者が `pdfukei` を継続
   - `src/preview.rs` — GUI 向け検査 API（`inspect_pdf_file`）と PNG プレビュー生成（`render_page_preview_png`）
   - `tests/integration_test.rs` — `lopdf` で動的生成した混在ダミー PDF に対する結合テスト
   - `tests/e2e_cli.rs` — 実バイナリ `pdfukei` を別プロセス実行する CLI E2E テスト
-- **`gui/src-tauri` (`pdfukei-gui`)**: Tauri v2 macOS デスクトップ GUI バックエンド
+- **`gui/src-tauri` (`pdfukei-gui`)**: Tauri v2 デスクトップ GUI バックエンド（macOS / Windows）
   - `gui/dist/` — ゼロビルドの Vanilla HTML / CSS / ES Modules フロントエンド（`index.html`, `styles.css`, `app.js`）
   - `gui/src-tauri/icons/` — アプリケーションアイコン（`scripts/generate-icon.py` で生成）
 - **`scripts/`**:
-  - `scripts/generate-icon.py` — 標準ライブラリのみで `icon.png` と `icon.icns` を生成
+  - `scripts/generate-icon.py` — 標準ライブラリのみで `icon.png`, `icon.icns`, `icon.ico` を生成
   - `scripts/build-macos-app.sh` — `dist/pdfukei.app` バンドルを組み立て
   - `scripts/e2e-gui.sh` — GUI バックエンドテスト＋`.app` バンドル整合性の E2E 検証
 - **`Makefile`**: `build` / `release` / `check` / `test` / `e2e` / `ci` / `install`（`~/.local/bin` & `/Applications`）のタスク定義

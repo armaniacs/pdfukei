@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="description" content="見開きと単ページが混在するスキャンPDFを自動判別し、見開きだけを無劣化で左右分割する macOS アプリおよび Rust ツール pdfukei。" />
+    <meta name="description" content="見開きと単ページが混在するスキャンPDFを自動判別し、見開きだけを無劣化で左右分割するデスクトップアプリ（macOS / Windows）および Rust CLI ツール pdfukei。" />
     <title>pdfukei | 見開きPDFを無劣化で自動分割</title>
     <link rel="icon" type="image/png" href="assets/icon.png" />
     <link rel="stylesheet" href="styles.css" />
@@ -56,20 +56,20 @@
 
           <p
             class="hero-lead"
-            data-ja="縦書き・横書きの自動判別、試験解答用紙の保護、白紙片面の自動削除まで。スキャンPDFをドロップするだけで、読める単ページへ整える macOS アプリです。"
-            data-en="Drop scanned books or Japanese exam PDFs into pdfukei. It detects vertical or horizontal reading order, preserves landscape answer sheets, drops blank halves, and splits spreads losslessly."
+            data-ja="縦書き・横書きの自動判別、試験解答用紙の保護、白紙片面の自動削除まで。スキャンPDFをドロップするだけで、読める単ページへ整える macOS / Windows 対応デスクトップアプリです。"
+            data-en="Drop scanned books or Japanese exam PDFs into pdfukei. Available for macOS and Windows, it detects reading order, preserves landscape answer sheets, drops blank halves, and splits spreads losslessly."
           >
-            縦書き・横書きの自動判別、試験解答用紙の保護、白紙片面の自動削除まで。スキャンPDFをドロップするだけで、読める単ページへ整える macOS アプリです。
+            縦書き・横書きの自動判別、試験解答用紙の保護、白紙片面の自動削除まで。スキャンPDFをドロップするだけで、読める単ページへ整える macOS / Windows 対応デスクトップアプリです。
           </p>
 
           <div class="hero-actions">
             <a
               href="guide.html"
               class="btn-primary"
-              data-ja="macOS GUI 利用ガイドを見る"
-              data-en="Read the macOS GUI Guide"
+              data-ja="GUI 利用ガイドを見る"
+              data-en="Read the Desktop GUI Guide"
             >
-              macOS GUI 利用ガイドを見る
+              GUI 利用ガイドを見る
             </a>
           </div>
 
@@ -118,7 +118,7 @@
             </div>
 
             <p id="stage-note" class="stage-note">
-              縦書き本文の行間リズムから右開き（右 → 左）を自動判定し、中央ノドに朱色の裁断ラインを表示します。
+              縦書き本文の行間パターンから右開き（右 → 左）を自動判定し、中央ノドに朱色の裁断ラインを表示します。
             </p>
           </div>
         </div>
@@ -150,10 +150,10 @@
                 縦書きと横書きを見分けて、ページ順を自動で合わせる
               </h3>
               <p
-                data-ja="国語の入試問題や縦書き文庫なら「右開き（右 → 左）」、数学や技術書なら「左開き（左 → 右）」を本文の行間構造から自動判定します。必要に応じて左パネルから手動で切り替えることもできます。"
+                data-ja="本文の行間構造から、国語の入試問題や縦書き文庫は「右開き（右 → 左）」、数学や技術書は「左開き（左 → 右）」と自動判定します。必要に応じて左パネルから手動で切り替えることもできます。"
                 data-en="pdfukei inspects PDF metadata and text-line projection anisotropy to distinguish vertical Japanese layouts (right-to-left) from horizontal layouts (left-to-right), with instant manual override in the sidebar."
               >
-                国語の入試問題や縦書き文庫なら「右開き（右 → 左）」、数学や技術書なら「左開き（左 → 右）」を本文の行間構造から自動判定します。必要に応じて左パネルから手動で切り替えることもできます。
+                本文の行間構造から、国語の入試問題や縦書き文庫は「右開き（右 → 左）」、数学や技術書は「左開き（左 → 右）」と自動判定します。必要に応じて左パネルから手動で切り替えることもできます。
               </p>
             </div>
             <figure class="shot-figure">
@@ -214,10 +214,10 @@
                 原稿用紙や解答用紙を誤って真っ二つにしない
               </h3>
               <p
-                data-ja="日本の試験問題PDFでは、問題ページは見開きでも末尾の解答用紙だけは横長1ページという構成が一般的です。縦横の罫線グリッド構造や中央を横断する枠線を認識し、解答用紙を自動で単ページ維持します。"
+                data-ja="日本の試験問題PDFでは、問題ページは見開きでも末尾の解答用紙だけは横長1ページという構成が一般的です。縦横の罫線グリッド構造や中央を横断する枠線を認識し、解答用紙を自動で単ページのまま維持します。"
                 data-en="Japanese exam packets frequently end with a single landscape answer sheet filled with genkoyoshi grids. pdfukei detects ruled grid structures and center-crossing borders to keep answer sheets whole."
               >
-                日本の試験問題PDFでは、問題ページは見開きでも末尾の解答用紙だけは横長1ページという構成が一般的です。縦横の罫線グリッド構造や中央を横断する枠線を認識し、解答用紙を自動で単ページ維持します。
+                日本の試験問題PDFでは、問題ページは見開きでも末尾の解答用紙だけは横長1ページという構成が一般的です。縦横の罫線グリッド構造や中央を横断する枠線を認識し、解答用紙を自動で単ページのまま維持します。
               </p>
             </div>
             <figure class="shot-figure">
@@ -240,16 +240,16 @@
           <div class="feature-row reverse">
             <div class="feature-copy">
               <h3
-                data-ja="複数PDFを一括処理し、Finderの入手先情報も失わない"
-                data-en="Batch-process folders and keep macOS metadata intact"
+                data-ja="複数PDFを一括処理し、詳細情報や入手先も引き継ぐ"
+                data-en="Batch-process folders and keep file metadata intact"
               >
-                複数PDFを一括処理し、Finderの入手先情報も失わない
+                複数PDFを一括処理し、詳細情報や入手先も引き継ぐ
               </h3>
               <p
-                data-ja="複数のPDFをまとめてドロップして一括分割できます。出力ファイルには macOS の「入手先」拡張属性や Finder タグを引き継ぎ、PDF 詳細情報のエンコードソフトウェアに pdfukei のバージョンも記録します。"
-                data-en="Drop multiple PDFs to process them sequentially with live progress and per-page logs. Output files preserve macOS Where From metadata and Finder tags, and stamp the pdfukei version into PDF Producer metadata."
+                data-ja="複数のPDFをまとめてドロップして一括分割でき、完了後は Finder（macOS）やエクスプローラー（Windows）で出力先を即座に開けます。全OS共通で PDF 詳細情報の Producer に pdfukei のバージョンを追記し、macOS では Finder の「入手先」やタグも引き継ぎます。"
+                data-en="Drop multiple PDFs to process them sequentially with live progress and per-page logs, then reveal outputs in Finder (macOS) or Explorer (Windows). pdfukei stamps its version into PDF Producer metadata on every OS and preserves Where From and Finder tags on macOS."
               >
-                複数のPDFをまとめてドロップして一括分割できます。出力ファイルには macOS の「入手先」拡張属性や Finder タグを引き継ぎ、PDF 詳細情報のエンコードソフトウェアに pdfukei のバージョンも記録します。
+                複数のPDFをまとめてドロップして一括分割でき、完了後は Finder（macOS）やエクスプローラー（Windows）で出力先を即座に開けます。全OS共通で PDF 詳細情報の Producer に pdfukei のバージョンを追記し、macOS では Finder の「入手先」やタグも引き継ぎます。
               </p>
             </div>
             <figure class="shot-figure">
@@ -261,10 +261,10 @@
                 height="1560"
               />
               <figcaption
-                data-ja="複数PDFの処理結果とページごとの判定ログ。各行の Finder ボタンからすぐ出力先を開けます"
-                data-en="Batch completion view with per-page verdict logs and one-click Finder reveal."
+                data-ja="複数PDFの処理結果とページごとの判定ログ。各行のボタンから Finder / エクスプローラーで出力先を開けます"
+                data-en="Batch completion view with per-page verdict logs and one-click Finder or Explorer reveal."
               >
-                複数PDFの処理結果とページごとの判定ログ。各行の Finder ボタンからすぐ出力先を開けます
+                複数PDFの処理結果とページごとの判定ログ。各行のボタンから Finder / エクスプローラーで出力先を開けます
               </figcaption>
             </figure>
           </div>
@@ -276,16 +276,16 @@
         <div class="band-inner">
           <h2
             data-ja="画質も、環境も、シンプルに保つ設計"
-            data-en="Lossless by design, self-contained on macOS"
+            data-en="Lossless by design, self-contained locally"
           >
             画質も、環境も、シンプルに保つ設計
           </h2>
           <p
             class="band-intro"
-            data-ja="すべての処理はローカルの Mac 上で完結します。外部サーバーへのアップロードや再圧縮は一切行いません。"
-            data-en="Everything runs locally on your Mac with zero cloud uploads and zero image re-encoding."
+            data-ja="すべての処理はお使いの端末（macOS / Windows / Linux CLI）のローカル環境で完結します。外部サーバーへのアップロードや再圧縮は一切行いません。"
+            data-en="Everything runs locally on your computer (macOS, Windows, or Linux CLI) with zero cloud uploads and zero image re-encoding."
           >
-            すべての処理はローカルの Mac 上で完結します。外部サーバーへのアップロードや再圧縮は一切行いません。
+            すべての処理はお使いの端末（macOS / Windows / Linux CLI）のローカル環境で完結します。外部サーバーへのアップロードや再圧縮は一切行いません。
           </p>
 
           <div class="principles-grid">
@@ -332,23 +332,26 @@
       <section class="band band-surface">
         <div class="band-inner">
           <h2
-            data-ja="今すぐ macOS アプリを使い始める"
-            data-en="Get started with the macOS app"
+            data-ja="今すぐ pdfukei を使い始める"
+            data-en="Get started with pdfukei"
           >
-            今すぐ macOS アプリを使い始める
+            今すぐ pdfukei を使い始める
           </h2>
           <p
             class="band-intro"
-            data-ja="ソースからのインストール手順、画面ごとの詳しい操作方法、解答用紙や白紙ページの手動調整まで、利用ガイドにすべてまとめています。"
-            data-en="Walk through installation, every GUI control, per-page overrides, and batch workflows in the complete user guide."
+            data-ja="GitHub Releases のビルド済みパッケージ（macOS / Windows）やソースからのビルド手順、画面ごとの操作方法まで、利用ガイドにすべてまとめています。"
+            data-en="Find prebuilt GitHub Releases for macOS and Windows, source build steps, every GUI control, and batch workflows in the complete user guide."
           >
-            ソースからのインストール手順、画面ごとの詳しい操作方法、解答用紙や白紙ページの手動調整まで、利用ガイドにすべてまとめています。
+            GitHub Releases のビルド済みパッケージ（macOS / Windows）やソースからのビルド手順、画面ごとの操作方法まで、利用ガイドにすべてまとめています。
           </p>
 
-          <pre class="cmd-block"><code>git clone https://github.com/armaniacs/pdfukei.git
+          <pre class="cmd-block"><code># macOS: ソースからビルドして /Applications/pdfukei.app に導入
+git clone https://github.com/armaniacs/pdfukei.git
 cd pdfukei
 make install-app
-open /Applications/pdfukei.app</code></pre>
+
+# Windows: GitHub Releases の zip を展開、またはソースからビルド
+cargo build --release -p pdfukei-gui</code></pre>
 
           <div class="hero-actions">
             <a
