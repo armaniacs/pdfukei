@@ -33,6 +33,36 @@
 
 ## インストール
 
+### Homebrew (macOS Apple Silicon)
+
+[armaniacs/homebrew-pdfukei](https://github.com/armaniacs/homebrew-pdfukei) から CLI とデスクトップ GUI（`.app`）の両方をインストールできます。
+
+```bash
+# CLI (pdfukei)
+brew install armaniacs/pdfukei/pdfukei
+
+# デスクトップ GUI (/Applications/pdfukei.app)
+brew install --cask armaniacs/pdfukei/pdfukei
+```
+
+Homebrew 7.0 以降で未信頼 Tap のエラーが表示された場合は、初回のみ `brew trust armaniacs/pdfukei` を実行してください。
+
+### Scoop (Windows x86_64)
+
+このリポジトリの `bucket/` を Scoop bucket として登録できます（GUI バイナリは CLI と PATH が衝突しないよう `pdfukei-gui` としてシム登録されます）。
+
+```powershell
+scoop bucket add pdfukei https://github.com/armaniacs/pdfukei
+
+# CLI (pdfukei.exe)
+scoop install pdfukei/pdfukei
+
+# デスクトップ GUI (スタートメニュー登録 + pdfukei-gui コマンド)
+scoop install pdfukei/pdfukei-gui
+```
+
+### ビルド済みアーカイブ・ソースビルド
+
 ソースからビルドする場合は Rust ツールチェーン（1.85 以降）が必要です。macOS (arm64) および Windows (x86_64) 向けのビルド済みアーカイブは [GitHub Releases](https://github.com/armaniacs/pdfukei/releases) からダウンロードできます。
 
 ```bash
