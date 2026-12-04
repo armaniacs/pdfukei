@@ -26,6 +26,22 @@ ICON_FILE="$APP_BUNDLE/Contents/Resources/icon.icns"
 
 plutil -lint "$PLIST"
 
+EXPECTED_VERSION="$(awk '
+  /^\[package\]$/ { in_pkg = 1; next }
+  /^\[/ { in_pkg = 0 }
+  in_pkg && /^version[[:space:]]*=[[:space:]]*"/ {
+    sub(/^[^"]*"/, "")
+    sub(/".*$/, "")
+    print
+    exit
+  }
+' "$ROOT_DIR/Cargo.toml")"
+ACTUAL_VERSION="$(plutil -extract CFBundleShortVersionString raw "$PLIST")"
+if [[ -z "$EXPECTED_VERSION" || "$ACTUAL_VERSION" != "$EXPECTED_VERSION" ]]; then
+  echo "FAIL: Info.plist CFBundleShortVersionString ($ACTUAL_VERSION) != Cargo.toml ($EXPECTED_VERSION)" >&2
+  exit 1
+fi
+
 if [[ ! -x "$EXEC_BIN" ]]; then
   echo "FAIL: executable missing or not executable: $EXEC_BIN" >&2
   exit 1
