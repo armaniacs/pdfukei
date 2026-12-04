@@ -7,21 +7,21 @@ const SCENES = {
     src: "assets/shot-spread.png",
     captionJa: "縦書き見開き問題ページの自動分割プレビュー",
     captionEn: "Auto-detected vertical Japanese spread with right-to-left trim guide",
-    noteJa: "縦書き本文の行間リズムから右開き（右 → 左）を自動判定し、中央ノドに朱色の裁断ラインを表示します。",
+    noteJa: "縦書き本文の行間パターンから右開き（右 → 左）を自動判定し、中央ノドに朱色の裁断ラインを表示します。",
     noteEn: "Detects vertical Japanese text automatically (RTL: right page first) and places the trim guide on the center gutter.",
   },
   cover: {
     src: "assets/shot-cover-blank.png",
     captionJa: "表紙＋白紙裏表紙の片面自動削除プレビュー",
     captionEn: "Automatic blank-half removal on a cover spread with staple marks",
-    noteJa: "ホチキス影のある白紙の裏表紙側だけを自動で除外し、左半分の表紙だけを単ページ出力します。",
+    noteJa: "ホチキスの影がある白紙の裏表紙側だけを自動で除外し、左半分の表紙だけを単ページとして出力します。",
     noteEn: "Ignores spine staple marks, flags the blank back cover for removal, and outputs only the printed cover.",
   },
   answer: {
     src: "assets/shot-answer-sheet.png",
     captionJa: "国語模擬解答用紙（原稿用紙グリッド）の単ページ維持",
     captionEn: "Answer-sheet grid kept intact as a single landscape page",
-    noteJa: "原稿用紙マス目や解答欄の縦横罫線グリッドを検出し、見開きと誤判定せず横長1ページのまま維持します。",
+    noteJa: "原稿用紙のマス目や解答欄の縦横の罫線グリッドを検出し、見開きと誤判定せず横長1ページのまま維持します。",
     noteEn: "Recognizes ruled genkoyoshi grids and keeps landscape answer sheets whole instead of splitting them.",
   },
   overlap: {
@@ -35,7 +35,7 @@ const SCENES = {
     src: "assets/shot-batch-logs.png",
     captionJa: "複数PDFの一括処理と詳細判定ログ",
     captionEn: "Multi-PDF batch processing and per-page verdict log",
-    noteJa: "複数のPDFをまとめて無劣化分割し、完了後は Finder / Explorer ボタンから出力ファイルを即座に開けます。",
+    noteJa: "複数のPDFをまとめて無劣化で分割し、完了後は Finder / Explorer ボタンから出力ファイルを即座に開けます。",
     noteEn: "Batch-split multiple PDFs losslessly and reveal each output file directly in macOS Finder or Windows Explorer.",
   },
 };

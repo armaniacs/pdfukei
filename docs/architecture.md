@@ -25,25 +25,25 @@ CLI と GUI は両方ともルートクレート `pdfukei` のロジックを直
 
 ## 2. 2段階見開き自動判定 (`src/detector.rs`)
 
-### Step 1: アスペクト比ゲート
+### Step 1: アスペクト比判定
 各ページの有効ボックス（`CropBox`、未設定時は `MediaBox`、親 `/Pages` からの継承属性も解決）と `/Rotate` から表示サイズ `(display_width, display_height)` を算出します。
 
-- `display_width / display_height < ratio`（デフォルト `1.2`）→ **単ページ維持**
-- `--no-visual` が指定されている場合は Step 2 をスキップして即座に **2分割**
+- `display_width / display_height < ratio`（デフォルト `1.2`）→ 単ページ維持
+- `--no-visual` が指定されている場合は Step 2 をスキップして即座に 2分割
 
 ### Step 2: 中央ノド画像認識判定
 Step 1 を通過したページを `rayon` で並列に処理します。
 
 1. `hayro` で `x_scale = 1.0, y_scale = 1.0`（72dpi 相当）にラスタライズし、白背景合成したグレースケール輝度配列 `L = 0.299R + 0.587G + 0.114B` を生成します。
-2. ページ全体の輝度標準偏差が `10.0` 未満の場合は **白紙ページ** とみなし分割せず維持します。
+2. ページ全体の輝度標準偏差が `10.0` 未満の場合は白紙ページとみなし、分割せずに維持します。
 3. 上下 10%（ヘッダ・ノンブル領域）を除外し、中央の縦帯（全幅の約 4%、最低 1 列）を抽出します。
 4. 縦帯内の各列（column）について縦方向の輝度標準偏差を計算し、その最小値 `min_col_stddev` を求めます。
-   - `min_col_stddev <= gutter_threshold`（デフォルト `18.0`）→ 白余白または一様なノド影あり → **見開き2分割**
-   - `min_col_stddev > gutter_threshold` → 中央をまたぐ図表・イラストあり → **横長単ページ維持**
+   - `min_col_stddev <= gutter_threshold`（デフォルト `18.0`）→ 白余白または一様なノド影あり → 見開き2分割
+   - `min_col_stddev > gutter_threshold` → 中央をまたぐ図表・イラストあり → 横長単ページ維持
 
 ## 3. `/Rotate` 座標系と無劣化クロップ分割 (`src/geometry.rs`, `src/splitter.rs`)
 
-PDF ユーザー空間（左下原点、`+X` 右、`+Y` 上）に対し、時計回り回転 `/Rotate` を考慮した視覚上の「左ページ」「右ページ」の `CropBox` は以下の通りです（`ov = display_width * overlap`）：
+PDF ユーザー空間（左下原点、`+X` 右、`+Y` 上）に対し、時計回り回転 `/Rotate` を考慮した視覚上の「左ページ」「右ページ」の `CropBox` は以下の通りです（`ov = display_width * overlap`）。
 
 | `/Rotate` | 表示サイズ `(W, H)` | 視覚上の左ページ | 視覚上の右ページ |
 | --- | --- | --- | --- |
@@ -53,7 +53,7 @@ PDF ユーザー空間（左下原点、`+X` 右、`+Y` 上）に対し、時計
 | `270°` | `(h, w)` | `[x0, mid_y - ov, x1, y1]` | `[x0, y0, x1, mid_y + ov]` |
 
 - `--rtl` 指定時は出力順を `[右ページ, 左ページ]` に入れ替えます。
-- 分割時は元ページの辞書を複製し、1 枚目に元の `ObjectId` を再利用、2 枚目を新規 `ObjectId` として追加します。`/Contents` や画像ストリームは間接参照のまま共有されるため、再圧縮による画質劣化は発生しません。
+- 分割時は元ページの辞書を複製し、1 枚目に元の `ObjectId` を再利用し、2 枚目を新規 `ObjectId` として追加します。`/Contents` や画像ストリームは間接参照のまま共有されるため、再圧縮による画質劣化は発生しません。
 - 親 `/Pages` ノードから継承されていた `MediaBox` / `Resources` / `Rotate` はページ辞書へ実体化したうえでルート `/Pages` の `/Kids` と `/Count` を再構築します。
 
 ## 4. Tauri GUI IPC (`gui/src-tauri/src/main.rs`)
@@ -63,6 +63,6 @@ PDF ユーザー空間（左下原点、`+X` 右、`+Y` 上）に対し、時計
 | `inspect_pdf_file(path, options)` | Frontend → Rust | 全ページの判定結果・サイズ・回転角を非同期 (`spawn_blocking`) で取得 |
 | `render_page_preview(path, pageNumber, maxWidth)` | Frontend → Rust | 指定ページを `hayro` で PNG 化し Data URL として返却 |
 | `process_batch(files, outputDir, options)` | Frontend → Rust | 複数 PDF を順次分割し、結果サマリーとページ別ログを返却 |
-| `reveal_in_finder(path)` | Frontend → Rust | macOS の `open -R` / Windows の `explorer /select,` で出力ファイルをファイルマネージャ表示 |
-| `pdfukei://progress` | Rust → Frontend | バッチ処理中のファイル単位進捗をリアルタイム通知 |
+| `reveal_in_finder(path)` | Frontend → Rust | macOS の `open -R` / Windows の `explorer /select,` で出力ファイルをファイルマネージャで表示 |
+| `pdfukei://progress` | Rust → Frontend | バッチ処理中のファイル単位の進捗をリアルタイムで通知 |
 | `tauri://drag-drop` | Tauri → Frontend | Finder / エクスプローラーからの複数 PDF ドロップを受け取りキューへ追加 |

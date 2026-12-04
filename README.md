@@ -2,38 +2,38 @@
 
 見開きページと単ページが混在するスキャンPDFを自動判別し、見開きページだけを無劣化で左右の単ページに分割する Rust 製 CLI & デスクトップ GUI（macOS / Windows）ツールです。
 
-- **Web サイト・GUI 利用ガイド (GitHub Pages)**: https://armaniacs.github.io/pdfukei/
+- Web サイト・GUI 利用ガイド (GitHub Pages): https://armaniacs.github.io/pdfukei/
 
 名前は日本神話の「誓約（うけい）」に由来します。1つのページを受け取り、見開きか単ページかを見極めて分割し、新たな単ページ群を生み出します。
 
 ## 特徴
 
-- **無劣化クロップ分割 (`lopdf`)**: 画像の再圧縮・再エンコードを一切行わず、元ページ辞書を複製して `CropBox`（未設定時は `MediaBox` フォールバック）を書き換えることで画質劣化・ファイルサイズ増大を防ぎます。
-- **2段階の見開き自動判定 (`hayro` + `rayon`)**:
-  1. **アスペクト比判定**: `/Rotate`（0 / 90 / 180 / 270度）考慮後の表示アスペクト比（幅 ÷ 高さ）が `--ratio`（デフォルト `1.2`）未満なら単ページとして維持します。
-  2. **中央ノド画像認識判定**: ピュア Rust の PDF レンダラ `hayro` で 72dpi 相当のグレースケール画像を生成し、上下 10%（ヘッダ・ノンブル）を除外した中央縦帯（全幅の約 4%）の各列輝度標準偏差を計算します。ノドの影や白い余白（最小標準偏差 `<= --gutter-threshold`）を検出した場合のみ分割し、中央をまたぐ横長図表や白紙ページは維持します。
-- **外部システムライブラリ不要**: ピュア Rust で完結しているため、`libpdfium` などの外部バイナリなしで単一バイナリとして動作します。
-- **右開き（縦書き書籍・漫画）対応**: `--rtl` オプションで右ページ → 左ページの順に出力できます。
+- 無劣化クロップ分割 (`lopdf`): 画像の再圧縮・再エンコードを一切行わず、元ページ辞書を複製して `CropBox`（未設定時は `MediaBox` にフォールバック）を書き換えることで画質劣化・ファイルサイズ増大を防ぎます。
+- 2段階の見開き自動判定 (`hayro` + `rayon`)
+  1. アスペクト比判定: `/Rotate`（0 / 90 / 180 / 270度）を考慮した表示アスペクト比（幅 ÷ 高さ）が `--ratio`（デフォルト `1.2`）未満なら単ページとして維持します。
+  2. 中央ノド画像認識判定: ピュア Rust の PDF レンダラ `hayro` で 72dpi 相当のグレースケール画像を生成し、上下 10%（ヘッダ・ノンブル）を除外した中央縦帯（全幅の約 4%）の各列の輝度標準偏差を計算します。ノドの影や白い余白（最小標準偏差 `<= --gutter-threshold`）を検出した場合のみ分割し、中央をまたぐ横長図表や白紙ページは維持します。
+- 外部システムライブラリ不要: ピュア Rust で完結しているため、`libpdfium` などの外部バイナリなしで単一バイナリとして動作します。
+- 右開き（縦書き書籍・漫画）対応: `--rtl` オプションで右ページ → 左ページの順に出力できます。
 
 ## 対応環境・GitHub Releases 配布物
 
 `pdfukei` は外部 PDF ライブラリ（`libpdfium` 等）に依存しないピュア Rust 構成です。GitHub Actions による検証対象とリリース配布物は以下の通りです。
 
-| プラットフォーム | GitHub Releases 配布物 (`v*` タグ) | GitHub Actions CI | 動作条件・補足 |
+| OS / アーキテクチャ | GitHub Releases 配布物 (`v*` タグ) | GitHub Actions CI | 動作条件・補足 |
 | --- | --- | --- | --- |
-| **macOS (Apple Silicon / arm64)** | `pdfukei-cli-macos-arm64.tar.gz`<br>`pdfukei-gui-macos-arm64.app.zip` | CLI + GUI | macOS 11 以降（標準 WKWebView）。Intel Mac はソースビルドに対応。未署名のため初回起動時は Gatekeeper の許可が必要です。 |
-| **Windows (x86_64)** | `pdfukei-cli-windows-x86_64.zip`<br>`pdfukei-gui-windows-x86_64.zip` | CLI + GUI | Windows 10 / 11 (64-bit) + WebView2 Runtime（Windows 11 は標準搭載）。未署名のため初回は SmartScreen の確認が出る場合があります。 |
-| **Linux** | （配布アーカイブなし・ソースビルドのみ） | CLI のみ | CLI はピュア Rust で単体動作。GUI をソースビルドする場合は WebKitGTK (`webkit2gtk-4.1` / `gtk3`) の開発パッケージが必要です。 |
+| macOS (Apple Silicon / arm64) | `pdfukei-cli-macos-arm64.tar.gz`<br>`pdfukei-gui-macos-arm64.app.zip` | CLI + GUI | macOS 11 以降（標準 WKWebView）。Intel Mac はソースビルドに対応。未署名のため初回起動時は Gatekeeper の許可が必要です。 |
+| Windows (x86_64) | `pdfukei-cli-windows-x86_64.zip`<br>`pdfukei-gui-windows-x86_64.zip` | CLI + GUI | Windows 10 / 11 (64-bit) + WebView2 Runtime（Windows 11 は標準搭載）。未署名のため初回は SmartScreen の確認が出る場合があります。 |
+| Linux | （配布アーカイブなし・ソースビルドのみ） | CLI のみ | CLI はピュア Rust で単体動作。GUI をソースビルドする場合は WebKitGTK (`webkit2gtk-4.1` / `gtk3`) の開発パッケージが必要です。 |
 
 ### OS ごとの機能差
 
-- **PDF 自動判定・無劣化分割・プレビュー・PDF `/Producer` バージョン記録**: macOS / Windows / Linux すべてで共通動作します。
-- **出力ファイルのフォルダ表示**: macOS は Finder (`open -R`)、Windows は エクスプローラー (`explorer /select,`) に対応しています（Linux GUI は未対応）。
-- **OS 拡張メタデータの自動引き継ぎ**: macOS のみ `kMDItemWhereFroms`（「入手先」）・Finder タグ・コメントを出力ファイルへ引き継ぎます（Windows / Linux ではスキップ）。
+- PDF 自動判定・無劣化分割・プレビュー・PDF `/Producer` バージョン記録: macOS / Windows / Linux すべてで共通して動作します。
+- 出力ファイルのフォルダ表示: macOS は Finder (`open -R`)、Windows はエクスプローラー (`explorer /select,`) に対応しています（Linux GUI は未対応）。
+- OS 拡張メタデータの自動引き継ぎ: macOS のみ `kMDItemWhereFroms`（「入手先」）・Finder タグ・コメントを出力ファイルへ引き継ぎます（Windows / Linux ではスキップ）。
 
 ## インストール
 
-Rust ツールチェーン（1.85 以降）が必要です。macOS (arm64) および Windows (x86_64) 向けのビルド済みアーカイブは [GitHub Releases](https://github.com/armaniacs/pdfukei/releases) からダウンロードできます。
+ソースからビルドする場合は Rust ツールチェーン（1.85 以降）が必要です。macOS (arm64) および Windows (x86_64) 向けのビルド済みアーカイブは [GitHub Releases](https://github.com/armaniacs/pdfukei/releases) からダウンロードできます。
 
 ```bash
 # macOS / Linux: CLI を ~/.local/bin/pdfukei にインストール
@@ -95,10 +95,10 @@ pdfukei -q input.pdf -o output.pdf
 
 ### GUI の主な機能
 
-- **ドラッグ＆ドロップ & 複数 PDF 一括処理**: 複数 PDF をドロップして順番に一括分割し、完了後はワンクリックで出力ファイルを Finder / エクスプローラー表示
-- **分割位置のビジュアルプレビュー**: `hayro` でレンダリングしたページ画像上に、中央の分割ライン・`--overlap` 重なり帯・出力ページ順バッジ（`--rtl` 連動）をリアルタイム表示
-- **オプション設定 UI**: 右開き (`--rtl`)、画像認識 ON/OFF、`--ratio`、`--overlap`、`--gutter-threshold`、出力先フォルダを直感的に変更可能
-- **ページ別判定ログ & リアルタイム進捗**: 全ページの `SPLIT` / `KEEP` 判定理由と処理進捗を表示
+- ドラッグ＆ドロップ & 複数 PDF 一括処理: 複数 PDF をドロップして順番に一括分割し、完了後はワンクリックで出力ファイルを Finder / エクスプローラーで表示
+- 分割位置のビジュアルプレビュー: `hayro` でレンダリングしたページ画像上に、中央の分割ライン・`--overlap` 重なり帯・出力ページ順バッジ（`--rtl` 連動）をリアルタイムで表示
+- オプション設定 UI: 右開き (`--rtl`)、画像認識 ON/OFF、`--ratio`、`--overlap`、`--gutter-threshold`、出力先フォルダを直感的に変更可能
+- ページ別判定ログ & リアルタイム進捗: 全ページの `SPLIT` / `KEEP` 判定理由と処理進捗を表示
 
 ### GUI の起動・ビルド
 
