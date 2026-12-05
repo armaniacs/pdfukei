@@ -1,5 +1,7 @@
 // pdfukei Tauri v2 frontend (zero-build ES module)
 
+import { DEFAULT_OPTIONS, loadSettings, saveSettings } from "./settings.js";
+
 const tauri = window.__TAURI__;
 const invoke = tauri?.core?.invoke;
 const listen = tauri?.event?.listen;
@@ -14,14 +16,7 @@ const state = {
   filter: "all",
   outputDir: null,
   busy: false,
-  options: {
-    directionMode: "auto",
-    ratio: 1.2,
-    overlap: 0.0,
-    noVisual: false,
-    gutterThreshold: 18.0,
-    dropBlankPages: true,
-  },
+  options: { ...DEFAULT_OPTIONS },
   /** Cache rendered PNG data URLs by `${path}::${pageNumber}` */
   previewCache: new Map(),
 };
@@ -128,6 +123,38 @@ function syncOptionLabels() {
   el.gutterRow.classList.toggle("disabled", state.options.noVisual);
   el.optGutter.disabled = state.options.noVisual;
   updateDirectionStatus();
+}
+
+function persistSettings() {
+  saveSettings({
+    options: state.options,
+    outputDir: state.outputDir,
+  });
+}
+
+function applyOptionsToDom() {
+  const dirRadio = el.directionGroup.querySelector(
+    `input[name="direction-mode"][value="${state.options.directionMode}"]`
+  );
+  if (dirRadio) dirRadio.checked = true;
+  el.optVisual.checked = !state.options.noVisual;
+  el.optDropBlank.checked = Boolean(state.options.dropBlankPages);
+  el.optRatio.value = String(state.options.ratio);
+  el.optOverlap.value = String(state.options.overlap);
+  el.optGutter.value = String(state.options.gutterThreshold);
+  syncOptionLabels();
+}
+
+function applyOutputDirToDom() {
+  if (typeof state.outputDir === "string" && state.outputDir.length > 0) {
+    el.outputDirLabel.textContent = state.outputDir;
+    el.outputDirLabel.title = state.outputDir;
+    el.btnResetOutput.hidden = false;
+  } else {
+    el.outputDirLabel.textContent = "元PDFと同じフォルダ";
+    el.outputDirLabel.title = "元PDFと同じフォルダに出力";
+    el.btnResetOutput.hidden = true;
+  }
 }
 
 function updateDirectionStatus() {
@@ -700,9 +727,8 @@ async function chooseOutputDir() {
   });
   if (typeof selected === "string" && selected.length > 0) {
     state.outputDir = selected;
-    el.outputDirLabel.textContent = selected;
-    el.outputDirLabel.title = selected;
-    el.btnResetOutput.hidden = false;
+    applyOutputDirToDom();
+    persistSettings();
   }
 }
 
@@ -725,33 +751,22 @@ function wireEvents() {
   });
 
   el.btnResetOptions.addEventListener("click", () => {
-    state.options = {
-      directionMode: "auto",
-      ratio: 1.2,
-      overlap: 0.0,
-      noVisual: false,
-      gutterThreshold: 18.0,
-      dropBlankPages: true,
-    };
-    const autoDir = el.directionGroup.querySelector('input[name="direction-mode"][value="auto"]');
-    if (autoDir) autoDir.checked = true;
-    el.optVisual.checked = true;
-    el.optDropBlank.checked = true;
-    el.optRatio.value = "1.2";
-    el.optOverlap.value = "0";
-    el.optGutter.value = "18";
-    syncOptionLabels();
+    state.options = { ...DEFAULT_OPTIONS };
+    applyOptionsToDom();
+    persistSettings();
     scheduleReinspect();
   });
 
   el.optDropBlank.addEventListener("change", () => {
     state.options.dropBlankPages = el.optDropBlank.checked;
+    persistSettings();
     scheduleReinspect();
   });
 
   el.directionGroup.addEventListener("change", (e) => {
     if (!(e.target instanceof HTMLInputElement) || e.target.name !== "direction-mode") return;
     state.options.directionMode = e.target.value;
+    persistSettings();
     updateDirectionStatus();
     renderQueue();
     const item = state.queue.find((q) => q.path === state.selectedPath);
@@ -787,6 +802,7 @@ function wireEvents() {
   el.optOverlap.addEventListener("input", () => {
     state.options.overlap = Number(el.optOverlap.value);
     syncOptionLabels();
+    persistSettings();
     const item = state.queue.find((q) => q.path === state.selectedPath);
     const pg = item?.inspection?.pages.find((p) => p.pageNumber === state.currentPage);
     updateSplitOverlay(item, pg);
@@ -795,27 +811,29 @@ function wireEvents() {
   el.optVisual.addEventListener("change", () => {
     state.options.noVisual = !el.optVisual.checked;
     syncOptionLabels();
+    persistSettings();
     scheduleReinspect();
   });
 
   el.optRatio.addEventListener("input", () => {
     state.options.ratio = Number(el.optRatio.value);
     syncOptionLabels();
+    persistSettings();
     scheduleReinspect();
   });
 
   el.optGutter.addEventListener("input", () => {
     state.options.gutterThreshold = Number(el.optGutter.value);
     syncOptionLabels();
+    persistSettings();
     scheduleReinspect();
   });
 
   el.btnChooseOutput.addEventListener("click", () => chooseOutputDir());
   el.btnResetOutput.addEventListener("click", () => {
     state.outputDir = null;
-    el.outputDirLabel.textContent = "元PDFと同じフォルダ";
-    el.outputDirLabel.title = "元PDFと同じフォルダに出力";
-    el.btnResetOutput.hidden = true;
+    applyOutputDirToDom();
+    persistSettings();
   });
 
   el.btnRun.addEventListener("click", () => runBatchSplit());
@@ -889,9 +907,29 @@ function wireEvents() {
   }
 }
 
-syncOptionLabels();
+const restored = loadSettings();
+state.options = { ...restored.options };
+state.outputDir = restored.outputDir;
+applyOptionsToDom();
+applyOutputDirToDom();
 wireEvents();
 renderQueue();
+
+if (invoke && state.outputDir) {
+  invoke("directory_exists", { path: state.outputDir })
+    .then((exists) => {
+      if (!exists && state.outputDir) {
+        state.outputDir = null;
+        applyOutputDirToDom();
+        persistSettings();
+        appendLog(
+          "[設定] 前回の出力先フォルダが見つからないため「元PDFと同じフォルダ」に戻しました",
+          "keep"
+        );
+      }
+    })
+    .catch(() => {});
+}
 
 if (invoke && el.appVersion) {
   invoke("get_app_version")

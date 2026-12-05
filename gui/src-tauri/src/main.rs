@@ -422,6 +422,15 @@ fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
+fn is_existing_directory(path: &str) -> bool {
+    !path.trim().is_empty() && Path::new(path).is_dir()
+}
+
+#[tauri::command]
+fn directory_exists(path: &str) -> bool {
+    is_existing_directory(path)
+}
+
 #[tauri::command]
 fn reveal_in_finder(path: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
@@ -452,6 +461,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             get_app_version,
+            directory_exists,
             inspect_pdf_file,
             render_page_preview,
             process_batch,
@@ -529,5 +539,24 @@ mod tests {
         assert_eq!(parsed.get(&9), Some(&PageOverride::ForceKeep));
         assert_eq!(parsed.get(&3), Some(&PageOverride::ForceSplit));
         assert!(!parsed.contains_key(&2));
+    }
+
+    #[test]
+    fn directory_exists_checks_directory_file_and_missing_paths() {
+        let base =
+            std::env::temp_dir().join(format!("pdfukei-gui-dir-test-{}", std::process::id()));
+        let sub_dir = base.join("out");
+        let file_path = base.join("sample.txt");
+        let missing = base.join("missing");
+
+        std::fs::create_dir_all(&sub_dir).expect("create temp test dir");
+        std::fs::write(&file_path, b"x").expect("create temp test file");
+
+        assert!(is_existing_directory(sub_dir.to_str().unwrap()));
+        assert!(!is_existing_directory(file_path.to_str().unwrap()));
+        assert!(!is_existing_directory(missing.to_str().unwrap()));
+        assert!(!is_existing_directory("   "));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

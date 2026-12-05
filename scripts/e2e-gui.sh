@@ -5,13 +5,15 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_BUNDLE="$ROOT_DIR/dist/pdfukei.app"
 
 echo "==> [GUI E2E 1/4] Checking frontend assets..."
-for f in index.html styles.css app.js; do
+for f in index.html styles.css app.js settings.js; do
   if [[ ! -s "$ROOT_DIR/gui/dist/$f" ]]; then
     echo "FAIL: missing or empty gui/dist/$f" >&2
     exit 1
   fi
 done
 node --check "$ROOT_DIR/gui/dist/app.js"
+node --check "$ROOT_DIR/gui/dist/settings.js"
+node --test "$ROOT_DIR/gui/tests/settings.test.mjs"
 
 echo "==> [GUI E2E 2/4] Running pdfukei-gui backend tests..."
 cargo test -p pdfukei-gui --manifest-path "$ROOT_DIR/Cargo.toml"
