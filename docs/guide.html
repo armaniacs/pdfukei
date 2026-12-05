@@ -148,6 +148,48 @@
             </li>
           </ul>
 
+          <h3 id="package-managers" data-ja="Homebrew / Scoop から導入する" data-en="Install with Homebrew or Scoop">
+            Homebrew / Scoop から導入する
+          </h3>
+          <h4 data-ja="Homebrew (macOS Apple Silicon)" data-en="Homebrew (macOS Apple Silicon)">
+            Homebrew (macOS Apple Silicon)
+          </h4>
+          <p
+            data-ja="armaniacs/homebrew-pdfukei から CLI とデスクトップ GUI（.app）の両方を導入・更新できます。"
+            data-en="Install and update both the CLI and Desktop GUI (.app) from armaniacs/homebrew-pdfukei."
+          >
+            armaniacs/homebrew-pdfukei から CLI とデスクトップ GUI（.app）の両方を導入・更新できます。
+          </p>
+          <pre class="cmd-block"><code>brew install armaniacs/pdfukei/pdfukei
+brew install --cask armaniacs/pdfukei/pdfukei</code></pre>
+          <p
+            class="install-hint"
+            data-ja="Homebrew 7.0 以降で未信頼 Tap エラーが表示された場合は、初回のみ brew trust armaniacs/pdfukei を実行してください。"
+            data-en="On Homebrew 7.0+, if an untrusted tap error appears, run brew trust armaniacs/pdfukei once."
+          >
+            Homebrew 7.0 以降で未信頼 Tap エラーが表示された場合は、初回のみ brew trust armaniacs/pdfukei を実行してください。
+          </p>
+
+          <h4 data-ja="Scoop (Windows x86_64)" data-en="Scoop (Windows x86_64)">
+            Scoop (Windows x86_64)
+          </h4>
+          <p
+            data-ja="pdfukei リポジトリの bucket/ を Scoop bucket として登録して導入できます。"
+            data-en="Add the pdfukei repository as a Scoop bucket and install the CLI and GUI packages."
+          >
+            pdfukei リポジトリの bucket/ を Scoop bucket として登録して導入できます。
+          </p>
+          <pre class="cmd-block"><code>scoop bucket add pdfukei https://github.com/armaniacs/pdfukei
+scoop install pdfukei/pdfukei
+scoop install pdfukei/pdfukei-gui</code></pre>
+          <p
+            class="install-hint"
+            data-ja="GUI パッケージはスタートメニューへ pdfukei を登録し、CLI の pdfukei.exe と衝突しないよう pdfukei-gui コマンドとしてシム登録されます。"
+            data-en="The GUI package registers a Start Menu shortcut (pdfukei) and installs a pdfukei-gui shim so it coexists cleanly with the CLI pdfukei.exe."
+          >
+            GUI パッケージはスタートメニューへ pdfukei を登録し、CLI の pdfukei.exe と衝突しないよう pdfukei-gui コマンドとしてシム登録されます。
+          </p>
+
           <h3 id="first-launch" data-ja="初回起動時に警告が出た場合（macOS / Windows）" data-en="First-launch security prompts (macOS & Windows)">
             初回起動時に警告が出た場合（macOS / Windows）
           </h3>

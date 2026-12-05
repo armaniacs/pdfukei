@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- GitHub Pages (`docs/index.html`, `docs/guide.html`) への Homebrew / Scoop 導入導線を追加
 - Homebrew Tap (`armaniacs/homebrew-pdfukei`: CLI Formula + GUI Cask) および本リポジトリ直下の Scoop Bucket (`bucket/pdfukei.json`, `bucket/pdfukei-gui.json`) を整備
 - マニフェスト生成スクリプト (`scripts/render-package-manifests.py`) とリリースワークフロー (`.github/workflows/release.yml`) によるタグ公開時の Scoop / Homebrew Tap 自動更新連携を追加（`HOMEBREW_TAP_TOKEN` 未設定時は安全にスキップ）
 

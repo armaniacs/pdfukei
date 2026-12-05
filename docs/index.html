@@ -387,6 +387,22 @@
               >
                 pdfukei-gui-macos-arm64.app.zip を展開し、pdfukei.app を「アプリケーション」フォルダへ入れて起動します。
               </p>
+              <p
+                class="install-sub"
+                data-ja="Homebrew でもインストールできます:"
+                data-en="Or install via Homebrew:"
+              >
+                Homebrew でもインストールできます:
+              </p>
+              <pre class="cmd-block"><code>brew install armaniacs/pdfukei/pdfukei
+brew install --cask armaniacs/pdfukei/pdfukei</code></pre>
+              <p
+                class="install-hint"
+                data-ja="Homebrew 7.0 以降で未信頼 Tap エラーが出た場合は初回のみ brew trust armaniacs/pdfukei を実行してください。"
+                data-en="On Homebrew 7.0+, run brew trust armaniacs/pdfukei once if prompted for an untrusted tap."
+              >
+                Homebrew 7.0 以降で未信頼 Tap エラーが出た場合は初回のみ brew trust armaniacs/pdfukei を実行してください。
+              </p>
             </div>
             <div class="install-path">
               <h3 data-ja="Windows (64-bit)" data-en="Windows (64-bit)">
@@ -397,6 +413,23 @@
                 data-en="Extract pdfukei-gui-windows-x86_64.zip and run pdfukei.exe."
               >
                 pdfukei-gui-windows-x86_64.zip を展開し、中の pdfukei.exe を実行します。
+              </p>
+              <p
+                class="install-sub"
+                data-ja="Scoop でもインストールできます:"
+                data-en="Or install via Scoop:"
+              >
+                Scoop でもインストールできます:
+              </p>
+              <pre class="cmd-block"><code>scoop bucket add pdfukei https://github.com/armaniacs/pdfukei
+scoop install pdfukei/pdfukei
+scoop install pdfukei/pdfukei-gui</code></pre>
+              <p
+                class="install-hint"
+                data-ja="GUI はスタートメニューへ登録され、CLI と衝突しないよう pdfukei-gui コマンドとしても利用できます。"
+                data-en="The GUI registers a Start Menu shortcut and exposes a pdfukei-gui shim so it coexists with the CLI."
+              >
+                GUI はスタートメニューへ登録され、CLI と衝突しないよう pdfukei-gui コマンドとしても利用できます。
               </p>
             </div>
           </div>
