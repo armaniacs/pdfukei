@@ -1,0 +1,42 @@
+{
+  "version": "0.9.1",
+  "description": "Losslessly split scanned 2-page spread PDFs into single pages (Desktop GUI)",
+  "homepage": "https://github.com/armaniacs/pdfukei",
+  "license": "Apache-2.0",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/armaniacs/pdfukei/releases/download/v0.9.1/pdfukei-gui-windows-x86_64.zip",
+      "hash": "b35bbfd2e3066618e1c689c76290bb5c27ac405829610c16d3e43330796c606b"
+    }
+  },
+  "bin": [
+    [
+      "pdfukei.exe",
+      "pdfukei-gui"
+    ]
+  ],
+  "shortcuts": [
+    [
+      "pdfukei.exe",
+      "pdfukei"
+    ]
+  ],
+  "notes": [
+    "Requires Microsoft Edge WebView2 Runtime (built into Windows 11).",
+    "The GUI binary is aliased on PATH as 'pdfukei-gui' so it can coexist with the CLI package.",
+    "Because the release binary is currently unsigned, Windows SmartScreen may ask for confirmation on first launch ('More info' -> 'Run anyway')."
+  ],
+  "checkver": {
+    "github": "https://github.com/armaniacs/pdfukei"
+  },
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/armaniacs/pdfukei/releases/download/v$version/pdfukei-gui-windows-x86_64.zip"
+      }
+    },
+    "hash": {
+      "url": "$baseurl/SHA256SUMS.txt"
+    }
+  }
+}

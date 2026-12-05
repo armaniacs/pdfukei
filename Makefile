@@ -41,12 +41,15 @@ icon: ## Regenerate icon.png and icon.icns
 fmt: ## Format all Rust source files
 	$(CARGO) fmt --all
 
-check: ## Run fmt check, clippy, JS and shell script syntax checks
+check: ## Run fmt check, clippy, JS, shell, Python and JSON syntax checks
 	$(CARGO) fmt --all -- --check
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
 	node --check gui/dist/app.js
 	bash -n scripts/build-macos-app.sh
 	bash -n scripts/e2e-gui.sh
+	python3 -m py_compile scripts/render-package-manifests.py
+	python3 -m json.tool bucket/pdfukei.json >/dev/null
+	python3 -m json.tool bucket/pdfukei-gui.json >/dev/null
 
 test: ## Run unit and integration tests across the workspace
 	$(CARGO) test --workspace
