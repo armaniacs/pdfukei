@@ -1,6 +1,6 @@
 # PBI: GUI の設定永続化（前回オプション・出力先フォルダの記憶）
 
-> **ステータス**: `READY`
+> **ステータス**: `DONE`（PR 作成・マージでクローズ）
 > **既実装確認（2026-12-05）**: `grep -rnE "localStorage|sessionStorage|persist|settings|config" gui/dist/ gui/src-tauri/src/` で 0 件（未実装）であることを確認済み。現状 `gui/dist/app.js` は起動ごとに固定の初期値（`directionMode: "auto"`, `ratio: 1.2`, `overlap: 0.0`, `noVisual: false`, `gutterThreshold: 18.0`, `dropBlankPages: true`, `outputDir: null`）へ戻る。
 
 ## ユーザーストーリー
@@ -32,11 +32,11 @@ Scenario: 保存データが破損・範囲外または出力先フォルダが�
 ```
 
 ## 受け入れ基準
-- [ ] 永続化対象として `directionMode`、`ratio`、`overlap`、`noVisual`、`gutterThreshold`、`dropBlankPages`、および `outputDir` が保存・復元される。
-- [ ] `AGENTS.md` の「ゼロビルド GUI フロントエンド」「CLI / GUI のロジック共有」不変条件を守り、`gui/dist/` のみ Vanilla ES Modules で完結させるか、ディレクトリ存在確認等が必要な場合のみ最小限の薄いヘルパを `pdfukei-gui` に置く（判定・オプション範囲の不変条件はコアと矛盾させない）。
-- [ ] 保存データの JSON パース失敗、型不一致、または範囲外値（例: `ratio <= 0` / `overlap >= 0.5` 等）に対して既定値へのフォールバックが行われる。
-- [ ] 保存されていた `outputDir` がディレクトリとして存在しない場合（削除済み・外付けドライブ未接続等）は安全に `null`（入力元と同じフォルダ）へ戻し、必要なら通知ログを残す。
-- [ ] 「既定に戻す（`btn-reset-options`）」および「出力先リセット（`btn-reset-output`）」実行時に永続化データも同期して更新／クリアされる。
+- [x] 永続化対象として `directionMode`、`ratio`、`overlap`、`noVisual`、`gutterThreshold`、`dropBlankPages`、および `outputDir` が保存・復元される。
+- [x] `AGENTS.md` の「ゼロビルド GUI フロントエンド」「CLI / GUI のロジック共有」不変条件を守り、`gui/dist/` のみ Vanilla ES Modules で完結させるか、ディレクトリ存在確認等が必要な場合のみ最小限の薄いヘルパを `pdfukei-gui` に置く（判定・オプション範囲の不変条件はコアと矛盾させない）。
+- [x] 保存データの JSON パース失敗、型不一致、または範囲外値（例: `ratio <= 0` / `overlap >= 0.5` 等）に対して既定値へのフォールバックが行われる。
+- [x] 保存されていた `outputDir` がディレクトリとして存在しない場合（削除済み・外付けドライブ未接続等）は安全に `null`（入力元と同じフォルダ）へ戻し、必要なら通知ログを残す。
+- [x] 「既定に戻す（`btn-reset-options`）」および「出力先リセット（`btn-reset-output`）」実行時に永続化データも同期して更新／クリアされる。
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -84,8 +84,8 @@ grep -rnE "localStorage|sessionStorage|persist|settings|config" gui/dist/ gui/sr
 - `gui/src-tauri/` 側に新規ファイルや依存クレートを追加する場合は `AGENTS.md` の「コアロジックはルートクレート `pdfukei` に集約し、`pdfukei-gui` は薄い IPC ラッパーに留める」に反しないよう注意すること。
 
 ## Definition of Done
-- [ ] 全 BDD シナリオに対応する自動テスト（サニタイズ単体テスト・復元統合テスト・GUI E2E）が実装されパスする
-- [ ] `gui/dist/` がゼロビルドのまま動作し、`./scripts/e2e-gui.sh` がパスする
-- [ ] コードレビュー完了
-- [ ] `make check` および `cargo test --workspace` パス
-- [ ] `README.md`・`CHANGELOG.md` 更新済み
+- [x] 全 BDD シナリオに対応する自動テスト（サニタイズ単体テスト・復元統合テスト・GUI E2E）が実装されパスする
+- [x] `gui/dist/` がゼロビルドのまま動作し、`./scripts/e2e-gui.sh` がパスする
+- [x] コードレビュー完了
+- [x] `make check` および `cargo test --workspace` パス
+- [x] `README.md`・`CHANGELOG.md` 更新済み

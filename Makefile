@@ -45,6 +45,8 @@ check: ## Run fmt check, clippy, JS, shell, Python and JSON syntax checks
 	$(CARGO) fmt --all -- --check
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
 	node --check gui/dist/app.js
+	node --check gui/dist/settings.js
+	node --test gui/tests/settings.test.mjs
 	bash -n scripts/build-macos-app.sh
 	bash -n scripts/e2e-gui.sh
 	python3 -m py_compile scripts/render-package-manifests.py
