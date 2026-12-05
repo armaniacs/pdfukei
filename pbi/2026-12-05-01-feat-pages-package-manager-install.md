@@ -1,6 +1,6 @@
 # PBI: GitHub Pages への Homebrew / Scoop 導入導線追加
 
-> **ステータス**: `READY`
+> **ステータス**: `DONE`（PR 作成・マージでクローズ）
 > **既実装確認（2026-12-05）**: `grep -rnE "brew|scoop|homebrew-pdfukei" docs/` で 0 件（未実装）であることを確認済み。`README.md` のみ Homebrew / Scoop 手順へ更新済みで、公開 Web サイト（`docs/index.html`・`docs/guide.html`）は GitHub Releases 直接ダウンロード案内のみになっている。
 
 ## ユーザーストーリー
@@ -31,10 +31,10 @@ Scenario: GitHub Releases 手動導入や未署名初回起動ガイダンスと
 ```
 
 ## 受け入れ基準
-- [ ] `docs/index.html` のインストール導線セクションに、既存の GitHub Releases 手動導入と並べて Homebrew（CLI / Cask）および Scoop（CLI / GUI）の導入手順（`data-ja` / `data-en` 両対応）が追加されている。
-- [ ] `docs/guide.html` の「1. インストールと起動」セクションに Homebrew Tap・Scoop Bucket の具体的コマンド、Homebrew 7.0+ 向けの `brew trust armaniacs/pdfukei` 注記、および Scoop での `pdfukei` / `pdfukei-gui` 共存説明が日英両対応で記載されている。
-- [ ] `README.md` のインストール節とコマンド表記（`armaniacs/pdfukei/pdfukei`, `https://github.com/armaniacs/pdfukei`, `pdfukei/pdfukei-gui`）が完全一致している。
-- [ ] `docs/styles.css` においてコマンド `<pre><code>` ブロックがデスクトップ・モバイル幅のどちらでも適切に折り返し／横スクロール可能であり、ページ全体の横溢れを起こさない。
+- [x] `docs/index.html` のインストール導線セクションに、既存の GitHub Releases 手動導入と並べて Homebrew（CLI / Cask）および Scoop（CLI / GUI）の導入手順（`data-ja` / `data-en` 両対応）が追加されている。
+- [x] `docs/guide.html` の「1. インストールと起動」セクションに Homebrew Tap・Scoop Bucket の具体的コマンド、Homebrew 7.0+ 向けの `brew trust armaniacs/pdfukei` 注記、および Scoop での `pdfukei` / `pdfukei-gui` 共存説明が日英両対応で記載されている。
+- [x] `README.md` のインストール節とコマンド表記（`armaniacs/pdfukei/pdfukei`, `https://github.com/armaniacs/pdfukei`, `pdfukei/pdfukei-gui`）が完全一致している。
+- [x] `docs/styles.css` においてコマンド `<pre><code>` ブロックがデスクトップ・モバイル幅のどちらでも適切に折り返し／横スクロール可能であり、ページ全体の横溢れを起こさない。
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -81,8 +81,8 @@ grep -rnE "brew|scoop|homebrew-pdfukei" docs/
 - `<pre><code>` に長い URL（`https://github.com/armaniacs/pdfukei`）を含むため、`overflow-x: auto` や `min-width: 0` を付けないと CSS Grid / Flex カラムがモバイル幅で突き抜ける場合がある。
 
 ## Definition of Done
-- [ ] `docs/index.html`・`docs/guide.html` の日英表示とコマンド導線が受け入れ基準をすべて満たす
-- [ ] モバイル幅・デスクトップ幅双方でレイアウト崩れがないことを目視／自動チェックで確認済み
-- [ ] `README.md` のインストール表記と齟齬がない
-- [ ] コードレビュー完了
-- [ ] `make check` および `cargo test --workspace` パス
+- [x] `docs/index.html`・`docs/guide.html` の日英表示とコマンド導線が受け入れ基準をすべて満たす
+- [x] モバイル幅・デスクトップ幅双方でレイアウト崩れがないことを目視／自動チェックで確認済み
+- [x] `README.md` のインストール表記と齟齬がない
+- [x] コードレビュー完了
+- [x] `make check` および `cargo test --workspace` パス

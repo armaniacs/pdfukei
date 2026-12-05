@@ -569,6 +569,10 @@ pre {
   border-top: 1px solid var(--border);
 }
 
+.install-path {
+  min-width: 0;
+}
+
 .install-path h3 {
   margin: 0 0 8px;
   font-size: var(--text-body);
@@ -578,6 +582,24 @@ pre {
 
 .install-path p {
   margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.install-path .install-sub {
+  margin-top: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.install-path .cmd-block {
+  margin: 8px 0;
+  padding: 12px 14px;
+  font-size: 0.8125rem;
+}
+
+.install-hint {
+  margin-top: 8px;
   font-size: var(--text-sm);
   color: var(--text-muted);
 }
