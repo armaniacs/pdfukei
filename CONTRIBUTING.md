@@ -2,42 +2,20 @@
 
 `pdfukei` へのバグ報告、機能提案、Pull Request などの貢献を歓迎します。
 
-## 開発環境の準備
+## 開発環境
 
-- Rust: 1.85 以降（Rust 2024 edition）
-- macOS GUI ビルド: macOS 11 以降（Xcode Command Line Tools）
-- Windows GUI ビルド: Windows 10 / 11 (x86_64 MSVC ツールチェーン + WebView2 Runtime)
-- Linux: CLI はピュア Rust でそのままビルド可。GUI をソースビルドする場合は WebKitGTK (`webkit2gtk-4.1` / `gtk3`) 等のシステムパッケージが必要
-- Node.js（任意）: `gui/dist/app.js` の構文チェックや Tauri CLI 実行用
+Rust 1.85 以降が必要です。OS 別の動作条件は [README.md](README.md) の対応環境表を参照してください。
 
-PDF 処理コアに外部システムライブラリ（`libpdfium` 等）は不要です。
+## ローカル検証
 
-## ローカル検証手順
-
-変更のコミットや PR 作成の前に、以下がすべて通ることを確認してください。
-
-```bash
-# フォーマット
-cargo fmt --all
-
-# Clippy（警告ゼロ）
-cargo clippy --workspace --all-targets -- -D warnings
-
-# テスト実行
-cargo test --workspace
-
-# フロントエンド JS・ビルドスクリプトの構文チェック
-node --check gui/dist/app.js
-bash -n scripts/build-macos-app.sh
-```
+PR 前に `make ci` が通ることを確認してください。
 
 ## Pull Request の方針
 
 1. `main` ブランチからトピックブランチを作成してください。
-2. コミットメッセージは Conventional Commits 形式（`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`）を推奨します。
-3. 新機能やバグ修正には可能な限りユニットテストまたは `tests/integration_test.rs` の結合テストを追加してください。
-4. 設計方針や不変条件については [AGENTS.md](AGENTS.md) および [docs/architecture.md](docs/architecture.md) を参照してください。
+2. コミットメッセージは Conventional Commits 形式を推奨します。
+3. 新機能やバグ修正には可能な限りテストを追加してください（不変条件のガード: `tests/architecture_guard.rs`、`tests/cli_help_parity.rs`）。
 
 ## ライセンス
 
-本リポジトリへのコントリビューションは [Apache-2.0](LICENSE) ライセンスの下で提供されるものとします。
+本リポジトリへのコントリビューションは [Apache-2.0](LICENSE) の下で提供されるものとします。
