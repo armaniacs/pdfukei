@@ -32,12 +32,12 @@ Scenario: リリース前パッケージ検証で不要な巨大アセットの�
 ```
 
 ## 受け入れ基準
-- [ ] `Cargo.toml` に `homepage`（`https://armaniacs.github.io/pdfukei/`）および `exclude`（`docs/`, `gui/`, `pbi/`, `scripts/`, `dist/`, `.github/`, `Makefile` 等、クレート単体ビルド・テストに不要なディレクトリ／ファイル）が追加され、`cargo package --locked` および `cargo package --list` が警告・エラーなしで通る。
-- [ ] `pdfukei` クレートの `cargo publish --dry-run --locked` がローカルおよび CI で成功する。
-- [ ] `.github/workflows/release.yml` に `publish-crates-io` ジョブ（`needs: [build-macos, build-windows]` またはテスト完了後、`permissions: { contents: read, id-token: write }`）が追加されている。
-- [ ] タグ名（`GITHUB_REF_NAME` の先頭 `v` 除去値）と `Cargo.toml` の `[package].version` 一致チェック、および `https://crates.io/api/v1/crates/pdfukei/<version>` による既公開チェック（`200` ならスキップ、`404` なら公開）が組み込まれている。
-- [ ] `rust-lang/crates-io-auth-action@v1` を使った OIDC 認証で `cargo publish --locked` が実行され、長寿命 API トークンをリポジトリに保存しない。
-- [ ] `README.md` のインストール手段に `cargo install pdfukei` が追記され、初回公開・Trusted Publishing 登録手順がドキュメントまたは PBI 完了条件として運用可能になっている。
+- [x] `Cargo.toml` に `homepage`（`https://armaniacs.github.io/pdfukei/`）および `exclude`（`docs/`, `gui/`, `pbi/`, `scripts/`, `dist/`, `.github/`, `Makefile` 等、クレート単体ビルド・テストに不要なディレクトリ／ファイル）が追加され、`cargo package --locked` および `cargo package --list` が警告・エラーなしで通る。
+- [x] `pdfukei` クレートの `cargo publish --dry-run --locked` がローカルおよび CI で成功する。
+- [x] `.github/workflows/release.yml` に `publish-crates-io` ジョブ（`needs: [build-macos, build-windows]` またはテスト完了後、`permissions: { contents: read, id-token: write }`）が追加されている。
+- [x] タグ名（`GITHUB_REF_NAME` の先頭 `v` 除去値）と `Cargo.toml` の `[package].version` 一致チェック、および `https://crates.io/api/v1/crates/pdfukei/<version>` による既公開チェック（`200` ならスキップ、`404` なら公開）が組み込まれている。
+- [x] `rust-lang/crates-io-auth-action@v1` を使った OIDC 認証で `cargo publish --locked` が実行され、長寿命 API トークンをリポジトリに保存しない。
+- [x] `README.md` のインストール手段に `cargo install pdfukei` が追記され、初回公開・Trusted Publishing 登録手順がドキュメントまたは PBI 完了条件として運用可能になっている。
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -86,8 +86,8 @@ cargo package --list --allow-dirty
 - crates.io 側の名前衝突（`pdfukei` が未取得かどうか）は初回手動公開前に `https://crates.io/crates/pdfukei` で確認しておくこと。
 
 ## Definition of Done
-- [ ] `cargo package --list --locked` に不要ファイルが含まれず、`cargo publish --dry-run --locked` が CI・ローカルでパスする
-- [ ] `.github/workflows/release.yml` の `publish-crates-io` ジョブに冪等性チェック・バージョン一致検証・OIDC Trusted Publishing が実装されている
-- [ ] コードレビュー完了
-- [ ] `make check` および `cargo test --workspace` パス
-- [ ] `README.md`・`CHANGELOG.md` 更新済み
+- [x] `cargo package --list --locked` に不要ファイルが含まれず、`cargo publish --dry-run --locked` が CI・ローカルでパスする
+- [x] `.github/workflows/release.yml` の `publish-crates-io` ジョブに冪等性チェック・バージョン一致検証・OIDC Trusted Publishing が実装されている
+- [ ] コードレビュー完了（自己レビュー済み・オーナーレビュー待ち）
+- [x] `make check` および `cargo test --workspace` パス
+- [x] `README.md`・`CHANGELOG.md` 更新済み

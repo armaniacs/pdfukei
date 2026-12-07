@@ -5,6 +5,7 @@ edition = "2024"
 description = "Cross-platform Tauri desktop GUI for pdfukei (macOS & Windows)"
 license = "Apache-2.0"
 repository = "https://github.com/armaniacs/pdfukei"
+publish = false
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
