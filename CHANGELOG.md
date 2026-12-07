@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- エージェント向け不変条件の自動ガードテスト（`tests/architecture_guard.rs`: 無劣化・純 Rust・ゼロビルド GUI・CLI/GUI ロジック共有、`tests/cli_help_parity.rs`: CLI と README オプション表の同期検証）
+- 簡潔なドメイン要約メモ（`docs/domain-notes.md`: 不変条件 5 項、テストコードへのポインタ付き）
+
+### Changed
+- `AGENTS.md`・`CONTRIBUTING.md` を最小ポインタ構成に縮小し、`docs/architecture.md` を削除（各記述はテストコードを正本化）
 - GUI の分割オプションおよび出力先フォルダの自動保存・復元機能（不正データや削除済み出力先フォルダへの安全フォールバック付き）
 - GitHub Pages (`docs/index.html`, `docs/guide.html`) への Homebrew / Scoop 導入導線を追加
 - Homebrew Tap (`armaniacs/homebrew-pdfukei`: CLI Formula + GUI Cask) および本リポジトリ直下の Scoop Bucket (`bucket/pdfukei.json`, `bucket/pdfukei-gui.json`) を整備
