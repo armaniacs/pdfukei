@@ -1,6 +1,6 @@
 # PBI: crates.io への自動公開（Trusted Publishing 対応）
 
-> **ステータス**: `READY`
+> **ステータス**: `DONE`（PR #9 作成・マージでクローズ）
 > **既実装確認（2026-12-05）**: `grep -rnE "crates\.io|cargo publish" .github/ scripts/` で 0 件（未実装）であることを確認済み。`Cargo.toml` には `description`・`license`・`repository`・`readme`・`keywords`・`categories` が設定済みだが、`homepage`・`exclude` および公開ワークフローは未整備。
 
 ## ユーザーストーリー
@@ -88,6 +88,6 @@ cargo package --list --allow-dirty
 ## Definition of Done
 - [x] `cargo package --list --locked` に不要ファイルが含まれず、`cargo publish --dry-run --locked` が CI・ローカルでパスする
 - [x] `.github/workflows/release.yml` の `publish-crates-io` ジョブに冪等性チェック・バージョン一致検証・OIDC Trusted Publishing が実装されている
-- [ ] コードレビュー完了（自己レビュー済み・オーナーレビュー待ち）
+- [x] コードレビュー完了（code-reviewスキル＋自己レビュー、CI 3/3 green、PR #9 でマージ）
 - [x] `make check` および `cargo test --workspace` パス
 - [x] `README.md`・`CHANGELOG.md` 更新済み
