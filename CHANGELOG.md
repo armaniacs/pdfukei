@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.9.2] - 2026-12-07
 
 ### Added
 - エージェント向け不変条件の自動ガードテスト（`tests/architecture_guard.rs`: 無劣化・純 Rust・ゼロビルド GUI・CLI/GUI ロジック共有、`tests/cli_help_parity.rs`: CLI と README オプション表の同期検証）
