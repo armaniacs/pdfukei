@@ -61,6 +61,15 @@ scoop install pdfukei/pdfukei
 scoop install pdfukei/pdfukei-gui
 ```
 
+### crates.io (全 OS・Rust 1.85 以降)
+
+```bash
+# CLI を ~/.cargo/bin/pdfukei にインストール
+cargo install pdfukei
+```
+
+なお、初回の crates.io 公開はオーナーによる手動 `cargo publish` と crates.io 側での Trusted Publishing 登録が必要です（2回目以降のリリースはタグ公開で自動化されます）。
+
 ### ビルド済みアーカイブ・ソースビルド
 
 ソースからビルドする場合は Rust ツールチェーン（1.85 以降）が必要です。macOS (arm64) および Windows (x86_64) 向けのビルド済みアーカイブは [GitHub Releases](https://github.com/armaniacs/pdfukei/releases) からダウンロードできます。

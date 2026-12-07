@@ -25,6 +25,15 @@ jobs:
         run: cargo clippy -p pdfukei --all-targets -- -D warnings
       - name: Test (CLI core)
         run: cargo test -p pdfukei
+      - name: Verify crate package contents
+        run: |
+          cargo package --list -p pdfukei --locked > /tmp/package-list.txt
+          if grep -E '^(docs/|gui/|pbi/|dist/|scripts/|bucket/|\.github/)' /tmp/package-list.txt; then
+            echo "unexpected files in crate package" >&2
+            exit 1
+          fi
+      - name: Dry-run publish to crates.io
+        run: cargo publish -p pdfukei --dry-run --locked
 
   check-workspace-macos:
     name: Workspace CLI + Tauri GUI (macOS)

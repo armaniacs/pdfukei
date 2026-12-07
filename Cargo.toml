@@ -9,9 +9,23 @@ edition = "2024"
 description = "Automatically detect and split two-page spreads in scanned PDFs without quality loss"
 license = "Apache-2.0"
 repository = "https://github.com/armaniacs/pdfukei"
+homepage = "https://armaniacs.github.io/pdfukei/"
 readme = "README.md"
 keywords = ["pdf", "spread", "split", "scan", "cli"]
 categories = ["command-line-utilities", "multimedia::images"]
+exclude = [
+  "docs/",
+  "gui/",
+  "dist/",
+  "pbi/",
+  "scripts/",
+  "bucket/",
+  ".github/",
+  "Makefile",
+  "CONTRIBUTING.md",
+  "AGENTS.md",
+  ".DS_Store",
+]
 
 [dependencies]
 anyhow = "1"
