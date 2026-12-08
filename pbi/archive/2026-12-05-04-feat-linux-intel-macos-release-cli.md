@@ -1,6 +1,6 @@
 # PBI: Linux / Intel Mac 向けビルド済み CLI アーカイブ追加
 
-> **ステータス**: `READY`
+> **ステータス**: `DONE`（PR #12 作成・マージでクローズ）
 > **既実装確認（2026-12-05）**: `grep -rnE "x86_64-apple-darwin|linux-gnu|linux-musl" .github/ scripts/` で 0 件（未実装）であることを確認済み。現状のリリース配布物は macOS arm64 と Windows x86_64 のみであり、Linux と Intel Mac はソースビルド案内のみになっている。
 
 ## ユーザーストーリー
@@ -88,6 +88,6 @@ cat .github/workflows/release.yml
 ## Definition of Done
 - [x] 全 BDD シナリオに対応する自動テスト（レンダラ単体・統合テスト・構文検証）が実装されパスする
 - [x] `.github/workflows/release.yml` の全ジョブ依存関係と成果物名が整合している
-- [ ] コードレビュー完了
+- [x] コードレビュー完了
 - [x] `make check` および `cargo test --workspace` パス
 - [x] `README.md`・`CHANGELOG.md`・`docs/` 対応表更新済み
