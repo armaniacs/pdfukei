@@ -25,6 +25,7 @@ exclude = [
   "CONTRIBUTING.md",
   "AGENTS.md",
   ".DS_Store",
+  "tests/docs_site.rs",
 ]
 
 [dependencies]

@@ -2,7 +2,9 @@
 
 見開きページと単ページが混在するスキャンPDFを自動判別し、見開きページだけを無劣化で左右の単ページに分割する Rust 製 CLI & デスクトップ GUI（macOS / Windows）ツールです。
 
-- Web サイト・GUI 利用ガイド (GitHub Pages): https://armaniacs.github.io/pdfukei/
+- 概要とダウンロード: https://armaniacs.github.io/pdfukei/
+- アプリの利用ガイド: https://armaniacs.github.io/pdfukei/guide.html
+- CLI の説明: https://armaniacs.github.io/pdfukei/cli.html
 
 名前は日本神話の「誓約（うけい）」に由来します。1つのページを受け取り、見開きか単ページかを見極めて分割し、新たな単ページ群を生み出します。
 
@@ -14,22 +16,11 @@
   2. 中央ノド画像認識判定: ピュア Rust の PDF レンダラ `hayro` で 72dpi 相当のグレースケール画像を生成し、上下 10%（ヘッダ・ノンブル）を除外した中央縦帯（全幅の約 4%）の各列の輝度標準偏差を計算します。ノドの影や白い余白（最小標準偏差 `<= --gutter-threshold`）を検出した場合のみ分割し、中央をまたぐ横長図表や白紙ページは維持します。
 - 外部システムライブラリ不要: ピュア Rust で完結しているため、`libpdfium` などの外部バイナリなしで単一バイナリとして動作します。
 - 右開き（縦書き書籍・漫画）対応: `--rtl` オプションで右ページ → 左ページの順に出力できます。
+- 縦書き・横書きの自動判定: PDF の設定やスキャン画像の行の向きから、ページの出力順を決めます。
+- 解答用紙の保護: 原稿用紙のマス目や罫線のあるページは、横長でも分割しません。
+- 白紙の削除: `--drop-blank` で、ほぼ白紙のページと見開きの白紙の片面を取り除きます。
 
-## 対応環境・GitHub Releases 配布物
-
-`pdfukei` は外部 PDF ライブラリ（`libpdfium` 等）に依存しないピュア Rust 構成です。GitHub Actions による検証対象とリリース配布物は以下の通りです。
-
-| OS / アーキテクチャ | GitHub Releases 配布物 (`v*` タグ) | GitHub Actions CI | 動作条件・補足 |
-| --- | --- | --- | --- |
-| macOS (Apple Silicon / arm64) | `pdfukei-cli-macos-arm64.tar.gz`<br>`pdfukei-gui-macos-arm64.app.zip` | CLI + GUI | macOS 11 以降（標準 WKWebView）。Intel Mac はソースビルドに対応。未署名のため初回起動時は Gatekeeper の許可が必要です。 |
-| Windows (x86_64) | `pdfukei-cli-windows-x86_64.zip`<br>`pdfukei-gui-windows-x86_64.zip` | CLI + GUI | Windows 10 / 11 (64-bit) + WebView2 Runtime（Windows 11 は標準搭載）。未署名のため初回は SmartScreen の確認が出る場合があります。 |
-| Linux | （配布アーカイブなし・ソースビルドのみ） | CLI のみ | CLI はピュア Rust で単体動作。GUI をソースビルドする場合は WebKitGTK (`webkit2gtk-4.1` / `gtk3`) の開発パッケージが必要です。 |
-
-### OS ごとの機能差
-
-- PDF 自動判定・無劣化分割・プレビュー・PDF `/Producer` バージョン記録: macOS / Windows / Linux すべてで共通して動作します。
-- 出力ファイルのフォルダ表示: macOS は Finder (`open -R`)、Windows はエクスプローラー (`explorer /select,`) に対応しています（Linux GUI は未対応）。
-- OS 拡張メタデータの自動引き継ぎ: macOS のみ `kMDItemWhereFroms`（「入手先」）・Finder タグ・コメントを出力ファイルへ引き継ぎます（Windows / Linux ではスキップ）。
+解答用紙の保護と白紙の削除は、画像認識を使います（`--no-visual` では働きません）。
 
 ## インストール
 
@@ -61,32 +52,15 @@ scoop install pdfukei/pdfukei
 scoop install pdfukei/pdfukei-gui
 ```
 
-### crates.io (全 OS・Rust 1.85 以降)
+### crates.io (Rust 1.85 以降)
 
 ```bash
-# CLI を ~/.cargo/bin/pdfukei にインストール
 cargo install pdfukei
 ```
 
-なお、初回の crates.io 公開はオーナーによる手動 `cargo publish` と crates.io 側での Trusted Publishing 登録が必要です（2回目以降のリリースはタグ公開で自動化されます）。
+### ビルド済みアーカイブ
 
-### ビルド済みアーカイブ・ソースビルド
-
-ソースからビルドする場合は Rust ツールチェーン（1.85 以降）が必要です。macOS (arm64) および Windows (x86_64) 向けのビルド済みアーカイブは [GitHub Releases](https://github.com/armaniacs/pdfukei/releases) からダウンロードできます。
-
-```bash
-# macOS / Linux: CLI を ~/.local/bin/pdfukei にインストール
-make install-cli
-
-# macOS: CLI (~/.local/bin/pdfukei) と macOS アプリ (/Applications/pdfukei.app) をまとめてインストール
-make install
-
-# インストール先を変更する場合
-make install BIN_DIR="$HOME/.local/bin" APP_DIR="$HOME/Applications"
-
-# 全 OS 共通: cargo install で CLI をインストール (~/.cargo/bin/pdfukei)
-cargo install --path .
-```
+macOS (arm64) と Windows (x86_64) 向けのアーカイブは [GitHub Releases](https://github.com/armaniacs/pdfukei/releases/latest) からダウンロードできます。ソースからのビルドは [CONTRIBUTING](https://github.com/armaniacs/pdfukei/blob/main/CONTRIBUTING.md) を参照してください。
 
 ## 使い方
 
@@ -128,56 +102,30 @@ pdfukei --no-visual --ratio 1.3 scan.pdf
 pdfukei -q input.pdf -o output.pdf
 ```
 
-## デスクトップ GUI アプリ (Tauri: macOS / Windows)
+## 対応環境・GitHub Releases 配布物
 
-`pdfukei-gui` として macOS および Windows 向けのデスクトップ GUI アプリを同梱しています。
+`pdfukei` は外部 PDF ライブラリ（`libpdfium` 等）に依存しないピュア Rust 構成です。GitHub Actions による検証対象とリリース配布物は以下の通りです。
 
-### GUI の主な機能
+| OS / アーキテクチャ | GitHub Releases 配布物 (`v*` タグ) | GitHub Actions CI | 動作条件・補足 |
+| --- | --- | --- | --- |
+| macOS (Apple Silicon / arm64) | `pdfukei-cli-macos-arm64.tar.gz`<br>`pdfukei-gui-macos-arm64.app.zip` | CLI + GUI | macOS 11 以降（標準 WKWebView）。Intel Mac はソースビルドに対応。未署名のため初回起動時は Gatekeeper の許可が必要です。 |
+| Windows (x86_64) | `pdfukei-cli-windows-x86_64.zip`<br>`pdfukei-gui-windows-x86_64.zip` | CLI + GUI | Windows 10 / 11 (64-bit) + WebView2 Runtime（Windows 11 は標準搭載）。未署名のため初回は SmartScreen の確認が出る場合があります。 |
+| Linux | （配布アーカイブなし・ソースビルドのみ） | CLI のみ | CLI はピュア Rust で単体動作。GUI をソースビルドする場合は WebKitGTK (`webkit2gtk-4.1` / `gtk3`) の開発パッケージが必要です。 |
 
-- ドラッグ＆ドロップ & 複数 PDF 一括処理: 複数 PDF をドロップして順番に一括分割し、完了後はワンクリックで出力ファイルを Finder / エクスプローラーで表示
-- 分割位置のビジュアルプレビュー: `hayro` でレンダリングしたページ画像上に、中央の分割ライン・`--overlap` 重なり帯・出力ページ順バッジ（`--rtl` 連動）をリアルタイムで表示
-- オプション設定 UI: 右開き (`--rtl`)、画像認識 ON/OFF、`--ratio`、`--overlap`、`--gutter-threshold`、出力先フォルダを直感的に変更可能（前回の設定と出力先フォルダは自動保存・復元され、存在しない出力先は安全にリセット）
-- ページ別判定ログ & リアルタイム進捗: 全ページの `SPLIT` / `KEEP` 判定理由と処理進捗を表示
+### OS ごとの機能差
 
-### GUI の起動・ビルド
+- PDF 自動判定・無劣化分割・プレビュー・PDF `/Producer` バージョン記録: macOS / Windows / Linux すべてで共通して動作します。
+- 出力ファイルのフォルダ表示: macOS は Finder (`open -R`)、Windows はエクスプローラー (`explorer /select,`) に対応しています（Linux GUI は未対応）。
+- OS 拡張メタデータの自動引き継ぎ: macOS のみ `kMDItemWhereFroms`（「入手先」）・Finder タグ・コメントを出力ファイルへ引き継ぎます（Windows / Linux ではスキップ）。
 
-```bash
-# 開発モードで直接起動 (macOS / Windows 共通)
-cargo run -p pdfukei-gui
+## デスクトップ GUI アプリ (macOS / Windows)
 
-# Windows: リリースビルド (target/release/pdfukei-gui.exe)
-cargo build --release -p pdfukei-gui
+ドラッグ＆ドロップで複数の PDF を処理でき、分割位置と判定をページごとに確認して直せます。使い方は[利用ガイド](https://armaniacs.github.io/pdfukei/guide.html)を参照してください。
 
-# macOS: .app バンドル (dist/pdfukei.app) を作成
-./scripts/build-macos-app.sh
-open dist/pdfukei.app
+## 要望・不具合
 
-# Tauri CLI を使って各 OS のインストーラ等を生成する場合
-npx @tauri-apps/cli build --config gui/src-tauri/tauri.conf.json
-```
-
-## 開発・テスト
-
-`Makefile` からビルド・静的チェック・テスト・E2E・ローカルインストールを実行できます（`make help` で一覧表示）。
-
-```bash
-# デバッグビルド / リリースビルド
-make build
-make release
-
-# フォーマット・Clippy・JS/シェルスクリプト構文チェック
-make check
-
-# ユニットテスト・結合テスト
-make test
-
-# E2E テスト（CLI 実バイナリ E2E + macOS .app バンドル E2E）
-make e2e
-
-# ローカル CI 一括実行 (check + test + e2e)
-make ci
-```
+[GitHub issue](https://github.com/armaniacs/pdfukei/issues) で受け付けています。版、OS、指定したオプション、起きたことを添えてください。issue は公開されるので、ファイル名などの公開したくない情報は書かないでください。
 
 ## ライセンス
 
-[Apache License 2.0](LICENSE) © 2026 Yasuhiro ARAKI
+[Apache License 2.0](https://github.com/armaniacs/pdfukei/blob/main/LICENSE) © 2026 Yasuhiro ARAKI

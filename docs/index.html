@@ -1,486 +1,154 @@
 <!doctype html>
 <html lang="ja">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light dark" />
-    <meta name="description" content="見開きと単ページが混在するスキャンPDFを自動判別し、見開きだけを無劣化で左右分割するデスクトップアプリ（macOS / Windows）および Rust CLI ツール pdfukei。" />
-    <title>pdfukei | 見開きPDFを無劣化で自動分割</title>
-    <link rel="icon" type="image/png" href="assets/icon.png" />
-    <link rel="stylesheet" href="styles.css" />
-  </head>
-  <body>
-    <header class="site-header">
-      <div class="header-inner">
-        <a href="index.html" class="brand-link" aria-label="pdfukei home">
-          <svg viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="color-scheme" content="light dark" />
+<meta name="description" content="見開きと単ページが混在するスキャンPDFを、無劣化で単ページに分割する macOS / Windows アプリ。" />
+<title>pdfukei | 見開きPDFを無劣化で自動分割</title>
+<link rel="icon" type="image/png" href="assets/icon.png" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<header class="site-header">
+<div class="header-inner">
+<a href="index.html" class="brand-link" aria-label="pdfukei home">
+<svg viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
             <rect x="2" y="5" width="10.5" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
             <rect x="15.5" y="5" width="10.5" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
             <line x1="14" y1="2.5" x2="14" y2="25.5" stroke="var(--trim)" stroke-width="1.8" stroke-dasharray="2.5 2.5" stroke-linecap="round" />
           </svg>
-          <span>pdfukei</span>
-        </a>
-
-        <div class="nav-right">
-          <nav class="nav-links" aria-label="Main navigation">
-            <a href="index.html" aria-current="page" data-ja="概要" data-en="Overview">概要</a>
-            <a href="guide.html" data-ja="利用ガイド" data-en="User Guide">利用ガイド</a>
-            <a href="https://github.com/armaniacs/pdfukei" target="_blank" rel="noopener" data-ja="GitHub" data-en="GitHub">GitHub</a>
-          </nav>
-
-          <fieldset class="segmented" aria-label="Language">
-            <legend class="sr-only">Language</legend>
-            <label>
-              <input type="radio" name="site-lang" value="ja" checked />
-              <span>JA</span>
-            </label>
-            <label>
-              <input type="radio" name="site-lang" value="en" />
-              <span>EN</span>
-            </label>
-          </fieldset>
-        </div>
-      </div>
-    </header>
-
-    <main>
-      <!-- Opening Hero: Centered monumental headline + wide interactive app stage -->
-      <section class="hero-surface">
-        <div class="hero-inner">
-          <h1
-            data-ja="見開きPDFだけを、無劣化で正確に切り分ける。"
-            data-en="Split scanned spreads cleanly, without losing a pixel."
-          >
-            見開きPDFだけを、無劣化で正確に切り分ける。
-          </h1>
-
-          <p
-            class="hero-lead"
-            data-ja="縦書き・横書きの自動判別、試験解答用紙の保護、白紙片面の自動削除まで。スキャンPDFをドロップするだけで、読める単ページへ整える macOS / Windows 対応デスクトップアプリです。"
-            data-en="Drop scanned books or Japanese exam PDFs into pdfukei. Available for macOS and Windows, it detects reading order, preserves landscape answer sheets, drops blank halves, and splits spreads losslessly."
-          >
-            縦書き・横書きの自動判別、試験解答用紙の保護、白紙片面の自動削除まで。スキャンPDFをドロップするだけで、読める単ページへ整える macOS / Windows 対応デスクトップアプリです。
-          </p>
-
-          <div class="hero-actions">
-            <a
-              href="https://github.com/armaniacs/pdfukei/releases/latest"
-              target="_blank"
-              rel="noopener"
-              class="btn-primary"
-              data-ja="最新版をダウンロード"
-              data-en="Download Latest Release"
-            >
-              最新版をダウンロード
-            </a>
-            <a
-              href="guide.html"
-              class="btn-secondary"
-              data-ja="GUI 利用ガイドを見る"
-              data-en="Read the User Guide"
-            >
-              GUI 利用ガイドを見る
-            </a>
-          </div>
-
-          <div class="stage-showcase">
-            <fieldset class="segmented stage-controls" aria-label="App preview scenes">
-              <legend class="sr-only">App preview scenes</legend>
-              <label>
-                <input type="radio" name="hero-scene" value="spread" checked />
-                <span data-ja="縦書き見開き" data-en="Vertical spread">縦書き見開き</span>
-              </label>
-              <label>
-                <input type="radio" name="hero-scene" value="cover" />
-                <span data-ja="表紙＋白紙削除" data-en="Blank-half drop">表紙＋白紙削除</span>
-              </label>
-              <label>
-                <input type="radio" name="hero-scene" value="answer" />
-                <span data-ja="解答用紙の保護" data-en="Answer sheet">解答用紙の保護</span>
-              </label>
-              <label>
-                <input type="radio" name="hero-scene" value="overlap" />
-                <span data-ja="ノド重なり調整" data-en="Gutter overlap">ノド重なり調整</span>
-              </label>
-              <label>
-                <input type="radio" name="hero-scene" value="logs" />
-                <span data-ja="一括処理ログ" data-en="Batch logs">一括処理ログ</span>
-              </label>
-            </fieldset>
-
-            <div class="mac-frame">
-              <div class="mac-titlebar">
-                <span class="mac-dots" aria-hidden="true">
-                  <i class="d-close"></i>
-                  <i class="d-min"></i>
-                  <i class="d-max"></i>
-                </span>
-                <span id="stage-caption" class="mac-caption">縦書き見開き問題ページの自動分割プレビュー</span>
-                <span class="mac-spacer" aria-hidden="true"></span>
-              </div>
-              <img
-                id="stage-img"
-                src="assets/shot-spread.png"
-                alt="縦書き見開き問題ページの自動分割プレビュー"
-                width="2360"
-                height="1560"
-              />
-            </div>
-
-            <p id="stage-note" class="stage-note">
-              縦書き本文の行間パターンから右開き（右 → 左）を自動判定し、中央ノドに朱色の裁断ラインを表示します。
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <!-- Editorial Walkthrough of Core Workflows -->
-      <section class="band band-surface">
-        <div class="band-inner">
-          <h2
-            data-ja="スキャンPDF特有の悩みを、画面で確認しながら解決する"
-            data-en="Built for the messy realities of scanned PDFs"
-          >
-            スキャンPDF特有の悩みを、画面で確認しながら解決する
-          </h2>
-          <p
-            class="band-intro"
-            data-ja="単ページと見開きが混在する過去問や書籍PDFでも、実行前にすべてのページの判定結果をプレビューできます。"
-            data-en="Every page is inspected before writing a single file, so you can verify trim lines, blank removal, and page order at a glance."
-          >
-            単ページと見開きが混在する過去問や書籍PDFでも、実行前にすべてのページの判定結果をプレビューできます。
-          </p>
-
-          <div class="feature-row">
-            <div class="feature-copy">
-              <h3
-                data-ja="縦書きと横書きを見分けて、ページ順を自動で合わせる"
-                data-en="Automatic vertical and horizontal reading-order detection"
-              >
-                縦書きと横書きを見分けて、ページ順を自動で合わせる
-              </h3>
-              <p
-                data-ja="本文の行間構造から、国語の入試問題や縦書き文庫は「右開き（右 → 左）」、数学や技術書は「左開き（左 → 右）」と自動判定します。必要に応じて左パネルから手動で切り替えることもできます。"
-                data-en="pdfukei inspects PDF metadata and text-line projection anisotropy to distinguish vertical Japanese layouts (right-to-left) from horizontal layouts (left-to-right), with instant manual override in the sidebar."
-              >
-                本文の行間構造から、国語の入試問題や縦書き文庫は「右開き（右 → 左）」、数学や技術書は「左開き（左 → 右）」と自動判定します。必要に応じて左パネルから手動で切り替えることもできます。
-              </p>
-            </div>
-            <figure class="shot-figure">
-              <img
-                src="assets/shot-spread.png"
-                alt="縦書き見開きページの自動判定と右開き分割ガイド"
-                loading="lazy"
-                width="2360"
-                height="1560"
-              />
-              <figcaption
-                data-ja="縦書き本文を検出し、右ページを「出力 1」、左ページを「出力 2」として自動配置した状態"
-                data-en="Vertical text detected automatically: right half becomes Output 1, left half becomes Output 2."
-              >
-                縦書き本文を検出し、右ページを「出力 1」、左ページを「出力 2」として自動配置した状態
-              </figcaption>
-            </figure>
-          </div>
-
-          <div class="feature-row reverse">
-            <div class="feature-copy">
-              <h3
-                data-ja="表紙の反対側にある白紙ページを自動で取り除く"
-                data-en="Remove nearly blank pages and blank back covers automatically"
-              >
-                表紙の反対側にある白紙ページを自動で取り除く
-              </h3>
-              <p
-                data-ja="冊子を見開きスキャンすると、表紙の隣に白紙の裏表紙やホチキスの影が写り込むことがよくあります。pdfukei は内側の余白密度を解析し、白紙の片面だけを斜線マスクで明示して出力から除外します。"
-                data-en="Booklet scans often pair a printed cover with a blank back cover and spine staple shadows. pdfukei detects blank halves while ignoring staple edges, marks them clearly in the preview, and outputs only the printed side."
-              >
-                冊子を見開きスキャンすると、表紙の隣に白紙の裏表紙やホチキスの影が写り込むことがよくあります。pdfukei は内側の余白密度を解析し、白紙の片面だけを斜線マスクで明示して出力から除外します。
-              </p>
-            </div>
-            <figure class="shot-figure">
-              <img
-                src="assets/shot-cover-blank.png"
-                alt="表紙と白紙裏表紙の見開きで右半分が自動削除対象になっているプレビュー"
-                loading="lazy"
-                width="2360"
-                height="1560"
-              />
-              <figcaption
-                data-ja="右半分の白紙領域を自動検出し、表紙の左半分だけを出力対象にしたプレビュー"
-                data-en="Blank right half flagged for removal so only the left cover page is kept."
-              >
-                右半分の白紙領域を自動検出し、表紙の左半分だけを出力対象にしたプレビュー
-              </figcaption>
-            </figure>
-          </div>
-
-          <div class="feature-row">
-            <div class="feature-copy">
-              <h3
-                data-ja="原稿用紙や解答用紙を誤って真っ二つにしない"
-                data-en="Keep landscape exam answer sheets intact"
-              >
-                原稿用紙や解答用紙を誤って真っ二つにしない
-              </h3>
-              <p
-                data-ja="日本の試験問題PDFでは、問題ページは見開きでも末尾の解答用紙だけは横長1ページという構成が一般的です。縦横の罫線グリッド構造や中央を横断する枠線を認識し、解答用紙を自動で単ページのまま維持します。"
-                data-en="Japanese exam packets frequently end with a single landscape answer sheet filled with genkoyoshi grids. pdfukei detects ruled grid structures and center-crossing borders to keep answer sheets whole."
-              >
-                日本の試験問題PDFでは、問題ページは見開きでも末尾の解答用紙だけは横長1ページという構成が一般的です。縦横の罫線グリッド構造や中央を横断する枠線を認識し、解答用紙を自動で単ページのまま維持します。
-              </p>
-            </div>
-            <figure class="shot-figure">
-              <img
-                src="assets/shot-answer-sheet.png"
-                alt="原稿用紙グリッドの国語模擬解答用紙が単ページ維持と判定されているプレビュー"
-                loading="lazy"
-                width="2360"
-                height="1560"
-              />
-              <figcaption
-                data-ja="解答用紙のグリッド構造を検出し、分割ラインを引かず1ページのまま保護した状態"
-                data-en="Ruled answer-sheet grid recognized and preserved as a single landscape page."
-              >
-                解答用紙のグリッド構造を検出し、分割ラインを引かず1ページのまま保護した状態
-              </figcaption>
-            </figure>
-          </div>
-
-          <div class="feature-row reverse">
-            <div class="feature-copy">
-              <h3
-                data-ja="複数PDFを一括処理し、詳細情報や入手先も引き継ぐ"
-                data-en="Batch-process folders and keep file metadata intact"
-              >
-                複数PDFを一括処理し、詳細情報や入手先も引き継ぐ
-              </h3>
-              <p
-                data-ja="複数のPDFをまとめてドロップして一括分割でき、完了後は Finder（macOS）やエクスプローラー（Windows）で出力先を即座に開けます。全OS共通で PDF 詳細情報の Producer に pdfukei のバージョンを追記し、macOS では Finder の「入手先」やタグも引き継ぎます。"
-                data-en="Drop multiple PDFs to process them sequentially with live progress and per-page logs, then reveal outputs in Finder (macOS) or Explorer (Windows). pdfukei stamps its version into PDF Producer metadata on every OS and preserves Where From and Finder tags on macOS."
-              >
-                複数のPDFをまとめてドロップして一括分割でき、完了後は Finder（macOS）やエクスプローラー（Windows）で出力先を即座に開けます。全OS共通で PDF 詳細情報の Producer に pdfukei のバージョンを追記し、macOS では Finder の「入手先」やタグも引き継ぎます。
-              </p>
-            </div>
-            <figure class="shot-figure">
-              <img
-                src="assets/shot-batch-logs.png"
-                alt="複数PDFの一括処理完了と判定ログ表示画面"
-                loading="lazy"
-                width="2360"
-                height="1560"
-              />
-              <figcaption
-                data-ja="複数PDFの処理結果とページごとの判定ログ。各行のボタンから Finder / エクスプローラーで出力先を開けます"
-                data-en="Batch completion view with per-page verdict logs and one-click Finder or Explorer reveal."
-              >
-                複数PDFの処理結果とページごとの判定ログ。各行のボタンから Finder / エクスプローラーで出力先を開けます
-              </figcaption>
-            </figure>
-          </div>
-        </div>
-      </section>
-
-      <!-- Technical Principles (Flat 3-column hairline grid) -->
-      <section class="band">
-        <div class="band-inner">
-          <h2
-            data-ja="画質も、環境も、シンプルに保つ設計"
-            data-en="Lossless by design, self-contained locally"
-          >
-            画質も、環境も、シンプルに保つ設計
-          </h2>
-          <p
-            class="band-intro"
-            data-ja="すべての処理はお使いの端末（macOS / Windows / Linux CLI）のローカル環境で完結します。外部サーバーへのアップロードや再圧縮は一切行いません。"
-            data-en="Everything runs locally on your computer (macOS, Windows, or Linux CLI) with zero cloud uploads and zero image re-encoding."
-          >
-            すべての処理はお使いの端末（macOS / Windows / Linux CLI）のローカル環境で完結します。外部サーバーへのアップロードや再圧縮は一切行いません。
-          </p>
-
-          <div class="principles-grid">
-            <div class="principle">
-              <h3 data-ja="再圧縮なしの無劣化クロップ" data-en="True lossless CropBox splitting">
-                再圧縮なしの無劣化クロップ
-              </h3>
-              <p
-                data-ja="元ページの画像ストリームを再エンコードせず、ページ辞書を複製して CropBox のみを書き換えます。ファイルサイズも画質もそのままです。"
-                data-en="Instead of rasterizing and re-compressing scans, pdfukei duplicates page dictionaries and rewrites only CropBox coordinates, keeping original image streams untouched."
-              >
-                元ページの画像ストリームを再エンコードせず、ページ辞書を複製して CropBox のみを書き換えます。ファイルサイズも画質もそのままです。
-              </p>
-            </div>
-
-            <div class="principle">
-              <h3 data-ja="回転ページも正確に計算" data-en="Accurate rotation handling">
-                回転ページも正確に計算
-              </h3>
-              <p
-                data-ja="90度・180度・270度の /Rotate が付いたスキャンPDFでも、表示上の向きに合わせて左右の分割座標と出力順を正しく算出します。"
-                data-en="Pages rotated by 90, 180, or 270 degrees are normalized in display coordinates before splitting, keeping visual left and right pages exact."
-              >
-                90度・180度・270度の /Rotate が付いたスキャンPDFでも、表示上の向きに合わせて左右の分割座標と出力順を正しく算出します。
-              </p>
-            </div>
-
-            <div class="principle">
-              <h3 data-ja="外部ライブラリ不要のピュアRust" data-en="Pure Rust, zero external libraries">
-                外部ライブラリ不要のピュアRust
-              </h3>
-              <p
-                data-ja="PDF解析とレンダリングを Rust だけで完結させています。CLI で自動化したい場合は GitHub リポジトリからコマンドライン版も利用できます。"
-                data-en="Built in pure Rust with Tauri v2 and hayro, requiring no system PDFium install. Need shell automation? Grab the matching CLI from GitHub."
-              >
-                PDF解析とレンダリングを Rust だけで完結させています。CLI で自動化したい場合は GitHub リポジトリからコマンドライン版も利用できます。
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Quick Start CTA Band -->
-      <section class="band band-surface">
-        <div class="band-inner">
-          <h2
-            data-ja="今すぐ pdfukei を使い始める"
-            data-en="Get started with pdfukei"
-          >
-            今すぐ pdfukei を使い始める
-          </h2>
-          <p
-            class="band-intro"
-            data-ja="macOS・Windows 向けのビルド済みアプリを GitHub Releases から無料でダウンロードできます。外部サーバーへの送信は一切なく、展開してすぐにお使いいただけます。"
-            data-en="Download free prebuilt apps for macOS and Windows directly from GitHub Releases. Unpack and run locally with zero cloud uploads."
-          >
-            macOS・Windows 向けのビルド済みアプリを GitHub Releases から無料でダウンロードできます。外部サーバーへの送信は一切なく、展開してすぐにお使いいただけます。
-          </p>
-
-          <div class="cta-actions">
-            <a
-              href="https://github.com/armaniacs/pdfukei/releases/latest"
-              target="_blank"
-              rel="noopener"
-              class="btn-primary"
-              data-ja="GitHub Releases からダウンロード"
-              data-en="Download from GitHub Releases"
-            >
-              GitHub Releases からダウンロード
-            </a>
-            <a
-              href="guide.html"
-              class="btn-secondary"
-              data-ja="詳しい利用ガイドを見る"
-              data-en="Open the User Guide"
-            >
-              詳しい利用ガイドを見る
-            </a>
-          </div>
-
-          <div class="install-paths">
+<span>pdfukei</span>
+</a>
+<div class="nav-right">
+<nav class="nav-links" aria-label="Main navigation">
+<a href="index.html" aria-current="page">概要</a>
+<a href="guide.html">利用ガイド</a>
+<a href="cli.html">CLI</a>
+<a href="https://github.com/armaniacs/pdfukei">GitHub</a>
+<a href="en/index.html" lang="en" hreflang="en">English</a>
+</nav>
+</div>
+</div>
+</header>
+<main>
+<section id="top" class="hero-surface"><div class="hero-inner">
+<h1>見開きPDFだけを、無劣化で正確に切り分ける。</h1>
+<p class="hero-lead">スキャンした本や試験問題のPDFをドロップするだけ。見開きと単ページを見分けて、読みやすい単ページのPDFにする macOS / Windows アプリです。</p>
+<div class="hero-actions">
+<a href="https://github.com/armaniacs/pdfukei/releases/latest" class="btn-primary">最新版をダウンロード</a>
+<a href="guide.html" class="btn-secondary">利用ガイドを見る</a>
+</div>
+<div class="stage-showcase"><div class="mac-frame">
+<img src="assets/shot-spread.png" alt="縦書き見開きページの分割プレビュー" width="2360" height="1560" />
+</div></div>
+</div></section>
+<section id="problems" class="band band-surface"><div class="band-inner">
+<h2>スキャンPDFの困りごとを、画面で確認しながら解決</h2>
+<div class="feature-row"><div class="feature-copy">
+<h3>見開きと単ページが混ざっている</h3>
+<p>見開きのページだけを左右に分けます。縦書きは右から、横書きは左からと、ページの順番も自動で判定します。</p>
+</div>
+<figure class="shot-figure">
+<img src="assets/shot-spread.png" alt="縦書き見開きの分割プレビュー" loading="lazy" width="2360" height="1560" />
+</figure>
+</div>
+<div class="feature-row reverse"><div class="feature-copy">
+<h3>表紙の裏が白紙になっている</h3>
+<p>ほぼ白紙のページや、見開きの白紙の片面を取り除きます。削除する範囲は実行前に斜線で表示します。</p>
+</div>
+<figure class="shot-figure">
+<img src="assets/shot-cover-blank.png" alt="白紙の片面が削除対象のプレビュー" loading="lazy" width="2360" height="1560" />
+</figure>
+</div>
+<div class="feature-row"><div class="feature-copy">
+<h3>解答用紙まで真っ二つにされる</h3>
+<p>原稿用紙のマス目や解答欄の罫線を見つけて、横長の1ページのまま残します。判定が違えば、ページごとに直せます。</p>
+</div>
+<figure class="shot-figure">
+<img src="assets/shot-answer-sheet.png" alt="解答用紙が単ページ維持のプレビュー" loading="lazy" width="2360" height="1560" />
+</figure>
+</div>
+</div></section>
+<section id="steps" class="band"><div class="band-inner">
+<h2>使い方は3ステップ</h2>
+<div class="principles-grid">
+<div class="principle">
+<h3>1. ドロップする</h3>
+<p>PDFをアプリに入れます。複数まとめて入れられます。</p>
+</div>
+<div class="principle">
+<h3>2. 確認する</h3>
+<p>分割線と判定理由をページごとに確認し、必要なら直します。</p>
+</div>
+<div class="principle">
+<h3>3. 実行する</h3>
+<p>「分割を実行」を押すと、&lt;元の名前&gt;_single.pdf ができます。元のPDFは変わりません。</p>
+</div>
+</div>
+</div></section>
+<section id="install" class="band band-surface"><div class="band-inner">
+<h2>インストール</h2>
+<div class="cta-actions">
+<a href="https://github.com/armaniacs/pdfukei/releases/latest" class="btn-primary">GitHub Releases からダウンロード</a>
+</div>
+<div class="install-paths">
             <div class="install-path">
-              <h3 data-ja="macOS (Apple Silicon)" data-en="macOS (Apple Silicon)">
-                macOS (Apple Silicon)
-              </h3>
+              <h3>macOS (Apple Silicon)</h3>
+              <p>pdfukei-gui-macos-arm64.app.zip を展開し、pdfukei.app を「アプリケーション」フォルダへ入れて起動します。</p>
               <p
-                data-ja="pdfukei-gui-macos-arm64.app.zip を展開し、pdfukei.app を「アプリケーション」フォルダへ入れて起動します。"
-                data-en="Unzip pdfukei-gui-macos-arm64.app.zip, move pdfukei.app into Applications, and launch it."
-              >
-                pdfukei-gui-macos-arm64.app.zip を展開し、pdfukei.app を「アプリケーション」フォルダへ入れて起動します。
-              </p>
-              <p
-                class="install-sub"
-                data-ja="Homebrew でもインストールできます:"
-                data-en="Or install via Homebrew:"
-              >
-                Homebrew でもインストールできます:
-              </p>
+                class="install-sub">Homebrew でもインストールできます:</p>
               <pre class="cmd-block"><code>brew install armaniacs/pdfukei/pdfukei
 brew install --cask armaniacs/pdfukei/pdfukei</code></pre>
               <p
-                class="install-hint"
-                data-ja="Homebrew 7.0 以降で未信頼 Tap エラーが出た場合は初回のみ brew trust armaniacs/pdfukei を実行してください。"
-                data-en="On Homebrew 7.0+, run brew trust armaniacs/pdfukei once if prompted for an untrusted tap."
-              >
-                Homebrew 7.0 以降で未信頼 Tap エラーが出た場合は初回のみ brew trust armaniacs/pdfukei を実行してください。
-              </p>
+                class="install-hint">Homebrew 7.0 以降で未信頼 Tap エラーが出た場合は初回のみ brew trust armaniacs/pdfukei を実行してください。</p>
             </div>
             <div class="install-path">
-              <h3 data-ja="Windows (64-bit)" data-en="Windows (64-bit)">
-                Windows (64-bit)
-              </h3>
+              <h3>Windows (64-bit)</h3>
+              <p>pdfukei-gui-windows-x86_64.zip を展開し、中の pdfukei.exe を実行します。</p>
               <p
-                data-ja="pdfukei-gui-windows-x86_64.zip を展開し、中の pdfukei.exe を実行します。"
-                data-en="Extract pdfukei-gui-windows-x86_64.zip and run pdfukei.exe."
-              >
-                pdfukei-gui-windows-x86_64.zip を展開し、中の pdfukei.exe を実行します。
-              </p>
-              <p
-                class="install-sub"
-                data-ja="Scoop でもインストールできます:"
-                data-en="Or install via Scoop:"
-              >
-                Scoop でもインストールできます:
-              </p>
+                class="install-sub">Scoop でもインストールできます:</p>
               <pre class="cmd-block"><code>scoop bucket add pdfukei https://github.com/armaniacs/pdfukei
 scoop install pdfukei/pdfukei
 scoop install pdfukei/pdfukei-gui</code></pre>
               <p
-                class="install-hint"
-                data-ja="GUI はスタートメニューへ登録され、CLI と衝突しないよう pdfukei-gui コマンドとしても利用できます。"
-                data-en="The GUI registers a Start Menu shortcut and exposes a pdfukei-gui shim so it coexists with the CLI."
-              >
-                GUI はスタートメニューへ登録され、CLI と衝突しないよう pdfukei-gui コマンドとしても利用できます。
-              </p>
+                class="install-hint">GUI はスタートメニューへ登録され、CLI と衝突しないよう pdfukei-gui コマンドとしても利用できます。</p>
             </div>
           </div>
 
           <p class="cta-note">
-            <span
-              data-ja="Apache-2.0 オープンソース・無料・完全ローカル処理。未署名アプリのため初回起動時は Gatekeeper（macOS）または SmartScreen（Windows）の許可が必要です。"
-              data-en="Open-source (Apache-2.0), free, and 100% local processing. Unsigned binaries may prompt Gatekeeper (macOS) or SmartScreen (Windows) on first launch."
-            >
-              Apache-2.0 オープンソース・無料・完全ローカル処理。未署名アプリのため初回起動時は Gatekeeper（macOS）または SmartScreen（Windows）の許可が必要です。
-            </span>
-            <a
-              href="guide.html#first-launch"
-              data-ja="初回起動の手順を見る →"
-              data-en="See first-launch steps →"
-            >
-              初回起動の手順を見る →
-            </a>
-          </p>
-
-          <details class="dev-source-build">
-            <summary
-              data-ja="開発者・Intel Mac・Linux 向け: ソースからビルドする"
-              data-en="For developers, Intel Macs, and Linux: Build from source"
-            >
-              開発者・Intel Mac・Linux 向け: ソースからビルドする
-            </summary>
-            <pre class="cmd-block"><code># macOS: ソースからビルドして /Applications/pdfukei.app に導入
-git clone https://github.com/armaniacs/pdfukei.git
-cd pdfukei
-make install-app
-
-# Windows: リリースビルド
-cargo build --release -p pdfukei-gui</code></pre>
-          </details>
-        </div>
-      </section>
-    </main>
-
-    <footer class="site-footer">
-      <div class="footer-inner">
-        <span>pdfukei (Apache-2.0)</span>
-        <div class="footer-links">
-          <a href="https://github.com/armaniacs/pdfukei/releases/latest" target="_blank" rel="noopener" data-ja="ダウンロード (Releases)" data-en="Releases">ダウンロード (Releases)</a>
-          <a href="guide.html" data-ja="利用ガイド" data-en="User Guide">利用ガイド</a>
-          <a href="https://github.com/armaniacs/pdfukei" target="_blank" rel="noopener" data-ja="GitHub (CLI・ソースコード)" data-en="GitHub (CLI & Source)">GitHub (CLI・ソースコード)</a>
-          <a href="https://github.com/armaniacs/pdfukei/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0</a>
-        </div>
-      </div>
-    </footer>
-
-    <script type="module" src="site.js"></script>
-  </body>
+<span>未署名のアプリのため、初回起動時に確認が表示されます。</span>
+<a href="guide.html#first-launch">初回起動の手順を見る</a>
+</p>
+</div></section>
+<section id="trust" class="band"><div class="band-inner">
+<h2>安心して使えるように</h2>
+<div class="principles-grid">
+<div class="principle">
+<h3>画質が落ちない</h3>
+<p>画像を再圧縮しません。ページの表示範囲（CropBox）だけを書き換えます。</p>
+</div>
+<div class="principle">
+<h3>端末の中で完結</h3>
+<p>PDFを外部へ送信しません。</p>
+</div>
+<div class="principle">
+<h3>オープンソース</h3>
+<p>Apache-2.0 で公開している無料のツールです。</p>
+</div>
+</div>
+</div></section>
+</main>
+<footer class="site-footer">
+<div class="footer-inner">
+<span>pdfukei (Apache-2.0)</span>
+<div class="footer-links">
+<a href="https://github.com/armaniacs/pdfukei/releases/latest">ダウンロード</a>
+<a href="https://github.com/armaniacs/pdfukei/issues">要望・不具合</a>
+<a href="https://github.com/armaniacs/pdfukei/blob/main/LICENSE">Apache-2.0</a>
+</div>
+</div>
+</footer>
+<script type="module" src="site.js"></script>
+</body>
 </html>

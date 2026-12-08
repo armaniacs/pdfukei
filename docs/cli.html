@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="color-scheme" content="light dark" />
+<meta name="description" content="pdfukei コマンドライン版の導入とオプション。" />
+<title>pdfukei | CLI</title>
+<link rel="icon" type="image/png" href="assets/icon.png" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<header class="site-header solid">
+<div class="header-inner">
+<a href="index.html" class="brand-link" aria-label="pdfukei home">
+<svg viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
+            <rect x="2" y="5" width="10.5" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+            <rect x="15.5" y="5" width="10.5" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+            <line x1="14" y1="2.5" x2="14" y2="25.5" stroke="var(--trim)" stroke-width="1.8" stroke-dasharray="2.5 2.5" stroke-linecap="round" />
+          </svg>
+<span>pdfukei</span>
+</a>
+<div class="nav-right">
+<nav class="nav-links" aria-label="Main navigation">
+<a href="index.html">概要</a>
+<a href="guide.html">利用ガイド</a>
+<a href="cli.html" aria-current="page">CLI</a>
+<a href="https://github.com/armaniacs/pdfukei">GitHub</a>
+<a href="en/cli.html" lang="en" hreflang="en">English</a>
+</nav>
+</div>
+</div>
+</header>
+<div class="guide-layout">
+<aside class="guide-toc">
+<p class="guide-toc-title">目次</p>
+<ul>
+<li><a href="#install">導入</a>
+</li>
+<li><a href="#examples">使用例</a>
+</li>
+<li><a href="#options">オプション</a>
+</li>
+<li><a href="#gui-differences">アプリとの違い</a>
+</li>
+</ul></aside>
+<article class="guide-article">
+<h1>コマンドライン版</h1>
+<p class="guide-lead">アプリと同じ判定と分割を、ターミナルやスクリプトから使えます。</p>
+<section id="install" class="guide-section">
+<h2>導入</h2>
+<h3>crates.io (Rust 1.85 以降)</h3>
+<pre class="cmd-block"><code>cargo install pdfukei</code></pre>
+<h3>Homebrew (macOS Apple Silicon)</h3>
+<pre class="cmd-block"><code>brew install armaniacs/pdfukei/pdfukei</code></pre>
+<h3>Scoop (Windows x86_64)</h3>
+<pre class="cmd-block"><code>scoop bucket add pdfukei https://github.com/armaniacs/pdfukei
+scoop install pdfukei/pdfukei</code></pre>
+<h3>ビルド済みアーカイブ</h3>
+<p><a href="https://github.com/armaniacs/pdfukei/releases/latest">GitHub Releases から macOS (arm64) と Windows (x86_64) 版をダウンロードできます。</a>
+</p>
+</section>
+<section id="examples" class="guide-section">
+<h2>使用例</h2>
+<pre class="cmd-block"><code># 基本実行（出力は book_single.pdf）
+pdfukei book.pdf
+
+# 右開きで中央に 2% の重なりを残す
+pdfukei --rtl --overlap 0.02 manga.pdf -o manga_out.pdf
+
+# 画像認識を使わず、縦横比だけで分割
+pdfukei --no-visual --ratio 1.3 scan.pdf
+
+# ログを抑えて出力先を指定
+pdfukei -q input.pdf -o output.pdf
+
+# 1 と 9 ページは分割せず、白紙は削除
+pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
+</section>
+<section id="options" class="guide-section">
+<h2>オプション</h2>
+<p>書式は pdfukei [OPTIONS] &lt;INPUT&gt; です。</p>
+<div class="spec-table-wrap"><table class="spec-table"><thead><tr>
+<th>オプション</th>
+<th>初期値</th>
+<th>説明</th>
+</tr></thead><tbody>
+<tr>
+<td><code>-o, --output &lt;OUTPUT&gt;</code></td>
+<td><code>&lt;input&gt;_single.pdf</code></td>
+<td>出力先のPDF</td>
+</tr>
+<tr>
+<td><code>--direction &lt;MODE&gt;</code></td>
+<td><code>auto</code></td>
+<td>ページの順番（auto / rtl / ltr）</td>
+</tr>
+<tr>
+<td><code>--rtl</code></td>
+<td>-</td>
+<td>右開きにする（--direction より優先）</td>
+</tr>
+<tr>
+<td><code>--ratio &lt;FLOAT&gt;</code></td>
+<td><code>1.2</code></td>
+<td>見開き候補とみなす縦横比（幅 ÷ 高さ）</td>
+</tr>
+<tr>
+<td><code>--overlap &lt;FLOAT&gt;</code></td>
+<td><code>0.0</code></td>
+<td>中央の重なり割合（0.02 で全幅の 2%）</td>
+</tr>
+<tr>
+<td><code>--no-visual</code></td>
+<td>-</td>
+<td>画像認識を使わず縦横比だけで判定。白紙の削除と解答用紙の保護も働かない</td>
+</tr>
+<tr>
+<td><code>--gutter-threshold &lt;FLOAT&gt;</code></td>
+<td><code>18.0</code></td>
+<td>ノドとみなす輝度標準偏差の上限</td>
+</tr>
+<tr>
+<td><code>--drop-blank</code></td>
+<td>-</td>
+<td>ほぼ白紙のページと片面を削除</td>
+</tr>
+<tr>
+<td><code>--keep-pages &lt;PAGES&gt;</code></td>
+<td>-</td>
+<td>分割しないページ（例: 1,9）</td>
+</tr>
+<tr>
+<td><code>--split-pages &lt;PAGES&gt;</code></td>
+<td>-</td>
+<td>必ず分割するページ（例: 2,5）</td>
+</tr>
+<tr>
+<td><code>--drop-pages &lt;PAGES&gt;</code></td>
+<td>-</td>
+<td>出力から外すページ（例: 1,10）</td>
+</tr>
+<tr>
+<td><code>-q, --quiet</code></td>
+<td>-</td>
+<td>ページごとのログを出さない</td>
+</tr>
+</tbody></table></div>
+</section>
+<section id="gui-differences" class="guide-section">
+<h2>アプリとの違い</h2>
+<ul>
+<li>白紙の自動削除は、CLI では --drop-blank を付けたときだけ働きます。アプリでは初期状態でオンです。</li>
+<li>CLI が1回に処理するファイルは1つです。</li>
+<li>CLI には分割前のプレビューがありません。</li>
+</ul>
+</section>
+</article></div>
+<footer class="site-footer">
+<div class="footer-inner">
+<span>pdfukei (Apache-2.0)</span>
+<div class="footer-links">
+<a href="https://github.com/armaniacs/pdfukei/releases/latest">ダウンロード</a>
+<a href="https://github.com/armaniacs/pdfukei/issues">要望・不具合</a>
+<a href="https://github.com/armaniacs/pdfukei/blob/main/LICENSE">Apache-2.0</a>
+</div>
+</div>
+</footer>
+</body>
+</html>

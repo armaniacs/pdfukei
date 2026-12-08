@@ -1,274 +1,343 @@
 <!doctype html>
 <html lang="ja">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light dark" />
-    <meta name="description" content="デスクトップアプリ pdfukei（macOS / Windows）の完全利用ガイド。対応環境、GitHub Releases 導入、ドラッグ＆ドロップ、縦書き自動判定、解答用紙保護、白紙片面削除、ページ別手動切替を解説します。" />
-    <title>pdfukei | デスクトップ GUI 利用ガイド</title>
-    <link rel="icon" type="image/png" href="assets/icon.png" />
-    <link rel="stylesheet" href="styles.css" />
-  </head>
-  <body>
-    <header class="site-header solid">
-      <div class="header-inner">
-        <a href="index.html" class="brand-link" aria-label="pdfukei home">
-          <svg viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="color-scheme" content="light dark" />
+<meta name="description" content="pdfukei デスクトップアプリの導入と使い方。" />
+<title>pdfukei | 利用ガイド</title>
+<link rel="icon" type="image/png" href="assets/icon.png" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<header class="site-header solid">
+<div class="header-inner">
+<a href="index.html" class="brand-link" aria-label="pdfukei home">
+<svg viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
             <rect x="2" y="5" width="10.5" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
             <rect x="15.5" y="5" width="10.5" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
             <line x1="14" y1="2.5" x2="14" y2="25.5" stroke="var(--trim)" stroke-width="1.8" stroke-dasharray="2.5 2.5" stroke-linecap="round" />
           </svg>
-          <span>pdfukei</span>
-        </a>
+<span>pdfukei</span>
+</a>
+<div class="nav-right">
+<nav class="nav-links" aria-label="Main navigation">
+<a href="index.html">概要</a>
+<a href="guide.html" aria-current="page">利用ガイド</a>
+<a href="cli.html">CLI</a>
+<a href="https://github.com/armaniacs/pdfukei">GitHub</a>
+<a href="en/guide.html" lang="en" hreflang="en">English</a>
+</nav>
+</div>
+</div>
+</header>
+<div class="guide-layout">
+<aside class="guide-toc">
+<p class="guide-toc-title">目次</p>
+<ul>
+<li><a href="#install">1. 導入と初回起動</a>
+</li>
+<li><a href="#workflow">2. 基本の流れ</a>
+</li>
+<li><a href="#review">3. 判定を確認して直す</a>
+</li>
+<li><a href="#batch-metadata">4. 一括処理と出力先</a>
+</li>
+<li><a href="#troubleshooting">5. 困ったとき</a>
+</li>
+</ul></aside>
+<article class="guide-article">
+<h1>利用ガイド</h1>
+<p class="guide-lead">デスクトップアプリの導入から、判定の直し方までを説明します。</p>
+<section id="install" class="guide-section">
+<h2>1. 導入と初回起動</h2>
 
-        <div class="nav-right">
-          <nav class="nav-links" aria-label="Main navigation">
-            <a href="index.html" data-ja="概要" data-en="Overview">概要</a>
-            <a href="guide.html" aria-current="page" data-ja="利用ガイド" data-en="User Guide">利用ガイド</a>
-            <a href="https://github.com/armaniacs/pdfukei" target="_blank" rel="noopener" data-ja="GitHub" data-en="GitHub">GitHub</a>
-          </nav>
+          <p>pdfukei は外部 PDF ライブラリ（PDFium など）を必要としないピュア Rust 製アプリです。GitHub Releases のビルド済みアーカイブをダウンロードして利用することを推奨しており、Rust 1.85 以降でソースからビルドして利用することもできます。</p>
 
-          <fieldset class="segmented" aria-label="Language">
-            <legend class="sr-only">Language</legend>
-            <label>
-              <input type="radio" name="site-lang" value="ja" checked />
-              <span>JA</span>
-            </label>
-            <label>
-              <input type="radio" name="site-lang" value="en" />
-              <span>EN</span>
-            </label>
-          </fieldset>
-        </div>
-      </div>
-    </header>
-
-    <div class="guide-layout">
-      <!-- Sticky Table of Contents -->
-      <aside class="guide-toc" aria-label="Guide sections">
-        <p class="guide-toc-title" data-ja="目次" data-en="Contents">目次</p>
-        <ul>
-          <li><a href="#install" data-ja="1. インストールと起動" data-en="1. Install & Launch">1. インストールと起動</a></li>
-          <li><a href="#workflow" data-ja="2. 基本の分割手順" data-en="2. Basic Workflow">2. 基本の分割手順</a></li>
-          <li><a href="#direction" data-ja="3. 縦書き・横書きの自動検出" data-en="3. Auto Reading Order">3. 縦書き・横書きの自動検出</a></li>
-          <li><a href="#blank-drop" data-ja="4. 白紙ページ・片面の自動削除" data-en="4. Blank Page & Half Removal">4. 白紙ページ・片面の自動削除</a></li>
-          <li><a href="#answer-sheet" data-ja="5. 解答用紙・図表の保護" data-en="5. Answer Sheets & Figures">5. 解答用紙・図表の保護</a></li>
-          <li><a href="#manual-override" data-ja="6. ページ別の手動切替と重なり" data-en="6. Per-Page Overrides & Overlap">6. ページ別の手動切替と重なり</a></li>
-          <li><a href="#batch-metadata" data-ja="7. 一括処理・ログ・メタデータ" data-en="7. Batch, Logs & Metadata">7. 一括処理・ログ・メタデータ</a></li>
-          <li><a href="#cli-link" data-ja="8. CLI版" data-en="8. Command-Line Version">8. CLI版</a></li>
-        </ul>
-      </aside>
-
-      <!-- Complete Self-Contained GUI User Guide -->
-      <article class="guide-article">
-        <h1
-          data-ja="pdfukei デスクトップ GUI 利用ガイド"
-          data-en="pdfukei Desktop GUI User Guide"
-        >
-          pdfukei デスクトップ GUI 利用ガイド
-        </h1>
-        <p
-          class="guide-lead"
-          data-ja="このページでは macOS・Windows での導入と動作条件から、日常の分割作業、日本の試験問題PDFの細かな調整まで一通り解説しています。"
-          data-en="Everything you need to install pdfukei on macOS or Windows, inspect scanned PDFs, fine-tune individual pages, and export lossless single-page PDFs."
-        >
-          このページでは macOS・Windows での導入と動作条件から、日常の分割作業、日本の試験問題PDFの細かな調整まで一通り解説しています。
-        </p>
-
-        <!-- 1. Install -->
-        <section id="install" class="guide-section">
-          <h2 data-ja="1. インストールと起動" data-en="1. Install and Launch">1. インストールと起動</h2>
-          <p
-            data-ja="pdfukei は外部 PDF ライブラリ（PDFium など）を必要としないピュア Rust 製アプリです。GitHub Releases のビルド済みアーカイブをダウンロードして利用することを推奨しており、Rust 1.85 以降でソースからビルドして利用することもできます。"
-            data-en="pdfukei is built in pure Rust with zero external PDF libraries such as PDFium. Installing from the prebuilt GitHub Releases archive is recommended, or you can build from source with Rust 1.85+."
-          >
-            pdfukei は外部 PDF ライブラリ（PDFium など）を必要としないピュア Rust 製アプリです。GitHub Releases のビルド済みアーカイブをダウンロードして利用することを推奨しており、Rust 1.85 以降でソースからビルドして利用することもできます。
-          </p>
-
-          <h3 data-ja="対応環境・GitHub Releases 配布物" data-en="Supported platforms and GitHub Release artifacts">
-            対応環境・GitHub Releases 配布物
-          </h3>
+          <h3>対応環境・GitHub Releases 配布物</h3>
 
           <div class="spec-table-wrap">
             <table class="spec-table">
               <thead>
                 <tr>
-                  <th data-ja="OS / アーキテクチャ" data-en="OS / Arch">OS / アーキテクチャ</th>
-                  <th data-ja="動作条件" data-en="Requirements">動作条件</th>
-                  <th data-ja="GitHub Releases 配布物" data-en="Release Artifacts">GitHub Releases 配布物</th>
+                  <th>OS / アーキテクチャ</th>
+                  <th>動作条件</th>
+                  <th>GitHub Releases 配布物</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td data-ja="macOS (Apple Silicon / arm64)" data-en="macOS (Apple Silicon / arm64)">macOS (Apple Silicon / arm64)</td>
-                  <td data-ja="macOS 11 以降（標準 WKWebView）。Intel Mac はソースビルドに対応。未署名のため初回起動時は Gatekeeper の許可が必要です。" data-en="macOS 11+ (built-in WKWebView). Intel Macs can build from source. Unsigned app: allow on first launch in Gatekeeper.">macOS 11 以降（標準 WKWebView）。Intel Mac はソースビルドに対応。未署名のため初回起動時は Gatekeeper の許可が必要です。</td>
+                  <td>macOS (Apple Silicon / arm64)</td>
+                  <td>macOS 11 以降（標準 WKWebView）。Intel Mac はソースビルドに対応。未署名のため初回起動時は Gatekeeper の許可が必要です。</td>
                   <td><code>pdfukei-gui-macos-arm64.app.zip</code><br /><code>pdfukei-cli-macos-arm64.tar.gz</code></td>
                 </tr>
                 <tr>
-                  <td data-ja="Windows (64-bit / x86_64)" data-en="Windows (64-bit / x86_64)">Windows (64-bit / x86_64)</td>
-                  <td data-ja="Windows 10 / 11 (64-bit) と WebView2 Runtime（Windows 11 は標準搭載）。未署名のため初回は SmartScreen の確認が出る場合があります。" data-en="Windows 10 / 11 (64-bit) with Microsoft Edge WebView2 Runtime (preinstalled on Windows 11). Unsigned binary may prompt SmartScreen on first launch.">Windows 10 / 11 (64-bit) と WebView2 Runtime（Windows 11 は標準搭載）。未署名のため初回は SmartScreen の確認が出る場合があります。</td>
+                  <td>Windows (64-bit / x86_64)</td>
+                  <td>Windows 10 / 11 (64-bit) と WebView2 Runtime（Windows 11 は標準搭載）。未署名のため初回は SmartScreen の確認が出る場合があります。</td>
                   <td><code>pdfukei-gui-windows-x86_64.zip</code><br /><code>pdfukei-cli-windows-x86_64.zip</code></td>
                 </tr>
                 <tr>
-                  <td data-ja="Linux (x86_64 など)" data-en="Linux (x86_64, etc.)">Linux (x86_64 など)</td>
-                  <td data-ja="CLI はピュア Rust でソースビルド可能（CI で検証済み）。GUI のソースビルドには WebKitGTK (webkit2gtk-4.1 / gtk3) が必要で、Releases 配布は行っていません。" data-en="CLI builds cleanly from source in pure Rust (verified in CI). GUI source build requires WebKitGTK (webkit2gtk-4.1 / gtk3); no prebuilt Linux Release binaries are published.">CLI はピュア Rust でソースビルド可能（CI で検証済み）。GUI のソースビルドには WebKitGTK (webkit2gtk-4.1 / gtk3) が必要で、Releases 配布は行っていません。</td>
-                  <td data-ja="ソースビルドのみ" data-en="Source build only">ソースビルドのみ</td>
+                  <td>Linux (x86_64 など)</td>
+                  <td>CLI はピュア Rust でソースビルド可能（CI で検証済み）。GUI のソースビルドには WebKitGTK (webkit2gtk-4.1 / gtk3) が必要で、Releases 配布は行っていません。</td>
+                  <td>ソースビルドのみ</td>
                 </tr>
               </tbody>
             </table>
           </div>
 
-          <h3 data-ja="GitHub Releases から導入する" data-en="Install from GitHub Releases">
-            GitHub Releases から導入する
-          </h3>
+          <h3>GitHub Releases から導入する</h3>
           <div class="cta-actions">
             <a
               href="https://github.com/armaniacs/pdfukei/releases/latest"
               target="_blank"
               rel="noopener"
-              class="btn-primary"
-              data-ja="GitHub Releases の最新配布ページを開く"
-              data-en="Open Latest GitHub Releases"
-            >
-              GitHub Releases の最新配布ページを開く
-            </a>
+              class="btn-primary">GitHub Releases の最新配布ページを開く</a>
           </div>
           <ul>
-            <li
-              data-ja="macOS: Releases から pdfukei-gui-macos-arm64.app.zip をダウンロードして展開し、pdfukei.app を「アプリケーション」フォルダへ移動して起動します。"
-              data-en="macOS: Download and unzip pdfukei-gui-macos-arm64.app.zip from Releases, move pdfukei.app into Applications, and launch it."
-            >
-              macOS: Releases から pdfukei-gui-macos-arm64.app.zip をダウンロードして展開し、pdfukei.app を「アプリケーション」フォルダへ移動して起動します。
-            </li>
-            <li
-              data-ja="Windows: Releases から pdfukei-gui-windows-x86_64.zip をダウンロードして展開し、中の pdfukei.exe を実行します。"
-              data-en="Windows: Download and extract pdfukei-gui-windows-x86_64.zip from Releases and run pdfukei.exe."
-            >
-              Windows: Releases から pdfukei-gui-windows-x86_64.zip をダウンロードして展開し、中の pdfukei.exe を実行します。
-            </li>
+            <li>macOS: Releases から pdfukei-gui-macos-arm64.app.zip をダウンロードして展開し、pdfukei.app を「アプリケーション」フォルダへ移動して起動します。</li>
+            <li>Windows: Releases から pdfukei-gui-windows-x86_64.zip をダウンロードして展開し、中の pdfukei.exe を実行します。</li>
           </ul>
 
-          <h3 id="package-managers" data-ja="Homebrew / Scoop から導入する" data-en="Install with Homebrew or Scoop">
-            Homebrew / Scoop から導入する
-          </h3>
-          <h4 data-ja="Homebrew (macOS Apple Silicon)" data-en="Homebrew (macOS Apple Silicon)">
-            Homebrew (macOS Apple Silicon)
-          </h4>
-          <p
-            data-ja="armaniacs/homebrew-pdfukei から CLI とデスクトップ GUI（.app）の両方を導入・更新できます。"
-            data-en="Install and update both the CLI and Desktop GUI (.app) from armaniacs/homebrew-pdfukei."
-          >
-            armaniacs/homebrew-pdfukei から CLI とデスクトップ GUI（.app）の両方を導入・更新できます。
-          </p>
+          <h3 id="package-managers">Homebrew / Scoop から導入する</h3>
+          <h4>Homebrew (macOS Apple Silicon)</h4>
+          <p>armaniacs/homebrew-pdfukei から CLI とデスクトップ GUI（.app）の両方を導入・更新できます。</p>
           <pre class="cmd-block"><code>brew install armaniacs/pdfukei/pdfukei
 brew install --cask armaniacs/pdfukei/pdfukei</code></pre>
           <p
-            class="install-hint"
-            data-ja="Homebrew 7.0 以降で未信頼 Tap エラーが表示された場合は、初回のみ brew trust armaniacs/pdfukei を実行してください。"
-            data-en="On Homebrew 7.0+, if an untrusted tap error appears, run brew trust armaniacs/pdfukei once."
-          >
-            Homebrew 7.0 以降で未信頼 Tap エラーが表示された場合は、初回のみ brew trust armaniacs/pdfukei を実行してください。
-          </p>
+            class="install-hint">Homebrew 7.0 以降で未信頼 Tap エラーが表示された場合は、初回のみ brew trust armaniacs/pdfukei を実行してください。</p>
 
-          <h4 data-ja="Scoop (Windows x86_64)" data-en="Scoop (Windows x86_64)">
-            Scoop (Windows x86_64)
-          </h4>
-          <p
-            data-ja="pdfukei リポジトリの bucket/ を Scoop bucket として登録して導入できます。"
-            data-en="Add the pdfukei repository as a Scoop bucket and install the CLI and GUI packages."
-          >
-            pdfukei リポジトリの bucket/ を Scoop bucket として登録して導入できます。
-          </p>
+          <h4>Scoop (Windows x86_64)</h4>
+          <p>pdfukei リポジトリの bucket/ を Scoop bucket として登録して導入できます。</p>
           <pre class="cmd-block"><code>scoop bucket add pdfukei https://github.com/armaniacs/pdfukei
 scoop install pdfukei/pdfukei
 scoop install pdfukei/pdfukei-gui</code></pre>
           <p
-            class="install-hint"
-            data-ja="GUI パッケージはスタートメニューへ pdfukei を登録し、CLI の pdfukei.exe と衝突しないよう pdfukei-gui コマンドとしてシム登録されます。"
-            data-en="The GUI package registers a Start Menu shortcut (pdfukei) and installs a pdfukei-gui shim so it coexists cleanly with the CLI pdfukei.exe."
-          >
-            GUI パッケージはスタートメニューへ pdfukei を登録し、CLI の pdfukei.exe と衝突しないよう pdfukei-gui コマンドとしてシム登録されます。
-          </p>
+            class="install-hint">GUI パッケージはスタートメニューへ pdfukei を登録し、CLI の pdfukei.exe と衝突しないよう pdfukei-gui コマンドとしてシム登録されます。</p>
 
-          <h3 id="first-launch" data-ja="初回起動時に警告が出た場合（macOS / Windows）" data-en="First-launch security prompts (macOS & Windows)">
-            初回起動時に警告が出た場合（macOS / Windows）
-          </h3>
-          <p
-            data-ja="GitHub Releases のビルド済みバイナリはコード署名を付けていないため、初回起動時のみ OS のセキュリティ確認が表示されます。一度許可すれば、2 回目以降は通常のアプリと同じく起動します。"
-            data-en="Prebuilt GitHub Releases binaries are currently unsigned open-source builds, so your OS asks for confirmation once on first launch. Subsequent launches open normally."
-          >
-            GitHub Releases のビルド済みバイナリはコード署名を付けていないため、初回起動時のみ OS のセキュリティ確認が表示されます。一度許可すれば、2 回目以降は通常のアプリと同じく起動します。
-          </p>
+          <h3 id="first-launch">初回起動時に警告が出た場合（macOS / Windows）</h3>
+          <p>GitHub Releases のビルド済みバイナリはコード署名を付けていないため、初回起動時のみ OS のセキュリティ確認が表示されます。一度許可すれば、2 回目以降は通常のアプリと同じく起動します。</p>
 
-          <h4 data-ja="macOS（Gatekeeper）" data-en="macOS (Gatekeeper)">macOS（Gatekeeper）</h4>
+          <h4>macOS（Gatekeeper）</h4>
           <ol>
-            <li
-              data-ja="pdfukei.app をダブルクリックし、ブロックの警告が表示されたら「完了」で閉じます。"
-              data-en="Double-click pdfukei.app and close the security prompt."
-            >
-              pdfukei.app をダブルクリックし、ブロックの警告が表示されたら「完了」で閉じます。
-            </li>
-            <li
-              data-ja="「システム設定」から「プライバシーとセキュリティ」を開き、下へスクロールします。"
-              data-en="Open System Settings -> Privacy & Security and scroll down to the Security section."
-            >
-              「システム設定」から「プライバシーとセキュリティ」を開き、下へスクロールします。
-            </li>
-            <li
-              data-ja="pdfukei.app がブロックされた旨の表示の横にある「このまま開く」をクリックし、認証後に「開く」を選びます。"
-              data-en="Click Open Anyway next to pdfukei.app, authenticate, and confirm Open."
-            >
-              pdfukei.app がブロックされた旨の表示の横にある「このまま開く」をクリックし、認証後に「開く」を選びます。
-            </li>
+            <li>pdfukei.app をダブルクリックし、ブロックの警告が表示されたら「完了」で閉じます。</li>
+            <li>「システム設定」から「プライバシーとセキュリティ」を開き、下へスクロールします。</li>
+            <li>pdfukei.app がブロックされた旨の表示の横にある「このまま開く」をクリックし、認証後に「開く」を選びます。</li>
           </ol>
-          <p
-            data-ja="「壊れているため開けません」と表示される場合やターミナルから許可したい場合は、隔離属性（quarantine）を外してください。"
-            data-en="If macOS shows 'app is damaged' or you prefer Terminal, clear the quarantine attribute:"
-          >
-            「壊れているため開けません」と表示される場合やターミナルから許可したい場合は、隔離属性（quarantine）を外してください。
-          </p>
+          <p>「壊れているため開けません」と表示される場合やターミナルから許可したい場合は、隔離属性（quarantine）を外してください。</p>
           <pre class="cmd-block"><code>xattr -dr com.apple.quarantine /Applications/pdfukei.app</code></pre>
 
-          <h4 data-ja="Windows（SmartScreen）" data-en="Windows (SmartScreen)">Windows（SmartScreen）</h4>
+          <h4>Windows（SmartScreen）</h4>
           <ol>
-            <li
-              data-ja="pdfukei.exe をダブルクリックします。"
-              data-en="Double-click pdfukei.exe."
-            >
-              pdfukei.exe をダブルクリックします。
-            </li>
-            <li
-              data-ja="「Windows によって PC が保護されました」と表示されたら「詳細情報」をクリックします。"
-              data-en="When Windows protected your PC appears, click More info."
-            >
-              「Windows によって PC が保護されました」と表示されたら「詳細情報」をクリックします。
-            </li>
-            <li
-              data-ja="下に表示される「実行」をクリックします。"
-              data-en="Click Run anyway."
-            >
-              下に表示される「実行」をクリックします。
-            </li>
+            <li>pdfukei.exe をダブルクリックします。</li>
+            <li>「Windows によって PC が保護されました」と表示されたら「詳細情報」をクリックします。</li>
+            <li>下に表示される「実行」をクリックします。</li>
           </ol>
 
-          <h3 id="verify-release" data-ja="チェックサム・ビルド来歴の確認（任意）" data-en="Verify checksums and build provenance (optional)">
-            チェックサム・ビルド来歴の確認（任意）
-          </h3>
-          <p
-            data-ja="ダウンロードしたアーカイブが GitHub Actions で公開ソースからビルドされたものか確認したい場合は、Release に添付される SHA256SUMS.txt やビルド証明（Attestation）を検証できます。"
-            data-en="To verify that downloaded archives match official GitHub Actions builds from this repository, check SHA256SUMS.txt or GitHub Artifact Attestations attached to the release:"
-          >
-            ダウンロードしたアーカイブが GitHub Actions で公開ソースからビルドされたものか確認したい場合は、Release に添付される SHA256SUMS.txt やビルド証明（Attestation）を検証できます。
-          </p>
+          </section>
+<section id="workflow" class="guide-section">
+<h2>2. 基本の流れ</h2>
+
+          <ol>
+            <li>左上のドロップ領域へ PDF ファイルをドラッグ＆ドロップします（クリックしてファイル選択ダイアログから複数選ぶこともできます）。</li>
+            <li>読み込みと同時に全ページが自動解析され、右側のプレビュー画面に裁断ラインと判定理由が表示されます。</li>
+            <li>ページ送りボタン（またはキーボードの ← / → キー）で気になるページを確認し、必要なら左サイドバーやページ上部の切替で調整します。</li>
+            <li>左下の「分割を実行」を押すと、元のPDFと同じフォルダ（または指定フォルダ）に <code>&lt;ファイル名&gt;_single.pdf</code> が無劣化で書き出されます。</li>
+          </ol>
+
+          <figure class="guide-shot">
+            <img
+              src="assets/shot-spread.png"
+              alt="pdfukei GUI の基本画面構成。左にキューと設定、右に分割プレビュー"
+              loading="lazy"
+              width="2360"
+              height="1560"
+            />
+            <figcaption>左サイドバーで対象ファイルと設定を管理し、右側の校正台ステージで全ページの裁断位置を確認できます</figcaption>
+          </figure>
+        </section>
+<section id="review" class="guide-section">
+<h2>3. 判定を確認して直す</h2>
+<p>解答用紙の保護と白紙の削除は、「画像認識で中央ノド・解答用紙を判定」がオンのときに働きます。オフにすると、縦横比だけで分割します。</p>
+<div id="direction">
+
+          <h3>縦書き・横書きの自動検出</h3>
+          <p>左サイドバーの「出力順」は初期状態で「自動」になっています。PDF 内のビューア設定・縦書きフォント情報に加え、スキャン画像そのものの行間パターン（縦行か横行か）を解析し、文書全体の開き方向を判定します。</p>
+          <ul>
+            <li>縦書きと判定された場合は、右ページを「出力 1」、左ページを「出力 2」として右開き順に出力します。</li>
+            <li>横書きと判定された場合は、左ページを「出力 1」、右ページを「出力 2」として左開き順に出力します。</li>
+            <li>漫画や特殊なレイアウトに合わせて手動で固定したい場合は、同じセグメント切替から「右開き」または「左開き」を選べます。</li>
+          </ul>
+        </div>
+<div id="blank-drop">
+
+          <h3>白紙ページ・片面の自動削除</h3>
+          <p>試験問題や冊子の見開きスキャンでは、1ページ目が「左に表紙、右に白紙の裏表紙（ホチキス針の影つき）」になっていることがよくあります。「ほぼ白紙のページ・片面を自動削除」がオンのとき、pdfukei は外周と中央ノドの縁を除いた内側を解析し、白紙の片面だけを自動で除外します。</p>
+
+          <figure class="guide-shot">
+            <img
+              src="assets/shot-cover-blank.png"
+              alt="右半分の白紙裏表紙に斜線削除マスクが表示されているプレビュー"
+              loading="lazy"
+              width="2360"
+              height="1560"
+            />
+            <figcaption>削除される領域には斜線マスクと「削除・右」ラベルが表示され、左半分の表紙だけが単ページとして出力されます</figcaption>
+          </figure>
+
+          <p>白紙ページもそのまま残したい場合は、左サイドバーの「ほぼ白紙のページ・片面を自動削除」のチェックを外すか、該当ページだけで「2分割」や「単ページ」を選択してください。</p>
+        </div>
+<div id="answer-sheet">
+
+          <h3>解答用紙・横長図表の保護</h3>
+          <p>横長のページであっても、中央をまたぐ図表・写真や、日本の試験問題に多い原稿用紙のマス目・解答欄グリッドのページは見開きとして分割しません。判定バーには「解答用紙・グリッド構造を検出」または「横長図表として維持」と表示されます。</p>
+
+          <figure class="guide-shot">
+            <img
+              src="assets/shot-answer-sheet.png"
+              alt="国語模擬解答用紙が単ページ維持と判定されている画面"
+              loading="lazy"
+              width="2360"
+              height="1560"
+            />
+            <figcaption>縦横の罫線グリッドを検出し、解答用紙を分割せずに単ページのまま維持した状態</figcaption>
+          </figure>
+        </div>
+<div id="manual-override">
+
+          <h3>ページ別の手動切替とノド重なり調整</h3>
+          <p>自動判定を上書きしたいページがある場合は、プレビュー上部の判定バー右側にある 6 択コントロールで切り替えられます。変更はプレビューと出力ページ数にすぐ反映され、分割実行時にそのまま適用されます。</p>
+
+          <div class="spec-table-wrap">
+            <table class="spec-table">
+              <thead>
+                <tr>
+                  <th>指定</th>
+                  <th>動作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>自動</td>
+                  <td>画像認識とアスペクト比による自動判定に従います</td>
+                </tr>
+                <tr>
+                  <td>2分割</td>
+                  <td>強制的に左右の 2 ページへ分割します</td>
+                </tr>
+                <tr>
+                  <td>単ページ</td>
+                  <td>分割せず、元の 1 ページのまま維持します</td>
+                </tr>
+                <tr>
+                  <td>左のみ</td>
+                  <td>左半分だけを出力し、右半分を削除します</td>
+                </tr>
+                <tr>
+                  <td>右のみ</td>
+                  <td>右半分だけを出力し、左半分を削除します</td>
+                </tr>
+                <tr>
+                  <td>削除</td>
+                  <td>このページ全体を出力PDFから除外します</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h4>中央ノドの重なり調整</h4>
+          <p>中央の折り目付近に文字が寄っているスキャンでは、左サイドバーの「中央ノドの重なり」スライダーを 1% から 3% 程度に上げると、左右両方のページに余裕を残して切り分けられます。</p>
+
+          <figure class="guide-shot">
+            <img
+              src="assets/shot-overlap.png"
+              alt="中央ノドの重なり 3.0% が半透明の帯として表示されているプレビュー"
+              loading="lazy"
+              width="2360"
+              height="1560"
+            />
+            <figcaption>中央ノドの重なりを 3.0% に設定した状態。赤い半透明帯が左右両ページに残る範囲を示します</figcaption>
+          </figure>
+        </div>
+</section>
+<section id="batch-metadata" class="guide-section">
+<h2>4. 一括処理と出力先</h2>
+
+          <p>対象ファイル欄に複数の PDF を入れて「分割を実行」を押すと、順番に一括処理します。上部の「判定ログ」タブへ切り替えると、ファイルごとの方向判定と全ページの処理結果を確認できます。</p>
+
+          <figure class="guide-shot">
+            <img
+              src="assets/shot-batch-logs.png"
+              alt="2ファイルのバッチ処理結果と判定ログ一覧"
+              loading="lazy"
+              width="2360"
+              height="1560"
+            />
+            <figcaption>完了したファイルには Finder / Explorer リンクが表示され、ワンクリックで出力PDFの場所を開けます</figcaption>
+          </figure>
+
+          <h3>詳細情報と OS メタデータの引き継ぎ</h3>
+          <ul>
+            <li>全 OS 共通: PDF の詳細情報（エンコードソフトウェア / Producer）に元のタイトル・作成者・Producer を残したまま pdfukei のバージョンを追記します。</li>
+            <li>macOS のみ: 元のPDFに付いている Finder「入手先」（kMDItemWhereFroms）、Finderタグ、コメントを出力ファイルへ自動で引き継ぎます（Windows / Linux ではスキップされます）。</li>
+          </ul>
+        <h3>出力先と設定の保存</h3>
+<p>出力先は初期状態では元のPDFと同じフォルダです。「出力先フォルダ」の「変更」で指定でき、「解除」で元に戻ります。</p>
+<p>出力順、画像認識、白紙削除、アスペクト比しきい値、重なり、ノドの上限、出力先フォルダは自動で保存し、次の起動で復元します。保存した出力先が見つからない場合は「元PDFと同じフォルダ」に戻ります。「初期値に戻す」は分割設定だけを戻し、出力先は変えません。</p>
+</section>
+<section id="troubleshooting" class="guide-section">
+<h2>5. 困ったとき</h2>
+<div class="spec-table-wrap"><table class="spec-table"><thead><tr>
+<th>症状</th>
+<th>対処</th>
+</tr></thead><tbody>
+<tr>
+<td>見開きが分割されない</td>
+<td>そのページで「2分割」を選びます。多くのページで起きる場合は「アスペクト比しきい値」を下げるか、「ノド標準偏差の上限」を上げます。</td>
+</tr>
+<tr>
+<td>分割したくないページが分割される</td>
+<td>そのページで「単ページ」を選びます。画像認識がオフになっていないかも確認します。</td>
+</tr>
+<tr>
+<td>必要なページが削除される</td>
+<td>そのページで「単ページ」か「2分割」を選ぶか、「ほぼ白紙のページ・片面を自動削除」をオフにします。</td>
+</tr>
+<tr>
+<td>アプリが起動できない</td>
+<td>下のリンクから初回起動の手順を確認します。</td>
+</tr>
+</tbody></table></div>
+<p><a href="#first-launch">初回起動の手順</a>
+</p>
+<div id="feedback">
+<h3>要望・不具合を送る</h3>
+<p>GitHub の issue で受け付けています。次の情報を添えてください。</p>
+<ul>
+<li>アプリの版（左上のタイトル横の表示）</li>
+<li>OS とそのバージョン</li>
+<li>変更した設定</li>
+<li>起きたことと、期待した結果（要望の場合は、したいこと）</li>
+</ul>
+<p>issue は誰でも読めます。ファイル名など、公開したくない情報は書かないでください。</p>
+<p><a href="https://github.com/armaniacs/pdfukei/issues/new">GitHub で issue を作成する</a>
+</p>
+</div>
+</section>
+<section class="guide-section">
+<details class="dev-source-build">
+<summary>ダウンロードの検証（任意）</summary>
+<h3 id="verify-release">チェックサム・ビルド来歴の確認（任意）</h3>
+          <p>ダウンロードしたアーカイブが GitHub Actions で公開ソースからビルドされたものか確認したい場合は、Release に添付される SHA256SUMS.txt やビルド証明（Attestation）を検証できます。</p>
           <pre class="cmd-block"><code># SHA-256 チェックサムの検証（macOS / Linux）
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 
 # GitHub CLI によるビルド来歴（Attestation）の検証
 gh attestation verify pdfukei-gui-macos-arm64.app.zip --repo armaniacs/pdfukei</code></pre>
 
-          <h3 data-ja="ソースからビルドする" data-en="Build from source">
-            ソースからビルドする
-          </h3>
+          </details>
+<details class="dev-source-build">
+<summary>ソースからビルドする</summary>
+<h3 id="build-from-source">ソースからビルドする</h3>
           <pre class="cmd-block"><code># リポジトリを取得
 git clone https://github.com/armaniacs/pdfukei.git
 cd pdfukei
@@ -281,316 +350,24 @@ open /Applications/pdfukei.app
 cargo build --release -p pdfukei-gui
 .\target\release\pdfukei-gui.exe</code></pre>
 
-          <p
-            data-ja="macOS でインストールせずに試したい場合は make run-gui（各 OS 共通では cargo run -p pdfukei-gui）で起動できます。macOS でユーザ専用の ~/Applications に入れたい場合は APP_DIR=~/Applications make install-app を実行してください。"
-            data-en="To run without installing, execute cargo run -p pdfukei-gui (or make run-gui on macOS). On macOS, use APP_DIR=~/Applications make install-app to install into your user Applications folder."
-          >
-            macOS でインストールせずに試したい場合は make run-gui（各 OS 共通では cargo run -p pdfukei-gui）で起動できます。macOS でユーザ専用の ~/Applications に入れたい場合は APP_DIR=~/Applications make install-app を実行してください。
-          </p>
-        </section>
-
-        <!-- 2. Basic Workflow -->
-        <section id="workflow" class="guide-section">
-          <h2 data-ja="2. 基本の分割手順" data-en="2. Basic Splitting Workflow">2. 基本の分割手順</h2>
-          <ol>
-            <li
-              data-ja="左上のドロップ領域へ PDF ファイルをドラッグ＆ドロップします（クリックしてファイル選択ダイアログから複数選ぶこともできます）。"
-              data-en="Drag and drop one or more PDF files onto the top-left dropzone (or click it to open the file picker)."
-            >
-              左上のドロップ領域へ PDF ファイルをドラッグ＆ドロップします（クリックしてファイル選択ダイアログから複数選ぶこともできます）。
-            </li>
-            <li
-              data-ja="読み込みと同時に全ページが自動解析され、右側のプレビュー画面に裁断ラインと判定理由が表示されます。"
-              data-en="pdfukei inspects every page immediately and displays the trim guide and verdict on the right-hand light table."
-            >
-              読み込みと同時に全ページが自動解析され、右側のプレビュー画面に裁断ラインと判定理由が表示されます。
-            </li>
-            <li
-              data-ja="ページ送りボタン（またはキーボードの ← / → キー）で気になるページを確認し、必要なら左サイドバーやページ上部の切替で調整します。"
-              data-en="Step through pages with the arrows (or Left/Right keyboard keys) and adjust any option or per-page override if needed."
-            >
-              ページ送りボタン（またはキーボードの ← / → キー）で気になるページを確認し、必要なら左サイドバーやページ上部の切替で調整します。
-            </li>
-            <li
-              data-ja="左下の「分割を実行」を押すと、元のPDFと同じフォルダ（または指定フォルダ）に <ファイル名>_single.pdf が無劣化で書き出されます。"
-              data-en="Click Split to export lossless <filename>_single.pdf files into the source folder or your chosen output directory."
-            >
-              左下の「分割を実行」を押すと、元のPDFと同じフォルダ（または指定フォルダ）に <code>&lt;ファイル名&gt;_single.pdf</code> が無劣化で書き出されます。
-            </li>
-          </ol>
-
-          <figure class="guide-shot">
-            <img
-              src="assets/shot-spread.png"
-              alt="pdfukei GUI の基本画面構成。左にキューと設定、右に分割プレビュー"
-              loading="lazy"
-              width="2360"
-              height="1560"
-            />
-            <figcaption
-              data-ja="左サイドバーで対象ファイルと設定を管理し、右側の校正台ステージで全ページの裁断位置を確認できます"
-              data-en="Manage queued files and settings on the left; inspect trim lines and verdicts on the right."
-            >
-              左サイドバーで対象ファイルと設定を管理し、右側の校正台ステージで全ページの裁断位置を確認できます
-            </figcaption>
-          </figure>
-        </section>
-
-        <!-- 3. Auto Direction -->
-        <section id="direction" class="guide-section">
-          <h2 data-ja="3. 縦書き・横書きの自動検出" data-en="3. Automatic Vertical and Horizontal Detection">
-            3. 縦書き・横書きの自動検出
-          </h2>
-          <p
-            data-ja="左サイドバーの「出力順」は初期状態で「自動」になっています。PDF 内のビューア設定・縦書きフォント情報に加え、スキャン画像そのものの行間パターン（縦行か横行か）を解析し、文書全体の開き方向を判定します。"
-            data-en="Output order defaults to Auto. pdfukei checks PDF ViewerPreferences, vertical CMap fonts, and scanned text-line projection patterns to classify the document as vertical (RTL) or horizontal (LTR)."
-          >
-            左サイドバーの「出力順」は初期状態で「自動」になっています。PDF 内のビューア設定・縦書きフォント情報に加え、スキャン画像そのものの行間パターン（縦行か横行か）を解析し、文書全体の開き方向を判定します。
-          </p>
-          <ul>
-            <li
-              data-ja="縦書きと判定された場合は、右ページを「出力 1」、左ページを「出力 2」として右開き順に出力します。"
-              data-en="Vertical (RTL): outputs the right half first (Output 1) and the left half second (Output 2)."
-            >
-              縦書きと判定された場合は、右ページを「出力 1」、左ページを「出力 2」として右開き順に出力します。
-            </li>
-            <li
-              data-ja="横書きと判定された場合は、左ページを「出力 1」、右ページを「出力 2」として左開き順に出力します。"
-              data-en="Horizontal (LTR): outputs the left half first (Output 1) and the right half second (Output 2)."
-            >
-              横書きと判定された場合は、左ページを「出力 1」、右ページを「出力 2」として左開き順に出力します。
-            </li>
-            <li
-              data-ja="漫画や特殊なレイアウトに合わせて手動で固定したい場合は、同じセグメント切替から「右開き」または「左開き」を選べます。"
-              data-en="You can force RTL or LTR at any time using the same segmented control in the sidebar."
-            >
-              漫画や特殊なレイアウトに合わせて手動で固定したい場合は、同じセグメント切替から「右開き」または「左開き」を選べます。
-            </li>
-          </ul>
-        </section>
-
-        <!-- 4. Blank Page & Half Removal -->
-        <section id="blank-drop" class="guide-section">
-          <h2 data-ja="4. 白紙ページ・片面の自動削除" data-en="4. Automatic Blank Page and Blank-Half Removal">
-            4. 白紙ページ・片面の自動削除
-          </h2>
-          <p
-            data-ja="試験問題や冊子の見開きスキャンでは、1ページ目が「左に表紙、右に白紙の裏表紙（ホチキス針の影つき）」になっていることがよくあります。「ほぼ白紙のページ・片面を自動削除」がオンのとき、pdfukei は外周と中央ノドの縁を除いた内側を解析し、白紙の片面だけを自動で除外します。"
-            data-en="Booklet covers are frequently scanned alongside a blank back cover with staple shadows. With Auto-drop blank pages/halves enabled, pdfukei inspects the inner area of each half and removes the blank side automatically."
-          >
-            試験問題や冊子の見開きスキャンでは、1ページ目が「左に表紙、右に白紙の裏表紙（ホチキス針の影つき）」になっていることがよくあります。「ほぼ白紙のページ・片面を自動削除」がオンのとき、pdfukei は外周と中央ノドの縁を除いた内側を解析し、白紙の片面だけを自動で除外します。
-          </p>
-
-          <figure class="guide-shot">
-            <img
-              src="assets/shot-cover-blank.png"
-              alt="右半分の白紙裏表紙に斜線削除マスクが表示されているプレビュー"
-              loading="lazy"
-              width="2360"
-              height="1560"
-            />
-            <figcaption
-              data-ja="削除される領域には斜線マスクと「削除・右」ラベルが表示され、左半分の表紙だけが単ページとして出力されます"
-              data-en="Dropped regions are shaded with a diagonal mask so you can verify exactly what will be removed."
-            >
-              削除される領域には斜線マスクと「削除・右」ラベルが表示され、左半分の表紙だけが単ページとして出力されます
-            </figcaption>
-          </figure>
-
-          <p
-            data-ja="白紙ページもそのまま残したい場合は、左サイドバーの「ほぼ白紙のページ・片面を自動削除」のチェックを外すか、該当ページだけで「2分割」や「単ページ」を選択してください。"
-            data-en="Uncheck Auto-drop blank pages/halves in the sidebar to keep blank sides, or override individual pages directly in the preview bar."
-          >
-            白紙ページもそのまま残したい場合は、左サイドバーの「ほぼ白紙のページ・片面を自動削除」のチェックを外すか、該当ページだけで「2分割」や「単ページ」を選択してください。
-          </p>
-        </section>
-
-        <!-- 5. Answer Sheets & Figures -->
-        <section id="answer-sheet" class="guide-section">
-          <h2 data-ja="5. 解答用紙・横長図表の保護" data-en="5. Protecting Answer Sheets and Landscape Figures">
-            5. 解答用紙・横長図表の保護
-          </h2>
-          <p
-            data-ja="横長のページであっても、中央をまたぐ図表・写真や、日本の試験問題に多い原稿用紙のマス目・解答欄グリッドのページは見開きとして分割しません。判定バーには「解答用紙・グリッド構造を検出」または「横長図表として維持」と表示されます。"
-            data-en="Not every wide page is a two-page spread. pdfukei detects center-crossing diagrams and ruled exam answer sheets (genkoyoshi grids) and preserves them as single landscape pages."
-          >
-            横長のページであっても、中央をまたぐ図表・写真や、日本の試験問題に多い原稿用紙のマス目・解答欄グリッドのページは見開きとして分割しません。判定バーには「解答用紙・グリッド構造を検出」または「横長図表として維持」と表示されます。
-          </p>
-
-          <figure class="guide-shot">
-            <img
-              src="assets/shot-answer-sheet.png"
-              alt="国語模擬解答用紙が単ページ維持と判定されている画面"
-              loading="lazy"
-              width="2360"
-              height="1560"
-            />
-            <figcaption
-              data-ja="縦横の罫線グリッドを検出し、解答用紙を分割せずに単ページのまま維持した状態"
-              data-en="Grid structure detected: the answer sheet stays intact without a center split."
-            >
-              縦横の罫線グリッドを検出し、解答用紙を分割せずに単ページのまま維持した状態
-            </figcaption>
-          </figure>
-        </section>
-
-        <!-- 6. Per-page Overrides & Overlap -->
-        <section id="manual-override" class="guide-section">
-          <h2 data-ja="6. ページ別の手動切替とノド重なり調整" data-en="6. Per-Page Overrides and Gutter Overlap">
-            6. ページ別の手動切替とノド重なり調整
-          </h2>
-          <p
-            data-ja="自動判定を上書きしたいページがある場合は、プレビュー上部の判定バー右側にある 6 択コントロールで切り替えられます。変更はプレビューと出力ページ数にすぐ反映され、分割実行時にそのまま適用されます。"
-            data-en="Use the 6-way control on the right side of the verdict bar to override any page. Changes update the preview overlay and output page count immediately."
-          >
-            自動判定を上書きしたいページがある場合は、プレビュー上部の判定バー右側にある 6 択コントロールで切り替えられます。変更はプレビューと出力ページ数にすぐ反映され、分割実行時にそのまま適用されます。
-          </p>
-
-          <div class="spec-table-wrap">
-            <table class="spec-table">
-              <thead>
-                <tr>
-                  <th data-ja="指定" data-en="Mode">指定</th>
-                  <th data-ja="動作" data-en="Behavior">動作</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td data-ja="自動" data-en="Auto">自動</td>
-                  <td data-ja="画像認識とアスペクト比による自動判定に従います" data-en="Follows automatic spread, answer-sheet, and blank detection">画像認識とアスペクト比による自動判定に従います</td>
-                </tr>
-                <tr>
-                  <td data-ja="2分割" data-en="Split">2分割</td>
-                  <td data-ja="強制的に左右の 2 ページへ分割します" data-en="Forces the page to split into two single pages">強制的に左右の 2 ページへ分割します</td>
-                </tr>
-                <tr>
-                  <td data-ja="単ページ" data-en="Single">単ページ</td>
-                  <td data-ja="分割せず、元の 1 ページのまま維持します" data-en="Keeps the page intact without splitting">分割せず、元の 1 ページのまま維持します</td>
-                </tr>
-                <tr>
-                  <td data-ja="左のみ" data-en="Left only">左のみ</td>
-                  <td data-ja="左半分だけを出力し、右半分を削除します" data-en="Outputs only the left half and drops the right half">左半分だけを出力し、右半分を削除します</td>
-                </tr>
-                <tr>
-                  <td data-ja="右のみ" data-en="Right only">右のみ</td>
-                  <td data-ja="右半分だけを出力し、左半分を削除します" data-en="Outputs only the right half and drops the left half">右半分だけを出力し、左半分を削除します</td>
-                </tr>
-                <tr>
-                  <td data-ja="削除" data-en="Drop">削除</td>
-                  <td data-ja="このページ全体を出力PDFから除外します" data-en="Removes the entire page from the output PDF">このページ全体を出力PDFから除外します</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <h3 data-ja="中央ノドの重なり調整" data-en="Adjusting center gutter overlap">中央ノドの重なり調整</h3>
-          <p
-            data-ja="中央の折り目付近に文字が寄っているスキャンでは、左サイドバーの「中央ノドの重なり」スライダーを 1% から 3% 程度に上げると、左右両方のページに余裕を残して切り分けられます。"
-            data-en="When text sits close to the center fold, raise the Center Overlap slider (for example to 2% or 3%) to keep a shared margin on both sides."
-          >
-            中央の折り目付近に文字が寄っているスキャンでは、左サイドバーの「中央ノドの重なり」スライダーを 1% から 3% 程度に上げると、左右両方のページに余裕を残して切り分けられます。
-          </p>
-
-          <figure class="guide-shot">
-            <img
-              src="assets/shot-overlap.png"
-              alt="中央ノドの重なり 3.0% が半透明の帯として表示されているプレビュー"
-              loading="lazy"
-              width="2360"
-              height="1560"
-            />
-            <figcaption
-              data-ja="中央ノドの重なりを 3.0% に設定した状態。赤い半透明帯が左右両ページに残る範囲を示します"
-              data-en="With 3.0% overlap enabled, the shaded center band shows the region preserved on both halves."
-            >
-              中央ノドの重なりを 3.0% に設定した状態。赤い半透明帯が左右両ページに残る範囲を示します
-            </figcaption>
-          </figure>
-        </section>
-
-        <!-- 7. Batch Processing, Logs & Metadata -->
-        <section id="batch-metadata" class="guide-section">
-          <h2 data-ja="7. 一括処理・ログ確認・メタデータ保持" data-en="7. Batch Processing, Logs, and Metadata">
-            7. 一括処理・ログ確認・メタデータ保持
-          </h2>
-          <p
-            data-ja="対象ファイル欄に複数の PDF を入れて「分割を実行」を押すと、順番に一括処理します。上部の「判定ログ」タブへ切り替えると、ファイルごとの方向判定と全ページの処理結果を確認できます。"
-            data-en="Queue multiple PDFs and click Split to process them in one pass. Open the Logs tab to inspect reading-order verdicts and every page action."
-          >
-            対象ファイル欄に複数の PDF を入れて「分割を実行」を押すと、順番に一括処理します。上部の「判定ログ」タブへ切り替えると、ファイルごとの方向判定と全ページの処理結果を確認できます。
-          </p>
-
-          <figure class="guide-shot">
-            <img
-              src="assets/shot-batch-logs.png"
-              alt="2ファイルのバッチ処理結果と判定ログ一覧"
-              loading="lazy"
-              width="2360"
-              height="1560"
-            />
-            <figcaption
-              data-ja="完了したファイルには Finder / Explorer リンクが表示され、ワンクリックで出力PDFの場所を開けます"
-              data-en="Completed files show a Finder (macOS) or Explorer (Windows) link to reveal the exported PDF immediately."
-            >
-              完了したファイルには Finder / Explorer リンクが表示され、ワンクリックで出力PDFの場所を開けます
-            </figcaption>
-          </figure>
-
-          <h3 data-ja="詳細情報と OS メタデータの引き継ぎ" data-en="Preserved PDF and OS metadata">詳細情報と OS メタデータの引き継ぎ</h3>
-          <ul>
-            <li
-              data-ja="全 OS 共通: PDF の詳細情報（エンコードソフトウェア / Producer）に元のタイトル・作成者・Producer を残したまま pdfukei のバージョンを追記します。"
-              data-en="All OSes: Appends the pdfukei version to the PDF Producer field while keeping existing Title, Author, and Producer metadata."
-            >
-              全 OS 共通: PDF の詳細情報（エンコードソフトウェア / Producer）に元のタイトル・作成者・Producer を残したまま pdfukei のバージョンを追記します。
-            </li>
-            <li
-              data-ja="macOS のみ: 元のPDFに付いている Finder「入手先」（kMDItemWhereFroms）、Finderタグ、コメントを出力ファイルへ自動で引き継ぎます（Windows / Linux ではスキップされます）。"
-              data-en="macOS only: Automatically copies Where From (kMDItemWhereFroms), Finder tags, and Finder comments from the source file (skipped on Windows and Linux)."
-            >
-              macOS のみ: 元のPDFに付いている Finder「入手先」（kMDItemWhereFroms）、Finderタグ、コメントを出力ファイルへ自動で引き継ぎます（Windows / Linux ではスキップされます）。
-            </li>
-          </ul>
-        </section>
-
-        <!-- 8. CLI Reference Link -->
-        <section id="cli-link" class="guide-section">
-          <h2 data-ja="8. コマンドライン版 (CLI)" data-en="8. Command-Line Interface (CLI)">
-            8. コマンドライン版 (CLI)
-          </h2>
-          <p
-            data-ja="シェルスクリプトや自動化パイプラインから同じエンジンを使いたい場合は、同梱のコマンドライン版 pdfukei を利用できます。全オプション一覧やビルド手順は GitHub リポジトリの README をご覧ください。"
-            data-en="The exact same Rust engine is also available as the pdfukei CLI for shell scripts and batch pipelines. See the GitHub repository README for the full list of flags and options."
-          >
-            シェルスクリプトや自動化パイプラインから同じエンジンを使いたい場合は、同梱のコマンドライン版 <code>pdfukei</code> を利用できます。全オプション一覧やビルド手順は GitHub リポジトリの README をご覧ください。
-          </p>
-          <p>
-            <a
-              href="https://github.com/armaniacs/pdfukei"
-              target="_blank"
-              rel="noopener"
-              data-ja="GitHub リポジトリで CLI ドキュメントを見る →"
-              data-en="View CLI documentation on GitHub →"
-            >
-              GitHub リポジトリで CLI ドキュメントを見る →
-            </a>
-          </p>
-        </section>
-      </article>
-    </div>
-
-    <footer class="site-footer">
-      <div class="footer-inner">
-        <span>pdfukei (Apache-2.0)</span>
-        <div class="footer-links">
-          <a href="https://github.com/armaniacs/pdfukei/releases/latest" target="_blank" rel="noopener" data-ja="ダウンロード (Releases)" data-en="Releases">ダウンロード (Releases)</a>
-          <a href="index.html" data-ja="トップページ" data-en="Home">トップページ</a>
-          <a href="https://github.com/armaniacs/pdfukei" target="_blank" rel="noopener" data-ja="GitHub" data-en="GitHub">GitHub</a>
-          <a href="https://github.com/armaniacs/pdfukei/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0</a>
-        </div>
-      </div>
-    </footer>
-
-    <script type="module" src="site.js"></script>
-  </body>
+          <p>macOS でインストールせずに試したい場合は make run-gui（各 OS 共通では cargo run -p pdfukei-gui）で起動できます。macOS でユーザ専用の ~/Applications に入れたい場合は APP_DIR=~/Applications make install-app を実行してください。</p>
+        </details>
+</section>
+<section id="cli-link" class="guide-section">
+<h2>コマンドライン版</h2>
+<p><a href="cli.html">CLI の使い方を見る</a>
+</p>
+</section>
+</article></div>
+<footer class="site-footer">
+<div class="footer-inner">
+<span>pdfukei (Apache-2.0)</span>
+<div class="footer-links">
+<a href="https://github.com/armaniacs/pdfukei/releases/latest">ダウンロード</a>
+<a href="https://github.com/armaniacs/pdfukei/issues">要望・不具合</a>
+<a href="https://github.com/armaniacs/pdfukei/blob/main/LICENSE">Apache-2.0</a>
+</div>
+</div>
+</footer>
+</body>
 </html>
