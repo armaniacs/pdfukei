@@ -51,6 +51,9 @@ fn run_single(cli: &Cli, options: &pdfukei::splitter::SplitOptions) -> Result<()
 }
 
 fn run_batch(cli: &Cli, options: &pdfukei::splitter::SplitOptions) -> Result<()> {
+    if let Some(dup) = cli.find_duplicate_input() {
+        return Err(pdfukei::PdfukeiError::DuplicateInput { path: dup }.into());
+    }
     let total_files = cli.inputs.len();
     let mut succeeded = 0usize;
     let mut failed = 0usize;
