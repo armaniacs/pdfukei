@@ -7,10 +7,7 @@ use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 
-use crate::detector::{
-    DetectedDirection, DropReason, HalfKeepReason, KeepReason, PageOverride, SplitDecision,
-    SplitReason,
-};
+use crate::detector::{DetectedDirection, PageOverride, SplitDecision};
 use crate::splitter::{SplitOptions, load_and_analyze};
 use crate::{PdfukeiError, Result};
 
@@ -242,88 +239,9 @@ pub fn inspection_to_json(inspection: &PdfInspection) -> serde_json::Value {
 }
 
 fn describe_decision(decision: &SplitDecision) -> (&'static str, String) {
-    match decision {
-        SplitDecision::KeepSingle(KeepReason::AspectRatioBelowThreshold) => (
-            "keep_ratio",
-            "単ページ維持（アスペクト比がしきい値未満）".to_string(),
-        ),
-        SplitDecision::KeepSingle(KeepReason::BlankPage { page_stddev }) => (
-            "keep_blank",
-            format!("単ページ維持（白紙判定: 全体σ={page_stddev:.1}）"),
-        ),
-        SplitDecision::KeepSingle(KeepReason::ContentAcrossCenter {
-            min_col_stddev,
-            page_stddev,
-        }) => (
-            "keep_figure",
-            format!(
-                "横長図表として維持（中央に描画あり: 最小列σ={min_col_stddev:.1}, 全体σ={page_stddev:.1}）"
-            ),
-        ),
-        SplitDecision::KeepSingle(KeepReason::AnswerSheetGrid {
-            vertical_rules,
-            horizontal_rules,
-            crossing_lines,
-        }) => (
-            "keep_answer_sheet",
-            format!(
-                "解答用紙・グリッド構造を検出（縦罫={vertical_rules}, 横罫={horizontal_rules}, 中央横断={crossing_lines}）"
-            ),
-        ),
-        SplitDecision::KeepSingle(KeepReason::NarrowGapNotGutter {
-            contiguous_cols,
-            required_cols,
-        }) => (
-            "keep_narrow_gap",
-            format!(
-                "単ページ維持（中央の白隙間が狭いためノド対象外: {contiguous_cols}px < {required_cols}px）"
-            ),
-        ),
-        SplitDecision::KeepSingle(KeepReason::ManualOverride) => {
-            ("keep_manual", "手動指定により単ページ維持".to_string())
-        }
-        SplitDecision::KeepSingle(KeepReason::RenderError { message }) => (
-            "keep_error",
-            format!("単ページ維持（レンダリング失敗: {message}）"),
-        ),
-        SplitDecision::SplitSpread(SplitReason::AspectRatioOnly) => (
-            "split_ratio",
-            "見開き分割（アスペクト比判定のみ）".to_string(),
-        ),
-        SplitDecision::SplitSpread(SplitReason::VisualGutter {
-            min_col_stddev,
-            page_stddev,
-        }) => (
-            "split_gutter",
-            format!("見開き分割（ノド検出: 最小列σ={min_col_stddev:.1}, 全体σ={page_stddev:.1}）"),
-        ),
-        SplitDecision::SplitSpread(SplitReason::ManualOverride) => {
-            ("split_manual", "手動指定により2分割".to_string())
-        }
-        SplitDecision::KeepLeftOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => (
-            "left_blank_right",
-            format!("左ページのみ出力（右半分がほぼ白紙: σ={blank_half_stddev:.1}）"),
-        ),
-        SplitDecision::KeepLeftOnly(HalfKeepReason::ManualOverride) => (
-            "left_manual",
-            "手動指定により左半分のみ出力（右半分を削除）".to_string(),
-        ),
-        SplitDecision::KeepRightOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => (
-            "right_blank_left",
-            format!("右ページのみ出力（左半分がほぼ白紙: σ={blank_half_stddev:.1}）"),
-        ),
-        SplitDecision::KeepRightOnly(HalfKeepReason::ManualOverride) => (
-            "right_manual",
-            "手動指定により右半分のみ出力（左半分を削除）".to_string(),
-        ),
-        SplitDecision::DropPage(DropReason::BlankPage { page_stddev }) => (
-            "drop_blank",
-            format!("ほぼ白紙のためページ削除（全体σ={page_stddev:.1}）"),
-        ),
-        SplitDecision::DropPage(DropReason::ManualOverride) => {
-            ("drop_manual", "手動指定によりページ削除".to_string())
-        }
-    }
+    // Single display table lives on `SplitDecision` (`reason_code` /
+    // `reason_text` in `detector`); this wrapper only adapts its shape.
+    (decision.reason_code(), decision.reason_text())
 }
 
 #[cfg(test)]
