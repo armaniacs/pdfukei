@@ -3008,7 +3008,7 @@ dependencies = [
 
 [[package]]
 name = "pdfukei"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -3021,7 +3021,7 @@ dependencies = [
 
 [[package]]
 name = "pdfukei-gui"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

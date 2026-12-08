@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-08
+
 ### Added
 - GUI の「要望・不具合を送る」ボタンから診断情報付きの GitHub issue 下書きを開く機能（送信前確認・編集、パス・ファイル名・ユーザー名の自動伏せ、宛先固定 `issues/new`、長文・起動失敗時のクリップボード案内。アプリ自身はネットワーク通信なし）
 - Linux（x86_64 / aarch64）・Intel Mac（x86_64）向けビルド済み CLI アーカイブ（次回リリース以降。`release.yml` に `build-linux` ジョブと macOS クロスコンパイルを追加し、Homebrew Formula を `on_macos` / `on_linux` のマルチアーキ対応へ刷新）

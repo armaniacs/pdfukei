@@ -1,6 +1,6 @@
 [package]
 name = "pdfukei-gui"
-version = "0.9.2"
+version = "0.9.3"
 edition = "2024"
 description = "Cross-platform Tauri desktop GUI for pdfukei (macOS & Windows)"
 license = "Apache-2.0"
