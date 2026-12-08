@@ -21,11 +21,11 @@ Scenario: バッチJSON（成功・失敗・dry-run）の形が文書と一致�
 ```
 
 ## 受け入れ基準
-- [ ] `docs/cli.html` にバッチ／dry-run JSONの3形状（成功・失敗・dry-run）のキー表と最小例がある
-- [ ] `docs/en/cli.html` が同一ID・同一コマンドで英訳され、`cargo test -p pdfukei --test docs_site` が通る
-- [ ] 記載例が実出力と一致する（`--help` 同期と同様に目視＋コマンドで裏取り）
-- [ ] 将来のキー追加時の更新手順がコードコメント（`batch_error_json`／`split_summary_json`／`inspection_to_json` 付近）に1行以上ある
-- [ ] `make ci` が通る
+- [x] `docs/cli.html` にバッチ／dry-run JSONの3形状（成功・失敗・dry-run）のキー表と最小例がある
+- [x] `docs/en/cli.html` が同一ID・同一コマンドで英訳され、`cargo test -p pdfukei --test docs_site` が通る
+- [x] 記載例が実出力と一致する（`--help` 同期と同様に目視＋コマンドで裏取り）
+- [x] 将来のキー追加時の更新手順がコードコメント（`batch_error_json`／`split_summary_json`／`inspection_to_json` 付近）に1行以上ある
+- [x] `make ci` が通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -75,6 +75,6 @@ cargo run -p pdfukei -- --dry-run --format json <sample.pdf>  # 実出力の取�
 - スクリーンショットは撮り直さない（対象外。plan 2026-12-08-02 の Task 7 参照）
 
 ## Definition of Done
-- [ ] 全BDDシナリオ（実出力突き合わせ2件）が実施されパスする
-- [ ] コードレビュー完了
-- [ ] ドキュメント更新済み（本PBI自体が文書更新。`CHANGELOG.md` Unreleasedに1行追記）
+- [x] 全BDDシナリオ（実出力突き合わせ2件）が実施されパスする
+- [x] コードレビュー完了
+- [x] ドキュメント更新済み（本PBI自体が文書更新。`CHANGELOG.md` Unreleasedに1行追記）

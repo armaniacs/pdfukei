@@ -41,6 +41,8 @@
 </li>
 <li><a href="#options">Options</a>
 </li>
+<li><a href="#json-output">JSON output keys</a>
+</li>
 <li><a href="#gui-differences">Differences from the app</a>
 </li>
 </ul></aside>
@@ -176,6 +178,20 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <td>Output format for --dry-run (text: human-readable / json: machine-readable)</td>
 </tr>
 </tbody></table></div>
+</section>
+<section id="json-output" class="guide-section">
+<h2>JSON output keys</h2>
+<p>Key layout for <code>--format json</code> (verified against real output). Each <code>pages[]</code> entry has: <code>page_number</code> / <code>display_width</code> / <code>display_height</code> / <code>aspect_ratio</code> / <code>rotation_degrees</code> / <code>should_split</code> / <code>auto_should_split</code> / <code>action</code> / <code>auto_action</code> / <code>whole_page_blank</code> / <code>left_half_blank</code> / <code>right_half_blank</code> / <code>manual_override</code> (<code>null</code> when automatic) / <code>reason_code</code> / <code>reason_text</code>.</p>
+<ul>
+<li>Single <code>--dry-run --format json</code>: <code>input_pages</code> / <code>split_count</code> / <code>dropped_count</code> / <code>output_pages</code> / <code>detected_direction</code> / <code>effective_rtl</code> / <code>direction_reason</code> / <code>pages[]</code>.</li>
+<li>Batch <code>--format json</code>: <code>total_files</code> / <code>succeeded</code> / <code>failed</code> / <code>results[]</code>. On success: <code>input</code> / <code>file_name</code> / <code>output</code> / <code>ok: true</code> / <code>error: null</code> / <code>input_pages</code> / <code>output_pages</code> / <code>split_count</code> / <code>effective_rtl</code> / <code>direction_reason</code>. On failure the same keys with <code>output: null</code> / <code>ok: false</code> / an <code>error</code> message, zero counts, <code>effective_rtl: false</code> / <code>direction_reason: ""</code>.</li>
+<li>Batch <code>--dry-run --format json</code>: on success each result carries <code>inspection</code> (same layout as single) instead, with no <code>output</code> key. Failures look the same as batch.</li>
+</ul>
+<pre class="cmd-block"><code># 単発の検査結果をJSONで取得
+pdfukei --dry-run --format json book.pdf
+
+# 一括処理の結果をJSONで取得（失敗時は exit 非ゼロ）
+pdfukei --format json a.pdf b.pdf</code></pre>
 </section>
 <section id="gui-differences" class="guide-section">
 <h2>Differences from the app</h2>
