@@ -52,6 +52,7 @@ check: ## Run fmt check, clippy, JS, shell, Python and JSON syntax checks
 	bash -n scripts/build-macos-app.sh
 	bash -n scripts/e2e-gui.sh
 	python3 -m py_compile scripts/render-package-manifests.py
+	python3 scripts/tests/test_render_package_manifests.py
 	python3 -m json.tool bucket/pdfukei.json >/dev/null
 	python3 -m json.tool bucket/pdfukei-gui.json >/dev/null
 

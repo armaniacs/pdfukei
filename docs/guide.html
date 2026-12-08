@@ -68,8 +68,13 @@
               <tbody>
                 <tr>
                   <td>macOS (Apple Silicon / arm64)</td>
-                  <td>macOS 11 以降（標準 WKWebView）。Intel Mac はソースビルドに対応。未署名のため初回起動時は Gatekeeper の許可が必要です。</td>
+                  <td>macOS 11 以降（標準 WKWebView）。未署名のため初回起動時は Gatekeeper の許可が必要です。</td>
                   <td><code>pdfukei-gui-macos-arm64.app.zip</code><br /><code>pdfukei-cli-macos-arm64.tar.gz</code></td>
+                </tr>
+                <tr>
+                  <td>macOS (Intel / x86_64)</td>
+                  <td>CLI のビルド済みバイナリを利用できます。GUI はソースビルドのみ対応です。</td>
+                  <td><code>pdfukei-cli-macos-x86_64.tar.gz</code></td>
                 </tr>
                 <tr>
                   <td>Windows (64-bit / x86_64)</td>
@@ -77,9 +82,9 @@
                   <td><code>pdfukei-gui-windows-x86_64.zip</code><br /><code>pdfukei-cli-windows-x86_64.zip</code></td>
                 </tr>
                 <tr>
-                  <td>Linux (x86_64 など)</td>
-                  <td>CLI はピュア Rust でソースビルド可能（CI で検証済み）。GUI のソースビルドには WebKitGTK (webkit2gtk-4.1 / gtk3) が必要で、Releases 配布は行っていません。</td>
-                  <td>ソースビルドのみ</td>
+                  <td>Linux (x86_64 / aarch64)</td>
+                  <td>CLI のビルド済みバイナリを利用できます（glibc 2.35 以降）。GUI のソースビルドには WebKitGTK (webkit2gtk-4.1 / gtk3) が必要で、Releases 配布は行っていません。</td>
+                  <td><code>pdfukei-cli-linux-x86_64.tar.gz</code><br /><code>pdfukei-cli-linux-aarch64.tar.gz</code></td>
                 </tr>
               </tbody>
             </table>
@@ -96,6 +101,7 @@
           <ul>
             <li>macOS: Releases から pdfukei-gui-macos-arm64.app.zip をダウンロードして展開し、pdfukei.app を「アプリケーション」フォルダへ移動して起動します。</li>
             <li>Windows: Releases から pdfukei-gui-windows-x86_64.zip をダウンロードして展開し、中の pdfukei.exe を実行します。</li>
+            <li>Intel Mac / Linux: 対応する <code>pdfukei-cli-*.tar.gz</code> をダウンロードして展開し、中の <code>pdfukei</code> を PATH の通った場所に置きます。</li>
           </ul>
 
           <h3 id="package-managers">Homebrew / Scoop から導入する</h3>
