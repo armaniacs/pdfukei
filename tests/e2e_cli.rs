@@ -318,6 +318,81 @@ fn e2e_cli_dry_run_rejects_invalid_arguments() {
 }
 
 #[test]
+fn e2e_cli_left_right_pages_overrides() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("halves.pdf");
+    let output = dir.path().join("halves_out.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    // Page 2 normally splits -> keep left half only; Page 3 normally kept -> keep right half only.
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--left-pages",
+            "2",
+            "--right-pages",
+            "3",
+            "-o",
+            output.to_str().unwrap(),
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei binary");
+
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let doc = Document::load(&output).unwrap();
+    let mut widths: Vec<i64> = doc
+        .get_pages()
+        .into_values()
+        .map(|id| {
+            let b = read_page_effective_box(&doc, id).unwrap();
+            (b.width().round()) as i64
+        })
+        .collect();
+    widths.sort();
+    // Page 1 portrait (400), page 2 left half (500), page 3 right half (500).
+    assert_eq!(widths, vec![400, 500, 500]);
+}
+
+#[test]
+fn e2e_cli_left_right_pages_reject_conflicts_and_zero() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("halves.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    for args in [
+        vec!["--keep-pages", "2", "--left-pages", "2"],
+        vec!["--split-pages", "3", "--right-pages", "3"],
+        vec!["--left-pages", "0"],
+        vec!["--right-pages", "0"],
+    ] {
+        let out = Command::new(pdfukei_bin())
+            .args(
+                args.iter().map(|s| s.to_string()).chain(
+                    ["-o", dir.path().join("out.pdf").to_str().unwrap()]
+                        .into_iter()
+                        .map(str::to_string),
+                ),
+            )
+            .arg(&input)
+            .output()
+            .expect("run pdfukei binary");
+        assert!(
+            !out.status.success(),
+            "conflicting/zero page override must fail: {args:?}"
+        );
+    }
+    assert!(
+        !dir.path().join("out.pdf").exists(),
+        "failed run must not create an output PDF"
+    );
+}
+
+#[test]
 fn e2e_cli_rejects_invalid_arguments_and_missing_input() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("nonexistent.pdf");

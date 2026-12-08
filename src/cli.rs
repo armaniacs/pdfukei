@@ -92,6 +92,14 @@ pub struct Cli {
     #[arg(long, value_delimiter = ',')]
     pub split_pages: Vec<usize>,
 
+    /// Comma-separated 1-based page numbers to keep only the left half of (e.g. 2,5)
+    #[arg(long, value_delimiter = ',')]
+    pub left_pages: Vec<usize>,
+
+    /// Comma-separated 1-based page numbers to keep only the right half of (e.g. 2,5)
+    #[arg(long, value_delimiter = ',')]
+    pub right_pages: Vec<usize>,
+
     /// Comma-separated 1-based page numbers to force-drop from the output PDF (e.g. 1,10)
     #[arg(long, value_delimiter = ',')]
     pub drop_pages: Vec<usize>,
@@ -132,9 +140,19 @@ impl Cli {
     /// Build the per-page override map from `--keep-pages`, `--split-pages`, and `--drop-pages`.
     pub fn page_overrides(&self) -> Result<BTreeMap<usize, PageOverride>> {
         let mut map = BTreeMap::new();
-        let groups: [(&str, &[usize], PageOverride); 3] = [
+        let groups: [(&str, &[usize], PageOverride); 5] = [
             ("--keep-pages", &self.keep_pages, PageOverride::ForceKeep),
             ("--split-pages", &self.split_pages, PageOverride::ForceSplit),
+            (
+                "--left-pages",
+                &self.left_pages,
+                PageOverride::ForceLeftOnly,
+            ),
+            (
+                "--right-pages",
+                &self.right_pages,
+                PageOverride::ForceRightOnly,
+            ),
             ("--drop-pages", &self.drop_pages, PageOverride::ForceDrop),
         ];
         for (flag, pages, action) in groups {
@@ -284,6 +302,37 @@ mod tests {
             zero_page.validate(),
             Err(PdfukeiError::ZeroPageNumber {
                 flag: "--drop-pages"
+            })
+        ));
+    }
+
+    #[test]
+    fn cli_left_right_pages_map_and_conflict() {
+        let cli = Cli::parse_from([
+            "pdfukei",
+            "--left-pages",
+            "2",
+            "--right-pages",
+            "3",
+            "exam.pdf",
+        ]);
+        assert!(cli.validate().is_ok());
+        let overrides = cli.page_overrides().expect("valid overrides should parse");
+        assert_eq!(overrides.get(&2), Some(&PageOverride::ForceLeftOnly));
+        assert_eq!(overrides.get(&3), Some(&PageOverride::ForceRightOnly));
+
+        let conflicting =
+            Cli::parse_from(["pdfukei", "--keep-pages", "2", "--left-pages", "2", "a.pdf"]);
+        assert!(matches!(
+            conflicting.validate(),
+            Err(PdfukeiError::ConflictingPageOverride(2))
+        ));
+
+        let zero = Cli::parse_from(["pdfukei", "--right-pages", "0", "a.pdf"]);
+        assert!(matches!(
+            zero.validate(),
+            Err(PdfukeiError::ZeroPageNumber {
+                flag: "--right-pages"
             })
         ));
     }
