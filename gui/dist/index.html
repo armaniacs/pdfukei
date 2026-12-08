@@ -137,6 +137,9 @@
           <button type="button" id="btn-run" class="btn-primary" disabled>
             分割を実行
           </button>
+          <button type="button" id="btn-report" class="text-action report-link">
+            要望・不具合を送る
+          </button>
         </footer>
       </aside>
 
@@ -266,6 +269,26 @@
         </section>
       </main>
     </div>
+
+    <dialog id="report-dialog" aria-labelledby="report-title">
+      <h2 id="report-title">要望・不具合を送る</h2>
+      <p class="report-note">
+        「GitHubを開く」を押すまでブラウザは開かず、何も送信されません。PDFの中身・ページ画像・ファイル名は含めていません。個人情報は自動で伏せていますが、送信前に確認してください。
+      </p>
+      <details class="report-details">
+        <summary>診断情報のプレビュー</summary>
+        <pre id="report-diagnostics" class="report-diagnostics"></pre>
+      </details>
+      <label class="report-label" for="report-user-text">内容（不具合なら起きたことと期待した結果を、要望ならしたいことを書いてください）</label>
+      <textarea id="report-user-text" rows="4" placeholder="例: 3ページ目が見開きなのに分割されませんでした"></textarea>
+      <label class="report-label" for="report-body-text">送信本文（編集できます）</label>
+      <textarea id="report-body-text" rows="12"></textarea>
+      <p id="report-fallback" class="report-fallback" hidden></p>
+      <div class="report-actions">
+        <button type="button" id="btn-report-open" class="btn-primary">GitHubを開く</button>
+        <button type="button" id="btn-report-cancel" class="text-action">キャンセル</button>
+      </div>
+    </dialog>
 
     <script type="module" src="app.js"></script>
   </body>
