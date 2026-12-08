@@ -73,8 +73,8 @@ Then 両者が同じエラー分類で失敗する
 
 ## DoD
 
-- [ ] 共通load / analyzeパイプラインが存在し、`splitter`と`preview`がそれを利用している。
-- [ ] 分割出力のバイト列が変更前と同一である。
-- [ ] parity / goldenテストが先に書かれ、CIで通っている。
-- [ ] `make ci`がすべて通っている。
-- [ ] `README.md`・`CHANGELOG.md`に必要な更新が反映されている（ユーザー向けの挙動変更がある場合のみ）。
+- [x] 共通load / analyzeパイプラインが存在し、`splitter`と`preview`がそれを利用している。
+- [x] 分割出力のバイト列が変更前と同一である。
+- [x] parity / goldenテストが先に書かれ、CIで通っている。
+- [x] `make ci`がすべて通っている。
+- [x] `README.md`・`CHANGELOG.md`に必要な更新が反映されている（ユーザー向けの挙動変更がある場合のみ）。
