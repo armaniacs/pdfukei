@@ -47,12 +47,12 @@ Scenario: 未対応バリアント追加時にコンパイルが失敗する
 
 ## 受け入れ基準
 
-- [ ] `SplitDecision` の表示文字列テーブルが単一の定義箇所に存在する
-- [ ] `PageDetection::format_log` が当該テーブルを参照する
-- [ ] `describe_decision` が当該テーブルを参照する
-- [ ] 既存の表示出力が変更前とバイト単位で一致する
-- [ ] `tests/architecture_guard.rs:187-202` の CLIフラグ網羅テストがパスする
-- [ ] `PageOverride` 解析と直列化契約には手を加えない
+- [x] `SplitDecision` の表示文字列テーブルが単一の定義箇所に存在する
+- [x] `PageDetection::format_log` が当該テーブルを参照する
+- [x] `describe_decision` が当該テーブルを参照する
+- [x] 既存の表示出力が変更前とバイト単位で一致する
+- [x] `tests/architecture_guard.rs:187-202` の CLIフラグ網羅テストがパスする
+- [x] `PageOverride` 解析と直列化契約には手を加えない
 
 ## テスト戦略 (t_wadaスタイル)
 
@@ -118,8 +118,8 @@ grep -rn "PageOverride\|inspection_to_json" src/ gui/src-tauri/src/
 
 ## Definition of Done
 
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準の全項目を満たす
-- [ ] `make ci` がパスする
-- [ ] コードレビュー完了
-- [ ] ドキュメント更新が不要であることを確認済みである
+- [x] 全BDDシナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準の全項目を満たす
+- [x] `make ci` がパスする
+- [x] コードレビュー完了
+- [x] ドキュメント更新が不要であることを確認済みである

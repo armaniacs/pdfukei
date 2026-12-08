@@ -68,3 +68,35 @@ Then 裁定が記録される
 - 推測で書かれた記述がなく、全ての事実主張に `file:line` が付いていること。
 - 後続タスク案に見積もりの目安と C1-C3 との順序が書かれていること。
 - 実装コードの変更、テストの実行、`git` 操作を一切行っていないこと。
+
+---
+
+## 裁定記録（2026-12-09・統合側調査）
+
+読み取りのみで調査し、コード変更は行っていない。
+
+### 1. error boundary 一覧表
+
+| # | 箇所 | 現状 | 分類 |
+|---|---|---|---|
+| 1 | `gui/src-tauri/src/main.rs:79-97` `format_gui_error` | 18変種中6変種のみ日本語化（`InvalidDirectionMode`/`InvalidRatio`/`InvalidOverlap`/`InvalidGutterThreshold`/`ZeroPageNumber`/`InvalidPageOverride`）、残り12変種は `other.to_string()` で英語素通し | user-notify（不足あり） |
+| 2 | `src/metadata.rs:107-125` `preserve_file_metadata`（呼出は `src/splitter.rs:203` の1箇所のみ） | 戻り値なし（`()`）。macOSではxattr複写の成否を `let _` で黙殺、macOS以外はno-op | log-and-continue（現状はlogなし） |
+| 3 | `gui/src-tauri/src/main.rs:353,368,405,439` `let _ = app.emit(...)`（進捗/完了/失敗通知。行番号はC1適用後のもの） | 通知失敗を黙殺 | log-and-continue（現状はlogなし） |
+| 4 | `src/geometry.rs:68` `overlap.clamp(0.0, 0.499)` 対 `src/splitter.rs:75` `validate` の `0.0..0.5` | validate通過値（0.5未満）に対するclampは上限0.499でのみ丸め得る二重基準 | propagate不要（防御的丸め） |
+| 5 | `src/metadata.rs:117` `let _ = macos_xattr::set(...)`、`gui/src-tauri/src/main.rs:656,678,709` テスト掃除の `let _` | 前者は#2の一部、後者はテスト内の一時ディレクトリ掃除 | 無視してよい（テスト内） |
+
+### 2. 項目別裁定
+
+- **#2 `preserve_file_metadata`**: 現状追認（シグネチャ維持）。理由: 「分割処理はxattr複写の成否で失敗させない」が不変条件であり、`Result` 伝播はその条件と衝突する。診断可能性は将来の別PBI（戻り値 `bool` 化＋呼び出し側での無視明示）で対応する。
+- **#3 `app.emit`**: 無視を追認。理由: 進捗通知は装飾的であり、失敗時にリトライする価値がない。`let _` のまま残し、別途ログ基盤ができたら載せる。
+- **#1 `format_gui_error`**: 現状追認＋後続PBIで日本語化を完成させる。理由: 未対応12変種（`Io`/`PdfParse`/`PdfSave`/`PdfStructure`/`EmptyPdf`/`AllPagesDropped`/`OutputSameAsInput`/`OutputExists`/`MultipleInputsWithSingleOutput`/`PageOutOfRange`/`VisualRender`/`ConflictingPageOverride`）は到達頻度が低く、C1–C3の安定を優先する。GUIが日本語UIである以上、完成が望ましいが独立PBIで足りる。
+- **#4 `overlap` 二重基準**: `validate` を正とし、`clamp` はライブラリ直呼び時の防御として維持（変更なし）。理由: CLI/GUI両経路はvalidate済み値のみを渡すため、clampは通常no-op。上限0.499と0.5の差が利用者に見えるのはvalidateを迂回する直呼びのみで無視可能。
+
+### 3. 後続タスク案（C1–C3との順序）
+
+1. `format_gui_error` 日本語化の完成（未対応12変種＋GUI表示テスト。Effort 1〜2。C1–C3完了後のためいつでも着手可・独立）。
+2. `preserve_file_metadata` の戻り値 `bool` 化（診断可能性のみ。Effort 1。#1と同梱可）。
+3. `PageOverride` 三重実装の単一対応表化（C3で対象外とした残り。`src/detector/mod.rs:116-129`・`src/cli.rs:178-208`・`gui/src-tauri/src/main.rs:99-124`。Effort 1。C3の後）。
+4. 直列化3契約の集約（`inspection_to_json` / GUI DTO / CLIバッチJSON。Effort 2〜3。#3の後）。
+
+いずれも本ラウンドのRICE採点対象外とし、次ラウンドで改めて列挙・採点する。
