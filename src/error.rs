@@ -76,6 +76,10 @@ pub enum PdfukeiError {
     #[error("Output file '{path}' already exists (use --force to overwrite)", path = path.display())]
     OutputExists { path: PathBuf },
 
+    /// Refusing to combine `-o/--output` with multiple inputs (use `--output-dir`).
+    #[error("Cannot use -o/--output with multiple inputs (use --output-dir)")]
+    MultipleInputsWithSingleOutput,
+
     /// Requested 1-based page number exceeds total page count.
     #[error("Page {page} out of range (total {total})")]
     PageOutOfRange { page: usize, total: usize },

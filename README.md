@@ -65,15 +65,16 @@ macOS (arm64)・macOS (Intel)・Linux (x86_64 / arm64)・Windows (x86_64) 向け
 ## 使い方
 
 ```bash
-pdfukei [OPTIONS] <INPUT>
+pdfukei [OPTIONS] <INPUT>...
 ```
 
 ### オプション
 
 | オプション | デフォルト | 説明 |
 | --- | --- | --- |
-| `<INPUT>` | (必須) | 入力 PDF ファイルパス |
-| `-o, --output <OUTPUT>` | `<入力名>_single.pdf` | 出力 PDF ファイルパス（既存ファイルへの上書きは `--force` が必要） |
+| `<INPUT>...` | (必須) | 入力 PDF ファイルパス（複数指定で一括処理。`-o` との併用は不可） |
+| `-o, --output <OUTPUT>` | `<入力名>_single.pdf` | 単一入力時の出力 PDF ファイルパス（既存ファイルへの上書きは `--force` が必要） |
+| `--output-dir <DIR>` | (なし) | 一括処理時の出力ディレクトリ（省略時は各入力と同じ場所） |
 | `--direction <MODE>` | `auto` | ページ出力順（`auto`: 縦書き/横書きを自動検出、`rtl`: 右開き、`ltr`: 左開き） |
 | `--rtl` | `false` | 右開きを強制指定（`--direction rtl` の短縮指定） |
 | `--ratio <FLOAT>` | `1.2` | 見開き候補とみなすアスペクト比（表示幅 ÷ 表示高さ）のしきい値 |
