@@ -41,6 +41,8 @@
 </li>
 <li><a href="#options">オプション</a>
 </li>
+<li><a href="#json-output">JSON出力のキー構成</a>
+</li>
 <li><a href="#gui-differences">アプリとの違い</a>
 </li>
 </ul></aside>
@@ -176,6 +178,20 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <td>--dry-run の出力形式（text: 人間可読 / json: 機械可読）</td>
 </tr>
 </tbody></table></div>
+</section>
+<section id="json-output" class="guide-section">
+<h2>JSON出力のキー構成</h2>
+<p><code>--format json</code> の出力キー構成です（実出力と突き合わせ済み）。<code>pages[]</code> の1件は次のキーを持ちます: <code>page_number</code> / <code>display_width</code> / <code>display_height</code> / <code>aspect_ratio</code> / <code>rotation_degrees</code> / <code>should_split</code> / <code>auto_should_split</code> / <code>action</code> / <code>auto_action</code> / <code>whole_page_blank</code> / <code>left_half_blank</code> / <code>right_half_blank</code> / <code>manual_override</code>（自動判定時は <code>null</code>） / <code>reason_code</code> / <code>reason_text</code>。</p>
+<ul>
+<li>単発の <code>--dry-run --format json</code>: <code>input_pages</code> / <code>split_count</code> / <code>dropped_count</code> / <code>output_pages</code> / <code>detected_direction</code> / <code>effective_rtl</code> / <code>direction_reason</code> / <code>pages[]</code>。</li>
+<li>一括の <code>--format json</code>: <code>total_files</code> / <code>succeeded</code> / <code>failed</code> / <code>results[]</code>。成功時は <code>input</code> / <code>file_name</code> / <code>output</code> / <code>ok: true</code> / <code>error: null</code> / <code>input_pages</code> / <code>output_pages</code> / <code>split_count</code> / <code>effective_rtl</code> / <code>direction_reason</code>。失敗時は同じキーで <code>output: null</code> / <code>ok: false</code> / <code>error</code> に理由文字列、件数は 0、<code>effective_rtl: false</code> / <code>direction_reason: ""</code>。</li>
+<li>一括の <code>--dry-run --format json</code>: 成功時は上記の代わりに <code>inspection</code>（単発と同じ構成）を持ち、<code>output</code> キーはありません。失敗時は一括と同じ形状です。</li>
+</ul>
+<pre class="cmd-block"><code># 単発の検査結果をJSONで取得
+pdfukei --dry-run --format json book.pdf
+
+# 一括処理の結果をJSONで取得（失敗時は exit 非ゼロ）
+pdfukei --format json a.pdf b.pdf</code></pre>
 </section>
 <section id="gui-differences" class="guide-section">
 <h2>アプリとの違い</h2>

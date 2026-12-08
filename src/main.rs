@@ -175,6 +175,12 @@ fn print_inspection(
     }
 }
 
+/// Build the per-file failure entry for batch `--format json` output.
+///
+/// Contract: same keys as [`split_summary_json`] with `output: null`,
+/// `ok: false`, an `error` message, zero counts, `effective_rtl: false` and
+/// an empty `direction_reason`. The documented key layout lives in
+/// `docs/cli.html` (`#json-output`); update it together with this function.
 fn batch_error_json(input: &std::path::Path, error: &str) -> serde_json::Value {
     serde_json::json!({
         "input": input.to_string_lossy(),
@@ -190,6 +196,13 @@ fn batch_error_json(input: &std::path::Path, error: &str) -> serde_json::Value {
     })
 }
 
+/// Build the per-file success entry for batch `--format json` output.
+///
+/// Contract: `input` / `file_name` / `output` / `ok: true` / `error: null` /
+/// counts / `effective_rtl` / `direction_reason`. The documented key layout
+/// lives in `docs/cli.html` (`#json-output`); update it together with this
+/// function. Dry-run results carry `inspection` (see
+/// [`pdfukei::preview::inspection_to_json`]) instead and have no `output` key.
 fn split_summary_json(
     input: &std::path::Path,
     output: &std::path::Path,
