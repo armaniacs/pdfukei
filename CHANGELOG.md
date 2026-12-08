@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `cargo install pdfukei` による CLI 導入手段（`Cargo.toml` の `homepage`・`exclude` 整備、タグ公開時の crates.io 自動公開 `publish-crates-io` ジョブ追加。初回のみオーナーによる手動公開と Trusted Publishing 登録が必要）
 
+### Changed
+- GitHub Pages を日英別の「概要」「利用ガイド」「CLI」の 3 ページ構成に刷新し、困ったときの対処と GitHub issue の案内を追加
+- README を CLI 利用者向けに整理し、開発・リリース手順を CONTRIBUTING へ移動
+
 ## [0.9.2] - 2026-12-07
 
 ### Added
