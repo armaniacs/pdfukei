@@ -1,6 +1,6 @@
 # PBI: --left-pages / --right-pages 追加（CLIとコア5種の parity 回復）
 
-> **ステータス**: 実装済み（`feat/cli-left-right-pages`）。検証: `make check`・`cargo test --workspace`・e2e-cli 全 green（`make e2e-gui` はPRマージ前に確認）。アーカイブは台帳運用に従い後続でバッチ処理。
+> **ステータス**: DONE（`feat/cli-left-right-pages` → PR #16 → マージ 5b4ae34）。検証: `make ci` 全 green。アーカイブ済み。
 
 ## ユーザーストーリー
 LLMエージェント（および人間CLI利用者）として、左右片面のみ残す指定をCLIから行いたい、なぜならコア（`PageOverride` 5種）とGUIは対応済みなのにCLIだけ3種（keep/split/drop）で、AIが制御できない操作がある逆転を解消するためだから

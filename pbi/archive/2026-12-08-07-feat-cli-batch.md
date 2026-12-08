@@ -1,6 +1,6 @@
 # PBI: batch複数ファイル処理のCLI対応（GUI process_batch 相当の露出）
 
-> **ステータス**: 実装済み（`feat/cli-batch`）。検証: `make check`・`cargo test --workspace`・e2e-cli 全 green（`make e2e-gui` はPRマージ前に確認）。アーカイブは台帳運用に従い後続でバッチ処理。
+> **ステータス**: DONE（`feat/cli-batch` → PR #18 → マージ 89c7512）。検証: `make ci` 全 green。アーカイブ済み。
 
 ## ユーザーストーリー
 LLMエージェント（および人間CLI利用者）として、複数PDFを1回のCLI操作で処理したい、なぜなら batch 処理はGUI（`process_batch`）にしかなく、CLI/AIから使えない逆転があるから
