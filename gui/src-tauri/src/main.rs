@@ -94,6 +94,14 @@ fn format_gui_error(err: PdfukeiError) -> String {
         PdfukeiError::InvalidPageOverride { page, value } => {
             format!("不正なページ上書き指定です (P.{page}): {value}")
         }
+        PdfukeiError::OutputExists { path } => format!(
+            "出力ファイル '{}' は既にあります。上書きするには「既存の出力ファイルを上書きする」を有効にしてから実行してください",
+            path.display()
+        ),
+        PdfukeiError::OutputSameAsInput { path } => format!(
+            "入力ファイル '{}' と同じ場所には出力できません（原本を保護するため処理を中止しました）",
+            path.display()
+        ),
         other => other.to_string(),
     }
 }
@@ -676,6 +684,30 @@ mod tests {
         assert!(ensure_writable_output(&input, &input, true).is_err());
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn gui_error_maps_overwrite_guard_to_japanese_without_cli_terms() {
+        // RED-first: `format_gui_error` must cover the two guard errors with
+        // user-facing Japanese that never mentions CLI-only flags.
+        for err in [
+            PdfukeiError::OutputExists {
+                path: PathBuf::from("/tmp/out_single.pdf"),
+            },
+            PdfukeiError::OutputSameAsInput {
+                path: PathBuf::from("/tmp/in.pdf"),
+            },
+        ] {
+            let msg = format_gui_error(err);
+            assert!(
+                !msg.contains("--force") && !msg.contains("-o "),
+                "GUI message must not leak CLI terms: {msg}"
+            );
+            assert!(
+                msg.chars().any(|c| ('\u{3040}'..='\u{309F}').contains(&c)),
+                "GUI message must be Japanese: {msg}"
+            );
+        }
     }
 
     #[test]

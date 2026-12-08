@@ -289,6 +289,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
         <h3>Output folder and saved settings</h3>
 <p>Output goes next to the source PDF by default. Use 「変更」 (Change) under the output folder to pick another one, and 「解除」 (Clear) to go back.</p>
 <p>Split settings and the output folder are saved automatically and restored at the next launch. If the saved folder no longer exists, the app falls back to the source folder. 「初期値に戻す」 (Reset) restores split settings only, not the output folder.</p>
+<p>If a same-named file already exists in the output folder, that file fails instead of being overwritten, to protect existing files. To replace it on purpose, turn on 「既存の出力ファイルを上書きする」 (Overwrite existing output files) before running (writing onto the input file itself is always refused). The overwrite switch is never saved and starts off at every launch.</p>
 </section>
 <section id="troubleshooting" class="guide-section">
 <h2>5. Troubleshooting</h2>
