@@ -145,6 +145,16 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <td>-</td>
 <td>ページごとのログを出さない</td>
 </tr>
+<tr>
+<td><code>--dry-run</code></td>
+<td>-</td>
+<td>出力ファイルを作らず判定だけ表示（分割前の確認用）</td>
+</tr>
+<tr>
+<td><code>--format &lt;FORMAT&gt;</code></td>
+<td><code>text</code></td>
+<td>--dry-run の出力形式（text: 人間可読 / json: 機械可読）</td>
+</tr>
 </tbody></table></div>
 </section>
 <section id="gui-differences" class="guide-section">
@@ -152,7 +162,7 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <ul>
 <li>白紙の自動削除は、CLI では --drop-blank を付けたときだけ働きます。アプリでは初期状態でオンです。</li>
 <li>CLI が1回に処理するファイルは1つです。</li>
-<li>CLI には分割前のプレビューがありません。</li>
+<li>CLI の分割前確認は --dry-run を使います（--format json で機械可読出力）。</li>
 </ul>
 </section>
 </article></div>

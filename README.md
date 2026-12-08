@@ -85,6 +85,8 @@ pdfukei [OPTIONS] <INPUT>
 | `--split-pages <PAGES>` | (なし) | カンマ区切り 1 始まりのページ番号を強制的に 2 分割（例: `2,5`） |
 | `--drop-pages <PAGES>` | (なし) | カンマ区切り 1 始まりのページ番号を出力から強制削除（例: `1,10`） |
 | `-q, --quiet` | `false` | ページごとの判定ログ出力を抑制する |
+| `--dry-run` | `false` | 出力ファイルを作らず判定だけ表示する（分割前の確認用） |
+| `--format <FORMAT>` | `text` | `--dry-run` の出力形式（`text`: 人間可読 / `json`: 機械可読） |
 
 ### 使用例
 

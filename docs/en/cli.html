@@ -145,6 +145,16 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <td>-</td>
 <td>Suppress per-page logs</td>
 </tr>
+<tr>
+<td><code>--dry-run</code></td>
+<td>-</td>
+<td>Show decisions without writing an output file (pre-split check)</td>
+</tr>
+<tr>
+<td><code>--format &lt;FORMAT&gt;</code></td>
+<td><code>text</code></td>
+<td>Output format for --dry-run (text: human-readable / json: machine-readable)</td>
+</tr>
 </tbody></table></div>
 </section>
 <section id="gui-differences" class="guide-section">
@@ -152,7 +162,7 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <ul>
 <li>Blank removal runs only with --drop-blank. In the app it is on by default.</li>
 <li>The CLI processes one file per run.</li>
-<li>The CLI has no preview.</li>
+<li>Use --dry-run for a pre-split check in the CLI (--format json for machine-readable output).</li>
 </ul>
 </section>
 </article></div>

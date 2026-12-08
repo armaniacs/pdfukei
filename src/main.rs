@@ -1,12 +1,43 @@
 use anyhow::Result;
 use clap::Parser;
 
-use pdfukei::cli::Cli;
+use pdfukei::cli::{Cli, OutputFormat};
+use pdfukei::preview::inspect_pdf_file;
 use pdfukei::splitter::split_pdf_file;
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let options = cli.to_split_options()?;
+
+    if cli.dry_run {
+        let inspection = inspect_pdf_file(&cli.input, &options)?;
+        match cli.format {
+            OutputFormat::Json => {
+                println!("{}", pdfukei::preview::inspection_to_json(&inspection));
+            }
+            OutputFormat::Text => {
+                if !cli.quiet {
+                    println!("Direction: {}", inspection.direction_reason);
+                    for det in &inspection.pages {
+                        println!("{}", det.log_line);
+                    }
+                    println!(
+                        "Would process: {} input page(s) -> {} output page(s) ({} spread(s) split, order={})",
+                        inspection.input_pages,
+                        inspection.output_pages,
+                        inspection.split_count,
+                        if inspection.effective_rtl {
+                            "RTL"
+                        } else {
+                            "LTR"
+                        },
+                    );
+                }
+            }
+        }
+        return Ok(());
+    }
+
     let output_path = cli.resolved_output_path();
 
     let report = split_pdf_file(&cli.input, &output_path, &options)?;
