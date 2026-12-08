@@ -468,6 +468,114 @@ fn e2e_cli_refuses_same_input_and_output_path() {
 }
 
 #[test]
+fn e2e_cli_batch_processes_multiple_files_to_output_dir() {
+    let dir = tempfile::tempdir().unwrap();
+    let out_dir = dir.path().join("out");
+    std::fs::create_dir(&out_dir).unwrap();
+    let input_a = dir.path().join("a.pdf");
+    let input_b = dir.path().join("b.pdf");
+    std::fs::write(&input_a, build_e2e_sample_pdf()).unwrap();
+    std::fs::write(&input_b, build_e2e_sample_pdf()).unwrap();
+
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--format",
+            "json",
+            "--output-dir",
+            out_dir.to_str().unwrap(),
+            input_a.to_str().unwrap(),
+            input_b.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei binary");
+
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out_dir.join("a_single.pdf").exists());
+    assert!(out_dir.join("b_single.pdf").exists());
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let v: serde_json::Value =
+        serde_json::from_str(&stdout).expect("batch output must be valid JSON");
+    assert_eq!(v["total_files"], 2);
+    assert_eq!(v["succeeded"], 2);
+    assert_eq!(v["failed"], 0);
+    let results = v["results"].as_array().expect("results must be an array");
+    assert_eq!(results.len(), 2);
+    assert!(results.iter().all(|r| r["ok"] == true));
+}
+
+#[test]
+fn e2e_cli_batch_continues_past_broken_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let out_dir = dir.path().join("out");
+    std::fs::create_dir(&out_dir).unwrap();
+    let good = dir.path().join("good.pdf");
+    let broken = dir.path().join("broken.pdf");
+    std::fs::write(&good, build_e2e_sample_pdf()).unwrap();
+    std::fs::write(&broken, b"not a pdf").unwrap();
+
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--format",
+            "json",
+            "--output-dir",
+            out_dir.to_str().unwrap(),
+            good.to_str().unwrap(),
+            broken.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei binary");
+
+    assert!(
+        !out.status.success(),
+        "batch with a failure must exit non-zero"
+    );
+    assert!(out_dir.join("good_single.pdf").exists());
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let v: serde_json::Value =
+        serde_json::from_str(&stdout).expect("batch output must be valid JSON");
+    assert_eq!(v["succeeded"], 1);
+    assert_eq!(v["failed"], 1);
+    let results = v["results"].as_array().expect("results must be an array");
+    assert_eq!(results.len(), 2);
+    assert!(
+        results
+            .iter()
+            .any(|r| r["ok"] == false && !r["error"].as_str().unwrap_or_default().is_empty())
+    );
+}
+
+#[test]
+fn e2e_cli_batch_rejects_single_output_with_multiple_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let input_a = dir.path().join("a.pdf");
+    let input_b = dir.path().join("b.pdf");
+    std::fs::write(&input_a, build_e2e_sample_pdf()).unwrap();
+    std::fs::write(&input_b, build_e2e_sample_pdf()).unwrap();
+
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "-o",
+            dir.path().join("out.pdf").to_str().unwrap(),
+            input_a.to_str().unwrap(),
+            input_b.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei binary");
+
+    assert!(!out.status.success());
+    assert!(
+        !dir.path().join("out.pdf").exists(),
+        "rejected batch must not create an output PDF"
+    );
+}
+
+#[test]
 fn e2e_cli_rejects_invalid_arguments_and_missing_input() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("nonexistent.pdf");

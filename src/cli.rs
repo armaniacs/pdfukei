@@ -49,12 +49,18 @@ pub enum OutputFormat {
     about = "Automatically detect and split two-page spreads in scanned PDFs without quality loss"
 )]
 pub struct Cli {
-    /// Input PDF file path
-    pub input: PathBuf,
+    /// Input PDF file path(s); more than one runs a batch (use --output-dir)
+    #[arg(value_name = "INPUT", required = true, num_args = 1..)]
+    pub inputs: Vec<PathBuf>,
 
-    /// Output PDF file path (defaults to <input>_single.pdf)
+    /// Output PDF file path for a single input (defaults to <input>_single.pdf).
+    /// Refused with multiple inputs: use --output-dir instead.
     #[arg(short, long)]
     pub output: Option<PathBuf>,
+
+    /// Output directory for batch runs (defaults to each input's own directory)
+    #[arg(long)]
+    pub output_dir: Option<PathBuf>,
 
     /// Right-to-left page order (shorthand for --direction rtl)
     #[arg(long)]
@@ -124,12 +130,24 @@ pub struct Cli {
 }
 
 impl Cli {
-    /// Resolve the output PDF path (`<stem>_single.pdf` in the input's parent directory if omitted).
-    pub fn resolved_output_path(&self) -> PathBuf {
-        if let Some(ref out) = self.output {
-            return out.clone();
+    /// The single input path, or an error when zero/multiple inputs were given.
+    pub fn single_input(&self) -> Result<&Path> {
+        if self.inputs.len() != 1 {
+            return Err(PdfukeiError::MultipleInputsWithSingleOutput);
         }
-        default_output_path(&self.input)
+        Ok(&self.inputs[0])
+    }
+
+    /// Resolve the output PDF path for a single input.
+    ///
+    /// Explicit `-o/--output` wins; otherwise `<stem>_single.pdf` beside the
+    /// input (or inside `--output-dir` when set). Refused with multiple inputs.
+    pub fn resolved_output_path(&self) -> Result<PathBuf> {
+        let input = self.single_input()?;
+        if let Some(ref out) = self.output {
+            return Ok(out.clone());
+        }
+        Ok(resolve_batch_output_path(input, self.output_dir.as_deref()))
     }
 
     /// Resolve the output path and enforce the overwrite guard.
@@ -138,22 +156,12 @@ impl Cli {
     ///   refused (even with `--force`): it would destroy the source document.
     /// - An existing output file is refused unless `--force` is given.
     pub fn resolve_output_path_for_write(&self) -> Result<PathBuf> {
-        let output = self.resolved_output_path();
-        let absolute_input =
-            std::path::absolute(&self.input).map_err(|source| PdfukeiError::Io {
-                path: self.input.clone(),
-                source,
-            })?;
-        let absolute_output = std::path::absolute(&output).map_err(|source| PdfukeiError::Io {
-            path: output.clone(),
-            source,
-        })?;
-        if absolute_input == absolute_output {
-            return Err(PdfukeiError::OutputSameAsInput { path: output });
+        if self.inputs.len() > 1 && self.output.is_some() {
+            return Err(PdfukeiError::MultipleInputsWithSingleOutput);
         }
-        if !self.force && output.exists() {
-            return Err(PdfukeiError::OutputExists { path: output });
-        }
+        let input = self.single_input()?;
+        let output = self.resolved_output_path()?;
+        ensure_writable_output(input, &output, self.force)?;
         Ok(output)
     }
 
@@ -222,6 +230,14 @@ impl Cli {
     }
 }
 
+/// File name portion of a path for user-facing messages (`"unknown.pdf"` fallback).
+pub fn file_name_of(path: &Path) -> String {
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("unknown.pdf")
+        .to_string()
+}
+
 /// Build the default output path `<input_stem>_single.pdf` alongside `input`.
 ///
 /// ```
@@ -247,6 +263,47 @@ pub fn default_output_path(input: &Path) -> PathBuf {
         Some(parent) if !parent.as_os_str().is_empty() => parent.join(file_name),
         _ => PathBuf::from(file_name),
     }
+}
+
+/// Resolve one batch output path: `<stem>_single.pdf` inside `output_dir`
+/// when set, otherwise the input's own default output path.
+pub fn resolve_batch_output_path(input: &Path, output_dir: Option<&Path>) -> PathBuf {
+    match output_dir {
+        Some(dir) => {
+            let stem = input
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("output");
+            dir.join(format!("{stem}_single.pdf"))
+        }
+        None => default_output_path(input),
+    }
+}
+
+/// Enforce the overwrite guard for a single input/output pair.
+///
+/// Same-absolute-path pairs are always refused; existing outputs require
+/// `force`. Pure check: writes nothing.
+pub fn ensure_writable_output(input: &Path, output: &Path, force: bool) -> Result<()> {
+    let absolute_input = std::path::absolute(input).map_err(|source| PdfukeiError::Io {
+        path: input.to_path_buf(),
+        source,
+    })?;
+    let absolute_output = std::path::absolute(output).map_err(|source| PdfukeiError::Io {
+        path: output.to_path_buf(),
+        source,
+    })?;
+    if absolute_input == absolute_output {
+        return Err(PdfukeiError::OutputSameAsInput {
+            path: output.to_path_buf(),
+        });
+    }
+    if !force && output.exists() {
+        return Err(PdfukeiError::OutputExists {
+            path: output.to_path_buf(),
+        });
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -419,6 +476,53 @@ mod tests {
             input.to_str().unwrap(),
         ]);
         assert!(fresh.resolve_output_path_for_write().is_ok());
+    }
+
+    #[test]
+    fn cli_batch_output_resolution_and_single_input_guard() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let input = dir.path().join("vol01.pdf");
+
+        // Single input resolves beside the input by default ...
+        let single = Cli::parse_from(["pdfukei", input.to_str().unwrap()]);
+        assert_eq!(
+            single.resolve_output_path_for_write().unwrap(),
+            dir.path().join("vol01_single.pdf")
+        );
+
+        // ... or inside --output-dir when set.
+        let out_dir = dir.path().join("out");
+        let batched = Cli::parse_from([
+            "pdfukei",
+            "--output-dir",
+            out_dir.to_str().unwrap(),
+            input.to_str().unwrap(),
+        ]);
+        assert_eq!(
+            batched.resolve_output_path_for_write().unwrap(),
+            out_dir.join("vol01_single.pdf")
+        );
+        assert_eq!(
+            resolve_batch_output_path(&input, Some(&out_dir)),
+            out_dir.join("vol01_single.pdf")
+        );
+
+        // -o with multiple inputs is refused.
+        let multi = Cli::parse_from([
+            "pdfukei",
+            "-o",
+            dir.path().join("out.pdf").to_str().unwrap(),
+            "a.pdf",
+            "b.pdf",
+        ]);
+        assert!(matches!(
+            multi.resolve_output_path_for_write(),
+            Err(PdfukeiError::MultipleInputsWithSingleOutput)
+        ));
+        assert!(matches!(
+            multi.single_input(),
+            Err(PdfukeiError::MultipleInputsWithSingleOutput)
+        ));
     }
 
     #[test]

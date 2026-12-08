@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- CLI の一括処理（複数 `<INPUT>`＋`--output-dir`。件別継続・サマリ出力。GUI `process_batch` 相当を CLI/API から利用可能に）
 - CLI の上書きガードと `--force`（既存出力への黙示上書きを拒否。入力と同じパスの指定は `--force` でも常に拒否）
 - CLI の `--left-pages` / `--right-pages`（片面だけ残す指定。コアの 5 種上書きが CLI からすべて到達可能になり CLI ファースト parity を回復）
 - CLI の `--dry-run`（出力ファイルを作らず判定だけ表示）と `--format json`（検査結果の機械可読出力）。LLMエージェントやスクリプトが分割前に判定を確認できる。`docs/cli.html`・`docs/en/cli.html` のオプション表も同期

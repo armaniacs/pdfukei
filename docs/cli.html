@@ -79,7 +79,7 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 </section>
 <section id="options" class="guide-section">
 <h2>オプション</h2>
-<p>書式は pdfukei [OPTIONS] &lt;INPUT&gt; です。</p>
+<p>書式は pdfukei [OPTIONS] &lt;INPUT&gt;... です。INPUT を複数指定すると一括処理になります（-o との併用は不可。--output-dir を指定）。</p>
 <div class="spec-table-wrap"><table class="spec-table"><thead><tr>
 <th>オプション</th>
 <th>初期値</th>
@@ -88,7 +88,12 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <tr>
 <td><code>-o, --output &lt;OUTPUT&gt;</code></td>
 <td><code>&lt;input&gt;_single.pdf</code></td>
-<td>出力先のPDF</td>
+<td>単一入力時の出力先のPDF（既存ファイルへの上書きは --force が必要）</td>
+</tr>
+<tr>
+<td><code>--output-dir &lt;DIR&gt;</code></td>
+<td>-</td>
+<td>一括処理時の出力ディレクトリ（省略時は各入力と同じ場所）</td>
 </tr>
 <tr>
 <td><code>--direction &lt;MODE&gt;</code></td>
@@ -176,7 +181,7 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <h2>アプリとの違い</h2>
 <ul>
 <li>白紙の自動削除は、CLI では --drop-blank を付けたときだけ働きます。アプリでは初期状態でオンです。</li>
-<li>CLI が1回に処理するファイルは1つです。</li>
+<li>CLI が1回に処理するファイルは1つです。一括処理は INPUT を複数指定します（出力は --output-dir へ）。</li>
 <li>CLI の分割前確認は --dry-run を使います（--format json で機械可読出力）。</li>
 </ul>
 </section>

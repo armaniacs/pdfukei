@@ -79,7 +79,7 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 </section>
 <section id="options" class="guide-section">
 <h2>Options</h2>
-<p>Usage: pdfukei [OPTIONS] &lt;INPUT&gt;</p>
+<p>Usage: pdfukei [OPTIONS] &lt;INPUT&gt;... Multiple INPUTs run a batch (-o cannot be combined; use --output-dir).</p>
 <div class="spec-table-wrap"><table class="spec-table"><thead><tr>
 <th>Option</th>
 <th>Default</th>
@@ -88,7 +88,12 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <tr>
 <td><code>-o, --output &lt;OUTPUT&gt;</code></td>
 <td><code>&lt;input&gt;_single.pdf</code></td>
-<td>Output PDF path</td>
+<td>Output PDF path for a single input (--force needed to overwrite)</td>
+</tr>
+<tr>
+<td><code>--output-dir &lt;DIR&gt;</code></td>
+<td>-</td>
+<td>Output directory for batch runs (defaults to each input's location)</td>
 </tr>
 <tr>
 <td><code>--direction &lt;MODE&gt;</code></td>
@@ -176,7 +181,7 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <h2>Differences from the app</h2>
 <ul>
 <li>Blank removal runs only with --drop-blank. In the app it is on by default.</li>
-<li>The CLI processes one file per run.</li>
+<li>The CLI processes one file per run. For batch runs, pass multiple INPUTs (outputs go to --output-dir).</li>
 <li>Use --dry-run for a pre-split check in the CLI (--format json for machine-readable output).</li>
 </ul>
 </section>
