@@ -180,6 +180,27 @@ fn gui_frontend_stays_bundler_free() {
     );
 }
 
+/// I6: CLI-first parity — every `PageOverride` action code must be reachable
+/// from a CLI `--<code>-pages` flag, so the GUI can never offer an operation
+/// the CLI (and therefore agents) cannot perform.
+#[test]
+fn cli_flags_cover_every_page_override_action() {
+    use clap::CommandFactory;
+    use pdfukei::cli::Cli;
+
+    let flags: Vec<String> = Cli::command()
+        .get_arguments()
+        .filter_map(|a| a.get_long().map(|l| format!("--{l}")))
+        .collect();
+    for code in ["split", "keep", "left", "right", "drop"] {
+        let flag = format!("--{code}-pages");
+        assert!(
+            flags.iter().any(|f| f == &flag),
+            "PageOverride `{code}` has no CLI flag (expected {flag}); CLI-first violated"
+        );
+    }
+}
+
 /// I5: CLI/GUI logic sharing — Tauri backend must reuse the root crate,
 /// never reimplement detector/splitter logic.
 #[test]
