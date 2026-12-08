@@ -14,6 +14,50 @@ use pdfukei::preview::{inspect_pdf_file as core_inspect_pdf, render_page_preview
 use pdfukei::splitter::{SplitOptions, split_pdf_file};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
+use tauri_plugin_opener::OpenerExt;
+
+/// Fixed destination for issue reports. The frontend cannot override this:
+/// `open_issue_report` only accepts a body and always uses this base URL.
+pub const ISSUE_NEW_URL: &str = "https://github.com/armaniacs/pdfukei/issues/new";
+
+/// Encoded-length threshold (bytes of percent-encoded body) for falling back
+/// to clipboard copy. Must stay in sync with `MAX_ENCODED_BODY_LENGTH` in
+/// `gui/dist/report.js`.
+pub const MAX_ENCODED_BODY_LEN: usize = 8000;
+
+/// `encodeURIComponent`-compatible percent-encoding for the issue body.
+/// Unescaped set matches JavaScript `encodeURIComponent`:
+/// `A-Za-z0-9` plus `- _ . ! ~ * ' ( )`. Everything else (including `&`, `#`,
+/// newlines, and multibyte UTF-8) is `%XX`-encoded byte by byte.
+pub fn percent_encode_issue_body(input: &str) -> String {
+    const UNRESERVED: &[u8] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()";
+    let mut out = String::with_capacity(input.len());
+    for b in input.as_bytes() {
+        if UNRESERVED.contains(b) {
+            out.push(*b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+pub fn build_issue_url(body: &str) -> String {
+    format!("{}?body={}", ISSUE_NEW_URL, percent_encode_issue_body(body))
+}
+
+pub fn issue_body_too_long(body: &str) -> bool {
+    percent_encode_issue_body(body).len() > MAX_ENCODED_BODY_LEN
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenIssueResult {
+    opened: bool,
+    fallback: bool,
+    reason: Option<String>,
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -418,8 +462,37 @@ async fn process_batch(
 }
 
 #[tauri::command]
+async fn open_issue_report(app: AppHandle, body: String) -> Result<OpenIssueResult, String> {
+    if issue_body_too_long(&body) {
+        return Ok(OpenIssueResult {
+            opened: false,
+            fallback: true,
+            reason: Some("too_long".to_string()),
+        });
+    }
+    let url = build_issue_url(&body);
+    match app.opener().open_url(url, None::<&str>) {
+        Ok(()) => Ok(OpenIssueResult {
+            opened: true,
+            fallback: false,
+            reason: None,
+        }),
+        Err(err) => Ok(OpenIssueResult {
+            opened: false,
+            fallback: true,
+            reason: Some(format!("open_failed: {err}")),
+        }),
+    }
+}
+
+#[tauri::command]
 fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
+fn get_system_arch() -> String {
+    std::env::consts::ARCH.to_string()
 }
 
 fn is_existing_directory(path: &str) -> bool {
@@ -459,13 +532,16 @@ fn reveal_in_finder(path: &str) -> Result<(), String> {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             get_app_version,
+            get_system_arch,
             directory_exists,
             inspect_pdf_file,
             render_page_preview,
             process_batch,
             reveal_in_finder,
+            open_issue_report,
         ])
         .run(tauri::generate_context!())
         .expect("error while running pdfukei GUI application");
@@ -558,5 +634,31 @@ mod tests {
         assert!(!is_existing_directory("   "));
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn system_arch_is_non_empty() {
+        assert!(!get_system_arch().is_empty());
+    }
+
+    #[test]
+    fn issue_url_pins_destination_and_encodes_reserved_and_multibyte() {
+        let body = "改行\nあり & # シャープ 日本語";
+        let url = build_issue_url(body);
+        assert!(
+            url.starts_with("https://github.com/armaniacs/pdfukei/issues/new?body="),
+            "destination must be pinned: {url}"
+        );
+        let encoded = url.split("?body=").nth(1).expect("body param");
+        assert!(!encoded.contains('\n'), "newline must be encoded");
+        assert!(!encoded.contains("&"), "raw & must be encoded");
+        assert!(!encoded.contains("#"), "raw # must be encoded");
+        // Unreserved marks stay readable (encodeURIComponent-compatible).
+        assert!(percent_encode_issue_body("abc-_.!~*'()").contains("abc-_.!~*'()"));
+        // Short bodies stay inline; huge encoded bodies fall back to clipboard.
+        assert!(!issue_body_too_long("あ".repeat(10).as_str()));
+        assert!(issue_body_too_long(
+            "あ".repeat(MAX_ENCODED_BODY_LEN).as_str()
+        ));
     }
 }

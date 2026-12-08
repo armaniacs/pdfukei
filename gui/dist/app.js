@@ -1,6 +1,10 @@
 // pdfukei Tauri v2 frontend (zero-build ES module)
 
 import { DEFAULT_OPTIONS, loadSettings, saveSettings } from "./settings.js";
+import {
+  buildIssueBody,
+  detectOsInfo,
+} from "./report.js";
 
 const tauri = window.__TAURI__;
 const invoke = tauri?.core?.invoke;
@@ -17,6 +21,10 @@ const state = {
   outputDir: null,
   busy: false,
   options: { ...DEFAULT_OPTIONS },
+  /** Backend CPU arch (e.g. "aarch64"), filled at startup; null in browser. */
+  systemArch: null,
+  /** Recent raw error strings for issue reports (capped, redacted at build time). */
+  recentErrors: [],
   /** Cache rendered PNG data URLs by `${path}::${pageNumber}` */
   previewCache: new Map(),
 };
@@ -84,6 +92,15 @@ const el = {
 
   logContainer: document.getElementById("log-container"),
   btnClearLogs: document.getElementById("btn-clear-logs"),
+
+  btnReport: document.getElementById("btn-report"),
+  reportDialog: document.getElementById("report-dialog"),
+  reportDiagnostics: document.getElementById("report-diagnostics"),
+  reportUserText: document.getElementById("report-user-text"),
+  reportBodyText: document.getElementById("report-body-text"),
+  reportFallback: document.getElementById("report-fallback"),
+  btnReportOpen: document.getElementById("btn-report-open"),
+  btnReportCancel: document.getElementById("btn-report-cancel"),
 };
 
 let reinspectTimer = null;
@@ -93,6 +110,12 @@ function basename(path) {
 }
 
 function appendLog(text, kind = "keep") {
+  if (kind === "error") {
+    state.recentErrors.push(String(text));
+    if (state.recentErrors.length > 20) {
+      state.recentErrors.splice(0, state.recentErrors.length - 20);
+    }
+  }
   const div = document.createElement("div");
   div.className = `log-line log-${kind}`;
   div.textContent = text;
@@ -880,6 +903,20 @@ function wireEvents() {
     el.logContainer.innerHTML = "";
   });
 
+  el.btnReport.addEventListener("click", () => openReportDialog());
+  el.reportUserText.addEventListener("input", () => {
+    if (reportBodyManuallyEdited) return;
+    el.reportBodyText.value = buildReportBody(el.reportUserText.value);
+  });
+  el.reportBodyText.addEventListener("input", () => {
+    reportBodyManuallyEdited = true;
+  });
+  el.btnReportCancel.addEventListener("click", () => el.reportDialog.close());
+  el.reportDialog.addEventListener("close", () => {
+    el.btnReport.focus();
+  });
+  el.btnReportOpen.addEventListener("click", () => submitReport());
+
   // Tauri native drag-and-drop & progress events
   if (listen) {
     listen("tauri://drag-enter", () => {
@@ -905,6 +942,109 @@ function wireEvents() {
       el.progressLabel.textContent = p.message;
     });
   }
+}
+
+let reportBodyManuallyEdited = false;
+
+function collectReportVerdict() {
+  const item = state.queue.find((q) => q.path === state.selectedPath);
+  const ins = item?.inspection;
+  if (!ins) return null;
+  const reasonCounts = {};
+  for (const pg of ins.pages ?? []) {
+    const code = pg.reasonCode ?? pg.reason_code ?? "unknown";
+    reasonCounts[code] = (reasonCounts[code] ?? 0) + 1;
+  }
+  return {
+    inputPages: ins.inputPages ?? ins.input_pages ?? 0,
+    splitCount: ins.splitCount ?? ins.split_count ?? 0,
+    droppedCount: ins.droppedCount ?? ins.dropped_count ?? 0,
+    outputPages: ins.outputPages ?? ins.output_pages ?? 0,
+    effectiveRtl: getEffectiveRtl(item),
+    directionReason: ins.directionReason ?? ins.direction_reason ?? "",
+    reasonCounts,
+  };
+}
+
+function buildReportBody(userContent) {
+  const platform = typeof navigator !== "undefined" ? (navigator.platform ?? "") : "";
+  const userAgent = typeof navigator !== "undefined" ? (navigator.userAgent ?? "") : "";
+  const info = detectOsInfo({ userAgent, platform });
+  // The UA compat string hides Apple Silicon; prefer the backend value.
+  const arch = typeof state.systemArch === "string" && state.systemArch.length > 0
+    ? state.systemArch
+    : info.arch;
+  const versionText = (el.appVersion?.textContent ?? "").replace(/^v/, "").trim() || "?";
+  return buildIssueBody({
+    appVersion: versionText,
+    os: info.os,
+    osVersion: "",
+    arch,
+    userAgent,
+    options: state.options,
+    outputDirSet: typeof state.outputDir === "string" && state.outputDir.length > 0,
+    verdict: collectReportVerdict(),
+    errors: state.recentErrors.slice(-5),
+    userContent: userContent ?? "",
+    knownPaths: state.queue.map((q) => q.path),
+  });
+}
+
+function openReportDialog() {
+  reportBodyManuallyEdited = false;
+  el.reportFallback.hidden = true;
+  el.reportFallback.textContent = "";
+  el.reportUserText.value = "";
+  // The dialog renders in the top layer where color-scheme resolution is
+  // pinned to light; pick its theme from the body's computed background.
+  try {
+    const bg = getComputedStyle(document.body).backgroundColor;
+    const rgb = bg.match(/[\d.]+/g)?.map(Number) ?? [255, 255, 255];
+    const lum = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+    el.reportDialog.dataset.scheme = lum < 0.5 ? "dark" : "light";
+  } catch {
+    el.reportDialog.dataset.scheme = "light";
+  }
+  const body = buildReportBody("");
+  el.reportDiagnostics.textContent = body.split("## 内容")[0].trimEnd();
+  el.reportBodyText.value = body;
+  if (typeof el.reportDialog.showModal === "function") {
+    el.reportDialog.showModal();
+  }
+  el.reportUserText.focus();
+}
+
+async function submitReport() {
+  const body = el.reportBodyText.value;
+  el.reportFallback.hidden = true;
+  if (!invoke) {
+    await copyReportToClipboard(body);
+    return;
+  }
+  try {
+    const res = await invoke("open_issue_report", { body });
+    if (res && res.opened) {
+      el.reportDialog.close();
+    } else {
+      await copyReportToClipboard(body);
+    }
+  } catch (err) {
+    appendLog(`issue 画面を開けませんでした: ${err}`, "error");
+    await copyReportToClipboard(body);
+  }
+}
+
+async function copyReportToClipboard(body) {
+  try {
+    await navigator.clipboard.writeText(body);
+    el.reportFallback.textContent =
+      "本文が長いかブラウザを開けないため、本文をクリップボードにコピーしました。開いた issue 画面（https://github.com/armaniacs/pdfukei/issues/new）に貼り付けてください。";
+  } catch {
+    el.reportFallback.textContent =
+      "ブラウザを開けませんでした。本文をコピーして https://github.com/armaniacs/pdfukei/issues/new に貼り付けてください。";
+  }
+  el.reportFallback.hidden = false;
+  // Keep the dialog open so the user can review the copied body.
 }
 
 const restored = loadSettings();
@@ -936,6 +1076,16 @@ if (invoke && el.appVersion) {
     .then((ver) => {
       if (typeof ver === "string" && ver.length > 0) {
         el.appVersion.textContent = `v${ver}`;
+      }
+    })
+    .catch(() => {});
+}
+
+if (invoke) {
+  invoke("get_system_arch")
+    .then((arch) => {
+      if (typeof arch === "string" && arch.length > 0) {
+        state.systemArch = arch;
       }
     })
     .catch(() => {});

@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  ISSUE_NEW_URL,
+  MAX_ENCODED_BODY_LENGTH,
+  buildIssueBody,
+  buildIssueUrl,
+  detectOsInfo,
+  needsClipboardFallback,
+  redactText,
+} from "../dist/report.js";
+
+const SAMPLE_OPTIONS = {
+  directionMode: "auto",
+  ratio: 1.2,
+  overlap: 0.0,
+  noVisual: false,
+  gutterThreshold: 18.0,
+  dropBlankPages: true,
+};
+
+const SAMPLE_VERDICT = {
+  inputPages: 10,
+  splitCount: 3,
+  droppedCount: 1,
+  outputPages: 12,
+  effectiveRtl: true,
+  directionReason: "縦書きフォントを検出",
+  reasonCounts: { wide_gutter: 3, narrow_keep: 6, blank_drop: 1 },
+};
+
+test("redacts POSIX paths, home dirs and bare pdf filenames", () => {
+  const raw =
+    "failed /Users/yamada/Documents/秘密/sc an.pdf and /tmp/work/out.pdf";
+  const out = redactText(raw, []);
+  assert.ok(!out.includes("/Users/yamada"), `leaked home path: ${out}`);
+  assert.ok(!out.includes("/tmp/work/out.pdf"), `leaked path: ${out}`);
+  assert.ok(!out.includes("sc an.pdf"), `leaked filename: ${out}`);
+});
+
+test("redacts Windows paths with spaces and Japanese", () => {
+  const raw =
+    "error C:\\Users\\山田 太郎\\Documents\\請求 明細.pdf and tail \\\\SERVER\\共有\\file.pdf";
+  const out = redactText(raw, []);
+  assert.ok(!out.includes("山田"), `leaked user name: ${out}`);
+  assert.ok(!out.includes("C:\\Users"), `leaked win path: ${out}`);
+  assert.ok(!out.includes("SERVER"), `leaked unc path: ${out}`);
+});
+
+test("redacts known input paths and their basenames", () => {
+  const known = ["/tmp/books/manga vol1.pdf"];
+  const out = redactText("cannot read /tmp/books/manga vol1.pdf", known);
+  assert.ok(!out.includes("manga vol1.pdf"), `leaked basename: ${out}`);
+});
+
+test("keeps option values and japanese sentences intact", () => {
+  const out = redactText("比率 1.20 で分割しました。エラーはありません。", []);
+  assert.ok(out.includes("1.20"));
+  assert.ok(out.includes("分割しました"));
+});
+
+test("buildIssueBody contains diagnostics, redacts errors, caps at 5, and has content field", () => {
+  const body = buildIssueBody({
+    appVersion: "0.9.2",
+    os: "macOS",
+    osVersion: "15.6",
+    arch: "arm64",
+    userAgent: "Mozilla/5.0",
+    options: SAMPLE_OPTIONS,
+    outputDirSet: false,
+    verdict: SAMPLE_VERDICT,
+    errors: [
+      "e1 /tmp/a.pdf",
+      "e2",
+      "e3",
+      "e4",
+      "e5",
+      "e6 should be dropped",
+    ],
+    userContent: "",
+  });
+  assert.ok(body.includes("0.9.2"));
+  assert.ok(body.includes("macOS"));
+  assert.ok(body.includes("出力先"));
+  assert.ok(!body.includes("/tmp/a.pdf"), `leaked error path: ${body}`);
+  assert.ok(!body.includes("e6 should be dropped"));
+  assert.ok(body.includes("e1"));
+  assert.ok(body.includes("e5"));
+  assert.ok(body.includes("内容"));
+});
+
+test("buildIssueBody never includes output dir path, only presence", () => {
+  const body = buildIssueBody({
+    appVersion: "1",
+    os: "Windows",
+    osVersion: "11",
+    arch: "x64",
+    userAgent: "ua",
+    options: SAMPLE_OPTIONS,
+    outputDirSet: true,
+    verdict: null,
+    errors: [],
+    userContent: "してほしいこと",
+  });
+  assert.ok(body.includes("指定あり"));
+  assert.ok(body.includes("してほしいこと"));
+});
+
+test("buildIssueUrl pins destination and round-trips multibyte and reserved chars", () => {
+  const body = "改行\nあり & # シャープ 日本語";
+  const url = buildIssueUrl(body);
+  assert.ok(url.startsWith(`${ISSUE_NEW_URL}?body=`));
+  const encoded = url.slice(url.indexOf("?body=") + 6);
+  assert.ok(!encoded.includes("\n"));
+  assert.ok(!encoded.includes("&"), "raw & must be encoded");
+  assert.ok(!encoded.includes("#"), "raw # must be encoded");
+  assert.equal(decodeURIComponent(encoded), body);
+});
+
+test("needsClipboardFallback triggers on encoded length, not char count", () => {
+  assert.equal(needsClipboardFallback("あ".repeat(10)), false);
+  const over = "あ".repeat(MAX_ENCODED_BODY_LENGTH);
+  assert.equal(needsClipboardFallback(over), true);
+});
+
+test("detectOsInfo parses macOS and Windows user agents", () => {
+  const mac = detectOsInfo({
+    userAgent:
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Tauri/2.0",
+    platform: "MacIntel",
+  });
+  assert.equal(mac.os, "macOS");
+
+  const win = detectOsInfo({
+    userAgent:
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Tauri/2.0",
+    platform: "Win32",
+  });
+  assert.equal(win.os, "Windows");
+  assert.ok(typeof win.arch === "string" && win.arch.length > 0);
+});
