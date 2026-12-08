@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CLI の `--left-pages` / `--right-pages`（片面だけ残す指定。コアの 5 種上書きが CLI からすべて到達可能になり CLI ファースト parity を回復）
 - CLI の `--dry-run`（出力ファイルを作らず判定だけ表示）と `--format json`（検査結果の機械可読出力）。LLMエージェントやスクリプトが分割前に判定を確認できる。`docs/cli.html`・`docs/en/cli.html` のオプション表も同期
 
+### Fixed
+- GUI の一括処理でも既存出力ファイルへの黙示上書きを拒否し、CLI と同一の上書きガードを適用（入力と同一パスの指定は常に拒否）
+
 ## [0.9.3] - 2026-12-08
 
 ### Added
