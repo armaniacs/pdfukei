@@ -73,7 +73,7 @@ pdfukei [OPTIONS] <INPUT>
 | オプション | デフォルト | 説明 |
 | --- | --- | --- |
 | `<INPUT>` | (必須) | 入力 PDF ファイルパス |
-| `-o, --output <OUTPUT>` | `<入力名>_single.pdf` | 出力 PDF ファイルパス |
+| `-o, --output <OUTPUT>` | `<入力名>_single.pdf` | 出力 PDF ファイルパス（既存ファイルへの上書きは `--force` が必要） |
 | `--direction <MODE>` | `auto` | ページ出力順（`auto`: 縦書き/横書きを自動検出、`rtl`: 右開き、`ltr`: 左開き） |
 | `--rtl` | `false` | 右開きを強制指定（`--direction rtl` の短縮指定） |
 | `--ratio <FLOAT>` | `1.2` | 見開き候補とみなすアスペクト比（表示幅 ÷ 表示高さ）のしきい値 |
@@ -87,6 +87,7 @@ pdfukei [OPTIONS] <INPUT>
 | `--right-pages <PAGES>` | (なし) | カンマ区切り 1 始まりのページ番号を右半分のみ残す（例: `2,5`） |
 | `--drop-pages <PAGES>` | (なし) | カンマ区切り 1 始まりのページ番号を出力から強制削除（例: `1,10`） |
 | `-q, --quiet` | `false` | ページごとの判定ログ出力を抑制する |
+| `--force` | `false` | 既存の出力ファイルへの上書きを許可する（入力と同じパスの指定は常に拒否） |
 | `--dry-run` | `false` | 出力ファイルを作らず判定だけ表示する（分割前の確認用） |
 | `--format <FORMAT>` | `text` | `--dry-run` の出力形式（`text`: 人間可読 / `json`: 機械可読） |
 

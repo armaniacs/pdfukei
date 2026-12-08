@@ -38,7 +38,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    let output_path = cli.resolved_output_path();
+    let output_path = cli.resolve_output_path_for_write()?;
 
     let report = split_pdf_file(&cli.input, &output_path, &options)?;
 

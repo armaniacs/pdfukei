@@ -104,6 +104,10 @@ pub struct Cli {
     #[arg(long, value_delimiter = ',')]
     pub drop_pages: Vec<usize>,
 
+    /// Allow overwriting an existing output file (refused by default)
+    #[arg(long)]
+    pub force: bool,
+
     /// Suppress per-page detection logs
     #[arg(short, long)]
     pub quiet: bool,
@@ -126,6 +130,31 @@ impl Cli {
             return out.clone();
         }
         default_output_path(&self.input)
+    }
+
+    /// Resolve the output path and enforce the overwrite guard.
+    ///
+    /// - Input and output resolving to the same absolute path is always
+    ///   refused (even with `--force`): it would destroy the source document.
+    /// - An existing output file is refused unless `--force` is given.
+    pub fn resolve_output_path_for_write(&self) -> Result<PathBuf> {
+        let output = self.resolved_output_path();
+        let absolute_input =
+            std::path::absolute(&self.input).map_err(|source| PdfukeiError::Io {
+                path: self.input.clone(),
+                source,
+            })?;
+        let absolute_output = std::path::absolute(&output).map_err(|source| PdfukeiError::Io {
+            path: output.clone(),
+            source,
+        })?;
+        if absolute_input == absolute_output {
+            return Err(PdfukeiError::OutputSameAsInput { path: output });
+        }
+        if !self.force && output.exists() {
+            return Err(PdfukeiError::OutputExists { path: output });
+        }
+        Ok(output)
     }
 
     /// Resolve effective direction mode (`--rtl` overrides `--direction`).
@@ -335,6 +364,61 @@ mod tests {
                 flag: "--right-pages"
             })
         ));
+    }
+
+    #[test]
+    fn cli_overwrite_guard_rejects_same_path_and_existing_output() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let input = dir.path().join("in.pdf");
+        std::fs::write(&input, b"dummy").expect("write input");
+
+        // Same input and output path is always refused, even with --force.
+        for force in [false, true] {
+            let cli = Cli {
+                force,
+                ..Cli::parse_from(["pdfukei", input.to_str().unwrap()])
+            };
+            // Default output differs, so override explicitly via -o.
+            let cli = Cli {
+                output: Some(input.clone()),
+                ..cli
+            };
+            assert!(matches!(
+                cli.resolve_output_path_for_write(),
+                Err(PdfukeiError::OutputSameAsInput { .. })
+            ));
+        }
+
+        // Existing output without --force is refused; with --force it passes.
+        let output = dir.path().join("out.pdf");
+        std::fs::write(&output, b"existing").expect("write output");
+        let cli = Cli::parse_from([
+            "pdfukei",
+            "-o",
+            output.to_str().unwrap(),
+            input.to_str().unwrap(),
+        ]);
+        assert!(matches!(
+            cli.resolve_output_path_for_write(),
+            Err(PdfukeiError::OutputExists { .. })
+        ));
+        let forced = Cli::parse_from([
+            "pdfukei",
+            "--force",
+            "-o",
+            output.to_str().unwrap(),
+            input.to_str().unwrap(),
+        ]);
+        assert!(forced.resolve_output_path_for_write().is_ok());
+
+        // Missing output passes without --force.
+        let fresh = Cli::parse_from([
+            "pdfukei",
+            "-o",
+            dir.path().join("fresh.pdf").to_str().unwrap(),
+            input.to_str().unwrap(),
+        ]);
+        assert!(fresh.resolve_output_path_for_write().is_ok());
     }
 
     #[test]
