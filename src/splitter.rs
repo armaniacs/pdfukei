@@ -7,8 +7,8 @@ use std::sync::Arc;
 use lopdf::{Document, Object, ObjectId};
 
 use crate::detector::{
-    DetectedDirection, DetectorConfig, DirectionMode, PageDetection, PageMetrics, PageOverride,
-    SplitDecision, analyze_document,
+    DetectedDirection, DetectorConfig, DirectionMode, DocumentAnalysis, PageDetection, PageMetrics,
+    PageOverride, SplitDecision, analyze_document,
 };
 use crate::geometry::{PdfRect, Rotation};
 pub use crate::metadata::pdfukei_producer_tag;
@@ -114,19 +114,76 @@ pub struct SplitReport {
 
 /// Resolved inheritable attributes for a single PDF page.
 #[derive(Debug, Clone)]
-struct ResolvedPageInfo {
-    page_number: usize,
-    page_id: ObjectId,
+pub(crate) struct ResolvedPageInfo {
+    pub(crate) page_number: usize,
+    pub(crate) page_id: ObjectId,
     /// Effective visible box (`CropBox` if present, otherwise `MediaBox`).
-    effective_box: PdfRect,
+    pub(crate) effective_box: PdfRect,
     /// Normalized `/Rotate` value.
-    rotation: Rotation,
+    pub(crate) rotation: Rotation,
     /// Inherited `/MediaBox` object (copied onto the page if it was inherited from an ancestor).
-    inherited_media_box: Option<Object>,
+    pub(crate) inherited_media_box: Option<Object>,
     /// Inherited `/Resources` object (copied onto the page if it was inherited from an ancestor).
-    inherited_resources: Option<Object>,
+    pub(crate) inherited_resources: Option<Object>,
     /// Inherited `/Rotate` object (copied onto the page if it was inherited from an ancestor).
-    inherited_rotate: Option<Object>,
+    pub(crate) inherited_rotate: Option<Object>,
+}
+
+/// Shared load → page-resolution → metrics → analysis pipeline.
+///
+/// Single source of truth for the front half of [`split_pdf_bytes`] and
+/// `preview::inspect_pdf_bytes`, so dry-run decisions always match real splits
+/// and both paths fail with the same error classification and message.
+pub(crate) struct LoadedAnalysis {
+    pub(crate) doc: Document,
+    pub(crate) pages_root_id: ObjectId,
+    pub(crate) page_infos: Vec<ResolvedPageInfo>,
+    pub(crate) metrics: Vec<PageMetrics>,
+    pub(crate) analysis: DocumentAnalysis,
+}
+
+/// Load `raw_bytes`, resolve inheritable page attributes with the full
+/// `resolve_page_info` implementation, build [`PageMetrics`], and run
+/// [`analyze_document`].
+pub(crate) fn load_and_analyze(
+    raw_bytes: Vec<u8>,
+    options: &SplitOptions,
+) -> Result<LoadedAnalysis> {
+    options.validate()?;
+
+    let pdf_bytes = Arc::new(raw_bytes);
+    let doc = Document::load_mem(&pdf_bytes).map_err(PdfukeiError::PdfParse)?;
+
+    let pages_root_id = find_pages_root_id(&doc)?;
+    let page_map = doc.get_pages();
+    if page_map.is_empty() {
+        return Err(PdfukeiError::EmptyPdf);
+    }
+
+    let mut page_infos = Vec::with_capacity(page_map.len());
+    let mut metrics = Vec::with_capacity(page_map.len());
+
+    for (page_num, page_id) in page_map {
+        let info = resolve_page_info(&doc, page_num as usize, page_id)?;
+        let (display_width, display_height) = info.effective_box.display_size(info.rotation);
+        metrics.push(PageMetrics {
+            page_number: info.page_number,
+            display_width,
+            display_height,
+        });
+        page_infos.push(info);
+    }
+
+    let detector_config = options.to_detector_config();
+    let analysis = analyze_document(&doc, Arc::clone(&pdf_bytes), &metrics, &detector_config)?;
+
+    Ok(LoadedAnalysis {
+        doc,
+        pages_root_id,
+        page_infos,
+        metrics,
+        analysis,
+    })
 }
 
 /// Read `input` PDF, detect spreads, split them losslessly by rewriting `CropBox`,
@@ -152,33 +209,13 @@ pub fn split_pdf_bytes(
     raw_bytes: Vec<u8>,
     options: &SplitOptions,
 ) -> Result<(Document, SplitReport)> {
-    options.validate()?;
-
-    let pdf_bytes = Arc::new(raw_bytes);
-    let mut doc = Document::load_mem(&pdf_bytes).map_err(PdfukeiError::PdfParse)?;
-
-    let pages_root_id = find_pages_root_id(&doc)?;
-    let page_map = doc.get_pages();
-    if page_map.is_empty() {
-        return Err(PdfukeiError::EmptyPdf);
-    }
-
-    let mut page_infos = Vec::with_capacity(page_map.len());
-    let mut metrics = Vec::with_capacity(page_map.len());
-
-    for (page_num, page_id) in page_map {
-        let info = resolve_page_info(&doc, page_num as usize, page_id)?;
-        let (display_width, display_height) = info.effective_box.display_size(info.rotation);
-        metrics.push(PageMetrics {
-            page_number: info.page_number,
-            display_width,
-            display_height,
-        });
-        page_infos.push(info);
-    }
-
-    let detector_config = options.to_detector_config();
-    let analysis = analyze_document(&doc, pdf_bytes, &metrics, &detector_config)?;
+    let LoadedAnalysis {
+        mut doc,
+        pages_root_id,
+        page_infos,
+        analysis,
+        ..
+    } = load_and_analyze(raw_bytes, options)?;
     let effective_rtl = analysis.effective_rtl;
 
     let mut new_kids: Vec<Object> = Vec::with_capacity(page_infos.len() * 2);

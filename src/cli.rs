@@ -208,19 +208,19 @@ impl Cli {
     }
 
     /// Build and validate core [`SplitOptions`] from parsed CLI arguments.
+    ///
+    /// Delegates to the shared [`build_split_options`] constructor so the CLI
+    /// and the GUI produce identical options from identical settings.
     pub fn to_split_options(&self) -> Result<SplitOptions> {
-        let options = SplitOptions {
-            rtl: self.rtl,
-            direction_mode: self.resolved_direction_mode(),
-            ratio: self.ratio,
-            overlap: self.overlap,
-            no_visual: self.no_visual,
-            gutter_threshold: self.gutter_threshold,
-            drop_blank_pages: self.drop_blank,
-            page_overrides: self.page_overrides()?,
-        };
-        options.validate()?;
-        Ok(options)
+        build_split_options(
+            self.resolved_direction_mode(),
+            self.ratio,
+            self.overlap,
+            self.no_visual,
+            self.gutter_threshold,
+            self.drop_blank,
+            self.page_overrides()?,
+        )
     }
 
     /// Validate CLI numeric arguments and page override flags.
@@ -228,6 +228,37 @@ impl Cli {
         let _ = self.to_split_options()?;
         Ok(())
     }
+}
+
+/// Build validated core [`SplitOptions`] from resolved parameters.
+///
+/// Single construction rule shared by the CLI ([`Cli::to_split_options`])
+/// and the GUI (`GuiSplitOptions::to_core`): `rtl` is derived from the
+/// resolved [`DirectionMode`] (`Rtl` implies `rtl: true`), so both frontends
+/// produce identical options from identical logical settings. The resolved
+/// direction is unchanged relative to the previous CLI behavior (`--rtl`
+/// forces `Rtl`), therefore existing outputs are byte-identical.
+pub fn build_split_options(
+    direction_mode: DirectionMode,
+    ratio: f64,
+    overlap: f64,
+    no_visual: bool,
+    gutter_threshold: f64,
+    drop_blank_pages: bool,
+    page_overrides: BTreeMap<usize, PageOverride>,
+) -> Result<SplitOptions> {
+    let options = SplitOptions {
+        rtl: direction_mode == DirectionMode::Rtl,
+        direction_mode,
+        ratio,
+        overlap,
+        no_visual,
+        gutter_threshold,
+        drop_blank_pages,
+        page_overrides,
+    };
+    options.validate()?;
+    Ok(options)
 }
 
 /// File name portion of a path for user-facing messages (`"unknown.pdf"` fallback).

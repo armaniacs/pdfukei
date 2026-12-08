@@ -271,6 +271,162 @@ impl SplitDecision {
             Self::DropPage(_) => "drop",
         }
     }
+
+    /// Fixed-width English action label used in CLI log lines (single source).
+    pub fn action_label(&self) -> &'static str {
+        match self {
+            Self::SplitSpread(_) => "SPLIT",
+            Self::KeepSingle(_) => "KEEP",
+            Self::KeepLeftOnly(_) => "LEFT",
+            Self::KeepRightOnly(_) => "RIGHT",
+            Self::DropPage(_) => "DROP",
+        }
+    }
+
+    /// Variable detail fragment of the CLI log line (single source; the page
+    /// number and aspect ratio prefix is composed by `PageDetection::format_log`).
+    pub fn log_detail(&self) -> String {
+        match self {
+            Self::KeepSingle(KeepReason::AspectRatioBelowThreshold) => {
+                "below threshold".to_string()
+            }
+            Self::KeepSingle(KeepReason::BlankPage { page_stddev }) => {
+                format!("blank page: stddev={page_stddev:.2}")
+            }
+            Self::KeepSingle(KeepReason::ContentAcrossCenter {
+                min_col_stddev,
+                page_stddev,
+            }) => format!(
+                "content across center: min_col_stddev={min_col_stddev:.2}, page_stddev={page_stddev:.2}"
+            ),
+            Self::KeepSingle(KeepReason::AnswerSheetGrid {
+                vertical_rules,
+                horizontal_rules,
+                crossing_lines,
+            }) => format!(
+                "answer sheet/grid detected: v_rules={vertical_rules}, h_rules={horizontal_rules}, crossing={crossing_lines}"
+            ),
+            Self::KeepSingle(KeepReason::NarrowGapNotGutter {
+                contiguous_cols,
+                required_cols,
+            }) => format!("narrow center gap: {contiguous_cols}px < {required_cols}px"),
+            Self::KeepSingle(KeepReason::ManualOverride) => "manual override".to_string(),
+            Self::KeepSingle(KeepReason::RenderError { message }) => {
+                format!("visual render failed: {message}")
+            }
+            Self::SplitSpread(SplitReason::AspectRatioOnly) => "visual check skipped".to_string(),
+            Self::SplitSpread(SplitReason::VisualGutter {
+                min_col_stddev,
+                page_stddev,
+            }) => format!(
+                "gutter detected: min_col_stddev={min_col_stddev:.2}, page_stddev={page_stddev:.2}"
+            ),
+            Self::SplitSpread(SplitReason::ManualOverride) => "manual override".to_string(),
+            Self::KeepLeftOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
+                format!("right half nearly blank: stddev={blank_half_stddev:.2}")
+            }
+            Self::KeepLeftOnly(HalfKeepReason::ManualOverride) => {
+                "manual override: drop right".to_string()
+            }
+            Self::KeepRightOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
+                format!("left half nearly blank: stddev={blank_half_stddev:.2}")
+            }
+            Self::KeepRightOnly(HalfKeepReason::ManualOverride) => {
+                "manual override: drop left".to_string()
+            }
+            Self::DropPage(DropReason::BlankPage { page_stddev }) => {
+                format!("nearly blank page: stddev={page_stddev:.2}")
+            }
+            Self::DropPage(DropReason::ManualOverride) => "manual override".to_string(),
+        }
+    }
+
+    /// Stable machine-readable reason code (single source shared by the GUI
+    /// preview, the JSON inspection contract, and agents).
+    pub fn reason_code(&self) -> &'static str {
+        match self {
+            Self::KeepSingle(KeepReason::AspectRatioBelowThreshold) => "keep_ratio",
+            Self::KeepSingle(KeepReason::BlankPage { .. }) => "keep_blank",
+            Self::KeepSingle(KeepReason::ContentAcrossCenter { .. }) => "keep_figure",
+            Self::KeepSingle(KeepReason::AnswerSheetGrid { .. }) => "keep_answer_sheet",
+            Self::KeepSingle(KeepReason::NarrowGapNotGutter { .. }) => "keep_narrow_gap",
+            Self::KeepSingle(KeepReason::ManualOverride) => "keep_manual",
+            Self::KeepSingle(KeepReason::RenderError { .. }) => "keep_error",
+            Self::SplitSpread(SplitReason::AspectRatioOnly) => "split_ratio",
+            Self::SplitSpread(SplitReason::VisualGutter { .. }) => "split_gutter",
+            Self::SplitSpread(SplitReason::ManualOverride) => "split_manual",
+            Self::KeepLeftOnly(HalfKeepReason::OtherHalfBlank { .. }) => "left_blank_right",
+            Self::KeepLeftOnly(HalfKeepReason::ManualOverride) => "left_manual",
+            Self::KeepRightOnly(HalfKeepReason::OtherHalfBlank { .. }) => "right_blank_left",
+            Self::KeepRightOnly(HalfKeepReason::ManualOverride) => "right_manual",
+            Self::DropPage(DropReason::BlankPage { .. }) => "drop_blank",
+            Self::DropPage(DropReason::ManualOverride) => "drop_manual",
+        }
+    }
+
+    /// Human-readable Japanese explanation (single source shared by the GUI
+    /// preview and the JSON inspection contract).
+    pub fn reason_text(&self) -> String {
+        match self {
+            Self::KeepSingle(KeepReason::AspectRatioBelowThreshold) => {
+                "単ページ維持（アスペクト比がしきい値未満）".to_string()
+            }
+            Self::KeepSingle(KeepReason::BlankPage { page_stddev }) => {
+                format!("単ページ維持（白紙判定: 全体σ={page_stddev:.1}）")
+            }
+            Self::KeepSingle(KeepReason::ContentAcrossCenter {
+                min_col_stddev,
+                page_stddev,
+            }) => format!(
+                "横長図表として維持（中央に描画あり: 最小列σ={min_col_stddev:.1}, 全体σ={page_stddev:.1}）"
+            ),
+            Self::KeepSingle(KeepReason::AnswerSheetGrid {
+                vertical_rules,
+                horizontal_rules,
+                crossing_lines,
+            }) => format!(
+                "解答用紙・グリッド構造を検出（縦罫={vertical_rules}, 横罫={horizontal_rules}, 中央横断={crossing_lines}）"
+            ),
+            Self::KeepSingle(KeepReason::NarrowGapNotGutter {
+                contiguous_cols,
+                required_cols,
+            }) => format!(
+                "単ページ維持（中央の白隙間が狭いためノド対象外: {contiguous_cols}px < {required_cols}px）"
+            ),
+            Self::KeepSingle(KeepReason::ManualOverride) => {
+                "手動指定により単ページ維持".to_string()
+            }
+            Self::KeepSingle(KeepReason::RenderError { message }) => {
+                format!("単ページ維持（レンダリング失敗: {message}）")
+            }
+            Self::SplitSpread(SplitReason::AspectRatioOnly) => {
+                "見開き分割（アスペクト比判定のみ）".to_string()
+            }
+            Self::SplitSpread(SplitReason::VisualGutter {
+                min_col_stddev,
+                page_stddev,
+            }) => format!(
+                "見開き分割（ノド検出: 最小列σ={min_col_stddev:.1}, 全体σ={page_stddev:.1}）"
+            ),
+            Self::SplitSpread(SplitReason::ManualOverride) => "手動指定により2分割".to_string(),
+            Self::KeepLeftOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
+                format!("左ページのみ出力（右半分がほぼ白紙: σ={blank_half_stddev:.1}）")
+            }
+            Self::KeepLeftOnly(HalfKeepReason::ManualOverride) => {
+                "手動指定により左半分のみ出力（右半分を削除）".to_string()
+            }
+            Self::KeepRightOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
+                format!("右ページのみ出力（左半分がほぼ白紙: σ={blank_half_stddev:.1}）")
+            }
+            Self::KeepRightOnly(HalfKeepReason::ManualOverride) => {
+                "手動指定により右半分のみ出力（左半分を削除）".to_string()
+            }
+            Self::DropPage(DropReason::BlankPage { page_stddev }) => {
+                format!("ほぼ白紙のためページ削除（全体σ={page_stddev:.1}）")
+            }
+            Self::DropPage(DropReason::ManualOverride) => "手動指定によりページ削除".to_string(),
+        }
+    }
 }
 
 /// Detection outcome for one input page.
@@ -292,94 +448,18 @@ pub struct PageDetection {
 
 impl PageDetection {
     /// Format a concise human-readable log line for this page.
+    ///
+    /// The wording comes from the single [`SplitDecision`] display table
+    /// (`action_label` + `log_detail`); this method only adds the page
+    /// number and aspect ratio prefix.
     pub fn format_log(&self) -> String {
-        match &self.decision {
-            SplitDecision::KeepSingle(KeepReason::AspectRatioBelowThreshold) => format!(
-                "Page {:>4}: KEEP  (ratio={:.2}, below threshold)",
-                self.page_number, self.aspect_ratio
-            ),
-            SplitDecision::KeepSingle(KeepReason::BlankPage { page_stddev }) => format!(
-                "Page {:>4}: KEEP  (ratio={:.2}, blank page: stddev={:.2})",
-                self.page_number, self.aspect_ratio, page_stddev
-            ),
-            SplitDecision::KeepSingle(KeepReason::ContentAcrossCenter {
-                min_col_stddev,
-                page_stddev,
-            }) => format!(
-                "Page {:>4}: KEEP  (ratio={:.2}, content across center: min_col_stddev={:.2}, page_stddev={:.2})",
-                self.page_number, self.aspect_ratio, min_col_stddev, page_stddev
-            ),
-            SplitDecision::KeepSingle(KeepReason::AnswerSheetGrid {
-                vertical_rules,
-                horizontal_rules,
-                crossing_lines,
-            }) => format!(
-                "Page {:>4}: KEEP  (ratio={:.2}, answer sheet/grid detected: v_rules={}, h_rules={}, crossing={})",
-                self.page_number,
-                self.aspect_ratio,
-                vertical_rules,
-                horizontal_rules,
-                crossing_lines
-            ),
-            SplitDecision::KeepSingle(KeepReason::NarrowGapNotGutter {
-                contiguous_cols,
-                required_cols,
-            }) => format!(
-                "Page {:>4}: KEEP  (ratio={:.2}, narrow center gap: {}px < {}px)",
-                self.page_number, self.aspect_ratio, contiguous_cols, required_cols
-            ),
-            SplitDecision::KeepSingle(KeepReason::ManualOverride) => format!(
-                "Page {:>4}: KEEP  (ratio={:.2}, manual override)",
-                self.page_number, self.aspect_ratio
-            ),
-            SplitDecision::KeepSingle(KeepReason::RenderError { message }) => format!(
-                "Page {:>4}: KEEP  (ratio={:.2}, visual render failed: {})",
-                self.page_number, self.aspect_ratio, message
-            ),
-            SplitDecision::SplitSpread(SplitReason::AspectRatioOnly) => format!(
-                "Page {:>4}: SPLIT (ratio={:.2}, visual check skipped)",
-                self.page_number, self.aspect_ratio
-            ),
-            SplitDecision::SplitSpread(SplitReason::VisualGutter {
-                min_col_stddev,
-                page_stddev,
-            }) => format!(
-                "Page {:>4}: SPLIT (ratio={:.2}, gutter detected: min_col_stddev={:.2}, page_stddev={:.2})",
-                self.page_number, self.aspect_ratio, min_col_stddev, page_stddev
-            ),
-            SplitDecision::SplitSpread(SplitReason::ManualOverride) => format!(
-                "Page {:>4}: SPLIT (ratio={:.2}, manual override)",
-                self.page_number, self.aspect_ratio
-            ),
-            SplitDecision::KeepLeftOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
-                format!(
-                    "Page {:>4}: LEFT  (ratio={:.2}, right half nearly blank: stddev={:.2})",
-                    self.page_number, self.aspect_ratio, blank_half_stddev
-                )
-            }
-            SplitDecision::KeepLeftOnly(HalfKeepReason::ManualOverride) => format!(
-                "Page {:>4}: LEFT  (ratio={:.2}, manual override: drop right)",
-                self.page_number, self.aspect_ratio
-            ),
-            SplitDecision::KeepRightOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
-                format!(
-                    "Page {:>4}: RIGHT (ratio={:.2}, left half nearly blank: stddev={:.2})",
-                    self.page_number, self.aspect_ratio, blank_half_stddev
-                )
-            }
-            SplitDecision::KeepRightOnly(HalfKeepReason::ManualOverride) => format!(
-                "Page {:>4}: RIGHT (ratio={:.2}, manual override: drop left)",
-                self.page_number, self.aspect_ratio
-            ),
-            SplitDecision::DropPage(DropReason::BlankPage { page_stddev }) => format!(
-                "Page {:>4}: DROP  (ratio={:.2}, nearly blank page: stddev={:.2})",
-                self.page_number, self.aspect_ratio, page_stddev
-            ),
-            SplitDecision::DropPage(DropReason::ManualOverride) => format!(
-                "Page {:>4}: DROP  (ratio={:.2}, manual override)",
-                self.page_number, self.aspect_ratio
-            ),
-        }
+        format!(
+            "Page {:>4}: {:<6}(ratio={:.2}, {})",
+            self.page_number,
+            self.decision.action_label(),
+            self.aspect_ratio,
+            self.decision.log_detail()
+        )
     }
 }
 

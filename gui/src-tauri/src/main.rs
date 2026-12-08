@@ -8,7 +8,9 @@ use std::str::FromStr;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use pdfukei::PdfukeiError;
-use pdfukei::cli::default_output_path;
+use pdfukei::cli::{
+    build_split_options, ensure_writable_output, file_name_of, resolve_batch_output_path,
+};
 use pdfukei::detector::{DirectionMode, PageOverride};
 use pdfukei::preview::{inspect_pdf_file as core_inspect_pdf, render_page_preview_png};
 use pdfukei::splitter::{SplitOptions, split_pdf_file};
@@ -130,18 +132,16 @@ impl GuiSplitOptions {
     ) -> Result<SplitOptions, String> {
         let direction_mode =
             DirectionMode::from_str(&self.direction_mode).map_err(format_gui_error)?;
-        let options = SplitOptions {
-            rtl: direction_mode == DirectionMode::Rtl,
+        build_split_options(
             direction_mode,
-            ratio: self.ratio,
-            overlap: self.overlap,
-            no_visual: self.no_visual,
-            gutter_threshold: self.gutter_threshold,
-            drop_blank_pages: self.drop_blank_pages,
+            self.ratio,
+            self.overlap,
+            self.no_visual,
+            self.gutter_threshold,
+            self.drop_blank_pages,
             page_overrides,
-        };
-        options.validate().map_err(format_gui_error)?;
-        Ok(options)
+        )
+        .map_err(format_gui_error)
     }
 }
 
@@ -244,26 +244,6 @@ struct BatchResponse {
     results: Vec<FileProcessResult>,
 }
 
-fn resolve_batch_output_path(input: &Path, output_dir: Option<&Path>) -> PathBuf {
-    match output_dir {
-        Some(dir) => {
-            let stem = input
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("output");
-            dir.join(format!("{stem}_single.pdf"))
-        }
-        None => default_output_path(input),
-    }
-}
-
-fn display_file_name(path: &Path) -> String {
-    path.file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("unknown.pdf")
-        .to_string()
-}
-
 #[tauri::command]
 async fn inspect_pdf_file(
     path: String,
@@ -298,7 +278,7 @@ async fn inspect_pdf_file(
             })
             .collect();
         Ok(InspectResponse {
-            file_name: display_file_name(&p),
+            file_name: file_name_of(&p),
             path,
             input_pages: inspection.input_pages,
             split_count: inspection.split_count,
@@ -344,9 +324,11 @@ async fn process_batch(
     output_dir: Option<String>,
     options: GuiSplitOptions,
     file_overrides: Option<BTreeMap<String, BTreeMap<usize, String>>>,
+    force: Option<bool>,
 ) -> Result<BatchResponse, String> {
     // Validate base options upfront.
     let _ = options.to_core(BTreeMap::new())?;
+    let force = force.unwrap_or(false);
     let out_dir_path = output_dir
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from);
@@ -360,8 +342,28 @@ async fn process_batch(
 
         for (idx, file_str) in files.into_iter().enumerate() {
             let input_path = PathBuf::from(&file_str);
-            let file_name = display_file_name(&input_path);
+            let file_name = file_name_of(&input_path);
             let output_path = resolve_batch_output_path(&input_path, out_dir_path.as_deref());
+
+            // Overwrite guard shared with the CLI: refuse same-path outputs
+            // and existing outputs unless `force` is set, before writing.
+            if let Err(err) = ensure_writable_output(&input_path, &output_path, force) {
+                failed += 1;
+                let err_msg = format!("{err:#}");
+                let _ = app.emit(
+                    "pdfukei://progress",
+                    ProgressEvent {
+                        file_index: idx + 1,
+                        total_files,
+                        file_path: file_str.clone(),
+                        file_name: file_name.clone(),
+                        stage: "error",
+                        message: format!("失敗: {file_name}: {err_msg}"),
+                    },
+                );
+                results.push(FileProcessResult::failed(file_str, file_name, err_msg));
+                continue;
+            }
 
             let _ = app.emit(
                 "pdfukei://progress",
@@ -593,7 +595,10 @@ mod tests {
     }
 
     #[test]
-    fn resolve_batch_output_path_supports_default_and_custom_dir() {
+    fn resolve_batch_output_path_uses_shared_core_policy() {
+        // Parity pin: the GUI must resolve through the core
+        // `pdfukei::cli::resolve_batch_output_path` (no local duplicate), so
+        // CLI and GUI agree on default and `--output-dir` naming.
         let input = Path::new("/tmp/books/vol01.pdf");
         assert_eq!(
             resolve_batch_output_path(input, None),
@@ -603,6 +608,74 @@ mod tests {
             resolve_batch_output_path(input, Some(Path::new("/tmp/out"))),
             PathBuf::from("/tmp/out/vol01_single.pdf")
         );
+        assert_eq!(
+            resolve_batch_output_path(input, None),
+            pdfukei::cli::resolve_batch_output_path(input, None),
+        );
+        assert_eq!(file_name_of(input), "vol01.pdf");
+    }
+
+    #[test]
+    fn gui_split_options_match_shared_core_construction() {
+        // `GuiSplitOptions::to_core` must delegate to the shared
+        // `build_split_options`, so GUI/CLI option assembly cannot drift.
+        let gui = GuiSplitOptions {
+            direction_mode: "rtl".to_string(),
+            ratio: 1.2,
+            overlap: 0.02,
+            no_visual: false,
+            gutter_threshold: 18.0,
+            drop_blank_pages: true,
+        };
+        let via_gui = gui.to_core(BTreeMap::new()).expect("valid options");
+        let via_core = build_split_options(
+            DirectionMode::Rtl,
+            1.2,
+            0.02,
+            false,
+            18.0,
+            true,
+            BTreeMap::new(),
+        )
+        .expect("valid options");
+        assert_eq!(via_gui.rtl, via_core.rtl);
+        assert_eq!(via_gui.direction_mode, via_core.direction_mode);
+        assert!((via_gui.ratio - via_core.ratio).abs() < 1e-12);
+        assert!((via_gui.overlap - via_core.overlap).abs() < 1e-12);
+        assert_eq!(via_gui.no_visual, via_core.no_visual);
+        assert!((via_gui.gutter_threshold - via_core.gutter_threshold).abs() < 1e-12);
+        assert_eq!(via_gui.drop_blank_pages, via_core.drop_blank_pages);
+    }
+
+    #[test]
+    fn batch_output_guard_rejects_existing_and_same_path() {
+        // `process_batch` applies `ensure_writable_output` before writing:
+        // existing outputs require `force`, and same-path outputs are always
+        // refused — identical to the CLI batch policy.
+        let base = std::env::temp_dir().join(format!("pdfukei-gui-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("create temp test dir");
+        let input = base.join("vol01.pdf");
+        std::fs::write(&input, b"dummy").expect("write input");
+        let output = resolve_batch_output_path(&input, None);
+
+        // Fresh output passes.
+        assert!(ensure_writable_output(&input, &output, false).is_ok());
+
+        // Existing output is refused without `force`, allowed with it.
+        std::fs::write(&output, b"existing").expect("write existing output");
+        let err = ensure_writable_output(&input, &output, false).expect_err("must refuse");
+        assert!(
+            format!("{err:#}").contains("--force"),
+            "unexpected: {err:#}"
+        );
+        assert!(ensure_writable_output(&input, &output, true).is_ok());
+
+        // Same absolute path is always refused, even with `force`.
+        assert!(ensure_writable_output(&input, &input, false).is_err());
+        assert!(ensure_writable_output(&input, &input, true).is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

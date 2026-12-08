@@ -1,6 +1,6 @@
 # Docs Site Redesign Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use subagent-driven-development or executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use subagent-driven-development or executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** GitHub Pages を日英各 3 ページへ作り直し、README と CONTRIBUTING を読者別に整理する。
 
@@ -34,7 +34,7 @@
 
 **Files:** Create `tests/docs_site.rs` / Modify `Cargo.toml`
 
-- [ ] **Step 1: テストを書く**
+- [x] **Step 1: テストを書く**
 
 ```rust
 //! GitHub Pages guard: JA/EN parity, internal links, and CLI option parity.
@@ -151,8 +151,8 @@ fn cli_page_option_table_matches_cli() {
 
 `id="options"` の節には HTML コメントや CSS 変数など、`--` を含む他の文字列を置かない。
 
-- [ ] **Step 2:** `Cargo.toml` の `exclude` に `"tests/docs_site.rs",` を追加する。
-- [ ] **Step 3:** `cargo test -p pdfukei --test docs_site` を実行する。`cli.html` と `en/` がないので 3 件とも失敗することを確認する。コミットは Task 5 で行う。
+- [x] **Step 2:** `Cargo.toml` の `exclude` に `"tests/docs_site.rs",` を追加する。
+- [x] **Step 3:** `cargo test -p pdfukei --test docs_site` を実行する。`cli.html` と `en/` がないので 3 件とも失敗することを確認する。コミットは Task 5 で行う。
 
 ---
 
@@ -187,7 +187,7 @@ fn cli_page_option_table_matches_cli() {
 
 **Files:** Modify `docs/index.html` `docs/styles.css` `docs/site.js`
 
-- [ ] **Step 1:** `docs/site.js` を次の内容にする。
+- [x] **Step 1:** `docs/site.js` を次の内容にする。
 
 ```js
 // Adds a separator to the transparent header once the page scrolls.
@@ -199,7 +199,7 @@ if (header) {
 }
 ```
 
-- [ ] **Step 2:** `docs/index.html` を次の順に作り直す。
+- [x] **Step 2:** `docs/index.html` を次の順に作り直す。
 
 | ID | 内容 | 使うクラス |
 | --- | --- | --- |
@@ -209,13 +209,13 @@ if (header) {
 | `install` | macOS と Windows。先にアーカイブの手順、下に Homebrew / Scoop のコマンド | `install-paths` `cmd-block` |
 | `trust` | 無劣化、ローカル処理、Apache-2.0。末尾に `guide.html#first-launch` へのリンク | `principles-grid` |
 
-- [ ] **Step 3:** 使わなくなった CSS（`.stage-showcase` `.stage-controls` `.stage-note` `.segmented`）を、`grep -rn` で参照がないことを確認してから削除する。`.nav-links` が幅 375px で折り返せるようにする。
+- [x] **Step 3:** 使わなくなった CSS（`.stage-showcase` `.stage-controls` `.stage-note` `.segmented`）を、`grep -rn` で参照がないことを確認してから削除する。`.nav-links` が幅 375px で折り返せるようにする。
 
 ### Task 3: 利用ガイド
 
 **Files:** Modify `docs/guide.html`
 
-- [ ] **Step 1:** 目次（`guide-toc`）と本文を次の順にする。既存の ID は保つ。
+- [x] **Step 1:** 目次（`guide-toc`）と本文を次の順にする。既存の ID は保つ。
 
 | 章 | ID | 内容 |
 | --- | --- | --- |
@@ -243,7 +243,7 @@ if (header) {
 
 **Files:** Create `docs/cli.html`
 
-- [ ] **Step 1:** `guide-layout` を使い、次の ID で作る。
+- [x] **Step 1:** `guide-layout` を使い、次の ID で作る。
 
 | ID | 内容 |
 | --- | --- |
@@ -252,15 +252,15 @@ if (header) {
 | `options` | `src/cli.rs` の全オプションの表（`spec-table`）。README の表と同じ説明 |
 | `gui-differences` | 白紙の自動削除は CLI では `--drop-blank` 指定時のみ（GUI は初期状態でオン）。CLI は 1 回に 1 ファイル |
 
-- [ ] **Step 2:** `cargo run -p pdfukei -- --help` の出力と表を見比べる。
+- [x] **Step 2:** `cargo run -p pdfukei -- --help` の出力と表を見比べる。
 
 ### Task 5: 英語ページ
 
 **Files:** Create `docs/en/index.html` `docs/en/guide.html` `docs/en/cli.html`
 
-- [ ] **Step 1:** 3 ページを同じ ID と同じコマンドで英訳する。アプリの画面は日本語のみと書き、ボタン名は `「2分割」(Split)` のように併記する。
-- [ ] **Step 2:** `cargo test -p pdfukei --test docs_site` が 3 件とも PASS することを確認する。
-- [ ] **Step 3:** コミットする。
+- [x] **Step 1:** 3 ページを同じ ID と同じコマンドで英訳する。アプリの画面は日本語のみと書き、ボタン名は `「2分割」(Split)` のように併記する。
+- [x] **Step 2:** `cargo test -p pdfukei --test docs_site` が 3 件とも PASS することを確認する。
+- [x] **Step 3:** コミットする。
 
 ```bash
 git add tests/docs_site.rs Cargo.toml docs/index.html docs/guide.html docs/cli.html docs/en/index.html docs/en/guide.html docs/en/cli.html docs/styles.css docs/site.js
@@ -271,11 +271,11 @@ git commit -m "docs: GitHub Pagesを日英別の3ページ構成に刷新"
 
 **Files:** Modify `README.md` `CONTRIBUTING.md` `CHANGELOG.md`
 
-- [ ] **Step 1:** README を、概要と Pages へのリンク / 特徴 / インストール / CLI の使い方とオプション表 / 対応環境と OS 差 / 要望・不具合とライセンス の順にする。
+- [x] **Step 1:** README を、概要と Pages へのリンク / 特徴 / インストール / CLI の使い方とオプション表 / 対応環境と OS 差 / 要望・不具合とライセンス の順にする。
   - 特徴に追加: 縦書き・横書きの自動判定、解答用紙の保護、白紙のページ・片面の削除（`--drop-blank`）。
   - 削除: 初回公開のメモ、`make` と GUI ビルドの節。GUI は数行にして `https://armaniacs.github.io/pdfukei/guide.html` へ案内する。
   - `[LICENSE](LICENSE)` は `https://github.com/armaniacs/pdfukei/blob/main/LICENSE` にする。
-- [ ] **Step 2:** CONTRIBUTING に、README から外したソースビルド、GUI の起動とビルド、`make` の一覧を移し、次の節を足す。
+- [x] **Step 2:** CONTRIBUTING に、README から外したソースビルド、GUI の起動とビルド、`make` の一覧を移し、次の節を足す。
 
 ```markdown
 ## リリース
@@ -290,7 +290,7 @@ crates.io の初回公開だけは手動です。
 
   書く前に `.github/workflows/release.yml` で公開先と、environment の指定の有無を確認する（指定があれば登録内容に含める）。
 
-- [ ] **Step 3:** CHANGELOG の `[Unreleased]` に追記する。
+- [x] **Step 3:** CHANGELOG の `[Unreleased]` に追記する。
 
 ```markdown
 ### Changed
@@ -298,7 +298,7 @@ crates.io の初回公開だけは手動です。
 - README を CLI 利用者向けに整理し、開発・リリース手順を CONTRIBUTING へ移動
 ```
 
-- [ ] **Step 4:** `cargo test -p pdfukei --test cli_help_parity` が PASS することを確認してコミットする。
+- [x] **Step 4:** `cargo test -p pdfukei --test cli_help_parity` が PASS することを確認してコミットする。
 
 ```bash
 git add README.md CONTRIBUTING.md CHANGELOG.md pbi/2026-12-08-02-docs-site-redesign-plan.md
@@ -307,8 +307,8 @@ git commit -m "docs: READMEとCONTRIBUTINGを読者別に整理"
 
 ### Task 7: 最終確認
 
-- [ ] **Step 1:** `make ci` がパスする。
-- [ ] **Step 2:** `cargo package --list -p pdfukei --locked` に `tests/docs_site.rs` がなく、`cargo publish --dry-run --locked -p pdfukei` が成功する。
-- [ ] **Step 3:** `python3 -m http.server --directory docs 8000` で配信し、6 ページをライト、ダーク、幅 375px で確認する。
-- [ ] **Step 4:** `docs/assets/` の 5 枚を現行の `gui/dist/index.html` と見比べる。大きく違うものがあればオーナーに相談する。
-- [ ] **Step 5:** 結果を報告し、push と PR 作成の可否を確認する。
+- [x] **Step 1:** `make ci` がパスする。
+- [x] **Step 2:** `cargo package --list -p pdfukei --locked` に `tests/docs_site.rs` がなく、`cargo publish --dry-run --locked -p pdfukei` が成功する。
+- [x] **Step 3:** `python3 -m http.server --directory docs 8000` で配信し、6 ページをライト、ダーク、幅 375px で確認する。
+- [x] **Step 4:** `docs/assets/` の 5 枚を現行の `gui/dist/index.html` と見比べる。大きく違うものがあればオーナーに相談する。
+- [x] **Step 5:** 結果を報告し、push と PR 作成の可否を確認する。
