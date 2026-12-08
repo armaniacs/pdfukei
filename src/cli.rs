@@ -138,6 +138,21 @@ impl Cli {
         Ok(&self.inputs[0])
     }
 
+    /// Find the first duplicated batch input, if any.
+    ///
+    /// Compares the same file identity used by `ensure_writable_output`,
+    /// so a symlink to an already-listed input counts as a duplicate.
+    /// Pure check: writes nothing.
+    pub fn find_duplicate_input(&self) -> Option<PathBuf> {
+        let mut seen = std::collections::HashSet::new();
+        for input in &self.inputs {
+            if !seen.insert(resolved_identity(input)) {
+                return Some(input.clone());
+            }
+        }
+        None
+    }
+
     /// Resolve the output PDF path for a single input.
     ///
     /// Explicit `-o/--output` wins; otherwise `<stem>_single.pdf` beside the
@@ -152,7 +167,8 @@ impl Cli {
 
     /// Resolve the output path and enforce the overwrite guard.
     ///
-    /// - Input and output resolving to the same absolute path is always
+    /// - Input and output resolving to the same file identity
+    ///   (`resolved_identity`: symlink-aware, see below) is always
     ///   refused (even with `--force`): it would destroy the source document.
     /// - An existing output file is refused unless `--force` is given.
     pub fn resolve_output_path_for_write(&self) -> Result<PathBuf> {
@@ -311,20 +327,23 @@ pub fn resolve_batch_output_path(input: &Path, output_dir: Option<&Path>) -> Pat
     }
 }
 
+/// Resolve the file identity used for same-file and duplicate detection.
+///
+/// `canonicalize` (symlink-aware) when the path exists, otherwise the
+/// lexical `absolute` path. Both sides of every comparison in this module
+/// go through this function, so mixed existing/missing paths stay comparable.
+/// Pure check: reads nothing except resolving the path itself.
+fn resolved_identity(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path)
+        .unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()))
+}
+
 /// Enforce the overwrite guard for a single input/output pair.
 ///
-/// Same-absolute-path pairs are always refused; existing outputs require
-/// `force`. Pure check: writes nothing.
+/// Same-identity pairs (symlink-aware, see `resolved_identity`) are always
+/// refused; existing outputs require `force`. Pure check: writes nothing.
 pub fn ensure_writable_output(input: &Path, output: &Path, force: bool) -> Result<()> {
-    let absolute_input = std::path::absolute(input).map_err(|source| PdfukeiError::Io {
-        path: input.to_path_buf(),
-        source,
-    })?;
-    let absolute_output = std::path::absolute(output).map_err(|source| PdfukeiError::Io {
-        path: output.to_path_buf(),
-        source,
-    })?;
-    if absolute_input == absolute_output {
+    if resolved_identity(input) == resolved_identity(output) {
         return Err(PdfukeiError::OutputSameAsInput {
             path: output.to_path_buf(),
         });

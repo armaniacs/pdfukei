@@ -80,6 +80,10 @@ pub enum PdfukeiError {
     #[error("Cannot use -o/--output with multiple inputs (use --output-dir)")]
     MultipleInputsWithSingleOutput,
 
+    /// The same input file was listed more than once in a batch run.
+    #[error("Duplicate input file specified: '{path}' (list each input only once)", path = path.display())]
+    DuplicateInput { path: PathBuf },
+
     /// Requested 1-based page number exceeds total page count.
     #[error("Page {page} out of range (total {total})")]
     PageOutOfRange { page: usize, total: usize },
