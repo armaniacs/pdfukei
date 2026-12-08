@@ -26,12 +26,12 @@ Scenario: 入力と同一パスは上書き有効でも拒否される
 ```
 
 ## 受け入れ基準
-- [ ] `OutputExists` / `OutputSameAsInput` が `format_gui_error` で日本語化され、`other` 素通しにならない
-- [ ] フロントエンド（`gui/dist/app.js`）に上書き選択UIがあり、`invoke("process_batch", {…, force: true/false })` を渡す
-- [ ] 上書き未選択＋既存出力ありは日本語理由で失敗扱いになり、既存ファイルが温存される
-- [ ] 上書き選択＋既存出力ありは成功し、出力内容が置き換わる
-- [ ] 同一絶対パスは `force` 有無にかかわらず拒否される（既存ガードの維持）
-- [ ] `tests/docs_site.rs`・`cli_help_parity` を含む `make ci` が通る
+- [x] `OutputExists` / `OutputSameAsInput` が `format_gui_error` で日本語化され、`other` 素通しにならない
+- [x] フロントエンド（`gui/dist/app.js`）に上書き選択UIがあり、`invoke("process_batch", {…, force: true/false })` を渡す
+- [x] 上書き未選択＋既存出力ありは日本語理由で失敗扱いになり、既存ファイルが温存される
+- [x] 上書き選択＋既存出力ありは成功し、出力内容が置き換わる
+- [x] 同一絶対パスは `force` 有無にかかわらず拒否される（既存ガードの維持）
+- [x] `tests/docs_site.rs`・`cli_help_parity` を含む `make ci` が通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -82,8 +82,8 @@ grep -n "fn format_gui_error" gui/src-tauri/src/main.rs  # 81行目付近、othe
 - `force: None` の既定 `false` を変えない（既存フロントとの互換）
 
 ## Definition of Done
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] コードレビュー完了
-- [ ] リファクタリング完了（グリーン後）
-- [ ] ドキュメント更新済み（Pages利用ガイドの一括処理節に上書き選択の説明。`README.md`・`CHANGELOG.md` のUnreleased追記）
+- [x] 全BDDシナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] コードレビュー完了
+- [x] リファクタリング完了（グリーン後）
+- [x] ドキュメント更新済み（Pages利用ガイドの一括処理節に上書き選択の説明。`README.md`・`CHANGELOG.md` のUnreleased追記）

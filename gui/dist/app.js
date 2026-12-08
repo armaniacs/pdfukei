@@ -21,6 +21,12 @@ const state = {
   outputDir: null,
   busy: false,
   options: { ...DEFAULT_OPTIONS },
+  /**
+   * Allow overwriting existing outputs for the next batch run.
+   * Session-only safety switch: never persisted, never part of
+   * `state.options`, always defaults to false (refuse to overwrite).
+   */
+  allowOverwrite: false,
   /** Backend CPU arch (e.g. "aarch64"), filled at startup; null in browser. */
   systemArch: null,
   /** Recent raw error strings for issue reports (capped, redacted at build time). */
@@ -37,6 +43,7 @@ const el = {
   btnResetOptions: document.getElementById("btn-reset-options"),
   btnChooseOutput: document.getElementById("btn-choose-output"),
   btnResetOutput: document.getElementById("btn-reset-output"),
+  optOverwrite: document.getElementById("opt-overwrite"),
   outputDirLabel: document.getElementById("output-dir-label"),
   queueCount: document.getElementById("queue-count"),
   fileQueue: document.getElementById("file-queue"),
@@ -696,6 +703,7 @@ async function runBatchSplit() {
       outputDir: state.outputDir,
       options: state.options,
       fileOverrides,
+      force: state.allowOverwrite === true,
     });
 
     for (const fileRes of res.results) {
@@ -775,6 +783,9 @@ function wireEvents() {
 
   el.btnResetOptions.addEventListener("click", () => {
     state.options = { ...DEFAULT_OPTIONS };
+    // Safety switch: always return to refuse-to-overwrite.
+    state.allowOverwrite = false;
+    if (el.optOverwrite) el.optOverwrite.checked = false;
     applyOptionsToDom();
     persistSettings();
     scheduleReinspect();
@@ -784,6 +795,11 @@ function wireEvents() {
     state.options.dropBlankPages = el.optDropBlank.checked;
     persistSettings();
     scheduleReinspect();
+  });
+
+  // Session-only: never persisted (see `state.allowOverwrite`).
+  el.optOverwrite.addEventListener("change", () => {
+    state.allowOverwrite = el.optOverwrite.checked === true;
   });
 
   el.directionGroup.addEventListener("change", (e) => {
