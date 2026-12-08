@@ -31,6 +31,16 @@ impl From<CliDirection> for DirectionMode {
     }
 }
 
+/// Machine-readable output format for inspection reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
+pub enum OutputFormat {
+    /// Human-readable per-page logs (default, backward compatible).
+    #[default]
+    Text,
+    /// Single JSON document for agents and scripts.
+    Json,
+}
+
 /// Split two-page spreads in scanned PDFs into single pages without quality loss.
 #[derive(Debug, Clone, Parser)]
 #[command(
@@ -89,6 +99,16 @@ pub struct Cli {
     /// Suppress per-page detection logs
     #[arg(short, long)]
     pub quiet: bool,
+
+    /// Inspect and report page decisions without writing any output file
+    /// (dry run for agents and humans; safe to run before splitting)
+    #[arg(long)]
+    pub dry_run: bool,
+
+    /// Inspection report format for `--dry-run` (`text` or `json`;
+    /// `json` is always printed even with `--quiet`)
+    #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+    pub format: OutputFormat,
 }
 
 impl Cli {
@@ -266,5 +286,20 @@ mod tests {
                 flag: "--drop-pages"
             })
         ));
+    }
+
+    #[test]
+    fn cli_dry_run_and_format_flags_parse() {
+        let default_cli = Cli::parse_from(["pdfukei", "in.pdf"]);
+        assert!(!default_cli.dry_run);
+        assert_eq!(default_cli.format, OutputFormat::Text);
+
+        let json_cli = Cli::parse_from(["pdfukei", "--dry-run", "--format", "json", "in.pdf"]);
+        assert!(json_cli.dry_run);
+        assert_eq!(json_cli.format, OutputFormat::Json);
+        assert!(json_cli.validate().is_ok());
+
+        let bad_format = Cli::try_parse_from(["pdfukei", "--format", "yaml", "in.pdf"]);
+        assert!(bad_format.is_err());
     }
 }

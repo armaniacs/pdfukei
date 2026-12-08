@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- CLI の `--dry-run`（出力ファイルを作らず判定だけ表示）と `--format json`（検査結果の機械可読出力）。LLMエージェントやスクリプトが分割前に判定を確認できる。`docs/cli.html`・`docs/en/cli.html` のオプション表も同期
+
 ## [0.9.3] - 2026-12-08
 
 ### Added

@@ -235,6 +235,40 @@ pub fn render_page_preview_png_bytes(
     })
 }
 
+/// Render a [`PdfInspection`] as a machine-readable JSON value.
+///
+/// The key set is the stable contract for agents and scripts: document-level
+/// counts plus one entry per page with `action`, `auto_action`, `reason_code`,
+/// and `manual_override` (`null` when the decision is fully automatic).
+pub fn inspection_to_json(inspection: &PdfInspection) -> serde_json::Value {
+    serde_json::json!({
+        "input_pages": inspection.input_pages,
+        "split_count": inspection.split_count,
+        "dropped_count": inspection.dropped_count,
+        "output_pages": inspection.output_pages,
+        "detected_direction": inspection.detected_direction.code(),
+        "effective_rtl": inspection.effective_rtl,
+        "direction_reason": inspection.direction_reason,
+        "pages": inspection.pages.iter().map(|pg| serde_json::json!({
+            "page_number": pg.page_number,
+            "display_width": pg.display_width,
+            "display_height": pg.display_height,
+            "aspect_ratio": pg.aspect_ratio,
+            "rotation_degrees": pg.rotation_degrees,
+            "should_split": pg.should_split,
+            "auto_should_split": pg.auto_should_split,
+            "action": pg.action,
+            "auto_action": pg.auto_action,
+            "whole_page_blank": pg.whole_page_blank,
+            "left_half_blank": pg.left_half_blank,
+            "right_half_blank": pg.right_half_blank,
+            "manual_override": pg.manual_override.map(PageOverride::as_code),
+            "reason_code": pg.reason_code,
+            "reason_text": pg.reason_text,
+        })).collect::<Vec<_>>(),
+    })
+}
+
 fn describe_decision(decision: &SplitDecision) -> (&'static str, String) {
     match decision {
         SplitDecision::KeepSingle(KeepReason::AspectRatioBelowThreshold) => (
@@ -317,5 +351,79 @@ fn describe_decision(decision: &SplitDecision) -> (&'static str, String) {
         SplitDecision::DropPage(DropReason::ManualOverride) => {
             ("drop_manual", "手動指定によりページ削除".to_string())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_inspection() -> PdfInspection {
+        PdfInspection {
+            input_pages: 2,
+            split_count: 1,
+            dropped_count: 0,
+            output_pages: 3,
+            detected_direction: DetectedDirection::HorizontalLtr,
+            effective_rtl: false,
+            direction_reason: "test".to_string(),
+            pages: vec![
+                PageInspection {
+                    page_number: 1,
+                    display_width: 400.0,
+                    display_height: 600.0,
+                    aspect_ratio: 400.0 / 600.0,
+                    rotation_degrees: 0,
+                    should_split: false,
+                    auto_should_split: false,
+                    action: "keep",
+                    auto_action: "keep",
+                    whole_page_blank: false,
+                    left_half_blank: false,
+                    right_half_blank: false,
+                    manual_override: None,
+                    reason_code: "keep_ratio",
+                    reason_text: "単ページ維持".to_string(),
+                    log_line: "Page    1: KEEP".to_string(),
+                },
+                PageInspection {
+                    page_number: 2,
+                    display_width: 1000.0,
+                    display_height: 600.0,
+                    aspect_ratio: 1000.0 / 600.0,
+                    rotation_degrees: 0,
+                    should_split: true,
+                    auto_should_split: true,
+                    action: "split",
+                    auto_action: "split",
+                    whole_page_blank: false,
+                    left_half_blank: false,
+                    right_half_blank: false,
+                    manual_override: Some(PageOverride::ForceSplit),
+                    reason_code: "split_manual",
+                    reason_text: "手動指定により2分割".to_string(),
+                    log_line: "Page    2: SPLIT".to_string(),
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn inspection_to_json_exposes_stable_agent_contract() {
+        let v = inspection_to_json(&sample_inspection());
+        assert_eq!(v["input_pages"], 2);
+        assert_eq!(v["split_count"], 1);
+        assert_eq!(v["dropped_count"], 0);
+        assert_eq!(v["output_pages"], 3);
+        assert_eq!(v["detected_direction"], "horizontal_ltr");
+        assert_eq!(v["effective_rtl"], false);
+
+        let pages = v["pages"].as_array().expect("pages must be an array");
+        assert_eq!(pages.len(), 2);
+        assert_eq!(pages[0]["action"], "keep");
+        assert_eq!(pages[0]["reason_code"], "keep_ratio");
+        assert!(pages[0]["manual_override"].is_null());
+        assert_eq!(pages[1]["action"], "split");
+        assert_eq!(pages[1]["manual_override"], "split");
     }
 }

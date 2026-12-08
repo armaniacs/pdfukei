@@ -1,5 +1,7 @@
 # PBI: CLI inspect露出 + --format json（read-only dry-run）
 
+> **ステータス**: 実装済み（`feat/cli-inspect-json`）。検証: `make check`・`cargo test --workspace`・`make e2e` green。アーカイブは台帳運用に従い後続でバッチ処理。
+
 ## ユーザーストーリー
 LLMエージェント（および人間CLI利用者）として、書き込み前にページ判定結果を機械可読形式で確認したい、なぜなら無承認の破壊的実行を防ぎ、inspect→承認→split のHITLをCLI上で成立させるためだから
 

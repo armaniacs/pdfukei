@@ -212,6 +212,112 @@ fn e2e_cli_no_visual_splits_all_landscape_pages() {
 }
 
 #[test]
+fn e2e_cli_dry_run_text_inspects_without_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("sample.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    let out = Command::new(pdfukei_bin())
+        .args(["--dry-run", input.to_str().unwrap()])
+        .output()
+        .expect("run pdfukei binary");
+
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !dir.path().join("sample_single.pdf").exists(),
+        "dry run must not create an output PDF"
+    );
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("SPLIT"), "dry run should report SPLIT");
+    assert!(stdout.contains("KEEP"), "dry run should report KEEP");
+}
+
+#[test]
+fn e2e_cli_dry_run_json_outputs_machine_readable_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("sample.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    let out = Command::new(pdfukei_bin())
+        .args(["--dry-run", "--format", "json", input.to_str().unwrap()])
+        .output()
+        .expect("run pdfukei binary");
+
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !dir.path().join("sample_single.pdf").exists(),
+        "dry run must not create an output PDF"
+    );
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let v: serde_json::Value =
+        serde_json::from_str(&stdout).expect("dry-run output must be valid JSON");
+
+    assert_eq!(v["input_pages"], 3);
+    assert_eq!(v["output_pages"], 4);
+    assert_eq!(v["split_count"], 1);
+    assert_eq!(v["effective_rtl"], false);
+
+    let pages = v["pages"].as_array().expect("pages must be an array");
+    assert_eq!(pages.len(), 3);
+    for page in pages {
+        for key in [
+            "page_number",
+            "display_width",
+            "display_height",
+            "aspect_ratio",
+            "rotation_degrees",
+            "should_split",
+            "auto_should_split",
+            "action",
+            "auto_action",
+            "whole_page_blank",
+            "left_half_blank",
+            "right_half_blank",
+            "manual_override",
+            "reason_code",
+            "reason_text",
+        ] {
+            assert!(
+                page.get(key).is_some(),
+                "page entry must contain `{key}`: {page}"
+            );
+        }
+    }
+    assert_eq!(pages[1]["action"], "split");
+    assert_eq!(pages[1]["auto_action"], "split");
+    assert_eq!(pages[1]["reason_code"], "split_gutter");
+    assert!(pages[1]["manual_override"].is_null());
+}
+
+#[test]
+fn e2e_cli_dry_run_rejects_invalid_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("sample.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    let out = Command::new(pdfukei_bin())
+        .args(["--dry-run", "--ratio", "0", input.to_str().unwrap()])
+        .output()
+        .expect("run pdfukei binary");
+
+    assert!(!out.status.success());
+    assert!(
+        !dir.path().join("sample_single.pdf").exists(),
+        "failed dry run must not create an output PDF"
+    );
+}
+
+#[test]
 fn e2e_cli_rejects_invalid_arguments_and_missing_input() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("nonexistent.pdf");
