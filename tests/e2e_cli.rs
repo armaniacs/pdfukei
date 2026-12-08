@@ -393,6 +393,81 @@ fn e2e_cli_left_right_pages_reject_conflicts_and_zero() {
 }
 
 #[test]
+fn e2e_cli_refuses_to_overwrite_existing_output_without_force() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("sample.pdf");
+    let output = dir.path().join("out.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    let first = Command::new(pdfukei_bin())
+        .args(["-o", output.to_str().unwrap(), input.to_str().unwrap()])
+        .output()
+        .expect("run pdfukei binary");
+    assert!(first.status.success());
+    let before = std::fs::read(&output).unwrap();
+
+    let second = Command::new(pdfukei_bin())
+        .args(["-o", output.to_str().unwrap(), input.to_str().unwrap()])
+        .output()
+        .expect("run pdfukei binary");
+    assert!(!second.status.success());
+    let stderr = String::from_utf8_lossy(&second.stderr);
+    assert!(
+        stderr.contains("--force"),
+        "refusal must mention --force: {stderr}"
+    );
+    assert_eq!(
+        std::fs::read(&output).unwrap(),
+        before,
+        "existing output must stay byte-identical"
+    );
+}
+
+#[test]
+fn e2e_cli_force_overwrites_existing_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("sample.pdf");
+    let output = dir.path().join("out.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    for extra in [Vec::<String>::new(), vec!["--force".to_string()]] {
+        let mut args: Vec<String> = vec!["-o".to_string(), output.to_str().unwrap().to_string()];
+        args.extend(extra);
+        args.push(input.to_str().unwrap().to_string());
+        let out = Command::new(pdfukei_bin())
+            .args(&args)
+            .output()
+            .expect("run pdfukei binary");
+        assert!(
+            out.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[test]
+fn e2e_cli_refuses_same_input_and_output_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("sample.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    for extra in [Vec::<String>::new(), vec!["--force".to_string()]] {
+        let mut args: Vec<String> = vec!["-o".to_string(), input.to_str().unwrap().to_string()];
+        args.extend(extra.iter().cloned());
+        args.push(input.to_str().unwrap().to_string());
+        let out = Command::new(pdfukei_bin())
+            .args(&args)
+            .output()
+            .expect("run pdfukei binary");
+        assert!(
+            !out.status.success(),
+            "input==output must always be refused: {extra:?}"
+        );
+    }
+}
+
+#[test]
 fn e2e_cli_rejects_invalid_arguments_and_missing_input() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("nonexistent.pdf");

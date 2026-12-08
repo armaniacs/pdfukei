@@ -1,5 +1,7 @@
 # PBI: 上書きガード + --force（黙示上書きの拒否）
 
+> **ステータス**: 実装済み（`fix/cli-overwrite-guard`）。検証: `make check`・`cargo test --workspace`・e2e-cli 全 green（`make e2e-gui` はPRマージ前に確認）。アーカイブは台帳運用に従い後続でバッチ処理。
+
 ## ユーザーストーリー
 CLI利用者（人間・LLMエージェント）として、既存出力ファイルへの黙示上書きでデータを失いたくない、なぜなら現在の `split_pdf_file` は無条件 `save` で、入力==出力の同パス指定や既存ファイル破壊を止められないから
 

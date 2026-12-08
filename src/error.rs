@@ -68,6 +68,14 @@ pub enum PdfukeiError {
     #[error("All pages were dropped; output PDF would contain 0 pages")]
     AllPagesDropped,
 
+    /// Refusing to use the input file as the output path (data-loss guard).
+    #[error("Refusing to write output to the input file itself: '{path}'", path = path.display())]
+    OutputSameAsInput { path: PathBuf },
+
+    /// Refusing to overwrite an existing output file without `--force`.
+    #[error("Output file '{path}' already exists (use --force to overwrite)", path = path.display())]
+    OutputExists { path: PathBuf },
+
     /// Requested 1-based page number exceeds total page count.
     #[error("Page {page} out of range (total {total})")]
     PageOutOfRange { page: usize, total: usize },
