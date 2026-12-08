@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="color-scheme" content="light dark" />
+<meta name="description" content="Install and options for the pdfukei command-line tool." />
+<title>pdfukei | CLI</title>
+<link rel="icon" type="image/png" href="../assets/icon.png" />
+<link rel="stylesheet" href="../styles.css" />
+</head>
+<body>
+<header class="site-header solid">
+<div class="header-inner">
+<a href="index.html" class="brand-link" aria-label="pdfukei home">
+<svg viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
+            <rect x="2" y="5" width="10.5" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+            <rect x="15.5" y="5" width="10.5" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+            <line x1="14" y1="2.5" x2="14" y2="25.5" stroke="var(--trim)" stroke-width="1.8" stroke-dasharray="2.5 2.5" stroke-linecap="round" />
+          </svg>
+<span>pdfukei</span>
+</a>
+<div class="nav-right">
+<nav class="nav-links" aria-label="Main navigation">
+<a href="index.html">Overview</a>
+<a href="guide.html">User Guide</a>
+<a href="cli.html" aria-current="page">CLI</a>
+<a href="https://github.com/armaniacs/pdfukei">GitHub</a>
+<a href="../cli.html" lang="ja" hreflang="ja">日本語</a>
+</nav>
+</div>
+</div>
+</header>
+<div class="guide-layout">
+<aside class="guide-toc">
+<p class="guide-toc-title">Contents</p>
+<ul>
+<li><a href="#install">Install</a>
+</li>
+<li><a href="#examples">Examples</a>
+</li>
+<li><a href="#options">Options</a>
+</li>
+<li><a href="#gui-differences">Differences from the app</a>
+</li>
+</ul></aside>
+<article class="guide-article">
+<h1>Command-line tool</h1>
+<p class="guide-lead">The same detection and splitting engine for terminals and scripts.</p>
+<section id="install" class="guide-section">
+<h2>Install</h2>
+<h3>crates.io (Rust 1.85+)</h3>
+<pre class="cmd-block"><code>cargo install pdfukei</code></pre>
+<h3>Homebrew (macOS Apple Silicon)</h3>
+<pre class="cmd-block"><code>brew install armaniacs/pdfukei/pdfukei</code></pre>
+<h3>Scoop (Windows x86_64)</h3>
+<pre class="cmd-block"><code>scoop bucket add pdfukei https://github.com/armaniacs/pdfukei
+scoop install pdfukei/pdfukei</code></pre>
+<h3>Prebuilt archives</h3>
+<p><a href="https://github.com/armaniacs/pdfukei/releases/latest">Download macOS (arm64) and Windows (x86_64) builds from GitHub Releases.</a>
+</p>
+</section>
+<section id="examples" class="guide-section">
+<h2>Examples</h2>
+<pre class="cmd-block"><code># Basic run (writes book_single.pdf)
+pdfukei book.pdf
+
+# Right-to-left with a 2% center overlap
+pdfukei --rtl --overlap 0.02 manga.pdf -o manga_out.pdf
+
+# Split by aspect ratio only
+pdfukei --no-visual --ratio 1.3 scan.pdf
+
+# Quiet mode with an explicit output
+pdfukei -q input.pdf -o output.pdf
+
+# Keep pages 1 and 9 whole and drop blanks
+pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
+</section>
+<section id="options" class="guide-section">
+<h2>Options</h2>
+<p>Usage: pdfukei [OPTIONS] &lt;INPUT&gt;</p>
+<div class="spec-table-wrap"><table class="spec-table"><thead><tr>
+<th>Option</th>
+<th>Default</th>
+<th>Description</th>
+</tr></thead><tbody>
+<tr>
+<td><code>-o, --output &lt;OUTPUT&gt;</code></td>
+<td><code>&lt;input&gt;_single.pdf</code></td>
+<td>Output PDF path</td>
+</tr>
+<tr>
+<td><code>--direction &lt;MODE&gt;</code></td>
+<td><code>auto</code></td>
+<td>Page order (auto / rtl / ltr)</td>
+</tr>
+<tr>
+<td><code>--rtl</code></td>
+<td>-</td>
+<td>Force right-to-left (overrides --direction)</td>
+</tr>
+<tr>
+<td><code>--ratio &lt;FLOAT&gt;</code></td>
+<td><code>1.2</code></td>
+<td>Aspect ratio (width / height) that marks a spread candidate</td>
+</tr>
+<tr>
+<td><code>--overlap &lt;FLOAT&gt;</code></td>
+<td><code>0.0</code></td>
+<td>Center overlap (0.02 = 2% of the width)</td>
+</tr>
+<tr>
+<td><code>--no-visual</code></td>
+<td>-</td>
+<td>Decide by aspect ratio only. Blank removal and answer-sheet protection are disabled</td>
+</tr>
+<tr>
+<td><code>--gutter-threshold &lt;FLOAT&gt;</code></td>
+<td><code>18.0</code></td>
+<td>Maximum luminance std-dev treated as a gutter</td>
+</tr>
+<tr>
+<td><code>--drop-blank</code></td>
+<td>-</td>
+<td>Drop nearly blank pages and halves</td>
+</tr>
+<tr>
+<td><code>--keep-pages &lt;PAGES&gt;</code></td>
+<td>-</td>
+<td>Pages to keep whole (e.g. 1,9)</td>
+</tr>
+<tr>
+<td><code>--split-pages &lt;PAGES&gt;</code></td>
+<td>-</td>
+<td>Pages to force-split (e.g. 2,5)</td>
+</tr>
+<tr>
+<td><code>--drop-pages &lt;PAGES&gt;</code></td>
+<td>-</td>
+<td>Pages to remove (e.g. 1,10)</td>
+</tr>
+<tr>
+<td><code>-q, --quiet</code></td>
+<td>-</td>
+<td>Suppress per-page logs</td>
+</tr>
+</tbody></table></div>
+</section>
+<section id="gui-differences" class="guide-section">
+<h2>Differences from the app</h2>
+<ul>
+<li>Blank removal runs only with --drop-blank. In the app it is on by default.</li>
+<li>The CLI processes one file per run.</li>
+<li>The CLI has no preview.</li>
+</ul>
+</section>
+</article></div>
+<footer class="site-footer">
+<div class="footer-inner">
+<span>pdfukei (Apache-2.0)</span>
+<div class="footer-links">
+<a href="https://github.com/armaniacs/pdfukei/releases/latest">Releases</a>
+<a href="https://github.com/armaniacs/pdfukei/issues">Report an issue</a>
+<a href="https://github.com/armaniacs/pdfukei/blob/main/LICENSE">Apache-2.0</a>
+</div>
+</div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="color-scheme" content="light dark" />
+<meta name="description" content="How to install and use the pdfukei desktop app." />
+<title>pdfukei | User Guide</title>
+<link rel="icon" type="image/png" href="../assets/icon.png" />
+<link rel="stylesheet" href="../styles.css" />
+</head>
+<body>
+<header class="site-header solid">
+<div class="header-inner">
+<a href="index.html" class="brand-link" aria-label="pdfukei home">
+<svg viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
+            <rect x="2" y="5" width="10.5" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+            <rect x="15.5" y="5" width="10.5" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+            <line x1="14" y1="2.5" x2="14" y2="25.5" stroke="var(--trim)" stroke-width="1.8" stroke-dasharray="2.5 2.5" stroke-linecap="round" />
+          </svg>
+<span>pdfukei</span>
+</a>
+<div class="nav-right">
+<nav class="nav-links" aria-label="Main navigation">
+<a href="index.html">Overview</a>
+<a href="guide.html" aria-current="page">User Guide</a>
+<a href="cli.html">CLI</a>
+<a href="https://github.com/armaniacs/pdfukei">GitHub</a>
+<a href="../guide.html" lang="ja" hreflang="ja">日本語</a>
+</nav>
+</div>
+</div>
+</header>
+<div class="guide-layout">
+<aside class="guide-toc">
+<p class="guide-toc-title">Contents</p>
+<ul>
+<li><a href="#install">1. Install and first launch</a>
+</li>
+<li><a href="#workflow">2. Basic workflow</a>
+</li>
+<li><a href="#review">3. Check and adjust</a>
+</li>
+<li><a href="#batch-metadata">4. Batch and output</a>
+</li>
+<li><a href="#troubleshooting">5. Troubleshooting</a>
+</li>
+</ul></aside>
+<article class="guide-article">
+<h1>User Guide</h1>
+<p class="guide-lead">From installing the desktop app to adjusting its verdicts. The app interface is in Japanese, so button names are shown as they appear.</p>
+<section id="install" class="guide-section">
+<h2>1. Install and first launch</h2>
+
+          <p>pdfukei is built in pure Rust with zero external PDF libraries such as PDFium. Installing from the prebuilt GitHub Releases archive is recommended, or you can build from source with Rust 1.85+.</p>
+
+          <h3>Supported platforms and GitHub Release artifacts</h3>
+
+          <div class="spec-table-wrap">
+            <table class="spec-table">
+              <thead>
+                <tr>
+                  <th>OS / Arch</th>
+                  <th>Requirements</th>
+                  <th>Release Artifacts</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>macOS (Apple Silicon / arm64)</td>
+                  <td>macOS 11+ (built-in WKWebView). Intel Macs can build from source. Unsigned app: allow on first launch in Gatekeeper.</td>
+                  <td><code>pdfukei-gui-macos-arm64.app.zip</code><br /><code>pdfukei-cli-macos-arm64.tar.gz</code></td>
+                </tr>
+                <tr>
+                  <td>Windows (64-bit / x86_64)</td>
+                  <td>Windows 10 / 11 (64-bit) with Microsoft Edge WebView2 Runtime (preinstalled on Windows 11). Unsigned binary may prompt SmartScreen on first launch.</td>
+                  <td><code>pdfukei-gui-windows-x86_64.zip</code><br /><code>pdfukei-cli-windows-x86_64.zip</code></td>
+                </tr>
+                <tr>
+                  <td>Linux (x86_64, etc.)</td>
+                  <td>CLI builds cleanly from source in pure Rust (verified in CI). GUI source build requires WebKitGTK (webkit2gtk-4.1 / gtk3); no prebuilt Linux Release binaries are published.</td>
+                  <td>Source build only</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>Install from GitHub Releases</h3>
+          <div class="cta-actions">
+            <a
+              href="https://github.com/armaniacs/pdfukei/releases/latest"
+              target="_blank"
+              rel="noopener"
+              class="btn-primary">Open Latest GitHub Releases</a>
+          </div>
+          <ul>
+            <li>macOS: Download and unzip pdfukei-gui-macos-arm64.app.zip from Releases, move pdfukei.app into Applications, and launch it.</li>
+            <li>Windows: Download and extract pdfukei-gui-windows-x86_64.zip from Releases and run pdfukei.exe.</li>
+          </ul>
+
+          <h3 id="package-managers">Install with Homebrew or Scoop</h3>
+          <h4>Homebrew (macOS Apple Silicon)</h4>
+          <p>Install and update both the CLI and Desktop GUI (.app) from armaniacs/homebrew-pdfukei.</p>
+          <pre class="cmd-block"><code>brew install armaniacs/pdfukei/pdfukei
+brew install --cask armaniacs/pdfukei/pdfukei</code></pre>
+          <p
+            class="install-hint">On Homebrew 7.0+, if an untrusted tap error appears, run brew trust armaniacs/pdfukei once.</p>
+
+          <h4>Scoop (Windows x86_64)</h4>
+          <p>Add the pdfukei repository as a Scoop bucket and install the CLI and GUI packages.</p>
+          <pre class="cmd-block"><code>scoop bucket add pdfukei https://github.com/armaniacs/pdfukei
+scoop install pdfukei/pdfukei
+scoop install pdfukei/pdfukei-gui</code></pre>
+          <p
+            class="install-hint">The GUI package registers a Start Menu shortcut (pdfukei) and installs a pdfukei-gui shim so it coexists cleanly with the CLI pdfukei.exe.</p>
+
+          <h3 id="first-launch">First-launch security prompts (macOS &amp; Windows)</h3>
+          <p>Prebuilt GitHub Releases binaries are currently unsigned open-source builds, so your OS asks for confirmation once on first launch. Subsequent launches open normally.</p>
+
+          <h4>macOS (Gatekeeper)</h4>
+          <ol>
+            <li>Double-click pdfukei.app and close the security prompt.</li>
+            <li>Open System Settings -&gt; Privacy &amp; Security and scroll down to the Security section.</li>
+            <li>Click Open Anyway next to pdfukei.app, authenticate, and confirm Open.</li>
+          </ol>
+          <p>If macOS shows 'app is damaged' or you prefer Terminal, clear the quarantine attribute:</p>
+          <pre class="cmd-block"><code>xattr -dr com.apple.quarantine /Applications/pdfukei.app</code></pre>
+
+          <h4>Windows (SmartScreen)</h4>
+          <ol>
+            <li>Double-click pdfukei.exe.</li>
+            <li>When Windows protected your PC appears, click More info.</li>
+            <li>Click Run anyway.</li>
+          </ol>
+
+          </section>
+<section id="workflow" class="guide-section">
+<h2>2. Basic workflow</h2>
+
+          <ol>
+            <li>Drag and drop one or more PDF files onto the top-left dropzone (or click it to open the file picker).</li>
+            <li>pdfukei inspects every page immediately and displays the trim guide and verdict on the right-hand light table.</li>
+            <li>Step through pages with the arrows (or Left/Right keyboard keys) and adjust any option or per-page override if needed.</li>
+            <li>Click Split to export lossless &lt;filename&gt;_single.pdf files into the source folder or your chosen output directory.</li>
+          </ol>
+
+          <figure class="guide-shot">
+            <img
+              src="../assets/shot-spread.png"
+              alt="A scanned two-page spread with the split line and output order"
+              loading="lazy"
+              width="2360"
+              height="1560"
+            />
+            <figcaption>Manage queued files and settings on the left; inspect trim lines and verdicts on the right.</figcaption>
+          </figure>
+        </section>
+<section id="review" class="guide-section">
+<h2>3. Check and adjust</h2>
+<p>Answer-sheet protection and blank removal work only while 「画像認識で中央ノド・解答用紙を判定」 (visual detection) is on. When off, pages are split by aspect ratio alone.</p>
+<div id="direction">
+
+          <h3>Automatic Vertical and Horizontal Detection</h3>
+          <p>Output order defaults to Auto. pdfukei checks PDF ViewerPreferences, vertical CMap fonts, and scanned text-line projection patterns to classify the document as vertical (RTL) or horizontal (LTR).</p>
+          <ul>
+            <li>Vertical (RTL): outputs the right half first (Output 1) and the left half second (Output 2).</li>
+            <li>Horizontal (LTR): outputs the left half first (Output 1) and the right half second (Output 2).</li>
+            <li>You can force RTL or LTR at any time using the same segmented control in the sidebar.</li>
+          </ul>
+        </div>
+<div id="blank-drop">
+
+          <h3>Automatic Blank Page and Blank-Half Removal</h3>
+          <p>Booklet covers are frequently scanned alongside a blank back cover with staple shadows. With Auto-drop blank pages/halves enabled, pdfukei inspects the inner area of each half and removes the blank side automatically.</p>
+
+          <figure class="guide-shot">
+            <img
+              src="../assets/shot-cover-blank.png"
+              alt="A cover spread whose blank right half is marked for removal"
+              loading="lazy"
+              width="2360"
+              height="1560"
+            />
+            <figcaption>Dropped regions are shaded with a diagonal mask so you can verify exactly what will be removed.</figcaption>
+          </figure>
+
+          <p>Uncheck Auto-drop blank pages/halves in the sidebar to keep blank sides, or override individual pages directly in the preview bar.</p>
+        </div>
+<div id="answer-sheet">
+
+          <h3>Protecting Answer Sheets and Landscape Figures</h3>
+          <p>Not every wide page is a two-page spread. pdfukei detects center-crossing diagrams and ruled exam answer sheets (genkoyoshi grids) and preserves them as single landscape pages.</p>
+
+          <figure class="guide-shot">
+            <img
+              src="../assets/shot-answer-sheet.png"
+              alt="A ruled answer sheet kept as a single page"
+              loading="lazy"
+              width="2360"
+              height="1560"
+            />
+            <figcaption>Grid structure detected: the answer sheet stays intact without a center split.</figcaption>
+          </figure>
+        </div>
+<div id="manual-override">
+
+          <h3>Per-Page Overrides and Gutter Overlap</h3>
+          <p>Use the 6-way control on the right side of the verdict bar to override any page. Changes update the preview overlay and output page count immediately.</p>
+
+          <div class="spec-table-wrap">
+            <table class="spec-table">
+              <thead>
+                <tr>
+                  <th>Mode</th>
+                  <th>Behavior</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Auto</td>
+                  <td>Follows automatic spread, answer-sheet, and blank detection</td>
+                </tr>
+                <tr>
+                  <td>Split</td>
+                  <td>Forces the page to split into two single pages</td>
+                </tr>
+                <tr>
+                  <td>Single</td>
+                  <td>Keeps the page intact without splitting</td>
+                </tr>
+                <tr>
+                  <td>Left only</td>
+                  <td>Outputs only the left half and drops the right half</td>
+                </tr>
+                <tr>
+                  <td>Right only</td>
+                  <td>Outputs only the right half and drops the left half</td>
+                </tr>
+                <tr>
+                  <td>Drop</td>
+                  <td>Removes the entire page from the output PDF</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h4>Adjusting center gutter overlap</h4>
+          <p>When text sits close to the center fold, raise the Center Overlap slider (for example to 2% or 3%) to keep a shared margin on both sides.</p>
+
+          <figure class="guide-shot">
+            <img
+              src="../assets/shot-overlap.png"
+              alt="The center overlap band shown in the preview"
+              loading="lazy"
+              width="2360"
+              height="1560"
+            />
+            <figcaption>With 3.0% overlap enabled, the shaded center band shows the region preserved on both halves.</figcaption>
+          </figure>
+        </div>
+</section>
+<section id="batch-metadata" class="guide-section">
+<h2>4. Batch and output</h2>
+
+          <p>Queue multiple PDFs and click Split to process them in one pass. Open the Logs tab to inspect reading-order verdicts and every page action.</p>
+
+          <figure class="guide-shot">
+            <img
+              src="../assets/shot-batch-logs.png"
+              alt="Batch results and per-page verdict log"
+              loading="lazy"
+              width="2360"
+              height="1560"
+            />
+            <figcaption>Completed files show a Finder (macOS) or Explorer (Windows) link to reveal the exported PDF immediately.</figcaption>
+          </figure>
+
+          <h3>Preserved PDF and OS metadata</h3>
+          <ul>
+            <li>All OSes: Appends the pdfukei version to the PDF Producer field while keeping existing Title, Author, and Producer metadata.</li>
+            <li>macOS only: Automatically copies Where From (kMDItemWhereFroms), Finder tags, and Finder comments from the source file (skipped on Windows and Linux).</li>
+          </ul>
+        <h3>Output folder and saved settings</h3>
+<p>Output goes next to the source PDF by default. Use 「変更」 (Change) under the output folder to pick another one, and 「解除」 (Clear) to go back.</p>
+<p>Split settings and the output folder are saved automatically and restored at the next launch. If the saved folder no longer exists, the app falls back to the source folder. 「初期値に戻す」 (Reset) restores split settings only, not the output folder.</p>
+</section>
+<section id="troubleshooting" class="guide-section">
+<h2>5. Troubleshooting</h2>
+<div class="spec-table-wrap"><table class="spec-table"><thead><tr>
+<th>Symptom</th>
+<th>What to do</th>
+</tr></thead><tbody>
+<tr>
+<td>A spread is not split</td>
+<td>Choose 「2分割」 (Split) on that page. If many pages are affected, lower the aspect ratio threshold or raise the gutter limit.</td>
+</tr>
+<tr>
+<td>A page is split but should not be</td>
+<td>Choose 「単ページ」 (Single) on that page, and check that visual detection is on.</td>
+</tr>
+<tr>
+<td>A page you need is dropped</td>
+<td>Choose 「単ページ」 or 「2分割」 on that page, or turn blank removal off.</td>
+</tr>
+<tr>
+<td>The app does not open</td>
+<td>Follow the first-launch steps linked below.</td>
+</tr>
+</tbody></table></div>
+<p><a href="#first-launch">First-launch steps</a>
+</p>
+<div id="feedback">
+<h3>Send a request or report a problem</h3>
+<p>We use GitHub issues. Please include:</p>
+<ul>
+<li>App version (shown next to the title)</li>
+<li>Your OS and its version</li>
+<li>Settings you changed</li>
+<li>What happened and what you expected, or what you would like to do</li>
+</ul>
+<p>Issues are public. Leave out file names and anything else you do not want to share.</p>
+<p><a href="https://github.com/armaniacs/pdfukei/issues/new">Open a new issue on GitHub</a>
+</p>
+</div>
+</section>
+<section class="guide-section">
+<details class="dev-source-build">
+<summary>Verify your download (optional)</summary>
+<h3 id="verify-release">Verify checksums and build provenance (optional)</h3>
+          <p>To verify that downloaded archives match official GitHub Actions builds from this repository, check SHA256SUMS.txt or GitHub Artifact Attestations attached to the release:</p>
+          <pre class="cmd-block"><code># Verify SHA-256 checksums (macOS / Linux)
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+
+# Verify build provenance with GitHub CLI
+gh attestation verify pdfukei-gui-macos-arm64.app.zip --repo armaniacs/pdfukei</code></pre>
+
+          </details>
+<details class="dev-source-build">
+<summary>Build from source</summary>
+<h3 id="build-from-source">Build from source</h3>
+          <pre class="cmd-block"><code># Get the source
+git clone https://github.com/armaniacs/pdfukei.git
+cd pdfukei
+
+# macOS: install to /Applications and launch
+make install-app
+open /Applications/pdfukei.app
+
+# Windows (PowerShell): release build and launch
+cargo build --release -p pdfukei-gui
+.\target\release\pdfukei-gui.exe</code></pre>
+
+          <p>To run without installing, execute cargo run -p pdfukei-gui (or make run-gui on macOS). On macOS, use APP_DIR=~/Applications make install-app to install into your user Applications folder.</p>
+        </details>
+</section>
+<section id="cli-link" class="guide-section">
+<h2>Command-line version</h2>
+<p><a href="cli.html">See the CLI page</a>
+</p>
+</section>
+</article></div>
+<footer class="site-footer">
+<div class="footer-inner">
+<span>pdfukei (Apache-2.0)</span>
+<div class="footer-links">
+<a href="https://github.com/armaniacs/pdfukei/releases/latest">Releases</a>
+<a href="https://github.com/armaniacs/pdfukei/issues">Report an issue</a>
+<a href="https://github.com/armaniacs/pdfukei/blob/main/LICENSE">Apache-2.0</a>
+</div>
+</div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="color-scheme" content="light dark" />
+<meta name="description" content="A macOS and Windows app that splits scanned spreads into single pages without quality loss." />
+<title>pdfukei | Lossless spread splitting for scanned PDFs</title>
+<link rel="icon" type="image/png" href="../assets/icon.png" />
+<link rel="stylesheet" href="../styles.css" />
+</head>
+<body>
+<header class="site-header">
+<div class="header-inner">
+<a href="index.html" class="brand-link" aria-label="pdfukei home">
+<svg viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
+            <rect x="2" y="5" width="10.5" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+            <rect x="15.5" y="5" width="10.5" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+            <line x1="14" y1="2.5" x2="14" y2="25.5" stroke="var(--trim)" stroke-width="1.8" stroke-dasharray="2.5 2.5" stroke-linecap="round" />
+          </svg>
+<span>pdfukei</span>
+</a>
+<div class="nav-right">
+<nav class="nav-links" aria-label="Main navigation">
+<a href="index.html" aria-current="page">Overview</a>
+<a href="guide.html">User Guide</a>
+<a href="cli.html">CLI</a>
+<a href="https://github.com/armaniacs/pdfukei">GitHub</a>
+<a href="../index.html" lang="ja" hreflang="ja">日本語</a>
+</nav>
+</div>
+</div>
+</header>
+<main>
+<section id="top" class="hero-surface"><div class="hero-inner">
+<h1>Split scanned spreads cleanly, without losing a pixel.</h1>
+<p class="hero-lead">Drop in a scanned book or exam paper. This macOS and Windows app tells spreads from single pages and gives you a readable single-page PDF. The app interface is in Japanese.</p>
+<div class="hero-actions">
+<a href="https://github.com/armaniacs/pdfukei/releases/latest" class="btn-primary">Download the latest release</a>
+<a href="guide.html" class="btn-secondary">Read the user guide</a>
+</div>
+<div class="stage-showcase"><div class="mac-frame">
+<img src="../assets/shot-spread.png" alt="A scanned two-page spread with the split line and output order" width="2360" height="1560" />
+</div></div>
+</div></section>
+<section id="problems" class="band band-surface"><div class="band-inner">
+<h2>Fix messy scans while seeing the result</h2>
+<div class="feature-row"><div class="feature-copy">
+<h3>Spreads and single pages are mixed</h3>
+<p>Only spreads are split. Reading order is detected too: right-to-left for vertical Japanese text, left-to-right for horizontal text.</p>
+</div>
+<figure class="shot-figure">
+<img src="../assets/shot-spread.png" alt="A scanned two-page spread with the split line and output order" loading="lazy" width="2360" height="1560" />
+</figure>
+</div>
+<div class="feature-row reverse"><div class="feature-copy">
+<h3>The back of the cover is blank</h3>
+<p>Nearly blank pages and blank halves are removed. The preview hatches what will be dropped before you run it.</p>
+</div>
+<figure class="shot-figure">
+<img src="../assets/shot-cover-blank.png" alt="A cover spread whose blank right half is marked for removal" loading="lazy" width="2360" height="1560" />
+</figure>
+</div>
+<div class="feature-row"><div class="feature-copy">
+<h3>Answer sheets get cut in half</h3>
+<p>Ruled grids are recognised and the landscape page stays whole. You can override any page.</p>
+</div>
+<figure class="shot-figure">
+<img src="../assets/shot-answer-sheet.png" alt="A ruled answer sheet kept as a single page" loading="lazy" width="2360" height="1560" />
+</figure>
+</div>
+</div></section>
+<section id="steps" class="band"><div class="band-inner">
+<h2>Three steps</h2>
+<div class="principles-grid">
+<div class="principle">
+<h3>1. Drop</h3>
+<p>Add one or more PDFs to the app.</p>
+</div>
+<div class="principle">
+<h3>2. Check</h3>
+<p>Review the split line and verdict for each page.</p>
+</div>
+<div class="principle">
+<h3>3. Run</h3>
+<p>Press 「分割を実行」 (Run). You get &lt;name&gt;_single.pdf and the original stays as it was.</p>
+</div>
+</div>
+</div></section>
+<section id="install" class="band band-surface"><div class="band-inner">
+<h2>Install</h2>
+<div class="cta-actions">
+<a href="https://github.com/armaniacs/pdfukei/releases/latest" class="btn-primary">Download from GitHub Releases</a>
+</div>
+<div class="install-paths">
+            <div class="install-path">
+              <h3>macOS (Apple Silicon)</h3>
+              <p>Unzip pdfukei-gui-macos-arm64.app.zip, move pdfukei.app into Applications, and launch it.</p>
+              <p
+                class="install-sub">Or install via Homebrew:</p>
+              <pre class="cmd-block"><code>brew install armaniacs/pdfukei/pdfukei
+brew install --cask armaniacs/pdfukei/pdfukei</code></pre>
+              <p
+                class="install-hint">On Homebrew 7.0+, run brew trust armaniacs/pdfukei once if prompted for an untrusted tap.</p>
+            </div>
+            <div class="install-path">
+              <h3>Windows (64-bit)</h3>
+              <p>Extract pdfukei-gui-windows-x86_64.zip and run pdfukei.exe.</p>
+              <p
+                class="install-sub">Or install via Scoop:</p>
+              <pre class="cmd-block"><code>scoop bucket add pdfukei https://github.com/armaniacs/pdfukei
+scoop install pdfukei/pdfukei
+scoop install pdfukei/pdfukei-gui</code></pre>
+              <p
+                class="install-hint">The GUI registers a Start Menu shortcut and exposes a pdfukei-gui shim so it coexists with the CLI.</p>
+            </div>
+          </div>
+
+          <p class="cta-note">
+<span>The apps are unsigned, so your OS asks once on first launch.</span>
+<a href="guide.html#first-launch">See first-launch steps</a>
+</p>
+</div></section>
+<section id="trust" class="band"><div class="band-inner">
+<h2>Safe to use</h2>
+<div class="principles-grid">
+<div class="principle">
+<h3>No quality loss</h3>
+<p>Images are never re-encoded. Only the page crop box changes.</p>
+</div>
+<div class="principle">
+<h3>Stays on your computer</h3>
+<p>Your PDFs are not uploaded anywhere.</p>
+</div>
+<div class="principle">
+<h3>Open source</h3>
+<p>Free software under Apache-2.0.</p>
+</div>
+</div>
+</div></section>
+</main>
+<footer class="site-footer">
+<div class="footer-inner">
+<span>pdfukei (Apache-2.0)</span>
+<div class="footer-links">
+<a href="https://github.com/armaniacs/pdfukei/releases/latest">Releases</a>
+<a href="https://github.com/armaniacs/pdfukei/issues">Report an issue</a>
+<a href="https://github.com/armaniacs/pdfukei/blob/main/LICENSE">Apache-2.0</a>
+</div>
+</div>
+</footer>
+<script type="module" src="../site.js"></script>
+</body>
+</html>

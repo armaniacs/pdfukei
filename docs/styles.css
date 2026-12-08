@@ -222,50 +222,6 @@ pre {
   font-weight: 600;
 }
 
-/* Connected Segmented Control (Language switcher & Scene switcher) */
-.segmented {
-  display: inline-flex;
-  margin: 0;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg-subtle);
-}
-
-.segmented label {
-  position: relative;
-  cursor: pointer;
-}
-
-.segmented input[type="radio"] {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.segmented span {
-  display: block;
-  padding: 4px 11px;
-  border-radius: 5px;
-  font-size: var(--text-sm);
-  font-weight: 500;
-  color: var(--text-muted);
-  white-space: nowrap;
-  transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out);
-}
-
-.segmented input[type="radio"]:checked + span {
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
-}
-
-.segmented input[type="radio"]:focus-visible + span {
-  outline: 2px solid var(--brand);
-  outline-offset: -1px;
-}
-
 /* Hero Section: bleeds to y = 0 behind borderless header, centered monumental H1 + wide app stage */
 .hero-surface {
   margin-top: -64px;
@@ -362,7 +318,7 @@ pre {
   transform: translateY(-1px);
 }
 
-/* Wide Interactive App Stage */
+/* Wide App Stage */
 .stage-showcase {
   width: 100%;
   max-width: 1080px;
@@ -371,14 +327,6 @@ pre {
   flex-direction: column;
   align-items: center;
   gap: 18px;
-}
-
-.stage-controls {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 6px;
-  max-width: 100%;
 }
 
 .mac-frame {
@@ -432,13 +380,6 @@ pre {
   width: 100%;
   height: auto;
   transition: opacity 180ms var(--ease-out);
-}
-
-.stage-note {
-  margin: 0;
-  max-width: 65ch;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
 }
 
 /* Content Sections (separated by 1px hairline dividers and alternating surface tint) */
@@ -885,8 +826,15 @@ pre {
     gap: 10px;
   }
 
+  .header-inner {
+    height: auto;
+    min-height: 64px;
+    flex-wrap: wrap;
+  }
+
   .nav-links {
     gap: 10px;
+    flex-wrap: wrap;
   }
 
   .nav-links a:first-child {
@@ -907,10 +855,6 @@ pre {
 
   .guide-article h1 {
     font-size: 1.75rem;
-  }
-
-  .segmented span {
-    padding: 4px 8px;
   }
 
   .mac-caption {
