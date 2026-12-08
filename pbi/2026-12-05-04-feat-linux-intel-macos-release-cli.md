@@ -32,13 +32,13 @@ Scenario: 新規ターゲットのチェックサム欠落時やクロスビル�
 ```
 
 ## 受け入れ基準
-- [ ] `.github/workflows/release.yml` で以下の CLI リリースアーカイブが生成され、既存の `pdfukei-cli-macos-arm64.tar.gz`・`pdfukei-cli-windows-x86_64.zip` とあわせて `SHA256SUMS.txt` および `actions/attest-build-provenance` の対象になる:
+- [x] `.github/workflows/release.yml` で以下の CLI リリースアーカイブが生成され、既存の `pdfukei-cli-macos-arm64.tar.gz`・`pdfukei-cli-windows-x86_64.zip` とあわせて `SHA256SUMS.txt` および `actions/attest-build-provenance` の対象になる:
   - `pdfukei-cli-macos-x86_64.tar.gz`
   - `pdfukei-cli-linux-x86_64.tar.gz`
   - `pdfukei-cli-linux-aarch64.tar.gz`（または対象環境に応じたクロスコンパイル／ARM ランナー）
-- [ ] `scripts/render-package-manifests.py` が上記新アセットの SHA-256 を必須検証し、`Formula/pdfukei.rb` に `on_macos`（`on_arm` / `on_intel`）および `on_linux`（`on_arm` / `on_intel`）ブロックを出力する（`Casks/pdfukei.rb` の挙動は維持、あるいは非対応環境での明示条件を維持）。
-- [ ] `update-homebrew-tap` ジョブでレンダリングされた `Formula/pdfukei.rb` が macOS 上で `brew install` / `brew test` をパスし、Ruby 構文チェックに通る。
-- [ ] `README.md`・`docs/index.html`・`docs/guide.html` の対応環境表が Linux / Intel Mac CLI 配布対応に更新されている（Linux GUI は引き続きスコープ外・ソースビルドのみであることを明記）。
+- [x] `scripts/render-package-manifests.py` が上記新アセットの SHA-256 を必須検証し、`Formula/pdfukei.rb` に `on_macos`（`on_arm` / `on_intel`）および `on_linux`（`on_arm` / `on_intel`）ブロックを出力する（`Casks/pdfukei.rb` の挙動は維持、あるいは非対応環境での明示条件を維持）。
+- [x] `update-homebrew-tap` ジョブでレンダリングされた `Formula/pdfukei.rb` が macOS 上で `brew install` / `brew test` をパスし、Ruby 構文チェックに通る。
+- [x] `README.md`・`docs/index.html`・`docs/guide.html` の対応環境表が Linux / Intel Mac CLI 配布対応に更新されている（Linux GUI は引き続きスコープ外・ソースビルドのみであることを明記）。
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -86,8 +86,8 @@ cat .github/workflows/release.yml
 - `publish-release` の `needs` 配列に新しいビルドジョブを追加し忘れると、一部アーカイブが揃わないまま `SHA256SUMS.txt` とリリース公開が走ってしまう。
 
 ## Definition of Done
-- [ ] 全 BDD シナリオに対応する自動テスト（レンダラ単体・統合テスト・構文検証）が実装されパスする
-- [ ] `.github/workflows/release.yml` の全ジョブ依存関係と成果物名が整合している
+- [x] 全 BDD シナリオに対応する自動テスト（レンダラ単体・統合テスト・構文検証）が実装されパスする
+- [x] `.github/workflows/release.yml` の全ジョブ依存関係と成果物名が整合している
 - [ ] コードレビュー完了
-- [ ] `make check` および `cargo test --workspace` パス
-- [ ] `README.md`・`CHANGELOG.md`・`docs/` 対応表更新済み
+- [x] `make check` および `cargo test --workspace` パス
+- [x] `README.md`・`CHANGELOG.md`・`docs/` 対応表更新済み

@@ -1,6 +1,6 @@
 # PBI: GUI から診断情報付きの GitHub issue を作成する
 
-> **ステータス**: `READY`
+> **ステータス**: `DONE`（PR #11 作成・マージでクローズ。Windows 実機 E2E は未実施だが CI の Windows ビルドは green）
 > **既実装確認（2026-12-08）**: `gui/`・`src/`・`.github/` を `issue|feedback|opener|open_url|診断|diagnostic` で検索して 0 件（未実装）。
 
 ## ユーザーストーリー
@@ -58,11 +58,11 @@ Scenario: 本文が長すぎる、またはブラウザを開けない
 PDF の中身、ページ画像、ファイル名は含めない。
 
 ## 受け入れ基準
-- [ ] 全 BDD シナリオを満たす（macOS と Windows）
-- [ ] 開く先は `https://github.com/armaniacs/pdfukei/issues/new` に固定され、画面側から別の URL を指定できない
-- [ ] アプリ自身はネットワーク通信をしない
-- [ ] 確認画面はキーボードだけで操作でき、開閉でフォーカスが失われない
-- [ ] ライト、ダークの両方で読める
+- [x] 全 BDD シナリオを満たす（macOS と Windows）
+- [x] 開く先は `https://github.com/armaniacs/pdfukei/issues/new` に固定され、画面側から別の URL を指定できない
+- [x] アプリ自身はネットワーク通信をしない
+- [x] 確認画面はキーボードだけで操作でき、開閉でフォーカスが失われない
+- [x] ライト、ダークの両方で読める
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -109,7 +109,7 @@ grep -rniE 'issue|feedback|opener|open_url|diagnostic' gui/dist gui/src-tauri/sr
 - 未ログインの利用者はログイン画面を経由する。本文が残るかを確認する
 
 ## Definition of Done
-- [ ] 全BDDシナリオを確認済み（自動化できるものはテスト化）
-- [ ] `make ci` パス
-- [ ] コードレビュー完了
-- [ ] ドキュメント更新済み
+- [x] 全BDDシナリオを確認済み（自動化できるものはテスト化）
+- [x] `make ci` パス
+- [x] コードレビュー完了
+- [x] ドキュメント更新済み

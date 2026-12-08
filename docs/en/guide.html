@@ -68,8 +68,13 @@
               <tbody>
                 <tr>
                   <td>macOS (Apple Silicon / arm64)</td>
-                  <td>macOS 11+ (built-in WKWebView). Intel Macs can build from source. Unsigned app: allow on first launch in Gatekeeper.</td>
+                  <td>macOS 11+ (built-in WKWebView). Unsigned app: allow on first launch in Gatekeeper.</td>
                   <td><code>pdfukei-gui-macos-arm64.app.zip</code><br /><code>pdfukei-cli-macos-arm64.tar.gz</code></td>
+                </tr>
+                <tr>
+                  <td>macOS (Intel / x86_64)</td>
+                  <td>Prebuilt CLI binary is available. GUI supports source build only.</td>
+                  <td><code>pdfukei-cli-macos-x86_64.tar.gz</code></td>
                 </tr>
                 <tr>
                   <td>Windows (64-bit / x86_64)</td>
@@ -77,9 +82,9 @@
                   <td><code>pdfukei-gui-windows-x86_64.zip</code><br /><code>pdfukei-cli-windows-x86_64.zip</code></td>
                 </tr>
                 <tr>
-                  <td>Linux (x86_64, etc.)</td>
-                  <td>CLI builds cleanly from source in pure Rust (verified in CI). GUI source build requires WebKitGTK (webkit2gtk-4.1 / gtk3); no prebuilt Linux Release binaries are published.</td>
-                  <td>Source build only</td>
+                  <td>Linux (x86_64 / aarch64)</td>
+                  <td>Prebuilt CLI binaries are available (glibc 2.35+). GUI source build requires WebKitGTK (webkit2gtk-4.1 / gtk3); no prebuilt Linux GUI binaries are published.</td>
+                  <td><code>pdfukei-cli-linux-x86_64.tar.gz</code><br /><code>pdfukei-cli-linux-aarch64.tar.gz</code></td>
                 </tr>
               </tbody>
             </table>
@@ -96,6 +101,7 @@
           <ul>
             <li>macOS: Download and unzip pdfukei-gui-macos-arm64.app.zip from Releases, move pdfukei.app into Applications, and launch it.</li>
             <li>Windows: Download and extract pdfukei-gui-windows-x86_64.zip from Releases and run pdfukei.exe.</li>
+            <li>Intel Mac / Linux: Download the matching <code>pdfukei-cli-*.tar.gz</code>, extract it, and place <code>pdfukei</code> somewhere on your PATH.</li>
           </ul>
 
           <h3 id="package-managers">Install with Homebrew or Scoop</h3>

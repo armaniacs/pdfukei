@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - GUI の「要望・不具合を送る」ボタンから診断情報付きの GitHub issue 下書きを開く機能（送信前確認・編集、パス・ファイル名・ユーザー名の自動伏せ、宛先固定 `issues/new`、長文・起動失敗時のクリップボード案内。アプリ自身はネットワーク通信なし）
+- Linux（x86_64 / aarch64）・Intel Mac（x86_64）向けビルド済み CLI アーカイブ（次回リリース以降。`release.yml` に `build-linux` ジョブと macOS クロスコンパイルを追加し、Homebrew Formula を `on_macos` / `on_linux` のマルチアーキ対応へ刷新）
 - GitHub Pages 利用ガイドの GUI スナップショットを現行 UI で撮り直し、issue 報告ダイアログのシーンを追加（ダークモード・`v0.9.2`）
 - `cargo install pdfukei` による CLI 導入手段（`Cargo.toml` の `homepage`・`exclude` 整備、タグ公開時の crates.io 自動公開 `publish-crates-io` ジョブ追加。初回のみオーナーによる手動公開と Trusted Publishing 登録が必要）
 

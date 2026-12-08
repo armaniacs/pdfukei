@@ -60,7 +60,7 @@ cargo install pdfukei
 
 ### ビルド済みアーカイブ
 
-macOS (arm64) と Windows (x86_64) 向けのアーカイブは [GitHub Releases](https://github.com/armaniacs/pdfukei/releases/latest) からダウンロードできます。ソースからのビルドは [CONTRIBUTING](https://github.com/armaniacs/pdfukei/blob/main/CONTRIBUTING.md) を参照してください。
+macOS (arm64)・macOS (Intel)・Linux (x86_64 / arm64)・Windows (x86_64) 向けのビルド済みアーカイブは [GitHub Releases](https://github.com/armaniacs/pdfukei/releases/latest) からダウンロードできます（Linux / Intel Mac の CLI 配布は次回リリース以降）。ソースからのビルドは [CONTRIBUTING](https://github.com/armaniacs/pdfukei/blob/main/CONTRIBUTING.md) を参照してください。
 
 ## 使い方
 
@@ -108,9 +108,10 @@ pdfukei -q input.pdf -o output.pdf
 
 | OS / アーキテクチャ | GitHub Releases 配布物 (`v*` タグ) | GitHub Actions CI | 動作条件・補足 |
 | --- | --- | --- | --- |
-| macOS (Apple Silicon / arm64) | `pdfukei-cli-macos-arm64.tar.gz`<br>`pdfukei-gui-macos-arm64.app.zip` | CLI + GUI | macOS 11 以降（標準 WKWebView）。Intel Mac はソースビルドに対応。未署名のため初回起動時は Gatekeeper の許可が必要です。 |
+| macOS (Apple Silicon / arm64) | `pdfukei-cli-macos-arm64.tar.gz`<br>`pdfukei-gui-macos-arm64.app.zip` | CLI + GUI | macOS 11 以降（標準 WKWebView）。未署名のため初回起動時は Gatekeeper の許可が必要です。 |
+| macOS (Intel / x86_64) | `pdfukei-cli-macos-x86_64.tar.gz` | CLI のみ（次回リリース以降） | GUI はソースビルドに対応しています。 |
 | Windows (x86_64) | `pdfukei-cli-windows-x86_64.zip`<br>`pdfukei-gui-windows-x86_64.zip` | CLI + GUI | Windows 10 / 11 (64-bit) + WebView2 Runtime（Windows 11 は標準搭載）。未署名のため初回は SmartScreen の確認が出る場合があります。 |
-| Linux | （配布アーカイブなし・ソースビルドのみ） | CLI のみ | CLI はピュア Rust で単体動作。GUI をソースビルドする場合は WebKitGTK (`webkit2gtk-4.1` / `gtk3`) の開発パッケージが必要です。 |
+| Linux (x86_64 / aarch64) | `pdfukei-cli-linux-x86_64.tar.gz`<br>`pdfukei-cli-linux-aarch64.tar.gz`（いずれも次回リリース以降、glibc 2.35 以降） | CLI のみ | CLI はピュア Rust で単体動作。GUI をソースビルドする場合は WebKitGTK (`webkit2gtk-4.1` / `gtk3`) の開発パッケージが必要です。 |
 
 ### OS ごとの機能差
 
