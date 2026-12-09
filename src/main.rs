@@ -8,6 +8,7 @@ use pdfukei::cli::{Cli, ensure_writable_output, file_name_of, resolve_batch_outp
 use pdfukei::ocr::{
     OcrDocumentResult, OcrOptions, PureOnnxOcrBackend, extract_ocr_on_split_document,
 };
+use pdfukei::pdf_text::embed_transparent_text_layer;
 use pdfukei::preview::inspect_pdf_file;
 use pdfukei::splitter::{SplitOptions, SplitReport, save_split_document, split_pdf_bytes};
 
@@ -63,8 +64,14 @@ fn run_single(
     }
 
     let output_path = cli.resolve_output_path_for_write()?;
-    let (report, ocr_result) =
-        execute_split_and_optional_ocr(input, &output_path, options, ocr_options, ocr_backend)?;
+    let (report, ocr_result) = execute_split_and_optional_ocr(
+        input,
+        &output_path,
+        options,
+        ocr_options,
+        ocr_backend,
+        cli.force_ocr,
+    )?;
 
     match cli.format {
         OutputFormat::Json => {
@@ -179,6 +186,7 @@ fn run_batch(
                 options,
                 ocr_options,
                 ocr_backend.as_deref_mut(),
+                cli.force_ocr,
             )
         })();
         match outcome {
@@ -246,6 +254,7 @@ fn execute_split_and_optional_ocr(
     options: &SplitOptions,
     ocr_options: &OcrOptions,
     ocr_backend: Option<&mut PureOnnxOcrBackend>,
+    force_ocr: bool,
 ) -> Result<(SplitReport, Option<OcrDocumentResult>)> {
     options.validate()?;
     let raw_bytes = std::fs::read(input).map_err(|source| pdfukei::PdfukeiError::Io {
@@ -263,6 +272,10 @@ fn execute_split_and_optional_ocr(
     } else {
         None
     };
+    if let Some(ref ocr) = ocr_result {
+        embed_transparent_text_layer(&mut doc, &report.output_layout, &ocr.pages, force_ocr)
+            .map_err(|e| pdfukei::PdfukeiError::TransparentText(format!("{e:#}")))?;
+    }
 
     save_split_document(input, output_path, &mut doc)?;
     Ok((report, ocr_result))

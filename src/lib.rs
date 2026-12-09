@@ -9,6 +9,7 @@
 //! - [`metadata`]: PDF `/Producer` stamping and OS extended metadata preservation.
 //! - [`preview`]: Non-destructive inspection and PNG preview rendering for UIs.
 //! - [`ocr`]: On-device Japanese OCR (`pure-onnx-ocr`) and 3-tier PP-OCRv6 model resolution.
+//! - [`pdf_text`]: Lossless transparent-text embedding (glyphless font + `ToUnicode`).
 //!
 //! # Example
 //!
@@ -31,6 +32,7 @@ pub mod error;
 pub mod geometry;
 pub mod metadata;
 pub mod ocr;
+pub mod pdf_text;
 pub mod preview;
 pub mod splitter;
 

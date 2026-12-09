@@ -27,13 +27,13 @@ Scenario: 既にテキスト層があるページは二重埋め込みせずス�
 ```
 
 ## 受け入れ基準
-- [ ] `--ocr` 未指定時は既存の `split_pdf_bytes` の挙動を一切変更せず、`tests/architecture_guard.rs` の `lossless_crop_split_shares_content_streams`（I1）が無修正でパスする
-- [ ] `--ocr` 指定時も元の `/Contents` ストリームや `/XObject` 画像をデコード・再圧縮せず、分割後の各出力ページごとに独立した透明テキストストリームを `[元ストリーム参照, OCRストリーム参照]` として配列追記する
-- [ ] 極小 Glyphless TrueType フォント（空白グリフのみ・数KB）を `/FontFile2` として埋め込み、`Type0` / `CIDFontType2`（`Identity-H`）＋動的 `ToUnicode` CMap により日本語（サロゲートペア含むUTF-16BE）が文字化けなく検索・コピーできる（AC-3）
-- [ ] 非ゼロ原点の `CropBox` および `/Rotate` 0/90/180/270 の全4方向で、画像px座標（左上原点）からPDFユーザー空間pt座標（左下原点）への逆変換と水平スケーリング（`Tz`）が機能し、文字位置が大きくズレない（AC-2）
-- [ ] 既にテキスト描画オペレータ（`Tj` / `TJ` / `'` / `"`）を持つページは既定でOCR埋め込みをスキップし、`--force-ocr` 指定時のみ再埋め込みする
-- [ ] 出力は同一ディレクトリ内の一時ファイル書き込み→アトミックリネームで行い、途中エラーや中断時に元のPDFおよび既存ファイルを破損・消失させない（AC-4）
-- [ ] `make ci` が全パスする
+- [x] `--ocr` 未指定時は既存の `split_pdf_bytes` の挙動を一切変更せず、`tests/architecture_guard.rs` の `lossless_crop_split_shares_content_streams`（I1）が無修正でパスする
+- [x] `--ocr` 指定時も元の `/Contents` ストリームや `/XObject` 画像をデコード・再圧縮せず、分割後の各出力ページごとに独立した透明テキストストリームを `[元ストリーム参照, OCRストリーム参照]` として配列追記する
+- [x] 極小 Glyphless TrueType フォント（空白グリフのみ・数KB）を `/FontFile2` として埋め込み、`Type0` / `CIDFontType2`（`Identity-H`）＋動的 `ToUnicode` CMap により日本語（サロゲートペア含むUTF-16BE）が文字化けなく検索・コピーできる（AC-3）
+- [x] 非ゼロ原点の `CropBox` および `/Rotate` 0/90/180/270 の全4方向で、画像px座標（左上原点）からPDFユーザー空間pt座標（左下原点）への逆変換と水平スケーリング（`Tz`）が機能し、文字位置が大きくズレない（AC-2）
+- [x] 既にテキスト描画オペレータ（`Tj` / `TJ` / `'` / `"`）を持つページは既定でOCR埋め込みをスキップし、`--force-ocr` 指定時のみ再埋め込みする
+- [x] 出力は同一ディレクトリ内の一時ファイル書き込み→アトミックリネームで行い、途中エラーや中断時に元のPDFおよび既存ファイルを破損・消失させない（AC-4）
+- [x] `make ci` が全パスする
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -88,8 +88,8 @@ grep -rn "Rotation" src/geometry.rs
 - Unicode BMP外（U+10000以上、異体字や絵文字）は `ToUnicode` CMap 内で4桁16進2連のUTF-16BEサロゲートペア（例: `<D842DFB7>`）として出力する必要がある
 
 ## Definition of Done
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] 全BDDシナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
 - [ ] 実機ビューア（macOS プレビューおよびブラウザPDFビューア）で日本語検索・コピペが確認済み
-- [ ] `make ci` が全パスする
-- [ ] ドキュメント更新済み（`README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md`）
+- [x] `make ci` が全パスする
+- [x] ドキュメント更新済み（`README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md`）

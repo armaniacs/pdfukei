@@ -1,7 +1,7 @@
 //! Lossless `CropBox`-based PDF spread splitting via `lopdf`.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lopdf::{Document, Object, ObjectId};
@@ -205,6 +205,10 @@ pub(crate) fn load_and_analyze(
 }
 
 /// Save an already-split [`Document`] to `output` and preserve extended file metadata from `input`.
+///
+/// The document is written to a temporary file in the same directory first
+/// and then atomically renamed, so an interrupted run or a mid-write I/O
+/// error never leaves a truncated `output` behind (and never touches `input`).
 pub fn save_split_document(input: &Path, output: &Path, doc: &mut Document) -> Result<()> {
     if let Some(parent) = output.parent()
         && !parent.as_os_str().is_empty()
@@ -214,12 +218,38 @@ pub fn save_split_document(input: &Path, output: &Path, doc: &mut Document) -> R
             source,
         })?;
     }
-    doc.save(output).map_err(|source| PdfukeiError::PdfSave {
-        path: output.to_path_buf(),
-        source,
-    })?;
+    let tmp = tmp_sibling_path(output);
+    if let Err(source) = doc.save(&tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(PdfukeiError::PdfSave {
+            path: output.to_path_buf(),
+            source,
+        });
+    }
+    if let Err(source) = std::fs::rename(&tmp, output) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(PdfukeiError::PdfSave {
+            path: output.to_path_buf(),
+            source,
+        });
+    }
     preserve_file_metadata(input, output);
     Ok(())
+}
+
+/// Temporary sibling of `output` used by [`save_split_document`].
+/// Lives in the same directory so the final rename is atomic, and is hidden
+/// (dot-prefixed) plus PID-tagged so concurrent runs never collide.
+fn tmp_sibling_path(output: &Path) -> PathBuf {
+    let file_name = output
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "output.pdf".to_string());
+    let tmp_name = format!(".{file_name}.tmp-pdfukei-{}", std::process::id());
+    match output.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
+        _ => PathBuf::from(tmp_name),
+    }
 }
 
 /// Read `input` PDF, detect spreads, split them losslessly by rewriting `CropBox`,
@@ -557,4 +587,107 @@ fn rect_to_pdf_array(r: PdfRect) -> Object {
         Object::Real(r.x1 as f32),
         Object::Real(r.y1 as f32),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lopdf::dictionary;
+
+    fn tiny_doc() -> Document {
+        let mut doc = Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => Vec::<Object>::new(),
+                "Count" => 0,
+            }),
+        );
+        let catalog_id = doc.new_object_id();
+        doc.objects.insert(
+            catalog_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Catalog",
+                "Pages" => pages_id,
+            }),
+        );
+        doc.trailer.set("Root", catalog_id);
+        doc
+    }
+
+    #[test]
+    fn save_is_atomic_and_leaves_no_temp_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("in.pdf");
+        std::fs::write(&input, b"%PDF-1.7 dummy").unwrap();
+        let output = dir.path().join("sub").join("out.pdf");
+        let mut doc = tiny_doc();
+        save_split_document(&input, &output, &mut doc).unwrap();
+        assert!(output.is_file(), "output must exist after save");
+        let leftovers: Vec<_> = walkdir_lite(dir.path())
+            .into_iter()
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.contains("tmp-pdfukei"))
+            })
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "no temp files may remain: {leftovers:?}"
+        );
+        // Reload the saved document to prove it is complete, not truncated.
+        let reloaded = Document::load(&output).unwrap();
+        assert_eq!(reloaded.get_pages().len(), 0);
+    }
+
+    #[test]
+    fn save_failure_cleans_up_temp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("in.pdf");
+        std::fs::write(&input, b"%PDF-1.7 dummy").unwrap();
+        // `output` is an existing directory: writing the temp file succeeds
+        // but the atomic rename onto it fails.
+        let output = dir.path().join("is-a-dir");
+        std::fs::create_dir(&output).unwrap();
+        let mut doc = tiny_doc();
+        let err = save_split_document(&input, &output, &mut doc).unwrap_err();
+        assert!(
+            format!("{err:?}").contains("is-a-dir"),
+            "error must name the output path: {err:?}"
+        );
+        let leftovers: Vec<_> = walkdir_lite(dir.path())
+            .into_iter()
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.contains("tmp-pdfukei"))
+            })
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "failed save must remove its temp file: {leftovers:?}"
+        );
+        assert!(output.is_dir(), "must not clobber the directory");
+    }
+
+    fn walkdir_lite(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut out = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        stack.push(path);
+                    } else {
+                        out.push(path);
+                    }
+                }
+            }
+        }
+        out
+    }
 }

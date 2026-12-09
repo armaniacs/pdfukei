@@ -150,6 +150,10 @@ pub struct Cli {
     #[arg(long, default_value_t = DEFAULT_OCR_MIN_SCORE, allow_hyphen_values = true)]
     pub ocr_min_score: f64,
 
+    /// Re-run OCR embedding even on pages that already carry a text layer
+    #[arg(long)]
+    pub force_ocr: bool,
+
     /// Allow overwriting an existing output file (refused by default)
     #[arg(long)]
     pub force: bool,
@@ -481,12 +485,14 @@ mod tests {
             "/tmp/models",
             "--ocr-min-score",
             "0.75",
+            "--force-ocr",
             "scan.pdf",
         ]);
         let split_opts = cli.to_split_options().unwrap();
         assert!(split_opts.no_split);
         let ocr_opts = cli.to_ocr_options().unwrap();
         assert!(cli.ocr);
+        assert!(cli.force_ocr);
         assert_eq!(ocr_opts.model, OcrModelVariant::Medium);
         assert_eq!(ocr_opts.model_dir, Some(PathBuf::from("/tmp/models")));
         assert_eq!(ocr_opts.min_score, 0.75);
