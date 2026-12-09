@@ -154,6 +154,18 @@ pub struct Cli {
     #[arg(long)]
     pub force_ocr: bool,
 
+    /// Suggest AI metadata (filename, category, summary) for the document
+    #[arg(long)]
+    pub suggest_metadata: bool,
+
+    /// Rename the output file to the suggested filename (input is never renamed)
+    #[arg(long)]
+    pub apply_rename: bool,
+
+    /// Metadata backend (`auto`: Apple Intelligence when available, else heuristic)
+    #[arg(long, value_enum, default_value_t = CliAiProvider::Auto)]
+    pub ai_provider: CliAiProvider,
+
     /// Allow overwriting an existing output file (refused by default)
     #[arg(long)]
     pub force: bool,
@@ -171,6 +183,27 @@ pub struct Cli {
     /// `json` is always printed even with `--quiet`)
     #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
     pub format: OutputFormat,
+}
+
+/// Metadata backend selector for `--ai-provider`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
+pub enum CliAiProvider {
+    /// Apple Intelligence when available, otherwise the heuristic engine
+    #[default]
+    Auto,
+    /// Apple Intelligence only (fails when unavailable)
+    Apple,
+    /// Rule-based engine only (zero network, all platforms)
+    Heuristic,
+}
+
+/// What the CLI was asked to do about AI metadata.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiRequest {
+    /// Only propose metadata (`--suggest-metadata`).
+    Suggest(CliAiProvider),
+    /// Propose and rename the output file (`--suggest-metadata --apply-rename`).
+    SuggestAndRename(CliAiProvider),
 }
 
 impl Cli {
@@ -301,7 +334,26 @@ impl Cli {
     pub fn validate(&self) -> Result<()> {
         let _ = self.to_split_options()?;
         let _ = self.to_ocr_options()?;
+        let _ = self.ai_request()?;
         Ok(())
+    }
+
+    /// What AI metadata work was requested, if any.
+    ///
+    /// `--apply-rename` without `--suggest-metadata` is rejected: renaming
+    /// without a proposal source is meaningless.
+    pub fn ai_request(&self) -> Result<Option<AiRequest>> {
+        if self.apply_rename && !self.suggest_metadata {
+            return Err(PdfukeiError::ApplyRenameWithoutSuggest);
+        }
+        if !self.suggest_metadata {
+            return Ok(None);
+        }
+        if self.apply_rename {
+            Ok(Some(AiRequest::SuggestAndRename(self.ai_provider)))
+        } else {
+            Ok(Some(AiRequest::Suggest(self.ai_provider)))
+        }
     }
 }
 
@@ -414,6 +466,53 @@ pub fn ensure_writable_output(input: &Path, output: &Path, force: bool) -> Resul
         });
     }
     Ok(())
+}
+
+/// Resolve the output path for `--apply-rename`: the directory of
+/// `base_output` with file name `<suggested>.pdf`, suffixed (`_2`, `_3`, …)
+/// while the name is taken by this batch or by an existing file.
+///
+/// `used_names` tracks lowercase file names already assigned in this batch so
+/// two similar documents never claim the same name. A candidate resolving to
+/// the input itself is refused outright (never suffixed): renaming onto the
+/// source would destroy it.
+pub fn resolve_renamed_output(
+    input: &Path,
+    base_output: &Path,
+    suggested: &str,
+    used_names: &mut std::collections::HashSet<String>,
+    force: bool,
+) -> Result<PathBuf> {
+    let parent = base_output.parent().filter(|p| !p.as_os_str().is_empty());
+    let mut counter = 1u32;
+    loop {
+        let stem = if counter == 1 {
+            suggested.to_string()
+        } else {
+            format!("{suggested}_{counter}")
+        };
+        let file_name = format!("{stem}.pdf");
+        let candidate = match parent {
+            Some(dir) => dir.join(&file_name),
+            None => PathBuf::from(&file_name),
+        };
+        if counter > 9999 {
+            return Err(PdfukeiError::OutputExists { path: candidate });
+        }
+        match ensure_writable_output(input, &candidate, force) {
+            Ok(()) => {
+                if !used_names.insert(file_name.to_lowercase()) {
+                    counter += 1;
+                    continue;
+                }
+                return Ok(candidate);
+            }
+            Err(PdfukeiError::OutputExists { .. }) => {
+                counter += 1;
+            }
+            Err(other) => return Err(other),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -623,6 +722,61 @@ mod tests {
             input.to_str().unwrap(),
         ]);
         assert!(fresh.resolve_output_path_for_write().is_ok());
+    }
+
+    #[test]
+    fn cli_ai_request_requires_suggest_for_rename() {
+        let suggest = Cli::parse_from(["pdfukei", "--suggest-metadata", "a.pdf"]);
+        assert_eq!(
+            suggest.ai_request().unwrap(),
+            Some(AiRequest::Suggest(CliAiProvider::Auto))
+        );
+        let rename = Cli::parse_from([
+            "pdfukei",
+            "--suggest-metadata",
+            "--apply-rename",
+            "--ai-provider",
+            "heuristic",
+            "a.pdf",
+        ]);
+        assert_eq!(
+            rename.ai_request().unwrap(),
+            Some(AiRequest::SuggestAndRename(CliAiProvider::Heuristic))
+        );
+        let bare = Cli::parse_from(["pdfukei", "a.pdf"]);
+        assert_eq!(bare.ai_request().unwrap(), None);
+        let invalid = Cli::parse_from(["pdfukei", "--apply-rename", "a.pdf"]);
+        assert!(matches!(
+            invalid.ai_request(),
+            Err(PdfukeiError::ApplyRenameWithoutSuggest)
+        ));
+        assert!(invalid.validate().is_err());
+    }
+
+    #[test]
+    fn cli_renamed_output_suffixes_collisions_and_guards_input() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let input = dir.path().join("scan.pdf");
+        std::fs::write(&input, b"dummy").expect("write input");
+        let base = dir.path().join("scan_single.pdf");
+        let mut used = std::collections::HashSet::new();
+
+        let first =
+            resolve_renamed_output(&input, &base, "請求書_2026-12-09", &mut used, false).unwrap();
+        assert_eq!(first.file_name().unwrap(), "請求書_2026-12-09.pdf");
+        // Same suggestion twice in one batch gets a numeric suffix.
+        let second =
+            resolve_renamed_output(&input, &base, "請求書_2026-12-09", &mut used, false).unwrap();
+        assert_eq!(second.file_name().unwrap(), "請求書_2026-12-09_2.pdf");
+        // An existing file on disk is suffixed unless --force overwrites it.
+        std::fs::write(dir.path().join("見積.pdf"), b"existing").unwrap();
+        let suffixed = resolve_renamed_output(&input, &base, "見積", &mut used, false).unwrap();
+        assert_eq!(suffixed.file_name().unwrap(), "見積_2.pdf");
+        let forced = resolve_renamed_output(&input, &base, "見積", &mut used, true).unwrap();
+        assert_eq!(forced.file_name().unwrap(), "見積.pdf");
+        // Renaming onto the input itself is refused, never suffixed.
+        let same = resolve_renamed_output(&input, &input, "scan", &mut used, true);
+        assert!(matches!(same, Err(PdfukeiError::OutputSameAsInput { .. })));
     }
 
     #[test]

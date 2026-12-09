@@ -27,13 +27,13 @@ Scenario: Apple Intelligence非対応または無効な環境でもエラー停�
 ```
 
 ## 受け入れ基準
-- [ ] `MetadataAdvisor` トレイトと `MetadataSuggestion`（`suggested_filename`, `category`, `summary`, `provider_used`, `fallback_reason`）がコアに実装されている
-- [ ] `macOS aarch64` かつ `build.rs` が macOS 26+ SDK（`FoundationModels`）と `swiftc` を検出した環境でのみ極小 Swift FFI ブリッジ（`-weak_framework FoundationModels` + `@available(macOS 26.0, *)`）を組み込み、古いXcode・Intel Mac・Linux・Windows・`crates.io` ビルドではSwift無しで単一バイナリビルドが通る
-- [ ] `--ai-provider <auto|apple|heuristic>`（既定 `auto`）が動作し、`auto` 時は利用不可・ガードレール拒否・長文エラー時に内蔵ヒューリスティック（見出し＋日付抽出による命名、定型語彙によるカテゴリ分類、先頭文抽出要約）へ自動フォールバックする（AC-5）
-- [ ] `--ai-provider auto` / `apple` / `heuristic` のいずれも外部ネットワーク通信を一切行わない
-- [ ] 長文PDFでもプロバイダのコンテキスト上限を超えないよう、先頭ページ・大見出し行・日付/金額行を優先サンプリング（約4,000文字上限）して入力する
-- [ ] `--apply-rename` 未指定時はファイル名を変更せず提案のみ返し、指定時も**元の入力PDFは絶対にリネームせず**出力PDFのファイル名のみをOS禁止文字サニタイズ＋既存の `ensure_writable_output`（上書きガード）経由で決定する（AC-4）
-- [ ] `make ci` が全パスする
+- [x] `MetadataAdvisor` トレイトと `MetadataSuggestion`（`suggested_filename`, `category`, `summary`, `provider_used`, `fallback_reason`）がコアに実装されている
+- [x] `macOS aarch64` かつ `build.rs` が macOS 26+ SDK（`FoundationModels`）と `swiftc` を検出した環境でのみ極小 Swift FFI ブリッジ（`-weak_framework FoundationModels` + `@available(macOS 26.0, *)`）を組み込み、古いXcode・Intel Mac・Linux・Windows・`crates.io` ビルドではSwift無しで単一バイナリビルドが通る
+- [x] `--ai-provider <auto|apple|heuristic>`（既定 `auto`）が動作し、`auto` 時は利用不可・ガードレール拒否・長文エラー時に内蔵ヒューリスティック（見出し＋日付抽出による命名、定型語彙によるカテゴリ分類、先頭文抽出要約）へ自動フォールバックする（AC-5）
+- [x] `--ai-provider auto` / `apple` / `heuristic` のいずれも外部ネットワーク通信を一切行わない
+- [x] 長文PDFでもプロバイダのコンテキスト上限を超えないよう、先頭ページ・大見出し行・日付/金額行を優先サンプリング（約4,000文字上限）して入力する
+- [x] `--apply-rename` 未指定時はファイル名を変更せず提案のみ返し、指定時も**元の入力PDFは絶対にリネームせず**出力PDFのファイル名のみをOS禁止文字サニタイズ＋既存の `ensure_writable_output`（上書きガード）経由で決定する（AC-4）
+- [x] `make ci` が全パスする
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -86,8 +86,8 @@ cat Cargo.toml
 - `build.rs` が `swiftc` 無し環境で `panic!` すると Linux / Windows / 古い macOS でのビルドが全滅する。SDK未検出はエラーではなく「機能無効（ヒューリスティックへフォールバック）」として正常ビルドさせること
 
 ## Definition of Done
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] Linux / Windows / macOS（SDK有無両方）でビルドが壊れないことが確認されている
-- [ ] `make ci` が全パスする
-- [ ] コードレビュー・リファクタリング完了
-- [ ] ドキュメント更新済み（`README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md`）
+- [x] 全BDDシナリオが自動テストとして実装されパスする
+- [ ] Linux / Windows / macOS（SDK有無両方）でビルドが壊れないことが確認されている（PR CI で確認後にチェック）
+- [x] `make ci` が全パスする
+- [x] コードレビュー・リファクタリング完了
+- [x] ドキュメント更新済み（`README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md`）

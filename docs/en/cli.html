@@ -188,6 +188,21 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <td>Re-embed OCR transparent text even on pages that already have a text layer</td>
 </tr>
 <tr>
+<td><code>--suggest-metadata</code></td>
+<td>-</td>
+<td>Emit AI metadata proposals (filename, category, summary; also in --dry-run --format json as the metadata object)</td>
+</tr>
+<tr>
+<td><code>--apply-rename</code></td>
+<td>-</td>
+<td>Rename the output file to the suggested filename (input untouched; requires --suggest-metadata)</td>
+</tr>
+<tr>
+<td><code>--ai-provider &lt;PROVIDER&gt;</code></td>
+<td><code>auto</code></td>
+<td>Metadata backend (auto: Apple Intelligence when available, else heuristic / apple / heuristic). No network access</td>
+</tr>
+<tr>
 <td><code>-q, --quiet</code></td>
 <td>-</td>
 <td>Suppress per-page logs</td>
@@ -217,6 +232,7 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <li>Batch <code>--format json</code>: <code>total_files</code> / <code>succeeded</code> / <code>failed</code> / <code>results[]</code>. On success: <code>input</code> / <code>file_name</code> / <code>output</code> / <code>ok: true</code> / <code>error: null</code> / <code>input_pages</code> / <code>output_pages</code> / <code>split_count</code> / <code>effective_rtl</code> / <code>direction_reason</code>. On failure the same keys with <code>output: null</code> / <code>ok: false</code> / an <code>error</code> message, zero counts, <code>effective_rtl: false</code> / <code>direction_reason: ""</code>.</li>
 <li>Batch <code>--dry-run --format json</code>: on success each result carries <code>inspection</code> (same layout as single) instead, with no <code>output</code> key. Failures look the same as batch.</li>
 <li>With <code>--ocr</code>, an <code>ocr</code> object is added (<code>model</code> / <code>model_source</code> / <code>min_score</code> / <code>total_lines</code> / <code>pages[]</code>). Each <code>pages[]</code> entry has <code>output_page_number</code> / <code>source_input_page</code> / <code>image_width_px</code> / <code>image_height_px</code> / <code>rotation_degrees</code> / <code>vertical_layout</code> / <code>crop_box</code> / <code>text</code> / <code>lines[]</code> (<code>text</code> / <code>confidence</code> / <code>vertical</code> / <code>quad</code> / <code>polygon</code>).</li>
+<li>With <code>--suggest-metadata</code>, a <code>metadata</code> object is added (<code>suggested_filename</code> / <code>category</code> / <code>summary</code> / <code>provider_used</code> (<code>apple</code> / <code>heuristic</code>) / <code>fallback_reason</code> (string on fallback, otherwise <code>null</code>)). With <code>--apply-rename</code>, <code>output</code> becomes the suggested filename (suffixed <code>_2</code>, … on collisions).</li>
 </ul>
 <pre class="cmd-block"><code># 単発の検査結果をJSONで取得
 pdfukei --dry-run --format json book.pdf
