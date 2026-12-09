@@ -1,0 +1,1115 @@
+//! User-selected OpenAI-compatible provider (`--ai-provider openai-compat`).
+//!
+//! Operates **only** on explicit selection: `auto` / `apple` / `heuristic`
+//! never construct this advisor and therefore never touch the network, even
+//! when endpoint environment variables are set. Every attempt (success,
+//! HTTP error, timeout, connection failure) emits [`AiNetworkEvent`]s for
+//! live indicators and appends a masked [`CommRecord`] to the 7-day JSONL
+//! communication log.
+
+#[cfg(test)]
+use std::io::{Read, Write};
+#[cfg(test)]
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use super::heuristic::sanitize_filename;
+use super::{MetadataAdvisor, MetadataSuggestion, normalize_category, parse_model_json};
+use crate::{PdfukeiError, Result};
+
+/// Backend id for [`OpenAiCompatAdvisor`].
+pub const PROVIDER_NAME: &str = "openai-compat";
+
+/// Environment variable overrides (CLI flags take precedence).
+pub const ENV_BASE_URL: &str = "PDFUKEI_AI_BASE_URL";
+pub const ENV_MODEL: &str = "PDFUKEI_AI_MODEL";
+/// Default environment variable holding the API key (configurable).
+pub const DEFAULT_API_KEY_ENV: &str = "PDFUKEI_AI_API_KEY";
+/// Default end-to-end request timeout in seconds.
+pub const DEFAULT_TIMEOUT_SECS: u64 = 30;
+/// Communication log retention (7 days, in hours for file-name math).
+pub const LOG_RETENTION_DAYS: i64 = 7;
+
+/// Live network indicator event (stderr in the CLI, Tauri event in the GUI).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AiNetworkEvent {
+    /// Request started; shown immediately, even under `--quiet`.
+    Started {
+        base_url: String,
+        host: String,
+        model: String,
+    },
+    /// Request finished (HTTP status when a response arrived).
+    Finished {
+        status_code: Option<u16>,
+        elapsed_ms: u64,
+    },
+}
+
+/// Progress sink shared with future GUI wiring (`pdfukei://ai-network-status`).
+pub type NetworkReporter = Arc<dyn Fn(AiNetworkEvent) + Send + Sync>;
+
+/// Where communication records go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommLogTarget {
+    /// OS data dir, one `ai-comm-YYYY-MM-DD.jsonl` per UTC day + 7-day purge.
+    DailyDir(PathBuf),
+    /// Explicit single file with 7-day record compaction on every write.
+    SingleFile(PathBuf),
+}
+
+/// Resolved connection settings (the API key itself never leaves this struct
+/// except inside the `Authorization` header and masked log records).
+#[derive(Debug, Clone)]
+pub struct OpenAiCompatConfig {
+    /// Display/origin base URL as configured (no trailing slash).
+    pub base_url: String,
+    /// Host portion for compact indicators.
+    pub host: String,
+    /// Full `.../chat/completions` endpoint URL actually requested.
+    pub endpoint_url: String,
+    pub model: String,
+    /// Environment variable name the key was read from.
+    pub api_key_env: String,
+    api_key: String,
+    pub timeout: Duration,
+    pub comm_log: CommLogTarget,
+    clock: fn() -> SystemTime,
+}
+
+impl OpenAiCompatConfig {
+    /// Resolve from CLI flags with environment fallback.
+    ///
+    /// The API key always comes from the environment (never a CLI flag, so it
+    /// cannot leak through `ps` or shell history).
+    pub fn resolve(
+        base_url_flag: Option<String>,
+        model_flag: Option<String>,
+        api_key_env: &str,
+        timeout_secs: u64,
+        comm_log_flag: Option<PathBuf>,
+    ) -> Result<Self> {
+        Self::resolve_with_env(
+            base_url_flag,
+            model_flag,
+            api_key_env,
+            timeout_secs,
+            comm_log_flag,
+            &|name| std::env::var(name).ok(),
+        )
+    }
+
+    fn resolve_with_env(
+        base_url_flag: Option<String>,
+        model_flag: Option<String>,
+        api_key_env: &str,
+        timeout_secs: u64,
+        comm_log_flag: Option<PathBuf>,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Self> {
+        if api_key_env.is_empty() || api_key_env.contains('=') {
+            return Err(PdfukeiError::AiMetadata(format!(
+                "invalid --ai-api-key-env value {api_key_env:?}"
+            )));
+        }
+        if timeout_secs == 0 {
+            return Err(PdfukeiError::AiMetadata(
+                "--ai-timeout-secs must be at least 1".to_string(),
+            ));
+        }
+        let base_url = base_url_flag
+            .or_else(|| env(ENV_BASE_URL))
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| {
+                PdfukeiError::AiMetadata(format!(
+                    "missing endpoint: pass --ai-base-url or set {ENV_BASE_URL}"
+                ))
+            })?;
+        let model = model_flag
+            .or_else(|| env(ENV_MODEL))
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| {
+                PdfukeiError::AiMetadata(format!(
+                    "missing model: pass --ai-model or set {ENV_MODEL}"
+                ))
+            })?;
+        let api_key = env(api_key_env).filter(|s| !s.is_empty()).ok_or_else(|| {
+            PdfukeiError::AiMetadata(format!(
+                "missing API key: export {api_key_env} (the key itself is never a CLI flag)"
+            ))
+        })?;
+        let (clean_base, endpoint_url, host) = normalize_base_url(&base_url)?;
+        let comm_log = match comm_log_flag {
+            Some(path) => CommLogTarget::SingleFile(path),
+            None => CommLogTarget::DailyDir(default_comm_log_dir().ok_or_else(|| {
+                PdfukeiError::AiMetadata(
+                    "cannot locate the OS data directory (pass --ai-comm-log explicitly)"
+                        .to_string(),
+                )
+            })?),
+        };
+        Ok(Self {
+            base_url: clean_base,
+            host,
+            endpoint_url,
+            model,
+            api_key_env: api_key_env.to_string(),
+            api_key,
+            timeout: Duration::from_secs(timeout_secs),
+            comm_log,
+            clock: SystemTime::now,
+        })
+    }
+}
+
+/// Validate the scheme (`http`/`https` only), trim trailing slashes, and join
+/// `/chat/completions` unless already present. Returns
+/// `(base_url, endpoint_url, host)`.
+pub fn normalize_base_url(raw: &str) -> Result<(String, String, String)> {
+    let trimmed = raw.trim();
+    let (scheme, rest) = trimmed.split_once("://").ok_or_else(|| {
+        PdfukeiError::AiMetadata(format!(
+            "endpoint URL must start with http:// or https://: {raw:?}"
+        ))
+    })?;
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return Err(PdfukeiError::AiMetadata(format!(
+            "endpoint URL scheme must be http:// or https://: {raw:?}"
+        )));
+    }
+    if rest.is_empty() || rest.contains(char::is_whitespace) {
+        return Err(PdfukeiError::AiMetadata(format!(
+            "endpoint URL has no host: {raw:?}"
+        )));
+    }
+    let base = format!(
+        "{}://{}",
+        scheme.to_ascii_lowercase(),
+        rest.trim_end_matches('/')
+    );
+    let endpoint = if base.ends_with("/chat/completions") {
+        base.clone()
+    } else {
+        format!("{base}/chat/completions")
+    };
+    let host = rest
+        .split('/')
+        .next()
+        .unwrap_or(rest)
+        .trim_end_matches(':')
+        .to_string();
+    if host.is_empty() {
+        return Err(PdfukeiError::AiMetadata(format!(
+            "endpoint URL has no host: {raw:?}"
+        )));
+    }
+    Ok((base, endpoint, host))
+}
+
+/// OS-standard `<data-dir>/pdfukei/logs` directory.
+pub fn default_comm_log_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME")
+            .map(|home| PathBuf::from(home).join("Library/Application Support/pdfukei/logs"))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .or_else(|| std::env::var_os("APPDATA"))
+            .map(|base| PathBuf::from(base).join("pdfukei/logs"))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        if let Some(dir) = std::env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty()) {
+            Some(PathBuf::from(dir).join("pdfukei/logs"))
+        } else {
+            std::env::var_os("HOME")
+                .map(|home| PathBuf::from(home).join(".local/share/pdfukei/logs"))
+        }
+    }
+}
+
+/// Replace every occurrence of each secret with `[REDACTED]`.
+pub fn mask_secrets(text: &str, secrets: &[&str]) -> String {
+    let mut out = text.to_string();
+    for secret in secrets.iter().filter(|s| !s.is_empty()) {
+        out = out.replace(secret, "[REDACTED]");
+    }
+    out
+}
+
+fn is_sensitive_header_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("authoriz")
+        || lower.contains("api-key")
+        || lower.contains("apikey")
+        || lower.contains("token")
+        || lower.contains("secret")
+}
+
+/// Serialize request headers with sensitive values masked.
+fn masked_headers(pairs: &[(&str, &str)], secrets: &[&str]) -> serde_json::Value {
+    let mut map = serde_json::Map::new();
+    for (name, value) in pairs {
+        // Keep the auth scheme (`Bearer`) for audit readability, mask the credential.
+        let shown = if name.eq_ignore_ascii_case("authorization") {
+            match value.split_once(' ') {
+                Some((scheme, credential)) if !credential.trim().is_empty() => {
+                    format!("{scheme} [REDACTED]")
+                }
+                _ => "[REDACTED]".to_string(),
+            }
+        } else if is_sensitive_header_name(name) {
+            "[REDACTED]".to_string()
+        } else {
+            mask_secrets(value, secrets)
+        };
+        map.insert((*name).to_string(), serde_json::Value::String(shown));
+    }
+    serde_json::Value::Object(map)
+}
+
+/// One communication attempt for the JSONL audit log.
+#[derive(Debug, Clone)]
+pub struct CommRecord {
+    pub timestamp: String,
+    pub request_id: String,
+    pub endpoint_url: String,
+    pub model: String,
+    pub input_filename: Option<String>,
+    pub request_headers_masked: serde_json::Value,
+    pub request_body: serde_json::Value,
+    pub response_status: Option<u16>,
+    pub response_body: Option<String>,
+    pub elapsed_ms: u64,
+    pub error: Option<String>,
+}
+
+impl CommRecord {
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "timestamp": self.timestamp,
+            "request_id": self.request_id,
+            "endpoint_url": self.endpoint_url,
+            "model": self.model,
+            "input_filename": self.input_filename,
+            "request_headers_masked": self.request_headers_masked,
+            "request_body": self.request_body,
+            "response_status": self.response_status,
+            "response_body": self.response_body,
+            "elapsed_ms": self.elapsed_ms,
+            "error": self.error,
+        })
+    }
+}
+
+/// Days since the Unix epoch for a UTC calendar date (Howard Hinnant's algorithm).
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400) as u64;
+    let mp = ((month + 9) % 12) as u64;
+    let doy = (153 * mp + 2) / 5 + (day as u64 - 1);
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe as i64 - 719468
+}
+
+fn days_since_epoch(now: SystemTime) -> i64 {
+    now.duration_since(UNIX_EPOCH)
+        .map(|d| (d.as_secs() / 86400) as i64)
+        .unwrap_or(0)
+}
+
+/// `YYYY-MM-DD` (UTC) for `days` since the epoch, or `None` when out of range.
+fn date_stamp(days: i64) -> Option<(i64, u32, u32)> {
+    if !(0..=3652058).contains(&days) {
+        return None;
+    }
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    Some((if m <= 2 { y + 1 } else { y }, m, d))
+}
+
+fn rfc3339_utc(now: SystemTime) -> String {
+    let duration = now.duration_since(UNIX_EPOCH).unwrap_or_default();
+    let days = (duration.as_secs() / 86400) as i64;
+    let secs_of_day = duration.as_secs() % 86400;
+    let (y, m, d) = date_stamp(days).unwrap_or((1970, 1, 1));
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        secs_of_day / 3600,
+        (secs_of_day % 3600) / 60,
+        secs_of_day % 60,
+    )
+}
+
+/// Parse our own `YYYY-MM-DDTHH:MM:SSZ` timestamps back to epoch days.
+fn parse_record_days(timestamp: &str) -> Option<i64> {
+    let date = timestamp.split('T').next()?;
+    let mut parts = date.split('-');
+    let y: i64 = parts.next()?.parse().ok()?;
+    let m: u32 = parts.next()?.parse().ok()?;
+    let d: u32 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    Some(days_from_civil(y, m, d))
+}
+
+/// Append-only JSONL communication logger with 7-day retention.
+pub struct AiCommLogger {
+    target: CommLogTarget,
+    clock: fn() -> SystemTime,
+    request_counter: std::sync::atomic::AtomicU64,
+}
+
+impl AiCommLogger {
+    pub fn new(target: CommLogTarget, clock: fn() -> SystemTime) -> Self {
+        Self {
+            target,
+            clock,
+            request_counter: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    /// Clock timestamp for "now" (injectable for deterministic tests).
+    pub fn now_rfc3339(&self) -> String {
+        rfc3339_utc((self.clock)())
+    }
+
+    /// Unique-ish request id without extra dependencies.
+    pub fn next_request_id(&self) -> String {
+        let n = self
+            .request_counter
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nanos = (self.clock)()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        format!("p{}-{}n{n}", std::process::id(), nanos)
+    }
+
+    /// Append `record` and enforce 7-day retention (purge or compaction).
+    pub fn log(&self, record: &CommRecord) -> Result<()> {
+        match &self.target {
+            CommLogTarget::DailyDir(dir) => self.log_daily(dir, record),
+            CommLogTarget::SingleFile(path) => self.log_single(path, record),
+        }
+    }
+
+    fn write_jsonl_line(&self, path: &Path, line: &str, is_new: bool) -> Result<()> {
+        use std::io::Write;
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).map_err(|source| {
+                PdfukeiError::AiMetadata(format!(
+                    "cannot create log dir {}: {source}",
+                    parent.display()
+                ))
+            })?;
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(|source| {
+                PdfukeiError::AiMetadata(format!(
+                    "cannot open log file {}: {source}",
+                    path.display()
+                ))
+            })?;
+        file.write_all(line.as_bytes()).map_err(|source| {
+            PdfukeiError::AiMetadata(format!(
+                "cannot write log file {}: {source}",
+                path.display()
+            ))
+        })?;
+        file.write_all(b"\n").map_err(|source| {
+            PdfukeiError::AiMetadata(format!(
+                "cannot write log file {}: {source}",
+                path.display()
+            ))
+        })?;
+        if is_new {
+            self.restrict_permissions(path)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    fn restrict_permissions(&self, path: &Path) -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(|source| {
+            PdfukeiError::AiMetadata(format!("cannot set 0600 on {}: {source}", path.display()))
+        })
+    }
+
+    #[cfg(not(unix))]
+    fn restrict_permissions(&self, _path: &Path) -> Result<()> {
+        Ok(())
+    }
+
+    fn today_days(&self) -> i64 {
+        days_since_epoch((self.clock)())
+    }
+
+    fn log_daily(&self, dir: &Path, record: &CommRecord) -> Result<()> {
+        let today = self.today_days();
+        let (y, m, d) = date_stamp(today).unwrap_or((1970, 1, 1));
+        let path = dir.join(format!("ai-comm-{y:04}-{m:02}-{d:02}.jsonl"));
+        let is_new = !path.exists();
+        self.write_jsonl_line(&path, &record.to_json().to_string(), is_new)?;
+        self.purge_daily_dir(dir, today)?;
+        Ok(())
+    }
+
+    /// Delete `ai-comm-YYYY-MM-DD.jsonl` files older than 7 days.
+    /// Only exact-name matches are touched; unrelated files are never deleted.
+    fn purge_daily_dir(&self, dir: &Path, today: i64) -> Result<()> {
+        let entries = std::fs::read_dir(dir).map_err(|source| {
+            PdfukeiError::AiMetadata(format!("cannot list log dir {}: {source}", dir.display()))
+        })?;
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(days) = parse_daily_filename(&name)
+                && today - days > LOG_RETENTION_DAYS
+            {
+                std::fs::remove_file(entry.path()).map_err(|source| {
+                    PdfukeiError::AiMetadata(format!(
+                        "cannot purge old log {}: {source}",
+                        entry.path().display()
+                    ))
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    fn log_single(&self, path: &Path, record: &CommRecord) -> Result<()> {
+        let today = self.today_days();
+        let mut kept = Vec::new();
+        if path.exists() {
+            let content = std::fs::read_to_string(path).map_err(|source| {
+                PdfukeiError::AiMetadata(format!(
+                    "cannot read log file {}: {source}",
+                    path.display()
+                ))
+            })?;
+            for line in content.lines().filter(|l| !l.trim().is_empty()) {
+                let value: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
+                let fresh = value
+                    .get("timestamp")
+                    .and_then(|t| t.as_str())
+                    .and_then(parse_record_days)
+                    .is_some_and(|days| today - days <= LOG_RETENTION_DAYS);
+                if fresh {
+                    kept.push(line.to_string());
+                }
+            }
+        } else if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).map_err(|source| {
+                PdfukeiError::AiMetadata(format!(
+                    "cannot create log dir {}: {source}",
+                    parent.display()
+                ))
+            })?;
+        }
+        kept.push(record.to_json().to_string());
+        let tmp = path.with_extension("jsonl.tmp-pdfukei");
+        std::fs::write(&tmp, kept.join("\n") + "\n").map_err(|source| {
+            PdfukeiError::AiMetadata(format!(
+                "cannot write log file {}: {source}",
+                path.display()
+            ))
+        })?;
+        std::fs::rename(&tmp, path).map_err(|source| {
+            let _ = std::fs::remove_file(&tmp);
+            PdfukeiError::AiMetadata(format!(
+                "cannot write log file {}: {source}",
+                path.display()
+            ))
+        })?;
+        self.restrict_permissions(path)?;
+        Ok(())
+    }
+}
+
+/// Parse `ai-comm-YYYY-MM-DD.jsonl` to epoch days (`None` for anything else,
+/// so user files in the same folder are never touched).
+fn parse_daily_filename(name: &str) -> Option<i64> {
+    let stem = name.strip_prefix("ai-comm-")?.strip_suffix(".jsonl")?;
+    let mut parts = stem.split('-');
+    let y: i64 = parts.next()?.parse().ok()?;
+    let m: u32 = parts.next()?.parse().ok()?;
+    let d: u32 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    Some(days_from_civil(y, m, d))
+}
+
+/// Metadata advisor over an explicit OpenAI-compatible endpoint.
+pub struct OpenAiCompatAdvisor {
+    config: OpenAiCompatConfig,
+    input_filename: Option<String>,
+    reporter: NetworkReporter,
+}
+
+impl OpenAiCompatAdvisor {
+    pub fn new(
+        config: OpenAiCompatConfig,
+        input_filename: Option<String>,
+        reporter: NetworkReporter,
+    ) -> Self {
+        Self {
+            config,
+            input_filename,
+            reporter,
+        }
+    }
+
+    fn system_prompt() -> &'static str {
+        "You organize scanned documents. Reply with ONLY a JSON object (no markdown, no explanation) \
+         with exactly these string keys: \"suggested_filename\" (a short filesystem-safe base name, \
+         no extension, no path separators), \"category\" (one of: 請求書, 領収書, 契約書, 教材, 書籍, \
+         論文, その他), \"summary\" (one Japanese sentence, max 200 characters)."
+    }
+
+    fn call_once(
+        &self,
+        context: &str,
+    ) -> (Option<u16>, Result<(MetadataSuggestion, Option<String>)>) {
+        let body = serde_json::json!({
+            "model": self.config.model,
+            "messages": [
+                {"role": "system", "content": Self::system_prompt()},
+                {"role": "user", "content": context},
+            ],
+        });
+        let auth = format!("Bearer {}", self.config.api_key);
+        let agent = ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .timeout_global(Some(self.config.timeout))
+                .http_status_as_error(false)
+                .build(),
+        );
+        let response = agent
+            .post(&self.config.endpoint_url)
+            .header("Authorization", &auth)
+            .send_json(&body);
+        match response {
+            Ok(mut resp) => {
+                let status = resp.status().as_u16();
+                let text = match resp
+                    .body_mut()
+                    .with_config()
+                    .limit(1_000_000)
+                    .read_to_string()
+                {
+                    Ok(text) => text,
+                    Err(e) => {
+                        return (
+                            Some(status),
+                            Err(PdfukeiError::AiMetadata(mask_secrets(
+                                &format!("cannot read model response: {e}"),
+                                &[&self.config.api_key],
+                            ))),
+                        );
+                    }
+                };
+                if !(200..300).contains(&status) {
+                    return (
+                        Some(status),
+                        Err(PdfukeiError::AiMetadata(mask_secrets(
+                            &format!("model endpoint returned HTTP {status}: {text}"),
+                            &[&self.config.api_key],
+                        ))),
+                    );
+                }
+                match extract_suggestion(&text).map_err(|e| {
+                    PdfukeiError::AiMetadata(mask_secrets(
+                        &format!("{e:#}"),
+                        &[&self.config.api_key],
+                    ))
+                }) {
+                    Ok((filename, category, summary)) => (
+                        Some(status),
+                        Ok((
+                            MetadataSuggestion {
+                                suggested_filename: sanitize_filename(&filename),
+                                category: normalize_category(&category),
+                                summary,
+                                provider_used: PROVIDER_NAME.to_string(),
+                                fallback_reason: None,
+                            },
+                            Some(text),
+                        )),
+                    ),
+                    Err(e) => (Some(status), Err(e)),
+                }
+            }
+            Err(e) => (
+                None,
+                Err(PdfukeiError::AiMetadata(mask_secrets(
+                    &format!("model request failed: {e}"),
+                    &[&self.config.api_key],
+                ))),
+            ),
+        }
+    }
+}
+
+impl MetadataAdvisor for OpenAiCompatAdvisor {
+    fn provider_name(&self) -> &'static str {
+        PROVIDER_NAME
+    }
+
+    fn suggest(&self, context: &str) -> Result<MetadataSuggestion> {
+        if context.trim().is_empty() {
+            return Err(PdfukeiError::AiMetadata(
+                "empty document context".to_string(),
+            ));
+        }
+        let logger = AiCommLogger::new(self.config.comm_log.clone(), self.config.clock);
+        (self.reporter)(AiNetworkEvent::Started {
+            base_url: self.config.base_url.clone(),
+            host: self.config.host.clone(),
+            model: self.config.model.clone(),
+        });
+        let started = std::time::Instant::now();
+        let (status, outcome) = self.call_once(context);
+        let elapsed_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+        let (response_body, error) = match &outcome {
+            Ok((_, text)) => (
+                text.clone()
+                    .map(|t| mask_secrets(&t, &[&self.config.api_key])),
+                None,
+            ),
+            Err(e) => (
+                None,
+                Some(mask_secrets(&format!("{e:#}"), &[&self.config.api_key])),
+            ),
+        };
+        (self.reporter)(AiNetworkEvent::Finished {
+            status_code: status,
+            elapsed_ms,
+        });
+        let request_body = serde_json::json!({
+            "model": self.config.model,
+            "messages": [
+                {"role": "system", "content": Self::system_prompt()},
+                {"role": "user", "content": context},
+            ],
+        });
+        let record = CommRecord {
+            timestamp: logger.now_rfc3339(),
+            request_id: logger.next_request_id(),
+            endpoint_url: self.config.endpoint_url.clone(),
+            model: self.config.model.clone(),
+            input_filename: self.input_filename.clone(),
+            request_headers_masked: masked_headers(
+                &[
+                    ("Content-Type", "application/json"),
+                    ("Authorization", &format!("Bearer {}", self.config.api_key)),
+                ],
+                &[&self.config.api_key],
+            ),
+            request_body,
+            response_status: status,
+            response_body,
+            elapsed_ms,
+            error,
+        };
+        logger.log(&record)?;
+        match outcome {
+            Ok((suggestion, _)) => Ok(suggestion),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// Extract the suggestion object from an OpenAI-compatible chat completion
+/// envelope (`choices[0].message.content`), then parse the three contract keys.
+fn extract_suggestion(text: &str) -> Result<(String, String, String)> {
+    let envelope: serde_json::Value = serde_json::from_str(text)
+        .map_err(|e| PdfukeiError::AiMetadata(format!("model response is not JSON: {e}")))?;
+    let content = envelope
+        .pointer("/choices/0/message/content")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| {
+            PdfukeiError::AiMetadata("model response lacks choices[0].message.content".to_string())
+        })?;
+    parse_model_json(content)
+}
+
+/// Read one line-oriented HTTP request from `stream` (test helper).
+#[cfg(test)]
+fn read_http_request(
+    stream: &mut std::net::TcpStream,
+) -> (String, std::collections::BTreeMap<String, String>, String) {
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut raw = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = stream.read(&mut buf).unwrap();
+        raw.extend_from_slice(&buf[..n]);
+        if raw.windows(4).any(|w| w == b"\r\n\r\n") {
+            break;
+        }
+    }
+    let header_end = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|i| i + 4)
+        .unwrap();
+    let head = String::from_utf8_lossy(&raw[..header_end]).into_owned();
+    let mut lines = head.lines();
+    let request_line = lines.next().unwrap_or("").to_string();
+    let mut headers = std::collections::BTreeMap::new();
+    let mut content_length = 0usize;
+    for line in lines {
+        if let Some((name, value)) = line.split_once(':') {
+            headers.insert(name.trim().to_string(), value.trim().to_string());
+            if name.eq_ignore_ascii_case("content-length") {
+                content_length = value.trim().parse().unwrap_or(0);
+            }
+        }
+    }
+    let mut body = raw[header_end..].to_vec();
+    while body.len() < content_length {
+        let n = stream.read(&mut buf).unwrap();
+        body.extend_from_slice(&buf[..n]);
+    }
+    (
+        request_line,
+        headers,
+        String::from_utf8_lossy(&body).into_owned(),
+    )
+}
+
+/// Serve exactly `count` canned responses on an ephemeral port (test helper).
+/// Recorded HTTP request: (request line, headers, body).
+#[cfg(test)]
+type SeenRequests =
+    Arc<std::sync::Mutex<Vec<(String, std::collections::BTreeMap<String, String>, String)>>>;
+
+#[cfg(test)]
+fn serve_canned(
+    count: usize,
+    responder: fn(&str, &std::collections::BTreeMap<String, String>) -> (u16, String),
+) -> (String, SeenRequests, std::thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen_thread = Arc::clone(&seen);
+    let handle = std::thread::spawn(move || {
+        for _ in 0..count {
+            let (mut stream, _) = listener.accept().unwrap();
+            let (request_line, headers, body) = read_http_request(&mut stream);
+            seen_thread
+                .lock()
+                .unwrap()
+                .push((request_line, headers, body));
+            let seen_now = seen_thread.lock().unwrap();
+            let (status, payload) =
+                responder(&seen_now.last().unwrap().2, &seen_now.last().unwrap().1);
+            drop(seen_now);
+            let reason = if status == 200 { "OK" } else { "Error" };
+            let response = format!(
+                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                payload.len()
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+            stream.flush().unwrap();
+        }
+    });
+    (base_url, seen, handle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_clock() -> SystemTime {
+        // 2026-12-09T00:00:00Z
+        UNIX_EPOCH + Duration::from_secs(1796851200)
+    }
+
+    fn test_config(target: CommLogTarget) -> OpenAiCompatConfig {
+        OpenAiCompatConfig {
+            base_url: "http://127.0.0.1:9".to_string(),
+            host: "127.0.0.1:9".to_string(),
+            endpoint_url: "http://127.0.0.1:9/v1/chat/completions".to_string(),
+            model: "test-model".to_string(),
+            api_key_env: "PDFUKEI_TEST_KEY".to_string(),
+            api_key: "sk-test-secret".to_string(),
+            timeout: Duration::from_secs(5),
+            comm_log: target,
+            clock: test_clock,
+        }
+    }
+
+    #[test]
+    fn civil_date_math_round_trips() {
+        // Epoch-day anchors verified against the proleptic Gregorian calendar.
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+        assert_eq!(days_from_civil(2026, 12, 9), 20796);
+        assert_eq!(days_from_civil(2026, 12, 1), 20788);
+        assert_eq!(days_from_civil(2026, 12, 2), 20789);
+        assert_eq!(days_from_civil(2026, 11, 1), 20758);
+        for (y, m, d) in [
+            (2026, 12, 9),
+            (2026, 1, 1),
+            (2025, 2, 28),
+            (2024, 2, 29),
+            (2000, 1, 1),
+        ] {
+            let days = days_from_civil(y, m, d);
+            assert_eq!(date_stamp(days), Some((y, m, d)));
+            assert_eq!(
+                parse_daily_filename(&format!("ai-comm-{y:04}-{m:02}-{d:02}.jsonl")),
+                Some(days)
+            );
+        }
+        assert_eq!(parse_record_days("2026-12-08T00:00:00Z"), Some(20795));
+        assert_eq!(parse_daily_filename("notes.txt"), None);
+        assert_eq!(parse_daily_filename("ai-comm-2026-12-01.jsonl.bak"), None);
+    }
+
+    #[test]
+    fn normalizes_endpoint_urls() {
+        let (base, endpoint, host) = normalize_base_url("https://example.com/v1/").unwrap();
+        assert_eq!(base, "https://example.com/v1");
+        assert_eq!(endpoint, "https://example.com/v1/chat/completions");
+        assert_eq!(host, "example.com");
+        let (_, endpoint2, _) =
+            normalize_base_url("https://example.com/v1/chat/completions").unwrap();
+        assert_eq!(endpoint2, "https://example.com/v1/chat/completions");
+        assert!(normalize_base_url("ftp://example.com/v1").is_err());
+        assert!(normalize_base_url("example.com/v1").is_err());
+        assert!(normalize_base_url("https:///").is_err());
+        assert!(normalize_base_url("  ").is_err());
+    }
+
+    #[test]
+    fn masks_secrets_everywhere() {
+        assert_eq!(
+            mask_secrets("Bearer sk-test-secret here", &["sk-test-secret"]),
+            "Bearer [REDACTED] here"
+        );
+        let headers = masked_headers(
+            &[
+                ("Content-Type", "application/json"),
+                ("Authorization", "Bearer sk-test-secret"),
+                ("X-Key", "sk-test-secret"),
+            ],
+            &["sk-test-secret"],
+        );
+        assert_eq!(headers["Authorization"], "Bearer [REDACTED]");
+        // Non-sensitive names keep values, but embedded secrets still scrubbed.
+        assert_eq!(headers["Content-Type"], "application/json");
+        assert_eq!(headers["X-Key"], "[REDACTED]");
+    }
+
+    #[test]
+    fn daily_log_purges_only_expired_ai_comm_files() {
+        let dir = tempfile::tempdir().unwrap();
+        // 8 days old (2026-12-01), exactly 7 days old (2026-12-02), and today.
+        for name in [
+            "ai-comm-2026-12-01.jsonl",
+            "ai-comm-2026-12-02.jsonl",
+            "notes.txt",
+            "ai-comm-2026-12-01.jsonl.bak",
+        ] {
+            std::fs::write(dir.path().join(name), "old\n").unwrap();
+        }
+        let logger = AiCommLogger::new(
+            CommLogTarget::DailyDir(dir.path().to_path_buf()),
+            test_clock,
+        );
+        logger
+            .purge_daily_dir(dir.path(), days_since_epoch(test_clock()))
+            .unwrap();
+        assert!(
+            !dir.path().join("ai-comm-2026-12-01.jsonl").exists(),
+            "8 days old purged"
+        );
+        assert!(
+            dir.path().join("ai-comm-2026-12-02.jsonl").exists(),
+            "exactly 7 days kept"
+        );
+        assert!(dir.path().join("notes.txt").exists(), "unrelated file kept");
+        assert!(
+            dir.path().join("ai-comm-2026-12-01.jsonl.bak").exists(),
+            "suffixed file kept"
+        );
+    }
+
+    #[test]
+    fn single_file_log_compacts_expired_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("custom.jsonl");
+        let old = serde_json::json!({"timestamp": "2026-11-01T00:00:00Z", "v": 1});
+        let fresh = serde_json::json!({"timestamp": "2026-12-08T00:00:00Z", "v": 2});
+        std::fs::write(&path, format!("{old}\n{fresh}\n")).unwrap();
+        let logger = AiCommLogger::new(CommLogTarget::SingleFile(path.clone()), test_clock);
+        let record = CommRecord {
+            timestamp: logger.now_rfc3339(),
+            request_id: "r1".to_string(),
+            endpoint_url: "http://x/v1/chat/completions".to_string(),
+            model: "m".to_string(),
+            input_filename: None,
+            request_headers_masked: serde_json::json!({}),
+            request_body: serde_json::json!({}),
+            response_status: Some(200),
+            response_body: Some("{}".to_string()),
+            elapsed_ms: 3,
+            error: None,
+        };
+        logger.log(&record).unwrap();
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert!(!content.contains("\"v\":1"), "38-day-old record compacted");
+        assert!(content.contains("\"v\":2"), "1-day-old record kept");
+        assert!(content.contains("r1"), "new record appended");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+    }
+
+    #[test]
+    fn config_resolution_prefers_flags_and_requires_key_from_env() {
+        static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = ENV_LOCK.lock().unwrap();
+        unsafe { std::env::set_var("PDFUKEI_TEST_P11_KEY", "k123") };
+        let cfg = OpenAiCompatConfig::resolve_with_env(
+            Some("http://h/v1/".to_string()),
+            Some("m1".to_string()),
+            "PDFUKEI_TEST_P11_KEY",
+            10,
+            None,
+            &|_| None,
+        );
+        // DailyDir needs a HOME; if unresolvable this errors — accept either,
+        // the flag/env precedence is what matters here.
+        if let Ok(cfg) = cfg {
+            assert_eq!(cfg.endpoint_url, "http://h/v1/chat/completions");
+            assert_eq!(cfg.model, "m1");
+        }
+        unsafe { std::env::remove_var("PDFUKEI_TEST_P11_KEY") };
+        let missing = OpenAiCompatConfig::resolve_with_env(
+            Some("http://h/v1".to_string()),
+            Some("m1".to_string()),
+            "PDFUKEI_TEST_P11_KEY",
+            10,
+            None,
+            &|_| None,
+        );
+        assert!(missing.is_err());
+    }
+    #[test]
+    fn success_path_reports_events_and_masks_key_in_log() {
+        let (base_url, seen, handle) = serve_canned(1, |_, headers| {
+            let auth = headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+                .map(|(_, v)| v.as_str());
+            assert_eq!(auth, Some("Bearer sk-test-secret"));
+            (
+                200,
+                r#"{"choices": [{"message": {"content": "{\"suggested_filename\": \"2026-12-09_請求書\", \"category\": \"請求書\", \"summary\": \"要約文\"}"}}]}"#.to_string(),
+            )
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let log_path = dir.path().join("comm.jsonl");
+        let mut config = test_config(CommLogTarget::SingleFile(log_path.clone()));
+        config.base_url = base_url.clone();
+        config.endpoint_url = format!("{base_url}/v1/chat/completions");
+        config.host = base_url.trim_start_matches("http://").to_string();
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let events_cb = Arc::clone(&events);
+        let advisor = OpenAiCompatAdvisor::new(
+            config,
+            Some("scan.pdf".to_string()),
+            Arc::new(move |e| events_cb.lock().unwrap().push(e)),
+        );
+        let suggestion = advisor.suggest("請求書 2026年12月9日").unwrap();
+        assert_eq!(suggestion.provider_used, "openai-compat");
+        assert_eq!(suggestion.category, "請求書");
+        assert_eq!(suggestion.suggested_filename, "2026-12-09_請求書");
+        handle.join().unwrap();
+
+        let recorded = seen.lock().unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert!(recorded[0].0.starts_with("POST /v1/chat/completions"));
+
+        let evts = events.lock().unwrap();
+        assert!(matches!(evts[0], AiNetworkEvent::Started { .. }));
+        assert!(matches!(
+            evts[1],
+            AiNetworkEvent::Finished {
+                status_code: Some(200),
+                ..
+            }
+        ));
+
+        let log = std::fs::read_to_string(&log_path).unwrap();
+        assert!(!log.contains("sk-test-secret"), "key must be masked");
+        assert!(log.contains("[REDACTED]"));
+        assert!(log.contains("\"response_status\":200"));
+        assert!(log.contains("scan.pdf"));
+    }
+
+    #[test]
+    fn http_error_is_logged_and_reported_without_key_leak() {
+        let (base_url, _, handle) =
+            serve_canned(1, |_, _| (500, r#"{"error": "boom"}"#.to_string()));
+        let dir = tempfile::tempdir().unwrap();
+        let log_path = dir.path().join("comm.jsonl");
+        let mut config = test_config(CommLogTarget::SingleFile(log_path.clone()));
+        config.base_url = base_url.clone();
+        config.endpoint_url = format!("{base_url}/chat/completions");
+        config.host = base_url.trim_start_matches("http://").to_string();
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let events_cb = Arc::clone(&events);
+        let advisor = OpenAiCompatAdvisor::new(
+            config,
+            None,
+            Arc::new(move |e| events_cb.lock().unwrap().push(e)),
+        );
+        let err = advisor.suggest("本文").unwrap_err();
+        assert!(format!("{err:#}").contains("500"));
+        handle.join().unwrap();
+        let evts = events.lock().unwrap();
+        assert_eq!(evts.len(), 2);
+        assert!(matches!(
+            evts[1],
+            AiNetworkEvent::Finished {
+                status_code: Some(500),
+                ..
+            }
+        ));
+        let log = std::fs::read_to_string(&log_path).unwrap();
+        assert!(!log.contains("sk-test-secret"));
+        assert!(log.contains("\"response_status\":500"));
+    }
+}

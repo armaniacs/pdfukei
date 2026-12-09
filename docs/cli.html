@@ -203,6 +203,31 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <td>メタデータ生成元（auto: Apple Intelligence（対応環境）→ヒューリスティック / apple / heuristic）。外部通信なし</td>
 </tr>
 <tr>
+<td><code>--ai-base-url &lt;URL&gt;</code></td>
+<td>-</td>
+<td>OpenAI互換エンドポイントのベースURL（--ai-provider openai-compat 専用。環境変数 PDFUKEI_AI_BASE_URL も可。http(s):// のみ）</td>
+</tr>
+<tr>
+<td><code>--ai-model &lt;MODEL&gt;</code></td>
+<td>-</td>
+<td>OpenAI互換のモデル名（--ai-provider openai-compat 専用。環境変数 PDFUKEI_AI_MODEL も可）</td>
+</tr>
+<tr>
+<td><code>--ai-api-key-env &lt;ENV_VAR&gt;</code></td>
+<td><code>PDFUKEI_AI_API_KEY</code></td>
+<td>APIキーを保持する環境変数名（キー平文のCLI引数は設けない）</td>
+</tr>
+<tr>
+<td><code>--ai-comm-log &lt;PATH&gt;</code></td>
+<td>-</td>
+<td>通信ログの単一ファイル保存先（未指定時はOS標準データディレクトリの日次ファイル。いずれも7日保持＋自動パージ、APIキー完全マスク）</td>
+</tr>
+<tr>
+<td><code>--ai-timeout-secs &lt;SECS&gt;</code></td>
+<td><code>30</code></td>
+<td>OpenAI互換リクエストのタイムアウト秒数</td>
+</tr>
+<tr>
 <td><code>-q, --quiet</code></td>
 <td>-</td>
 <td>ページごとのログを出さない</td>

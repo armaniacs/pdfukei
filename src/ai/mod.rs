@@ -9,18 +9,20 @@
 
 pub mod apple;
 pub mod heuristic;
+pub mod openai_compat;
 
 use apple::AppleAdvisor;
 use heuristic::HeuristicAdvisor;
 
-use crate::Result;
 use crate::cli::CliAiProvider;
+use crate::{PdfukeiError, Result};
 
 impl From<CliAiProvider> for AiProvider {
     fn from(value: CliAiProvider) -> Self {
         match value {
             CliAiProvider::Auto => Self::Auto,
             CliAiProvider::Apple => Self::Apple,
+            CliAiProvider::OpenAiCompat => Self::OpenAiCompat,
             CliAiProvider::Heuristic => Self::Heuristic,
         }
     }
@@ -70,6 +72,9 @@ pub enum AiProvider {
     Auto,
     /// Apple Intelligence only (fails when unavailable — no silent fallback).
     Apple,
+    /// Explicit user-selected OpenAI-compatible endpoint (AC: the only
+    /// provider that performs network I/O, and only on explicit selection).
+    OpenAiCompat,
     /// Rule-based engine only (zero network, all platforms).
     Heuristic,
 }
@@ -78,11 +83,16 @@ pub enum AiProvider {
 ///
 /// `Auto` tries Apple Intelligence first and records a fallback reason when
 /// the heuristic is used instead. `Apple` propagates unavailability as an
-/// error: an explicit choice must not silently degrade.
+/// error: an explicit choice must not silently degrade. `OpenAiCompat`
+/// requires endpoint configuration and is routed by the caller
+/// (`resolve_openai_suggestion`); reaching it here is an internal error.
 pub fn suggest_for_provider(provider: AiProvider, context: &str) -> Result<MetadataSuggestion> {
     match provider {
         AiProvider::Heuristic => HeuristicAdvisor.suggest(context),
         AiProvider::Apple => AppleAdvisor.suggest(context),
+        AiProvider::OpenAiCompat => Err(PdfukeiError::AiMetadata(
+            "openai-compat requires endpoint configuration".to_string(),
+        )),
         AiProvider::Auto => {
             let apple = AppleAdvisor;
             let apple_ref: Option<&dyn MetadataAdvisor> = if AppleAdvisor::is_available() {
@@ -93,6 +103,42 @@ pub fn suggest_for_provider(provider: AiProvider, context: &str) -> Result<Metad
             Ok(suggest_with_fallback(context, apple_ref, &HeuristicAdvisor))
         }
     }
+}
+
+/// Extract the three contract keys from a model JSON reply.
+/// Tolerates code-fence wrapping around the model output.
+pub(crate) fn parse_model_json(raw: &str) -> Result<(String, String, String)> {
+    let start = raw
+        .find('{')
+        .ok_or_else(|| PdfukeiError::AiMetadata(format!("model output is not JSON: {raw}")))?;
+    let end = raw
+        .rfind('}')
+        .ok_or_else(|| PdfukeiError::AiMetadata(format!("model output is not JSON: {raw}")))?;
+    let value: serde_json::Value = serde_json::from_str(&raw[start..=end])
+        .map_err(|e| PdfukeiError::AiMetadata(format!("model JSON unparseable: {e}")))?;
+    let get = |key: &str| {
+        value
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| PdfukeiError::AiMetadata(format!("model JSON lacks '{key}'")))
+    };
+    Ok((
+        get("suggested_filename")?,
+        get("category")?,
+        get("summary")?,
+    ))
+}
+
+/// Clamp to the shared category vocabulary, defaulting to その他.
+pub(crate) fn normalize_category(category: &str) -> String {
+    let category = category.trim();
+    if heuristic::CATEGORIES.contains(&category) {
+        return category.to_string();
+    }
+    "その他".to_string()
 }
 
 /// `auto` provider policy: try `apple` first, fall back to `heuristic` with

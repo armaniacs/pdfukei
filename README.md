@@ -96,6 +96,11 @@ pdfukei [OPTIONS] <INPUT>...
 | `--suggest-metadata` | `false` | AIメタデータ提案（ファイル名案・カテゴリ・要約）を出力する（`--dry-run --format json` の `metadata` オブジェクトでも確認可） |
 | `--apply-rename` | `false` | 出力ファイル名を提案ファイル名に変更する（入力は変更しない。要 `--suggest-metadata`） |
 | `--ai-provider <PROVIDER>` | `auto` | メタデータ生成元（`auto`: Apple Intelligence（対応環境）→ヒューリスティック / `apple` / `heuristic`）。外部通信なし |
+| `--ai-base-url <URL>` | (なし) | OpenAI互換エンドポイントのベースURL（`--ai-provider openai-compat` 専用。環境変数 `PDFUKEI_AI_BASE_URL` も可。`http(s)://` のみ） |
+| `--ai-model <MODEL>` | (なし) | OpenAI互換のモデル名（`--ai-provider openai-compat` 専用。環境変数 `PDFUKEI_AI_MODEL` も可） |
+| `--ai-api-key-env <ENV_VAR>` | `PDFUKEI_AI_API_KEY` | APIキーを保持する環境変数名（キー平文のCLI引数は設けない） |
+| `--ai-comm-log <PATH>` | (なし) | 通信ログの単一ファイル保存先（未指定時はOS標準データディレクトリの日次ファイル。いずれも7日保持＋自動パージ、APIキー完全マスク） |
+| `--ai-timeout-secs <SECS>` | `30` | OpenAI互換リクエストのタイムアウト秒数 |
 | `-q, --quiet` | `false` | ページごとの判定ログ出力を抑制する |
 | `--force` | `false` | 既存の出力ファイルへの上書きを許可する（入力と同じパスの指定は常に拒否） |
 | `--dry-run` | `false` | 出力ファイルを作らず判定だけ表示する（分割前の確認用） |
