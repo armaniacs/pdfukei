@@ -27,13 +27,13 @@ Scenario: 明示モデルディレクトリが空または壊れている場合�
 ```
 
 ## 受け入れ基準
-- [ ] `pure-onnx-ocr` と既存の `hayro` を連携し、分割後の各出力ページ（確定した `CropBox` と `/Rotate` 表示空間）の画像から日本語テキスト・ポリゴン座標・信頼度を抽出できる（AC-1）
-- [ ] `--ocr-min-score <FLOAT>`（既定 `0.5`、範囲 `0.0..=1.0`）未満の低信頼度テキスト行が除外される
-- [ ] モデル探索順が「① `--ocr-model-dir` / 環境変数 → ② 実行ファイル同梱リソースディレクトリ → ③ OS標準キャッシュディレクトリ（未取得時はSHA-256検証付きオンデマンド取得）」に統一されている
-- [ ] `--ocr-model <small|medium>`（既定 `small`）および `--no-split`（単ページPDFへの分割なしOCR実行）がCLIで指定できる
-- [ ] 複数ページ処理時に `OcrEngine` の再利用・`warmup` が行われ、ページごとに再初期化しない
-- [ ] 縦書き・横書きに応じた自然な読み順ソート（横書き: 上→下・左→右、縦書き: 右→左・上→下）が適用される
-- [ ] `README.md`・`docs/cli.html`・`docs/en/cli.html` のオプション表が更新され、`tests/cli_help_parity.rs`・`tests/docs_site.rs`・`tests/architecture_guard.rs` を含む `make ci` が通る
+- [x] `pure-onnx-ocr` と既存の `hayro` を連携し、分割後の各出力ページ（確定した `CropBox` と `/Rotate` 表示空間）の画像から日本語テキスト・ポリゴン座標・信頼度を抽出できる（AC-1）
+- [x] `--ocr-min-score <FLOAT>`（既定 `0.5`、範囲 `0.0..=1.0`）未満の低信頼度テキスト行が除外される
+- [x] モデル探索順が「① `--ocr-model-dir` / 環境変数 → ② 実行ファイル同梱リソースディレクトリ → ③ OS標準キャッシュディレクトリ（未取得時はSHA-256検証付きオンデマンド取得）」に統一されている
+- [x] `--ocr-model <small|medium>`（既定 `small`）および `--no-split`（単ページPDFへの分割なしOCR実行）がCLIで指定できる
+- [x] 複数ページ処理時に `OcrEngine` の再利用・`warmup` が行われ、ページごとに再初期化しない
+- [x] 縦書き・横書きに応じた自然な読み順ソート（横書き: 上→下・左→右、縦書き: 右→左・上→下）が適用される
+- [x] `README.md`・`docs/cli.html`・`docs/en/cli.html` のオプション表が更新され、`tests/cli_help_parity.rs`・`tests/docs_site.rs`・`tests/architecture_guard.rs` を含む `make ci` が通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -87,8 +87,8 @@ grep -rn "CommandFactory" tests/
 - CLIフラグを追加すると `tests/cli_help_parity.rs` と `tests/docs_site.rs`（日英 `cli.html` の `#options` 表）が必ず検査されるため、同時に更新すること
 
 ## Definition of Done
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `make ci` が全パスする
-- [ ] コードレビュー・リファクタリング完了
-- [ ] ドキュメント更新済み（`README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md`）
+- [x] 全BDDシナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `make ci` が全パスする
+- [x] コードレビュー・リファクタリング完了
+- [x] ドキュメント更新済み（`README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md`）

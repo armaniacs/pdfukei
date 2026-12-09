@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use clap::{Parser, ValueEnum};
 
 use crate::detector::{DirectionMode, PageOverride};
+use crate::ocr::{DEFAULT_OCR_DPI, DEFAULT_OCR_MIN_SCORE, OcrModelVariant, OcrOptions};
 use crate::splitter::SplitOptions;
 use crate::{PdfukeiError, Result};
 
@@ -27,6 +28,25 @@ impl From<CliDirection> for DirectionMode {
             CliDirection::Auto => Self::Auto,
             CliDirection::Ltr => Self::Ltr,
             CliDirection::Rtl => Self::Rtl,
+        }
+    }
+}
+
+/// CLI PP-OCRv6 model size variant (`small` or `medium`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
+pub enum CliOcrModel {
+    /// PP-OCRv6 small (~31 MB; default balanced Japanese accuracy and speed)
+    #[default]
+    Small,
+    /// PP-OCRv6 medium (~139 MB; higher accuracy)
+    Medium,
+}
+
+impl From<CliOcrModel> for OcrModelVariant {
+    fn from(value: CliOcrModel) -> Self {
+        match value {
+            CliOcrModel::Small => Self::Small,
+            CliOcrModel::Medium => Self::Medium,
         }
     }
 }
@@ -82,6 +102,10 @@ pub struct Cli {
     #[arg(long)]
     pub no_visual: bool,
 
+    /// Disable automatic spread splitting and keep pages single (useful for OCR on single-page scans)
+    #[arg(long)]
+    pub no_split: bool,
+
     /// Maximum vertical column luminance std-dev to classify the center band as a gutter
     #[arg(long, default_value_t = 18.0)]
     pub gutter_threshold: f64,
@@ -109,6 +133,22 @@ pub struct Cli {
     /// Comma-separated 1-based page numbers to force-drop from the output PDF (e.g. 1,10)
     #[arg(long, value_delimiter = ',')]
     pub drop_pages: Vec<usize>,
+
+    /// Run on-device Japanese OCR (PP-OCRv6) on each output page
+    #[arg(long)]
+    pub ocr: bool,
+
+    /// PP-OCRv6 model size variant for on-device OCR (`small` or `medium`)
+    #[arg(long, value_enum, default_value_t = CliOcrModel::Small)]
+    pub ocr_model: CliOcrModel,
+
+    /// Explicit directory containing PP-OCRv6 ONNX models (`det/` and `rec/`)
+    #[arg(long, value_name = "DIR")]
+    pub ocr_model_dir: Option<PathBuf>,
+
+    /// Minimum confidence threshold in `[0.0, 1.0]` for retaining OCR text lines
+    #[arg(long, default_value_t = DEFAULT_OCR_MIN_SCORE, allow_hyphen_values = true)]
+    pub ocr_min_score: f64,
 
     /// Allow overwriting an existing output file (refused by default)
     #[arg(long)]
@@ -228,7 +268,7 @@ impl Cli {
     /// Delegates to the shared [`build_split_options`] constructor so the CLI
     /// and the GUI produce identical options from identical settings.
     pub fn to_split_options(&self) -> Result<SplitOptions> {
-        build_split_options(
+        let mut opts = build_split_options(
             self.resolved_direction_mode(),
             self.ratio,
             self.overlap,
@@ -236,12 +276,27 @@ impl Cli {
             self.gutter_threshold,
             self.drop_blank,
             self.page_overrides()?,
-        )
+        )?;
+        opts.no_split = self.no_split;
+        Ok(opts)
     }
 
-    /// Validate CLI numeric arguments and page override flags.
+    /// Build and validate [`OcrOptions`] from parsed CLI arguments.
+    pub fn to_ocr_options(&self) -> Result<OcrOptions> {
+        let opts = OcrOptions {
+            model: self.ocr_model.into(),
+            model_dir: self.ocr_model_dir.clone(),
+            min_score: self.ocr_min_score,
+            dpi: DEFAULT_OCR_DPI,
+        };
+        opts.validate()?;
+        Ok(opts)
+    }
+
+    /// Validate CLI numeric arguments, OCR options, and page override flags.
     pub fn validate(&self) -> Result<()> {
         let _ = self.to_split_options()?;
+        let _ = self.to_ocr_options()?;
         Ok(())
     }
 }
@@ -269,6 +324,7 @@ pub fn build_split_options(
         ratio,
         overlap,
         no_visual,
+        no_split: false,
         gutter_threshold,
         drop_blank_pages,
         page_overrides,
@@ -399,6 +455,41 @@ mod tests {
             cli.validate(),
             Err(PdfukeiError::InvalidGutterThreshold(_))
         ));
+
+        cli.gutter_threshold = 18.0;
+        cli.ocr_min_score = -0.1;
+        assert!(matches!(
+            cli.validate(),
+            Err(PdfukeiError::InvalidOcrMinScore(_))
+        ));
+        cli.ocr_min_score = 1.1;
+        assert!(matches!(
+            cli.validate(),
+            Err(PdfukeiError::InvalidOcrMinScore(_))
+        ));
+    }
+
+    #[test]
+    fn cli_parses_ocr_and_no_split_flags() {
+        let cli = Cli::parse_from([
+            "pdfukei",
+            "--no-split",
+            "--ocr",
+            "--ocr-model",
+            "medium",
+            "--ocr-model-dir",
+            "/tmp/models",
+            "--ocr-min-score",
+            "0.75",
+            "scan.pdf",
+        ]);
+        let split_opts = cli.to_split_options().unwrap();
+        assert!(split_opts.no_split);
+        let ocr_opts = cli.to_ocr_options().unwrap();
+        assert!(cli.ocr);
+        assert_eq!(ocr_opts.model, OcrModelVariant::Medium);
+        assert_eq!(ocr_opts.model_dir, Some(PathBuf::from("/tmp/models")));
+        assert_eq!(ocr_opts.min_score, 0.75);
     }
 
     #[test]

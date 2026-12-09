@@ -1,56 +1,108 @@
+use std::path::Path;
+
 use anyhow::Result;
 use clap::Parser;
 
 use pdfukei::cli::OutputFormat;
 use pdfukei::cli::{Cli, ensure_writable_output, file_name_of, resolve_batch_output_path};
+use pdfukei::ocr::{
+    OcrDocumentResult, OcrOptions, PureOnnxOcrBackend, extract_ocr_on_split_document,
+};
 use pdfukei::preview::inspect_pdf_file;
-use pdfukei::splitter::split_pdf_file;
+use pdfukei::splitter::{SplitOptions, SplitReport, save_split_document, split_pdf_bytes};
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let options = cli.to_split_options()?;
+    let ocr_options = cli.to_ocr_options()?;
 
     if cli.inputs.len() > 1 && cli.output.is_some() {
         return Err(pdfukei::PdfukeiError::MultipleInputsWithSingleOutput.into());
     }
 
+    let mut ocr_backend = if cli.ocr {
+        Some(PureOnnxOcrBackend::from_options(&ocr_options)?)
+    } else {
+        None
+    };
+
     if cli.inputs.len() == 1 {
-        return run_single(&cli, &options);
+        return run_single(&cli, &options, &ocr_options, ocr_backend.as_mut());
     }
 
-    run_batch(&cli, &options)
+    run_batch(&cli, &options, &ocr_options, ocr_backend.as_mut())
 }
 
-fn run_single(cli: &Cli, options: &pdfukei::splitter::SplitOptions) -> Result<()> {
+fn run_single(
+    cli: &Cli,
+    options: &SplitOptions,
+    ocr_options: &OcrOptions,
+    ocr_backend: Option<&mut PureOnnxOcrBackend>,
+) -> Result<()> {
     let input = cli.single_input()?;
 
     if cli.dry_run {
         let inspection = inspect_pdf_file(input, options)?;
-        print_inspection(&inspection, cli.format, cli.quiet);
+        let ocr_result = if let Some(backend) = ocr_backend {
+            let raw_bytes = std::fs::read(input).map_err(|source| pdfukei::PdfukeiError::Io {
+                path: input.to_path_buf(),
+                source,
+            })?;
+            let (mut split_doc, report) = split_pdf_bytes(raw_bytes, options)?;
+            Some(extract_ocr_on_split_document(
+                &mut split_doc,
+                &report.output_layout,
+                ocr_options,
+                backend,
+            )?)
+        } else {
+            None
+        };
+        print_inspection(&inspection, ocr_result.as_ref(), cli.format, cli.quiet);
         return Ok(());
     }
 
     let output_path = cli.resolve_output_path_for_write()?;
-    let report = split_pdf_file(input, &output_path, options)?;
+    let (report, ocr_result) =
+        execute_split_and_optional_ocr(input, &output_path, options, ocr_options, ocr_backend)?;
 
-    if !cli.quiet {
-        println!("Direction: {}", report.direction_reason);
-        for det in &report.detections {
-            println!("{}", det.format_log());
+    match cli.format {
+        OutputFormat::Json => {
+            let mut summary = split_summary_json(input, &output_path, &report);
+            if let Some(ref ocr) = ocr_result {
+                summary["ocr"] = ocr.to_json();
+            }
+            println!("{summary}");
         }
-        println!(
-            "Done: {} input page(s) -> {} output page(s) ({} spread(s) split, order={}) -> {}",
-            report.input_pages,
-            report.output_pages,
-            report.split_count,
-            if report.effective_rtl { "RTL" } else { "LTR" },
-            output_path.display()
-        );
+        OutputFormat::Text => {
+            if !cli.quiet {
+                println!("Direction: {}", report.direction_reason);
+                for det in &report.detections {
+                    println!("{}", det.format_log());
+                }
+                if let Some(ref ocr) = ocr_result {
+                    print_ocr_text_summary(ocr);
+                }
+                println!(
+                    "Done: {} input page(s) -> {} output page(s) ({} spread(s) split, order={}) -> {}",
+                    report.input_pages,
+                    report.output_pages,
+                    report.split_count,
+                    if report.effective_rtl { "RTL" } else { "LTR" },
+                    output_path.display()
+                );
+            }
+        }
     }
     Ok(())
 }
 
-fn run_batch(cli: &Cli, options: &pdfukei::splitter::SplitOptions) -> Result<()> {
+fn run_batch(
+    cli: &Cli,
+    options: &SplitOptions,
+    ocr_options: &OcrOptions,
+    mut ocr_backend: Option<&mut PureOnnxOcrBackend>,
+) -> Result<()> {
     if let Some(dup) = cli.find_duplicate_input() {
         return Err(pdfukei::PdfukeiError::DuplicateInput { path: dup }.into());
     }
@@ -62,8 +114,32 @@ fn run_batch(cli: &Cli, options: &pdfukei::splitter::SplitOptions) -> Result<()>
     for input in &cli.inputs {
         let output = resolve_batch_output_path(input, cli.output_dir.as_deref());
         if cli.dry_run {
-            match inspect_pdf_file(input, options) {
-                Ok(inspection) => {
+            let dry_outcome: anyhow::Result<(
+                pdfukei::preview::PdfInspection,
+                Option<OcrDocumentResult>,
+            )> = (|| {
+                let inspection = inspect_pdf_file(input, options)?;
+                let ocr_res = if let Some(backend) = ocr_backend.as_deref_mut() {
+                    let raw_bytes =
+                        std::fs::read(input).map_err(|source| pdfukei::PdfukeiError::Io {
+                            path: input.to_path_buf(),
+                            source,
+                        })?;
+                    let (mut split_doc, report) = split_pdf_bytes(raw_bytes, options)?;
+                    Some(extract_ocr_on_split_document(
+                        &mut split_doc,
+                        &report.output_layout,
+                        ocr_options,
+                        backend,
+                    )?)
+                } else {
+                    None
+                };
+                Ok((inspection, ocr_res))
+            })();
+
+            match dry_outcome {
+                Ok((inspection, ocr_res)) => {
                     succeeded += 1;
                     if cli.format == OutputFormat::Text && !cli.quiet {
                         println!("== {}: inspect ok ==", input.display());
@@ -71,13 +147,20 @@ fn run_batch(cli: &Cli, options: &pdfukei::splitter::SplitOptions) -> Result<()>
                         for det in &inspection.pages {
                             println!("{}", det.log_line);
                         }
+                        if let Some(ref ocr) = ocr_res {
+                            print_ocr_text_summary(ocr);
+                        }
+                    }
+                    let mut insp_json = pdfukei::preview::inspection_to_json(&inspection);
+                    if let Some(ref ocr) = ocr_res {
+                        insp_json["ocr"] = ocr.to_json();
                     }
                     results.push(serde_json::json!({
                         "input": input.to_string_lossy(),
                         "file_name": file_name_of(input),
                         "ok": true,
                         "error": serde_json::Value::Null,
-                        "inspection": pdfukei::preview::inspection_to_json(&inspection),
+                        "inspection": insp_json,
                     }));
                 }
                 Err(err) => {
@@ -88,12 +171,18 @@ fn run_batch(cli: &Cli, options: &pdfukei::splitter::SplitOptions) -> Result<()>
             continue;
         }
 
-        let outcome: anyhow::Result<pdfukei::splitter::SplitReport> = (|| {
+        let outcome: anyhow::Result<(SplitReport, Option<OcrDocumentResult>)> = (|| {
             ensure_writable_output(input, &output, cli.force)?;
-            Ok(split_pdf_file(input, &output, options)?)
+            execute_split_and_optional_ocr(
+                input,
+                &output,
+                options,
+                ocr_options,
+                ocr_backend.as_deref_mut(),
+            )
         })();
         match outcome {
-            Ok(report) => {
+            Ok((report, ocr_res)) => {
                 succeeded += 1;
                 if cli.format == OutputFormat::Text && !cli.quiet {
                     println!(
@@ -104,8 +193,15 @@ fn run_batch(cli: &Cli, options: &pdfukei::splitter::SplitOptions) -> Result<()>
                         report.split_count,
                         output.display()
                     );
+                    if let Some(ref ocr) = ocr_res {
+                        print_ocr_text_summary(ocr);
+                    }
                 }
-                results.push(split_summary_json(input, &output, &report));
+                let mut entry = split_summary_json(input, &output, &report);
+                if let Some(ref ocr) = ocr_res {
+                    entry["ocr"] = ocr.to_json();
+                }
+                results.push(entry);
             }
             Err(err) => {
                 failed += 1;
@@ -144,20 +240,56 @@ fn run_batch(cli: &Cli, options: &pdfukei::splitter::SplitOptions) -> Result<()>
     Ok(())
 }
 
+fn execute_split_and_optional_ocr(
+    input: &Path,
+    output_path: &Path,
+    options: &SplitOptions,
+    ocr_options: &OcrOptions,
+    ocr_backend: Option<&mut PureOnnxOcrBackend>,
+) -> Result<(SplitReport, Option<OcrDocumentResult>)> {
+    options.validate()?;
+    let raw_bytes = std::fs::read(input).map_err(|source| pdfukei::PdfukeiError::Io {
+        path: input.to_path_buf(),
+        source,
+    })?;
+    let (mut doc, report) = split_pdf_bytes(raw_bytes, options)?;
+    let ocr_result = if let Some(backend) = ocr_backend {
+        Some(extract_ocr_on_split_document(
+            &mut doc,
+            &report.output_layout,
+            ocr_options,
+            backend,
+        )?)
+    } else {
+        None
+    };
+
+    save_split_document(input, output_path, &mut doc)?;
+    Ok((report, ocr_result))
+}
+
 fn print_inspection(
     inspection: &pdfukei::preview::PdfInspection,
+    ocr_result: Option<&OcrDocumentResult>,
     format: OutputFormat,
     quiet: bool,
 ) {
     match format {
         OutputFormat::Json => {
-            println!("{}", pdfukei::preview::inspection_to_json(inspection));
+            let mut v = pdfukei::preview::inspection_to_json(inspection);
+            if let Some(ocr) = ocr_result {
+                v["ocr"] = ocr.to_json();
+            }
+            println!("{v}");
         }
         OutputFormat::Text => {
             if !quiet {
                 println!("Direction: {}", inspection.direction_reason);
                 for det in &inspection.pages {
                     println!("{}", det.log_line);
+                }
+                if let Some(ocr) = ocr_result {
+                    print_ocr_text_summary(ocr);
                 }
                 println!(
                     "Would process: {} input page(s) -> {} output page(s) ({} spread(s) split, order={})",
@@ -171,6 +303,32 @@ fn print_inspection(
                     },
                 );
             }
+        }
+    }
+}
+
+fn print_ocr_text_summary(ocr: &OcrDocumentResult) {
+    println!(
+        "OCR: model={} (source={}, min_score={:.2}, total_lines={})",
+        ocr.model.as_code(),
+        ocr.model_source.as_code(),
+        ocr.min_score,
+        ocr.total_lines,
+    );
+    for pg in &ocr.pages {
+        println!(
+            "  Output page {:>4} (from input page {}): {} line(s){}",
+            pg.output_page_number,
+            pg.source_input_page,
+            pg.lines.len(),
+            if pg.vertical_layout {
+                " [vertical]"
+            } else {
+                ""
+            },
+        );
+        for line in &pg.lines {
+            println!("    [{:.2}] {}", line.confidence, line.text);
         }
     }
 }

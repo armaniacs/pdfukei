@@ -25,6 +25,8 @@ pub struct SplitOptions {
     pub ratio: f64,
     pub overlap: f64,
     pub no_visual: bool,
+    /// Disable automatic spread splitting (`--no-split`), keeping pages single unless overridden.
+    pub no_split: bool,
     pub gutter_threshold: f64,
     /// Automatically drop nearly-blank pages and nearly-blank halves of spreads.
     pub drop_blank_pages: bool,
@@ -40,6 +42,7 @@ impl Default for SplitOptions {
             ratio: 1.2,
             overlap: 0.0,
             no_visual: false,
+            no_split: false,
             gutter_threshold: 18.0,
             drop_blank_pages: false,
             page_overrides: BTreeMap::new(),
@@ -91,12 +94,26 @@ impl SplitOptions {
         DetectorConfig {
             ratio: self.ratio,
             no_visual: self.no_visual,
+            no_split: self.no_split,
             gutter_threshold: self.gutter_threshold,
             direction_mode: self.resolved_direction_mode(),
             drop_blank_pages: self.drop_blank_pages,
             page_overrides: self.page_overrides.clone(),
         }
     }
+}
+
+/// Geometry and provenance metadata for a single 1-based post-split output page.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OutputPageLayout {
+    /// 1-based page index in the post-split output PDF.
+    pub output_page_number: usize,
+    /// 1-based page index in the original input PDF.
+    pub source_input_page: usize,
+    /// Effective visible box (`CropBox` or `MediaBox`) in PDF user space (pt).
+    pub crop_box: PdfRect,
+    /// Normalized `/Rotate` of this output page (`0`, `90`, `180`, `270`).
+    pub rotation: Rotation,
 }
 
 /// Summary report produced after splitting a PDF.
@@ -110,6 +127,7 @@ pub struct SplitReport {
     pub effective_rtl: bool,
     pub direction_reason: String,
     pub detections: Vec<PageDetection>,
+    pub output_layout: Vec<OutputPageLayout>,
 }
 
 /// Resolved inheritable attributes for a single PDF page.
@@ -186,6 +204,24 @@ pub(crate) fn load_and_analyze(
     })
 }
 
+/// Save an already-split [`Document`] to `output` and preserve extended file metadata from `input`.
+pub fn save_split_document(input: &Path, output: &Path, doc: &mut Document) -> Result<()> {
+    if let Some(parent) = output.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|source| PdfukeiError::PdfSave {
+            path: output.to_path_buf(),
+            source,
+        })?;
+    }
+    doc.save(output).map_err(|source| PdfukeiError::PdfSave {
+        path: output.to_path_buf(),
+        source,
+    })?;
+    preserve_file_metadata(input, output);
+    Ok(())
+}
+
 /// Read `input` PDF, detect spreads, split them losslessly by rewriting `CropBox`,
 /// stamp `pdfukei` version into PDF `/Info` `/Producer`, write to `output`,
 /// and preserve macOS extended metadata (`kMDItemWhereFroms` etc.).
@@ -196,11 +232,7 @@ pub fn split_pdf_file(input: &Path, output: &Path, options: &SplitOptions) -> Re
         source,
     })?;
     let (mut doc, report) = split_pdf_bytes(raw_bytes, options)?;
-    doc.save(output).map_err(|source| PdfukeiError::PdfSave {
-        path: output.to_path_buf(),
-        source,
-    })?;
-    preserve_file_metadata(input, output);
+    save_split_document(input, output, &mut doc)?;
     Ok(report)
 }
 
@@ -219,6 +251,7 @@ pub fn split_pdf_bytes(
     let effective_rtl = analysis.effective_rtl;
 
     let mut new_kids: Vec<Object> = Vec::with_capacity(page_infos.len() * 2);
+    let mut output_layout: Vec<OutputPageLayout> = Vec::with_capacity(page_infos.len() * 2);
     let mut split_count = 0usize;
     let mut dropped_count = 0usize;
 
@@ -275,11 +308,23 @@ pub fn split_pdf_bytes(
                 doc.objects
                     .insert(info.page_id, Object::Dictionary(first_dict));
                 new_kids.push(Object::Reference(info.page_id));
+                output_layout.push(OutputPageLayout {
+                    output_page_number: new_kids.len(),
+                    source_input_page: info.page_number,
+                    crop_box: ordered_boxes[0],
+                    rotation: info.rotation,
+                });
 
                 let mut second_dict = base_dict;
                 second_dict.set("CropBox", rect_to_pdf_array(ordered_boxes[1]));
                 let second_id = doc.add_object(Object::Dictionary(second_dict));
                 new_kids.push(Object::Reference(second_id));
+                output_layout.push(OutputPageLayout {
+                    output_page_number: new_kids.len(),
+                    source_input_page: info.page_number,
+                    crop_box: ordered_boxes[1],
+                    rotation: info.rotation,
+                });
             }
             SplitDecision::KeepLeftOnly(_) => {
                 dropped_count += 1;
@@ -290,6 +335,12 @@ pub fn split_pdf_bytes(
                 doc.objects
                     .insert(info.page_id, Object::Dictionary(base_dict));
                 new_kids.push(Object::Reference(info.page_id));
+                output_layout.push(OutputPageLayout {
+                    output_page_number: new_kids.len(),
+                    source_input_page: info.page_number,
+                    crop_box: left_box,
+                    rotation: info.rotation,
+                });
             }
             SplitDecision::KeepRightOnly(_) => {
                 dropped_count += 1;
@@ -300,11 +351,23 @@ pub fn split_pdf_bytes(
                 doc.objects
                     .insert(info.page_id, Object::Dictionary(base_dict));
                 new_kids.push(Object::Reference(info.page_id));
+                output_layout.push(OutputPageLayout {
+                    output_page_number: new_kids.len(),
+                    source_input_page: info.page_number,
+                    crop_box: right_box,
+                    rotation: info.rotation,
+                });
             }
             SplitDecision::KeepSingle(_) => {
                 doc.objects
                     .insert(info.page_id, Object::Dictionary(base_dict));
                 new_kids.push(Object::Reference(info.page_id));
+                output_layout.push(OutputPageLayout {
+                    output_page_number: new_kids.len(),
+                    source_input_page: info.page_number,
+                    crop_box: info.effective_box,
+                    rotation: info.rotation,
+                });
             }
             SplitDecision::DropPage(_) => {
                 debug_assert!(false, "DropPage handled before dictionary lookup");
@@ -336,6 +399,7 @@ pub fn split_pdf_bytes(
         effective_rtl,
         direction_reason: analysis.direction_reason,
         detections: analysis.detections,
+        output_layout,
     };
 
     Ok((doc, report))

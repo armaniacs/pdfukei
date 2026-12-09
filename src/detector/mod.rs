@@ -133,6 +133,8 @@ impl FromStr for PageOverride {
 pub struct DetectorConfig {
     pub ratio: f64,
     pub no_visual: bool,
+    /// Disable automatic spread splitting (`--no-split`), keeping pages single unless overridden.
+    pub no_split: bool,
     pub gutter_threshold: f64,
     pub direction_mode: DirectionMode,
     /// Automatically drop nearly-blank pages and nearly-blank halves of spreads.
@@ -145,6 +147,7 @@ impl Default for DetectorConfig {
         Self {
             ratio: 1.2,
             no_visual: false,
+            no_split: false,
             gutter_threshold: 18.0,
             direction_mode: DirectionMode::Auto,
             drop_blank_pages: false,
@@ -179,6 +182,8 @@ impl PageMetrics {
 #[derive(Debug, Clone, PartialEq)]
 pub enum KeepReason {
     AspectRatioBelowThreshold,
+    /// Spread splitting disabled via `--no-split`.
+    SplitDisabled,
     BlankPage {
         page_stddev: f64,
     },
@@ -290,6 +295,7 @@ impl SplitDecision {
             Self::KeepSingle(KeepReason::AspectRatioBelowThreshold) => {
                 "below threshold".to_string()
             }
+            Self::KeepSingle(KeepReason::SplitDisabled) => "split disabled".to_string(),
             Self::KeepSingle(KeepReason::BlankPage { page_stddev }) => {
                 format!("blank page: stddev={page_stddev:.2}")
             }
@@ -346,6 +352,7 @@ impl SplitDecision {
     pub fn reason_code(&self) -> &'static str {
         match self {
             Self::KeepSingle(KeepReason::AspectRatioBelowThreshold) => "keep_ratio",
+            Self::KeepSingle(KeepReason::SplitDisabled) => "keep_no_split",
             Self::KeepSingle(KeepReason::BlankPage { .. }) => "keep_blank",
             Self::KeepSingle(KeepReason::ContentAcrossCenter { .. }) => "keep_figure",
             Self::KeepSingle(KeepReason::AnswerSheetGrid { .. }) => "keep_answer_sheet",
@@ -370,6 +377,9 @@ impl SplitDecision {
         match self {
             Self::KeepSingle(KeepReason::AspectRatioBelowThreshold) => {
                 "単ページ維持（アスペクト比がしきい値未満）".to_string()
+            }
+            Self::KeepSingle(KeepReason::SplitDisabled) => {
+                "単ページ維持（分割無効指定）".to_string()
             }
             Self::KeepSingle(KeepReason::BlankPage { page_stddev }) => {
                 format!("単ページ維持（白紙判定: 全体σ={page_stddev:.1}）")
@@ -499,7 +509,8 @@ pub fn analyze_document(
     config: &DetectorConfig,
 ) -> Result<DocumentAnalysis> {
     let needs_visual_spread = !config.no_visual
-        && (config.drop_blank_pages || metrics.iter().any(|m| m.aspect_ratio() >= config.ratio));
+        && (config.drop_blank_pages
+            || (!config.no_split && metrics.iter().any(|m| m.aspect_ratio() >= config.ratio)));
     let metadata_direction = detect_direction_from_pdf_metadata(doc);
     let needs_visual_direction = !config.no_visual
         && config.direction_mode == DirectionMode::Auto
@@ -605,7 +616,27 @@ fn analyze_single_page<'a>(
     let mut left_half_blank = false;
     let mut right_half_blank = false;
 
-    let auto_decision = if aspect_ratio < config.ratio {
+    let auto_decision = if config.no_split {
+        if config.drop_blank_pages && !config.no_visual {
+            match render_ctx.render_grayscale(cache, idx) {
+                Ok((gray, w, h)) => {
+                    let blank = analyze_region_blankness(&gray, w, h, 0.04, 0.96, 0.04, 0.96);
+                    rendered_gray = Some((gray, w, h));
+                    if blank.is_blank {
+                        whole_page_blank = true;
+                        SplitDecision::DropPage(DropReason::BlankPage {
+                            page_stddev: blank.stddev,
+                        })
+                    } else {
+                        SplitDecision::KeepSingle(KeepReason::SplitDisabled)
+                    }
+                }
+                Err(_) => SplitDecision::KeepSingle(KeepReason::SplitDisabled),
+            }
+        } else {
+            SplitDecision::KeepSingle(KeepReason::SplitDisabled)
+        }
+    } else if aspect_ratio < config.ratio {
         if config.drop_blank_pages && !config.no_visual {
             match render_ctx.render_grayscale(cache, idx) {
                 Ok((gray, w, h)) => {

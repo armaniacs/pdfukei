@@ -158,6 +158,31 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <td>Pages to remove (e.g. 1,10)</td>
 </tr>
 <tr>
+<td><code>--no-split</code></td>
+<td>-</td>
+<td>Keep pages single without spread splitting (for OCR on single-page scans)</td>
+</tr>
+<tr>
+<td><code>--ocr</code></td>
+<td>-</td>
+<td>Run on-device Japanese OCR (PP-OCRv6) on each output page (inspect with --dry-run --format json)</td>
+</tr>
+<tr>
+<td><code>--ocr-model &lt;VARIANT&gt;</code></td>
+<td><code>small</code></td>
+<td>OCR model (small: ~31MB / medium: ~139MB, higher accuracy)</td>
+</tr>
+<tr>
+<td><code>--ocr-model-dir &lt;DIR&gt;</code></td>
+<td>-</td>
+<td>Explicit directory with PP-OCRv6 ONNX models (otherwise bundled then OS cache)</td>
+</tr>
+<tr>
+<td><code>--ocr-min-score &lt;FLOAT&gt;</code></td>
+<td><code>0.5</code></td>
+<td>Confidence threshold for OCR text lines (range 0.0..=1.0, below is dropped)</td>
+</tr>
+<tr>
 <td><code>-q, --quiet</code></td>
 <td>-</td>
 <td>Suppress per-page logs</td>
@@ -186,6 +211,7 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <li>Single <code>--dry-run --format json</code>: <code>input_pages</code> / <code>split_count</code> / <code>dropped_count</code> / <code>output_pages</code> / <code>detected_direction</code> / <code>effective_rtl</code> / <code>direction_reason</code> / <code>pages[]</code>.</li>
 <li>Batch <code>--format json</code>: <code>total_files</code> / <code>succeeded</code> / <code>failed</code> / <code>results[]</code>. On success: <code>input</code> / <code>file_name</code> / <code>output</code> / <code>ok: true</code> / <code>error: null</code> / <code>input_pages</code> / <code>output_pages</code> / <code>split_count</code> / <code>effective_rtl</code> / <code>direction_reason</code>. On failure the same keys with <code>output: null</code> / <code>ok: false</code> / an <code>error</code> message, zero counts, <code>effective_rtl: false</code> / <code>direction_reason: ""</code>.</li>
 <li>Batch <code>--dry-run --format json</code>: on success each result carries <code>inspection</code> (same layout as single) instead, with no <code>output</code> key. Failures look the same as batch.</li>
+<li>With <code>--ocr</code>, an <code>ocr</code> object is added (<code>model</code> / <code>model_source</code> / <code>min_score</code> / <code>total_lines</code> / <code>pages[]</code>). Each <code>pages[]</code> entry has <code>output_page_number</code> / <code>source_input_page</code> / <code>image_width_px</code> / <code>image_height_px</code> / <code>rotation_degrees</code> / <code>vertical_layout</code> / <code>crop_box</code> / <code>text</code> / <code>lines[]</code> (<code>text</code> / <code>confidence</code> / <code>vertical</code> / <code>quad</code> / <code>polygon</code>).</li>
 </ul>
 <pre class="cmd-block"><code># 単発の検査結果をJSONで取得
 pdfukei --dry-run --format json book.pdf
