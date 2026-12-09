@@ -95,9 +95,32 @@ impl OpenAiCompatConfig {
             base_url_flag,
             model_flag,
             api_key_env,
+            None,
             timeout_secs,
             comm_log_flag,
             &|name| std::env::var(name).ok(),
+        )
+    }
+
+    /// Resolve with a session-memory API key (GUI use only).
+    ///
+    /// The key is held in memory for this call and never persisted; prefer
+    /// [`Self::resolve`] with an environment variable name when possible.
+    pub fn resolve_with_key(
+        base_url_flag: Option<String>,
+        model_flag: Option<String>,
+        api_key: &str,
+        timeout_secs: u64,
+        comm_log_flag: Option<PathBuf>,
+    ) -> Result<Self> {
+        Self::resolve_with_env(
+            base_url_flag,
+            model_flag,
+            "session-memory",
+            Some(api_key.to_string()),
+            timeout_secs,
+            comm_log_flag,
+            &|_| None,
         )
     }
 
@@ -105,6 +128,7 @@ impl OpenAiCompatConfig {
         base_url_flag: Option<String>,
         model_flag: Option<String>,
         api_key_env: &str,
+        api_key_direct: Option<String>,
         timeout_secs: u64,
         comm_log_flag: Option<PathBuf>,
         env: &dyn Fn(&str) -> Option<String>,
@@ -135,11 +159,14 @@ impl OpenAiCompatConfig {
                     "missing model: pass --ai-model or set {ENV_MODEL}"
                 ))
             })?;
-        let api_key = env(api_key_env).filter(|s| !s.is_empty()).ok_or_else(|| {
-            PdfukeiError::AiMetadata(format!(
-                "missing API key: export {api_key_env} (the key itself is never a CLI flag)"
-            ))
-        })?;
+        let api_key = match api_key_direct.filter(|s| !s.is_empty()) {
+            Some(key) => key,
+            None => env(api_key_env).filter(|s| !s.is_empty()).ok_or_else(|| {
+                PdfukeiError::AiMetadata(format!(
+                    "missing API key: export {api_key_env} (the key itself is never a CLI flag)"
+                ))
+            })?,
+        };
         let (clean_base, endpoint_url, host) = normalize_base_url(&base_url)?;
         let comm_log = match comm_log_flag {
             Some(path) => CommLogTarget::SingleFile(path),
@@ -407,6 +434,17 @@ impl AiCommLogger {
         }
     }
 
+    /// Enforce 7-day retention without appending a record.
+    ///
+    /// Used by the GUI "open communication log" flow: purge first, then
+    /// reveal the folder.
+    pub fn purge(&self) -> Result<()> {
+        match &self.target {
+            CommLogTarget::DailyDir(dir) => self.purge_daily_dir(dir, self.today_days()),
+            CommLogTarget::SingleFile(path) => self.compact_single_file(path),
+        }
+    }
+
     fn write_jsonl_line(&self, path: &Path, line: &str, is_new: bool) -> Result<()> {
         use std::io::Write;
         if let Some(parent) = path.parent()
@@ -477,6 +515,15 @@ impl AiCommLogger {
     /// Delete `ai-comm-YYYY-MM-DD.jsonl` files older than 7 days.
     /// Only exact-name matches are touched; unrelated files are never deleted.
     fn purge_daily_dir(&self, dir: &Path, today: i64) -> Result<()> {
+        if !dir.exists() {
+            std::fs::create_dir_all(dir).map_err(|source| {
+                PdfukeiError::AiMetadata(format!(
+                    "cannot create log dir {}: {source}",
+                    dir.display()
+                ))
+            })?;
+            return Ok(());
+        }
         let entries = std::fs::read_dir(dir).map_err(|source| {
             PdfukeiError::AiMetadata(format!("cannot list log dir {}: {source}", dir.display()))
         })?;
@@ -497,7 +544,24 @@ impl AiCommLogger {
     }
 
     fn log_single(&self, path: &Path, record: &CommRecord) -> Result<()> {
-        let today = self.today_days();
+        let mut kept = self.read_fresh_records(path, self.today_days())?;
+        if !path.exists()
+            && let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).map_err(|source| {
+                PdfukeiError::AiMetadata(format!(
+                    "cannot create log dir {}: {source}",
+                    parent.display()
+                ))
+            })?;
+        }
+        kept.push(record.to_json().to_string());
+        self.write_single_file(path, &kept)
+    }
+
+    /// Read single-file records, keeping only those within 7 days.
+    fn read_fresh_records(&self, path: &Path, today: i64) -> Result<Vec<String>> {
         let mut kept = Vec::new();
         if path.exists() {
             let content = std::fs::read_to_string(path).map_err(|source| {
@@ -517,19 +581,14 @@ impl AiCommLogger {
                     kept.push(line.to_string());
                 }
             }
-        } else if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent).map_err(|source| {
-                PdfukeiError::AiMetadata(format!(
-                    "cannot create log dir {}: {source}",
-                    parent.display()
-                ))
-            })?;
         }
-        kept.push(record.to_json().to_string());
+        Ok(kept)
+    }
+
+    /// Atomically rewrite the single-file log (compaction helper).
+    fn write_single_file(&self, path: &Path, lines: &[String]) -> Result<()> {
         let tmp = path.with_extension("jsonl.tmp-pdfukei");
-        std::fs::write(&tmp, kept.join("\n") + "\n").map_err(|source| {
+        std::fs::write(&tmp, lines.join("\n") + "\n").map_err(|source| {
             PdfukeiError::AiMetadata(format!(
                 "cannot write log file {}: {source}",
                 path.display()
@@ -544,6 +603,15 @@ impl AiCommLogger {
         })?;
         self.restrict_permissions(path)?;
         Ok(())
+    }
+
+    /// Rewrite the single-file log keeping only in-retention records.
+    fn compact_single_file(&self, path: &Path) -> Result<()> {
+        if !path.exists() {
+            return Ok(());
+        }
+        let kept = self.read_fresh_records(path, self.today_days())?;
+        self.write_single_file(path, &kept)
     }
 }
 
@@ -1005,6 +1073,7 @@ mod tests {
             Some("http://h/v1/".to_string()),
             Some("m1".to_string()),
             "PDFUKEI_TEST_P11_KEY",
+            None,
             10,
             None,
             &|_| None,
@@ -1020,6 +1089,7 @@ mod tests {
             Some("http://h/v1".to_string()),
             Some("m1".to_string()),
             "PDFUKEI_TEST_P11_KEY",
+            None,
             10,
             None,
             &|_| None,

@@ -291,8 +291,18 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 <p>Split settings and the output folder are saved automatically and restored at the next launch. If the saved folder no longer exists, the app falls back to the source folder. 「初期値に戻す」 (Reset) restores split settings only, not the output folder.</p>
 <p>If a same-named file already exists in the output folder, that file fails instead of being overwritten, to protect existing files. To replace it on purpose, turn on 「既存の出力ファイルを上書きする」 (Overwrite existing output files) before running (writing onto the input file itself is always refused). The overwrite switch is never saved and starts off at every launch.</p>
 </section>
+<section id="ocr-ai-metadata" class="guide-section">
+<h2>5. OCR and AI metadata</h2>
+<p>Enable “Embed transparent-text OCR” in the “OCR &amp; AI” panel to embed Japanese transparent text into each output page (the bundled PP-OCRv6 small model works offline from the first run).</p>
+<p>Enable “Suggest filenames, categories, and summaries with AI” to preview content-based filename proposals, categories, and summaries in the proposal card via “Check the selected file”. You can edit the proposed filename, “Approve for output names” to apply it on the next run, or “Reject” to keep the default name (per file). Enabling “Output with suggested filenames” renames outputs per approval or proposal (input PDFs are never changed).</p>
+<ul>
+<li>The “Auto” AI provider uses on-device inference on supported Macs and built-in rules elsewhere (no network access).</li>
+<li>Selecting “OpenAI-compatible” shows a “Communicating” indicator with the destination host while requesting. API keys are entered in the memory-only field or via an environment variable name and are never saved.</li>
+<li>“Open communication logs (kept 7 days)” reveals the masked 7-day communication logs.</li>
+</ul>
+</section>
 <section id="troubleshooting" class="guide-section">
-<h2>5. Troubleshooting</h2>
+<h2>6. Troubleshooting</h2>
 <div class="spec-table-wrap"><table class="spec-table"><thead><tr>
 <th>Symptom</th>
 <th>What to do</th>

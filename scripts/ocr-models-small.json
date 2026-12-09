@@ -1,0 +1,27 @@
+{
+  "_comment": "PP-OCRv6 small bundle manifest for GUI packages. SINGLE SOURCE OF TRUTH lives in src/ocr/model_store.rs (SMALL_OFFICIAL_ASSETS + DEFAULT_MODEL_DOWNLOAD_BASE_URL); tests/model_manifest_parity.rs fails if this file drifts.",
+  "base_url": "https://huggingface.co/PaddlePaddle",
+  "variant": "small",
+  "assets": [
+    {
+      "repo_dir": "PP-OCRv6_small_det_onnx",
+      "file_name": "inference.onnx",
+      "sha256_hex": "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e"
+    },
+    {
+      "repo_dir": "PP-OCRv6_small_det_onnx",
+      "file_name": "inference.yml",
+      "sha256_hex": "193f435274bf9f0b5f71a929bbfbcf148282df7e633b34e7c373e8f44741b516"
+    },
+    {
+      "repo_dir": "PP-OCRv6_small_rec_onnx",
+      "file_name": "inference.onnx",
+      "sha256_hex": "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634"
+    },
+    {
+      "repo_dir": "PP-OCRv6_small_rec_onnx",
+      "file_name": "inference.yml",
+      "sha256_hex": "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1"
+    }
+  ]
+}

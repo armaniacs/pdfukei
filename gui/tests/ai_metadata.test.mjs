@@ -1,0 +1,201 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  AI_SETTINGS_STORAGE_KEY,
+  DEFAULT_AI_METADATA_SETTINGS,
+  buildBatchAiParams,
+  buildBatchOcrParams,
+  buildRenameOverrides,
+  buildSuggestParams,
+  clearRenameDecision,
+  clearSessionApiKey,
+  commFinished,
+  commStarted,
+  createCommState,
+  getSessionApiKey,
+  loadAiSettings,
+  sanitizeAiSettings,
+  sanitizeSuggestion,
+  saveAiSettings,
+  setRenameDecision,
+  setSessionApiKey,
+} from "../dist/ai_metadata.js";
+
+function createMemoryStorage(initial = {}) {
+  const store = new Map(Object.entries(initial));
+  return {
+    getItem(key) {
+      return store.has(key) ? store.get(key) : null;
+    },
+    setItem(key, value) {
+      store.set(key, String(value));
+    },
+    dump() {
+      return Object.fromEntries(store.entries());
+    },
+  };
+}
+
+test("roundtrips OCR/AI settings without secrets", () => {
+  const storage = createMemoryStorage();
+  const custom = {
+    ocr: { enabled: true, model: "medium", minScore: 0.7, forceOcr: true },
+    ai: {
+      suggest: true,
+      provider: "openai-compat",
+      baseUrl: "https://example.com/v1",
+      model: "m",
+      keyEnv: "MY_KEY",
+      timeoutSecs: 45,
+      applyRename: true,
+    },
+  };
+  assert.equal(saveAiSettings(custom, storage), true);
+  assert.deepEqual(loadAiSettings(storage), custom);
+});
+
+test("never persists API keys even when the input object leaks them", () => {
+  const storage = createMemoryStorage();
+  const leaked = {
+    ocr: { enabled: true, model: "small", minScore: 0.5, forceOcr: false },
+    ai: {
+      suggest: true,
+      provider: "openai-compat",
+      baseUrl: "",
+      model: "",
+      keyEnv: "K",
+      timeoutSecs: 30,
+      applyRename: false,
+      apiKey: "sk-LEAKED",
+      sessionKey: "sk-LEAKED-TOO",
+    },
+    apiKey: "sk-TOP-LEVEL",
+  };
+  assert.equal(saveAiSettings(leaked, storage), true);
+  const raw = storage.getItem(AI_SETTINGS_STORAGE_KEY);
+  assert.ok(!raw.includes("sk-"), `secrets must not be persisted, got: ${raw}`);
+  const restored = loadAiSettings(storage);
+  assert.ok(!("apiKey" in restored.ai));
+  assert.ok(!("sessionKey" in restored.ai));
+});
+
+test("falls back to defaults on corrupted JSON and sanitizes bad values", () => {
+  for (const raw of ["{broken", "null", "[]", '"hi"', ""]) {
+    const storage = createMemoryStorage({ [AI_SETTINGS_STORAGE_KEY]: raw });
+    assert.deepEqual(loadAiSettings(storage), DEFAULT_AI_METADATA_SETTINGS);
+  }
+  const sanitized = sanitizeAiSettings({
+    ocr: { enabled: "yes", model: "xl", minScore: 9, forceOcr: 1 },
+    ai: {
+      suggest: 1,
+      provider: "gpt",
+      keyEnv: "",
+      timeoutSecs: 0,
+      applyRename: "yes",
+      baseUrl: 42,
+    },
+  });
+  assert.deepEqual(sanitized, DEFAULT_AI_METADATA_SETTINGS);
+});
+
+test("session API key stays in memory only", () => {
+  try {
+    setSessionApiKey("sk-session");
+    assert.equal(getSessionApiKey(), "sk-session");
+    const storage = createMemoryStorage();
+    saveAiSettings(DEFAULT_AI_METADATA_SETTINGS, storage);
+    assert.ok(!storage.getItem(AI_SETTINGS_STORAGE_KEY).includes("sk-session"));
+  } finally {
+    clearSessionApiKey();
+  }
+  assert.equal(getSessionApiKey(), "");
+});
+
+test("rename decisions build batch overrides with explicit keep", () => {
+  let decisions = {};
+  decisions = setRenameDecision(decisions, "/a.pdf", "approved", "請求書_2026");
+  decisions = setRenameDecision(decisions, "/b.pdf", "rejected");
+  decisions = setRenameDecision(decisions, "/c.pdf", "bogus");
+  assert.deepEqual(buildRenameOverrides(decisions), {
+    "/a.pdf": "請求書_2026",
+    "/b.pdf": "",
+  });
+  decisions = clearRenameDecision(decisions, "/a.pdf");
+  assert.deepEqual(buildRenameOverrides(decisions), { "/b.pdf": "" });
+});
+
+test("comm status machine tracks active/done with host and status", () => {
+  let state = createCommState();
+  assert.equal(state.phase, "idle");
+  state = commStarted(state, { host: "api.example.com", model: "m" });
+  assert.deepEqual(state, { phase: "active", host: "api.example.com", model: "m", status: null });
+  state = commFinished(state, { status: 200 });
+  assert.deepEqual(state, {
+    phase: "done",
+    host: "api.example.com",
+    model: "m",
+    status: 200,
+  });
+  const failed = commFinished(commStarted(createCommState(), { host: "h", model: "m" }), {});
+  assert.equal(failed.phase, "done");
+  assert.equal(failed.status, null);
+});
+
+test("sanitizes suggestion DTOs and rejects empty filenames", () => {
+  assert.equal(sanitizeSuggestion(null), null);
+  assert.equal(sanitizeSuggestion({ suggestedFilename: "  " }), null);
+  assert.deepEqual(sanitizeSuggestion({ suggestedFilename: "請求書", category: 42 }), {
+    suggestedFilename: "請求書",
+    category: "",
+    summary: "",
+    providerUsed: "",
+    fallbackReason: null,
+  });
+});
+
+test("builders keep IPC shapes stable and secrets out of settings", () => {
+  const params = buildSuggestParams({
+    filePath: "/a.pdf",
+    options: { dropBlankPages: true },
+    pageOverrides: null,
+    ocr: { enabled: true, model: "small", minScore: 0.5, forceOcr: false },
+    ai: {
+      provider: "openai-compat",
+      baseUrl: "https://x",
+      model: "m",
+      keyEnv: "K",
+      timeoutSecs: 30,
+    },
+    sessionKey: "sk-live",
+  });
+  assert.equal(params.suggest.aiKeySession, "sk-live");
+  assert.equal(params.suggest.ocr.model, "small");
+  assert.equal(
+    buildSuggestParams({
+      filePath: "/a.pdf",
+      options: {},
+      pageOverrides: null,
+      ocr: { enabled: false },
+      ai: { provider: "auto" },
+      sessionKey: "",
+    }).suggest.aiKeySession,
+    null
+  );
+
+  assert.equal(buildBatchOcrParams({ enabled: false }), null);
+  assert.deepEqual(buildBatchOcrParams({ enabled: true, model: "small", minScore: 0.5 }), {
+    model: "small",
+    minScore: 0.5,
+    noSplit: false,
+    forceOcr: false,
+  });
+  assert.equal(buildBatchAiParams({ ai: { suggest: false } }), null);
+  const batch = buildBatchAiParams({
+    ai: { suggest: true, provider: "heuristic", applyRename: true },
+    sessionKey: "",
+    renameOverrides: { "/a.pdf": "x" },
+  });
+  assert.equal(batch.provider, "heuristic");
+  assert.equal(batch.applyRename, true);
+});
