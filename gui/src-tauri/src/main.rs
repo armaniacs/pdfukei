@@ -1452,15 +1452,29 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
         std::fs::create_dir_all(&home).unwrap();
-        // SAFETY: only this test in the binary touches HOME, and it restores it.
+        // SAFETY: only this test in the binary touches these variables, and
+        // it restores them. Windows resolves via LOCALAPPDATA/APPDATA, Unix
+        // via HOME, so all three must point at the temp dir for hermeticity.
         let old_home = std::env::var_os("HOME");
+        let old_localappdata = std::env::var_os("LOCALAPPDATA");
+        let old_appdata = std::env::var_os("APPDATA");
         unsafe {
             std::env::set_var("HOME", &home);
+            std::env::set_var("LOCALAPPDATA", &home);
+            std::env::set_var("APPDATA", &home);
         }
         let result = get_ai_comm_log_dir();
         match old_home {
             Some(v) => unsafe { std::env::set_var("HOME", v) },
             None => unsafe { std::env::remove_var("HOME") },
+        }
+        match old_localappdata {
+            Some(v) => unsafe { std::env::set_var("LOCALAPPDATA", v) },
+            None => unsafe { std::env::remove_var("LOCALAPPDATA") },
+        }
+        match old_appdata {
+            Some(v) => unsafe { std::env::set_var("APPDATA", v) },
+            None => unsafe { std::env::remove_var("APPDATA") },
         }
         let path = result.expect("log dir resolves under temp HOME");
         assert!(
