@@ -87,7 +87,7 @@ cat Cargo.toml
 
 ## Definition of Done
 - [x] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] Linux / Windows / macOS（SDK有無両方）でビルドが壊れないことが確認されている（PR CI で確認後にチェック）
+- [x] Linux / Windows / macOS（SDK有無両方）でビルドが壊れないことが確認されている（PR #30 CI 3/3 green）
 - [x] `make ci` が全パスする
 - [x] コードレビュー・リファクタリング完了
 - [x] ドキュメント更新済み（`README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md`）
