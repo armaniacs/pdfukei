@@ -88,6 +88,10 @@ pub enum PdfukeiError {
     #[error("Cannot use -o/--output with multiple inputs (use --output-dir)")]
     MultipleInputsWithSingleOutput,
 
+    /// `--apply-rename` was given without `--suggest-metadata`.
+    #[error("--apply-rename requires --suggest-metadata")]
+    ApplyRenameWithoutSuggest,
+
     /// The same input file was listed more than once in a batch run.
     #[error("Duplicate input file specified: '{path}' (list each input only once)", path = path.display())]
     DuplicateInput { path: PathBuf },
@@ -107,6 +111,10 @@ pub enum PdfukeiError {
     /// On-device OCR engine initialization or page inference failed.
     #[error("OCR inference failed: {0}")]
     OcrInference(String),
+
+    /// AI metadata suggestion failed.
+    #[error("AI metadata suggestion failed: {0}")]
+    AiMetadata(String),
 
     /// Transparent text layer embedding failed.
     #[error("Transparent text embedding failed: {0}")]

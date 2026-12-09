@@ -117,6 +117,69 @@ fn deref_dict(doc: &Document, obj: &Object) -> Result<lopdf::Dictionary> {
     }
 }
 
+/// Best-effort per-page text of an already-loaded document, in page-tree order.
+///
+/// Decodes `Tj` / `TJ` / `'` / `"` string operands (UTF-16BE when BOM-marked,
+/// lossy otherwise). Intended as the metadata-suggestion fallback for born-digital
+/// PDFs; scanned pages without OCR contribute empty strings.
+pub fn extract_document_text(doc: &Document) -> Vec<String> {
+    let mut pages = Vec::new();
+    for (_, page_id) in doc.get_pages() {
+        let mut chunks = Vec::new();
+        if let Ok(ids) = page_content_ids(doc, page_id) {
+            for id in ids {
+                let Ok(obj) = doc.get_object(id) else {
+                    continue;
+                };
+                let Ok(stream) = obj.as_stream() else {
+                    continue;
+                };
+                let Ok(decoded) = stream.decode_content() else {
+                    continue;
+                };
+                for op in &decoded.operations {
+                    match op.operator.as_str() {
+                        "Tj" | "'" => {
+                            if let Some(Object::String(bytes, _)) = op.operands.first() {
+                                chunks.push(decode_text_bytes(bytes));
+                            }
+                        }
+                        "\"" => {
+                            if let Some(Object::String(bytes, _)) = op.operands.last() {
+                                chunks.push(decode_text_bytes(bytes));
+                            }
+                        }
+                        "TJ" => {
+                            if let Some(Object::Array(items)) = op.operands.first() {
+                                let mut run = String::new();
+                                for item in items {
+                                    if let Object::String(bytes, _) = item {
+                                        run.push_str(&decode_text_bytes(bytes));
+                                    }
+                                }
+                                chunks.push(run);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        pages.push(chunks.join("\n"));
+    }
+    pages
+}
+
+fn decode_text_bytes(bytes: &[u8]) -> String {
+    if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
+        let (chunks, _) = bytes[2..].as_chunks::<2>();
+        let units: Vec<u16> = chunks.iter().map(|c| u16::from_be_bytes(*c)).collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
 /// Build one overlay content stream for a page: `q BT ... ET Q` with invisible
 /// (`3 Tr`) glyph runs placed at user-space line boxes.
 fn build_overlay_stream(page: &OcrPageResult, font_cids: &BTreeMap<char, u32>) -> Vec<u8> {
@@ -345,4 +408,90 @@ pub fn embed_transparent_text_layer(
         embedded_pages,
         skipped_pages,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lopdf::content::{Content, Operation};
+
+    fn text_layer_doc() -> Document {
+        let mut doc = Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let ops = vec![
+            Operation::new("BT", vec![]),
+            Operation::new(
+                "Tj",
+                vec![Object::String(b"Hello ".to_vec(), StringFormat::Literal)],
+            ),
+            Operation::new(
+                "TJ",
+                vec![Object::Array(vec![
+                    Object::String(b"wo".to_vec(), StringFormat::Literal),
+                    Object::Integer(-40),
+                    Object::String(b"rld".to_vec(), StringFormat::Literal),
+                ])],
+            ),
+            Operation::new("ET", vec![]),
+        ];
+        let content_id = doc.add_object(Stream::new(
+            dictionary! {},
+            Content { operations: ops }.encode().unwrap(),
+        ));
+        // Second page with a BOM-marked UTF-16BE hex string.
+        let mut utf16 = vec![0xFEu8, 0xFF];
+        for unit in "日本語".encode_utf16() {
+            utf16.extend_from_slice(&unit.to_be_bytes());
+        }
+        let ops2 = vec![Operation::new(
+            "Tj",
+            vec![Object::String(utf16, StringFormat::Hexadecimal)],
+        )];
+        let content2_id = doc.add_object(Stream::new(
+            dictionary! {},
+            Content { operations: ops2 }.encode().unwrap(),
+        ));
+        let page1 = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+            "Contents" => content_id,
+            "Resources" => dictionary! {},
+        });
+        let page2 = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+            "Contents" => content2_id,
+            "Resources" => dictionary! {},
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![Object::Reference(page1), Object::Reference(page2)],
+                "Count" => 2,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+        doc
+    }
+
+    #[test]
+    fn extracts_literal_tj_tj_and_utf16be_pages() {
+        let doc = text_layer_doc();
+        let pages = extract_document_text(&doc);
+        assert_eq!(pages.len(), 2);
+        assert!(pages[0].contains("Hello"), "got {:?}", pages[0]);
+        assert!(
+            pages[0].contains("world"),
+            "TJ fragments join: {:?}",
+            pages[0]
+        );
+        assert_eq!(pages[1], "日本語");
+    }
 }

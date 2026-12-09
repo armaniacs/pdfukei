@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CLI の `--dry-run`（出力ファイルを作らず判定だけ表示）と `--format json`（検査結果の機械可読出力）。LLMエージェントやスクリプトが分割前に判定を確認できる。`docs/cli.html`・`docs/en/cli.html` のオプション表も同期
 - CLI の `--ocr` によるオンデバイス日本語 OCR 抽出（PP-OCRv6 `small`/`medium`＋`hayro` 分割後ラスタライズ。`--no-split`・`--ocr-model`・`--ocr-model-dir`・`--ocr-min-score` 対応。`--dry-run --format json` の `ocr` オブジェクトにページ別テキスト・ポリゴン座標・信頼度を出力。外部通信なし）
 - CLI の実出力時 `--ocr` による無劣化・透明テキスト PDF 埋め込み（極小 Glyphless フォント＋`ToUnicode` CMap＋`CropBox`/`Rotate` 整合の不可視テキスト追記。元画像・元コンテンツは無改変、既存テキスト層ページはスキップ、`--force-ocr` で再埋め込み。同一ディレクトリ一時書き込み＋アトミックリネーム保存）
+- CLI の `--suggest-metadata` による AI メタデータ提案（ファイル名案・カテゴリ・要約の `metadata` 出力。`--ai-provider auto` は Apple Intelligence（macOS 26+ 対応環境のオンデバイス推論、外部通信なし）→内蔵ヒューリスティック自動フォールバック、`apple`/`heuristic` で明示選択可。`--apply-rename` で出力名へ反映（入力不変・上書きガード・同名連番））
 
 ### Fixed
 - GUI の一括処理でも既存出力ファイルへの黙示上書きを拒否し、CLI と同一の上書きガードを適用（入力と同一パスの指定は常に拒否）

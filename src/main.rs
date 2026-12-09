@@ -3,12 +3,16 @@ use std::path::Path;
 use anyhow::Result;
 use clap::Parser;
 
-use pdfukei::cli::OutputFormat;
-use pdfukei::cli::{Cli, ensure_writable_output, file_name_of, resolve_batch_output_path};
+use pdfukei::ai::heuristic::sample_context;
+use pdfukei::ai::{AiProvider, MetadataSuggestion, suggest_for_provider};
+use pdfukei::cli::{
+    AiRequest, Cli, OutputFormat, ensure_writable_output, file_name_of, resolve_batch_output_path,
+    resolve_renamed_output,
+};
 use pdfukei::ocr::{
     OcrDocumentResult, OcrOptions, PureOnnxOcrBackend, extract_ocr_on_split_document,
 };
-use pdfukei::pdf_text::embed_transparent_text_layer;
+use pdfukei::pdf_text::{embed_transparent_text_layer, extract_document_text};
 use pdfukei::preview::inspect_pdf_file;
 use pdfukei::splitter::{SplitOptions, SplitReport, save_split_document, split_pdf_bytes};
 
@@ -41,35 +45,65 @@ fn run_single(
     ocr_backend: Option<&mut PureOnnxOcrBackend>,
 ) -> Result<()> {
     let input = cli.single_input()?;
+    let ai_request = cli.ai_request()?;
 
     if cli.dry_run {
         let inspection = inspect_pdf_file(input, options)?;
-        let ocr_result = if let Some(backend) = ocr_backend {
-            let raw_bytes = std::fs::read(input).map_err(|source| pdfukei::PdfukeiError::Io {
-                path: input.to_path_buf(),
-                source,
-            })?;
-            let (mut split_doc, report) = split_pdf_bytes(raw_bytes, options)?;
-            Some(extract_ocr_on_split_document(
-                &mut split_doc,
-                &report.output_layout,
-                ocr_options,
-                backend,
-            )?)
+        let (split_doc, ocr_result) = if ocr_backend.is_some() {
+            let (split_doc, _, ocr_result) =
+                split_and_extract_ocr(input, options, ocr_options, ocr_backend)?;
+            (Some(split_doc), ocr_result)
         } else {
-            None
+            (None, None)
         };
-        print_inspection(&inspection, ocr_result.as_ref(), cli.format, cli.quiet);
+        let metadata = match (ai_request, ocr_result.as_ref()) {
+            (Some(AiRequest::Suggest(provider)), _) => {
+                let pages = match (ocr_result.as_ref(), split_doc.as_ref()) {
+                    (Some(ocr), _) => ocr.pages.iter().map(|p| p.full_text()).collect::<Vec<_>>(),
+                    (None, Some(doc)) => extract_document_text(doc),
+                    (None, None) => embedded_text_of_input(input)?,
+                };
+                Some(suggest_from_pages(provider.into(), &pages)?)
+            }
+            (Some(AiRequest::SuggestAndRename(_)), _) => {
+                if cli.format == OutputFormat::Text && !cli.quiet {
+                    eprintln!(
+                        "note: --apply-rename applies to real runs only (ignored with --dry-run)"
+                    );
+                }
+                None
+            }
+            (None, _) => None,
+        };
+        print_inspection(
+            &inspection,
+            ocr_result.as_ref(),
+            metadata.as_ref(),
+            cli.format,
+            cli.quiet,
+        );
         return Ok(());
     }
 
-    let output_path = cli.resolve_output_path_for_write()?;
-    let (report, ocr_result) = execute_split_and_optional_ocr(
+    let (mut doc, report, ocr_result) =
+        split_and_extract_ocr(input, options, ocr_options, ocr_backend)?;
+    let mut used_names = std::collections::HashSet::new();
+    let base_output = cli.resolved_output_path()?;
+    let (metadata, output_path) = resolve_real_output(
+        cli,
+        input,
+        &base_output,
+        ai_request,
+        ocr_result.as_ref(),
+        &doc,
+        &mut used_names,
+    )?;
+    embed_and_save(
         input,
         &output_path,
-        options,
-        ocr_options,
-        ocr_backend,
+        &mut doc,
+        &report,
+        ocr_result.as_ref(),
         cli.force_ocr,
     )?;
 
@@ -78,6 +112,9 @@ fn run_single(
             let mut summary = split_summary_json(input, &output_path, &report);
             if let Some(ref ocr) = ocr_result {
                 summary["ocr"] = ocr.to_json();
+            }
+            if let Some(ref meta) = metadata {
+                summary["metadata"] = meta.to_json();
             }
             println!("{summary}");
         }
@@ -89,6 +126,9 @@ fn run_single(
                 }
                 if let Some(ref ocr) = ocr_result {
                     print_ocr_text_summary(ocr);
+                }
+                if let Some(ref meta) = metadata {
+                    print_metadata_summary(meta);
                 }
                 println!(
                     "Done: {} input page(s) -> {} output page(s) ({} spread(s) split, order={}) -> {}",
@@ -104,6 +144,67 @@ fn run_single(
     Ok(())
 }
 
+/// Suggest metadata for sampled page texts with an explicit backend.
+fn suggest_from_pages(provider: AiProvider, pages: &[String]) -> Result<MetadataSuggestion> {
+    let refs: Vec<&str> = pages.iter().map(String::as_str).collect();
+    let context = sample_context(&refs);
+    Ok(suggest_for_provider(provider, &context)?)
+}
+
+/// Load the input file and extract its embedded text layer (best effort).
+fn embedded_text_of_input(input: &Path) -> Result<Vec<String>> {
+    let raw_bytes = std::fs::read(input).map_err(|source| pdfukei::PdfukeiError::Io {
+        path: input.to_path_buf(),
+        source,
+    })?;
+    let doc = lopdf::Document::load_mem(&raw_bytes).map_err(pdfukei::PdfukeiError::PdfParse)?;
+    Ok(extract_document_text(&doc))
+}
+
+/// Resolve the real-run output path, running the metadata suggestion first so
+/// `--apply-rename` can redirect the file name. `base_output` is the default
+/// output path (single-run resolved path or batch per-file path).
+fn resolve_real_output(
+    cli: &Cli,
+    input: &Path,
+    base_output: &Path,
+    ai_request: Option<AiRequest>,
+    ocr_result: Option<&OcrDocumentResult>,
+    split_doc: &lopdf::Document,
+    used_names: &mut std::collections::HashSet<String>,
+) -> Result<(Option<MetadataSuggestion>, std::path::PathBuf)> {
+    match ai_request {
+        None => {
+            ensure_writable_output(input, base_output, cli.force)?;
+            Ok((None, base_output.to_path_buf()))
+        }
+        Some(AiRequest::Suggest(provider)) => {
+            let pages: Vec<String> = match ocr_result {
+                Some(ocr) => ocr.pages.iter().map(|p| p.full_text()).collect(),
+                None => extract_document_text(split_doc),
+            };
+            let suggestion = suggest_from_pages(provider.into(), &pages)?;
+            ensure_writable_output(input, base_output, cli.force)?;
+            Ok((Some(suggestion), base_output.to_path_buf()))
+        }
+        Some(AiRequest::SuggestAndRename(provider)) => {
+            let pages: Vec<String> = match ocr_result {
+                Some(ocr) => ocr.pages.iter().map(|p| p.full_text()).collect(),
+                None => extract_document_text(split_doc),
+            };
+            let suggestion = suggest_from_pages(provider.into(), &pages)?;
+            let renamed = resolve_renamed_output(
+                input,
+                base_output,
+                &suggestion.suggested_filename,
+                used_names,
+                cli.force,
+            )?;
+            Ok((Some(suggestion), renamed))
+        }
+    }
+}
+
 fn run_batch(
     cli: &Cli,
     options: &SplitOptions,
@@ -117,36 +218,46 @@ fn run_batch(
     let mut succeeded = 0usize;
     let mut failed = 0usize;
     let mut results = Vec::with_capacity(total_files);
+    let ai_request = cli.ai_request()?;
+    let mut used_names = std::collections::HashSet::new();
 
     for input in &cli.inputs {
-        let output = resolve_batch_output_path(input, cli.output_dir.as_deref());
         if cli.dry_run {
             let dry_outcome: anyhow::Result<(
                 pdfukei::preview::PdfInspection,
                 Option<OcrDocumentResult>,
+                Option<MetadataSuggestion>,
             )> = (|| {
                 let inspection = inspect_pdf_file(input, options)?;
-                let ocr_res = if let Some(backend) = ocr_backend.as_deref_mut() {
-                    let raw_bytes =
-                        std::fs::read(input).map_err(|source| pdfukei::PdfukeiError::Io {
-                            path: input.to_path_buf(),
-                            source,
-                        })?;
-                    let (mut split_doc, report) = split_pdf_bytes(raw_bytes, options)?;
-                    Some(extract_ocr_on_split_document(
-                        &mut split_doc,
-                        &report.output_layout,
+                let (split_doc, ocr_res) = if ocr_backend.is_some() {
+                    let (split_doc, _, ocr_res) = split_and_extract_ocr(
+                        input,
+                        options,
                         ocr_options,
-                        backend,
-                    )?)
+                        ocr_backend.as_deref_mut(),
+                    )?;
+                    (Some(split_doc), ocr_res)
                 } else {
-                    None
+                    (None, None)
                 };
-                Ok((inspection, ocr_res))
+                let metadata = match (ai_request, ocr_res.as_ref()) {
+                    (Some(AiRequest::Suggest(provider)), _) => {
+                        let pages = match (ocr_res.as_ref(), split_doc.as_ref()) {
+                            (Some(ocr), _) => {
+                                ocr.pages.iter().map(|p| p.full_text()).collect::<Vec<_>>()
+                            }
+                            (None, Some(doc)) => extract_document_text(doc),
+                            (None, None) => embedded_text_of_input(input)?,
+                        };
+                        Some(suggest_from_pages(provider.into(), &pages)?)
+                    }
+                    _ => None,
+                };
+                Ok((inspection, ocr_res, metadata))
             })();
 
             match dry_outcome {
-                Ok((inspection, ocr_res)) => {
+                Ok((inspection, ocr_res, metadata)) => {
                     succeeded += 1;
                     if cli.format == OutputFormat::Text && !cli.quiet {
                         println!("== {}: inspect ok ==", input.display());
@@ -157,10 +268,21 @@ fn run_batch(
                         if let Some(ref ocr) = ocr_res {
                             print_ocr_text_summary(ocr);
                         }
+                        if let Some(ref meta) = metadata {
+                            print_metadata_summary(meta);
+                        }
+                        if matches!(ai_request, Some(AiRequest::SuggestAndRename(_))) {
+                            eprintln!(
+                                "note: --apply-rename applies to real runs only (ignored with --dry-run)"
+                            );
+                        }
                     }
                     let mut insp_json = pdfukei::preview::inspection_to_json(&inspection);
                     if let Some(ref ocr) = ocr_res {
                         insp_json["ocr"] = ocr.to_json();
+                    }
+                    if let Some(ref meta) = metadata {
+                        insp_json["metadata"] = meta.to_json();
                     }
                     results.push(serde_json::json!({
                         "input": input.to_string_lossy(),
@@ -178,19 +300,36 @@ fn run_batch(
             continue;
         }
 
-        let outcome: anyhow::Result<(SplitReport, Option<OcrDocumentResult>)> = (|| {
-            ensure_writable_output(input, &output, cli.force)?;
-            execute_split_and_optional_ocr(
+        let outcome: anyhow::Result<(
+            SplitReport,
+            Option<OcrDocumentResult>,
+            Option<MetadataSuggestion>,
+            std::path::PathBuf,
+        )> = (|| {
+            let base_output = resolve_batch_output_path(input, cli.output_dir.as_deref());
+            let (mut doc, report, ocr_res) =
+                split_and_extract_ocr(input, options, ocr_options, ocr_backend.as_deref_mut())?;
+            let (metadata, output_path) = resolve_real_output(
+                cli,
                 input,
-                &output,
-                options,
-                ocr_options,
-                ocr_backend.as_deref_mut(),
+                &base_output,
+                ai_request,
+                ocr_res.as_ref(),
+                &doc,
+                &mut used_names,
+            )?;
+            embed_and_save(
+                input,
+                &output_path,
+                &mut doc,
+                &report,
+                ocr_res.as_ref(),
                 cli.force_ocr,
-            )
+            )?;
+            Ok((report, ocr_res, metadata, output_path))
         })();
         match outcome {
-            Ok((report, ocr_res)) => {
+            Ok((report, ocr_res, metadata, output_path)) => {
                 succeeded += 1;
                 if cli.format == OutputFormat::Text && !cli.quiet {
                     println!(
@@ -199,15 +338,21 @@ fn run_batch(
                         report.input_pages,
                         report.output_pages,
                         report.split_count,
-                        output.display()
+                        output_path.display()
                     );
                     if let Some(ref ocr) = ocr_res {
                         print_ocr_text_summary(ocr);
                     }
+                    if let Some(ref meta) = metadata {
+                        print_metadata_summary(meta);
+                    }
                 }
-                let mut entry = split_summary_json(input, &output, &report);
+                let mut entry = split_summary_json(input, &output_path, &report);
                 if let Some(ref ocr) = ocr_res {
                     entry["ocr"] = ocr.to_json();
+                }
+                if let Some(ref meta) = metadata {
+                    entry["metadata"] = meta.to_json();
                 }
                 results.push(entry);
             }
@@ -248,14 +393,13 @@ fn run_batch(
     Ok(())
 }
 
-fn execute_split_and_optional_ocr(
+/// Split `input` and optionally run OCR extraction (no embedding, no saving).
+fn split_and_extract_ocr(
     input: &Path,
-    output_path: &Path,
     options: &SplitOptions,
     ocr_options: &OcrOptions,
     ocr_backend: Option<&mut PureOnnxOcrBackend>,
-    force_ocr: bool,
-) -> Result<(SplitReport, Option<OcrDocumentResult>)> {
+) -> Result<(lopdf::Document, SplitReport, Option<OcrDocumentResult>)> {
     options.validate()?;
     let raw_bytes = std::fs::read(input).map_err(|source| pdfukei::PdfukeiError::Io {
         path: input.to_path_buf(),
@@ -272,18 +416,30 @@ fn execute_split_and_optional_ocr(
     } else {
         None
     };
-    if let Some(ref ocr) = ocr_result {
-        embed_transparent_text_layer(&mut doc, &report.output_layout, &ocr.pages, force_ocr)
+    Ok((doc, report, ocr_result))
+}
+
+/// Embed the OCR text layer (when present) and atomically save the document.
+fn embed_and_save(
+    input: &Path,
+    output_path: &Path,
+    doc: &mut lopdf::Document,
+    report: &SplitReport,
+    ocr_result: Option<&OcrDocumentResult>,
+    force_ocr: bool,
+) -> Result<()> {
+    if let Some(ocr) = ocr_result {
+        embed_transparent_text_layer(doc, &report.output_layout, &ocr.pages, force_ocr)
             .map_err(|e| pdfukei::PdfukeiError::TransparentText(format!("{e:#}")))?;
     }
-
-    save_split_document(input, output_path, &mut doc)?;
-    Ok((report, ocr_result))
+    save_split_document(input, output_path, doc)?;
+    Ok(())
 }
 
 fn print_inspection(
     inspection: &pdfukei::preview::PdfInspection,
     ocr_result: Option<&OcrDocumentResult>,
+    metadata: Option<&MetadataSuggestion>,
     format: OutputFormat,
     quiet: bool,
 ) {
@@ -292,6 +448,9 @@ fn print_inspection(
             let mut v = pdfukei::preview::inspection_to_json(inspection);
             if let Some(ocr) = ocr_result {
                 v["ocr"] = ocr.to_json();
+            }
+            if let Some(meta) = metadata {
+                v["metadata"] = meta.to_json();
             }
             println!("{v}");
         }
@@ -303,6 +462,9 @@ fn print_inspection(
                 }
                 if let Some(ocr) = ocr_result {
                     print_ocr_text_summary(ocr);
+                }
+                if let Some(meta) = metadata {
+                    print_metadata_summary(meta);
                 }
                 println!(
                     "Would process: {} input page(s) -> {} output page(s) ({} spread(s) split, order={})",
@@ -317,6 +479,19 @@ fn print_inspection(
                 );
             }
         }
+    }
+}
+
+fn print_metadata_summary(meta: &MetadataSuggestion) {
+    println!(
+        "Metadata: {} [{}] (provider={})",
+        meta.suggested_filename, meta.category, meta.provider_used,
+    );
+    if !meta.summary.is_empty() {
+        println!("  Summary: {}", meta.summary);
+    }
+    if let Some(ref reason) = meta.fallback_reason {
+        println!("  Fallback: {reason}");
     }
 }
 
