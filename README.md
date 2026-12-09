@@ -92,6 +92,7 @@ pdfukei [OPTIONS] <INPUT>...
 | `--ocr-model <VARIANT>` | `small` | OCR モデル（`small`: 約31MB / `medium`: 約139MBで高精度） |
 | `--ocr-model-dir <DIR>` | (なし) | PP-OCRv6 の ONNX モデル入りディレクトリを明示指定（未指定時は同梱→OS標準キャッシュの順に探索） |
 | `--ocr-min-score <FLOAT>` | `0.5` | OCR テキスト行を採用する信頼度のしきい値（範囲 `0.0..=1.0`、未満は除外） |
+| `--force-ocr` | `false` | 既にテキスト層があるページにも OCR 透明テキストを再埋め込みする |
 | `-q, --quiet` | `false` | ページごとの判定ログ出力を抑制する |
 | `--force` | `false` | 既存の出力ファイルへの上書きを許可する（入力と同じパスの指定は常に拒否） |
 | `--dry-run` | `false` | 出力ファイルを作らず判定だけ表示する（分割前の確認用） |

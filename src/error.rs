@@ -107,4 +107,8 @@ pub enum PdfukeiError {
     /// On-device OCR engine initialization or page inference failed.
     #[error("OCR inference failed: {0}")]
     OcrInference(String),
+
+    /// Transparent text layer embedding failed.
+    #[error("Transparent text embedding failed: {0}")]
+    TransparentText(String),
 }
