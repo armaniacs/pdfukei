@@ -166,6 +166,26 @@ pub struct Cli {
     #[arg(long, value_enum, default_value_t = CliAiProvider::Auto)]
     pub ai_provider: CliAiProvider,
 
+    /// OpenAI-compatible endpoint base URL (or `PDFUKEI_AI_BASE_URL`)
+    #[arg(long, value_name = "URL")]
+    pub ai_base_url: Option<String>,
+
+    /// OpenAI-compatible model name (or `PDFUKEI_AI_MODEL`)
+    #[arg(long, value_name = "MODEL")]
+    pub ai_model: Option<String>,
+
+    /// Environment variable holding the API key (never a CLI flag)
+    #[arg(long, value_name = "ENV_VAR", default_value = "PDFUKEI_AI_API_KEY")]
+    pub ai_api_key_env: String,
+
+    /// Single-file communication log path (default: OS data dir, daily files)
+    #[arg(long, value_name = "PATH")]
+    pub ai_comm_log: Option<PathBuf>,
+
+    /// OpenAI-compatible request timeout in seconds
+    #[arg(long, default_value_t = 30)]
+    pub ai_timeout_secs: u64,
+
     /// Allow overwriting an existing output file (refused by default)
     #[arg(long)]
     pub force: bool,
@@ -193,6 +213,9 @@ pub enum CliAiProvider {
     Auto,
     /// Apple Intelligence only (fails when unavailable)
     Apple,
+    /// Explicit user-selected OpenAI-compatible endpoint (class `openai-compat`)
+    #[value(name = "openai-compat")]
+    OpenAiCompat,
     /// Rule-based engine only (zero network, all platforms)
     Heuristic,
 }
@@ -751,6 +774,33 @@ mod tests {
             Err(PdfukeiError::ApplyRenameWithoutSuggest)
         ));
         assert!(invalid.validate().is_err());
+    }
+
+    #[test]
+    fn cli_parses_openai_compat_options_with_defaults() {
+        let cli = Cli::parse_from([
+            "pdfukei",
+            "--suggest-metadata",
+            "--ai-provider",
+            "openai-compat",
+            "--ai-base-url",
+            "https://api.example.com/v1/",
+            "--ai-model",
+            "m1",
+            "a.pdf",
+        ]);
+        assert_eq!(
+            cli.ai_request().unwrap(),
+            Some(AiRequest::Suggest(CliAiProvider::OpenAiCompat))
+        );
+        assert_eq!(
+            cli.ai_base_url.as_deref(),
+            Some("https://api.example.com/v1/")
+        );
+        assert_eq!(cli.ai_model.as_deref(), Some("m1"));
+        assert_eq!(cli.ai_api_key_env, "PDFUKEI_AI_API_KEY");
+        assert_eq!(cli.ai_timeout_secs, 30);
+        assert_eq!(cli.ai_comm_log, None);
     }
 
     #[test]

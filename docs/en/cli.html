@@ -203,6 +203,31 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <td>Metadata backend (auto: Apple Intelligence when available, else heuristic / apple / heuristic). No network access</td>
 </tr>
 <tr>
+<td><code>--ai-base-url &lt;URL&gt;</code></td>
+<td>-</td>
+<td>OpenAI-compatible endpoint base URL (openai-compat only; or PDFUKEI_AI_BASE_URL; http(s):// only)</td>
+</tr>
+<tr>
+<td><code>--ai-model &lt;MODEL&gt;</code></td>
+<td>-</td>
+<td>OpenAI-compatible model name (openai-compat only; or PDFUKEI_AI_MODEL)</td>
+</tr>
+<tr>
+<td><code>--ai-api-key-env &lt;ENV_VAR&gt;</code></td>
+<td><code>PDFUKEI_AI_API_KEY</code></td>
+<td>Environment variable holding the API key (no plaintext key flag)</td>
+</tr>
+<tr>
+<td><code>--ai-comm-log &lt;PATH&gt;</code></td>
+<td>-</td>
+<td>Single-file communication log path (default: OS data dir daily files; 7-day retention with auto-purge, keys fully masked)</td>
+</tr>
+<tr>
+<td><code>--ai-timeout-secs &lt;SECS&gt;</code></td>
+<td><code>30</code></td>
+<td>OpenAI-compatible request timeout in seconds</td>
+</tr>
+<tr>
 <td><code>-q, --quiet</code></td>
 <td>-</td>
 <td>Suppress per-page logs</td>

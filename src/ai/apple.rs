@@ -5,7 +5,7 @@
 //! All other targets get a stub whose [`AppleAdvisor`] reports unavailable,
 //! so `--ai-provider auto` degrades to the heuristic engine.
 
-use super::{MetadataAdvisor, MetadataSuggestion};
+use super::{MetadataAdvisor, MetadataSuggestion, normalize_category, parse_model_json};
 use crate::ai::heuristic::sanitize_filename;
 use crate::{PdfukeiError, Result};
 
@@ -51,41 +51,6 @@ fn truncate_chars(text: &str, max: usize) -> String {
         return text.trim().to_string();
     }
     text.chars().take(max).collect()
-}
-
-fn normalize_category(category: &str) -> String {
-    let category = category.trim();
-    if super::heuristic::CATEGORIES.contains(&category) {
-        return category.to_string();
-    }
-    "その他".to_string()
-}
-
-/// Extract the first `{...}` object and read the three contract keys.
-/// Tolerates code-fence wrapping around the model output.
-fn parse_model_json(raw: &str) -> Result<(String, String, String)> {
-    let start = raw
-        .find('{')
-        .ok_or_else(|| PdfukeiError::AiMetadata(format!("model output is not JSON: {raw}")))?;
-    let end = raw
-        .rfind('}')
-        .ok_or_else(|| PdfukeiError::AiMetadata(format!("model output is not JSON: {raw}")))?;
-    let value: serde_json::Value = serde_json::from_str(&raw[start..=end])
-        .map_err(|e| PdfukeiError::AiMetadata(format!("model JSON unparseable: {e}")))?;
-    let get = |key: &str| {
-        value
-            .get(key)
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .ok_or_else(|| PdfukeiError::AiMetadata(format!("model JSON lacks '{key}'")))
-    };
-    Ok((
-        get("suggested_filename")?,
-        get("category")?,
-        get("summary")?,
-    ))
 }
 
 #[cfg(pdfukei_apple_intelligence)]

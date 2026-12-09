@@ -4,7 +4,10 @@ use anyhow::Result;
 use clap::Parser;
 
 use pdfukei::ai::heuristic::sample_context;
-use pdfukei::ai::{AiProvider, MetadataSuggestion, suggest_for_provider};
+use pdfukei::ai::openai_compat::{
+    AiNetworkEvent, NetworkReporter, OpenAiCompatAdvisor, OpenAiCompatConfig,
+};
+use pdfukei::ai::{AiProvider, MetadataAdvisor, MetadataSuggestion, suggest_for_provider};
 use pdfukei::cli::{
     AiRequest, Cli, OutputFormat, ensure_writable_output, file_name_of, resolve_batch_output_path,
     resolve_renamed_output,
@@ -63,7 +66,7 @@ fn run_single(
                     (None, Some(doc)) => extract_document_text(doc),
                     (None, None) => embedded_text_of_input(input)?,
                 };
-                Some(suggest_from_pages(provider.into(), &pages)?)
+                Some(resolve_suggestion(cli, provider.into(), input, &pages)?)
             }
             (Some(AiRequest::SuggestAndRename(_)), _) => {
                 if cli.format == OutputFormat::Text && !cli.quiet {
@@ -144,11 +147,52 @@ fn run_single(
     Ok(())
 }
 
-/// Suggest metadata for sampled page texts with an explicit backend.
-fn suggest_from_pages(provider: AiProvider, pages: &[String]) -> Result<MetadataSuggestion> {
+/// stderr live indicator for explicit OpenAI-compatible requests.
+/// Always printed, even under `--quiet` (external communication must be visible).
+fn stderr_reporter() -> NetworkReporter {
+    std::sync::Arc::new(|event| match event {
+        AiNetworkEvent::Started {
+            base_url, model, ..
+        } => {
+            eprintln!("[AI] Communicating with {base_url} (model={model})...");
+        }
+        AiNetworkEvent::Finished {
+            status_code,
+            elapsed_ms,
+        } => {
+            let status = status_code
+                .map(|code| code.to_string())
+                .unwrap_or_else(|| "error".to_string());
+            eprintln!("[AI] Finished ({status}, {elapsed_ms}ms)");
+        }
+    })
+}
+
+/// Resolve a metadata suggestion for `provider`, building the
+/// OpenAI-compatible advisor (the only network path) on explicit selection.
+fn resolve_suggestion(
+    cli: &Cli,
+    provider: AiProvider,
+    input: &Path,
+    pages: &[String],
+) -> Result<MetadataSuggestion> {
     let refs: Vec<&str> = pages.iter().map(String::as_str).collect();
     let context = sample_context(&refs);
-    Ok(suggest_for_provider(provider, &context)?)
+    match provider {
+        AiProvider::OpenAiCompat => {
+            let config = OpenAiCompatConfig::resolve(
+                cli.ai_base_url.clone(),
+                cli.ai_model.clone(),
+                &cli.ai_api_key_env,
+                cli.ai_timeout_secs,
+                cli.ai_comm_log.clone(),
+            )?;
+            let advisor =
+                OpenAiCompatAdvisor::new(config, Some(file_name_of(input)), stderr_reporter());
+            Ok(advisor.suggest(&context)?)
+        }
+        other => Ok(suggest_for_provider(other, &context)?),
+    }
 }
 
 /// Load the input file and extract its embedded text layer (best effort).
@@ -183,7 +227,7 @@ fn resolve_real_output(
                 Some(ocr) => ocr.pages.iter().map(|p| p.full_text()).collect(),
                 None => extract_document_text(split_doc),
             };
-            let suggestion = suggest_from_pages(provider.into(), &pages)?;
+            let suggestion = resolve_suggestion(cli, provider.into(), input, &pages)?;
             ensure_writable_output(input, base_output, cli.force)?;
             Ok((Some(suggestion), base_output.to_path_buf()))
         }
@@ -192,7 +236,7 @@ fn resolve_real_output(
                 Some(ocr) => ocr.pages.iter().map(|p| p.full_text()).collect(),
                 None => extract_document_text(split_doc),
             };
-            let suggestion = suggest_from_pages(provider.into(), &pages)?;
+            let suggestion = resolve_suggestion(cli, provider.into(), input, &pages)?;
             let renamed = resolve_renamed_output(
                 input,
                 base_output,
@@ -249,7 +293,7 @@ fn run_batch(
                             (None, Some(doc)) => extract_document_text(doc),
                             (None, None) => embedded_text_of_input(input)?,
                         };
-                        Some(suggest_from_pages(provider.into(), &pages)?)
+                        Some(resolve_suggestion(cli, provider.into(), input, &pages)?)
                     }
                     _ => None,
                 };
