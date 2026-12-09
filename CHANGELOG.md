@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CLI の上書きガードと `--force`（既存出力への黙示上書きを拒否。入力と同じパスの指定は `--force` でも常に拒否）
 - CLI の `--left-pages` / `--right-pages`（片面だけ残す指定。コアの 5 種上書きが CLI からすべて到達可能になり CLI ファースト parity を回復）
 - CLI の `--dry-run`（出力ファイルを作らず判定だけ表示）と `--format json`（検査結果の機械可読出力）。LLMエージェントやスクリプトが分割前に判定を確認できる。`docs/cli.html`・`docs/en/cli.html` のオプション表も同期
+- CLI の `--ocr` によるオンデバイス日本語 OCR 抽出（PP-OCRv6 `small`/`medium`＋`hayro` 分割後ラスタライズ。`--no-split`・`--ocr-model`・`--ocr-model-dir`・`--ocr-min-score` 対応。`--dry-run --format json` の `ocr` オブジェクトにページ別テキスト・ポリゴン座標・信頼度を出力。外部通信なし）
 
 ### Fixed
 - GUI の一括処理でも既存出力ファイルへの黙示上書きを拒否し、CLI と同一の上書きガードを適用（入力と同一パスの指定は常に拒否）

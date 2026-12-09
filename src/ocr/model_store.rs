@@ -1,0 +1,908 @@
+//! Three-tier PP-OCRv6 model resolution and SHA-256 verified on-demand caching.
+//!
+//! Search priority:
+//! 1. Explicit `--ocr-model-dir` (or `PDFUKEI_OCR_MODEL_DIR` environment variable).
+//!    Never falls back to bundled/cache or network when explicitly specified and invalid.
+//! 2. Bundled `ocr-models` directory beside the executable (e.g. macOS `.app/Contents/Resources/ocr-models`
+//!    or Windows `ocr-models` beside `pdfukei-gui.exe`).
+//! 3. OS standard user cache directory, downloading official PP-OCRv6 ONNX assets on demand
+//!    to a temporary `.part` file, verifying SHA-256 digests, and atomically renaming.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use sha2::{Digest, Sha256};
+
+use crate::{PdfukeiError, Result};
+
+/// Default Hugging Face organization base URL hosting official PaddleOCR ONNX exports.
+pub const DEFAULT_MODEL_DOWNLOAD_BASE_URL: &str = "https://huggingface.co/PaddlePaddle";
+
+/// Environment variable overriding `--ocr-model-dir` when the CLI flag is omitted.
+pub const ENV_OCR_MODEL_DIR: &str = "PDFUKEI_OCR_MODEL_DIR";
+
+/// Environment variable overriding the model download base URL (useful for mirrors/tests).
+pub const ENV_OCR_MODEL_BASE_URL: &str = "PDFUKEI_OCR_MODEL_BASE_URL";
+
+/// Environment variable disabling on-demand model downloads when set to `"1"` or `"true"`.
+pub const ENV_OCR_OFFLINE: &str = "PDFUKEI_OCR_OFFLINE";
+
+/// Supported PP-OCRv6 Japanese-capable model size variants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OcrModelVariant {
+    /// `PP-OCRv6_small_{det,rec}_onnx` (~31 MB total; default balanced speed/accuracy).
+    #[default]
+    Small,
+    /// `PP-OCRv6_medium_{det,rec}_onnx` (~139 MB total; higher accuracy).
+    Medium,
+}
+
+impl OcrModelVariant {
+    /// Stable lowercase identifier (`"small"` or `"medium"`).
+    pub fn as_code(self) -> &'static str {
+        match self {
+            Self::Small => "small",
+            Self::Medium => "medium",
+        }
+    }
+
+    /// Official Hugging Face detection repository directory name.
+    pub fn official_det_dir_name(self) -> &'static str {
+        match self {
+            Self::Small => "PP-OCRv6_small_det_onnx",
+            Self::Medium => "PP-OCRv6_medium_det_onnx",
+        }
+    }
+
+    /// Official Hugging Face recognition repository directory name.
+    pub fn official_rec_dir_name(self) -> &'static str {
+        match self {
+            Self::Small => "PP-OCRv6_small_rec_onnx",
+            Self::Medium => "PP-OCRv6_medium_rec_onnx",
+        }
+    }
+
+    /// Pinned official Hugging Face assets and SHA-256 digests for this model variant.
+    pub fn official_assets(self) -> &'static [OfficialModelAsset; 4] {
+        match self {
+            Self::Small => &SMALL_OFFICIAL_ASSETS,
+            Self::Medium => &MEDIUM_OFFICIAL_ASSETS,
+        }
+    }
+}
+
+impl fmt::Display for OcrModelVariant {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_code())
+    }
+}
+
+impl FromStr for OcrModelVariant {
+    type Err = PdfukeiError;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "small" => Ok(Self::Small),
+            "medium" => Ok(Self::Medium),
+            other => Err(PdfukeiError::InvalidOcrModel(other.to_string())),
+        }
+    }
+}
+
+/// Where the active OCR model files were resolved from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OcrModelSource {
+    /// Explicit `--ocr-model-dir` flag / option.
+    ExplicitDir,
+    /// `PDFUKEI_OCR_MODEL_DIR` environment variable.
+    EnvDir,
+    /// Application-bundled `ocr-models` directory relative to the executable.
+    Bundled,
+    /// OS standard user cache directory (reused or downloaded on demand).
+    Cache,
+    /// Injected custom [`super::OcrBackend`] implementation.
+    CustomBackend,
+}
+
+impl OcrModelSource {
+    /// Stable machine-readable source code for JSON output.
+    pub fn as_code(self) -> &'static str {
+        match self {
+            Self::ExplicitDir => "explicit_dir",
+            Self::EnvDir => "env_dir",
+            Self::Bundled => "bundled",
+            Self::Cache => "cache",
+            Self::CustomBackend => "custom_backend",
+        }
+    }
+}
+
+/// Pinned official model file metadata for verified downloads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OfficialModelAsset {
+    pub repo_dir: &'static str,
+    pub file_name: &'static str,
+    pub sha256_hex: &'static str,
+}
+
+const SMALL_OFFICIAL_ASSETS: [OfficialModelAsset; 4] = [
+    OfficialModelAsset {
+        repo_dir: "PP-OCRv6_small_det_onnx",
+        file_name: "inference.onnx",
+        sha256_hex: "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e",
+    },
+    OfficialModelAsset {
+        repo_dir: "PP-OCRv6_small_det_onnx",
+        file_name: "inference.yml",
+        sha256_hex: "193f435274bf9f0b5f71a929bbfbcf148282df7e633b34e7c373e8f44741b516",
+    },
+    OfficialModelAsset {
+        repo_dir: "PP-OCRv6_small_rec_onnx",
+        file_name: "inference.onnx",
+        sha256_hex: "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634",
+    },
+    OfficialModelAsset {
+        repo_dir: "PP-OCRv6_small_rec_onnx",
+        file_name: "inference.yml",
+        sha256_hex: "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1",
+    },
+];
+
+const MEDIUM_OFFICIAL_ASSETS: [OfficialModelAsset; 4] = [
+    OfficialModelAsset {
+        repo_dir: "PP-OCRv6_medium_det_onnx",
+        file_name: "inference.onnx",
+        sha256_hex: "eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1",
+    },
+    OfficialModelAsset {
+        repo_dir: "PP-OCRv6_medium_det_onnx",
+        file_name: "inference.yml",
+        sha256_hex: "7298d5ead546584af2504d03355f881ac7a7bc0eb1e282d3e159277c1d0af871",
+    },
+    OfficialModelAsset {
+        repo_dir: "PP-OCRv6_medium_rec_onnx",
+        file_name: "inference.onnx",
+        sha256_hex: "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba",
+    },
+    OfficialModelAsset {
+        repo_dir: "PP-OCRv6_medium_rec_onnx",
+        file_name: "inference.yml",
+        sha256_hex: "991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129",
+    },
+];
+
+/// Validated `det` and `rec` directories ready to feed into `pure_onnx_ocr::OcrEngineBuilder`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedModelPaths {
+    pub variant: OcrModelVariant,
+    pub source: OcrModelSource,
+    pub det_dir: PathBuf,
+    pub rec_dir: PathBuf,
+}
+
+/// Environment and filesystem inputs for deterministic 3-tier model resolution.
+#[derive(Debug, Clone)]
+pub struct ModelStoreContext {
+    pub explicit_dir: Option<PathBuf>,
+    pub env_dir: Option<PathBuf>,
+    pub bundled_dirs: Vec<PathBuf>,
+    pub cache_dir: Option<PathBuf>,
+    pub download_base_url: String,
+    pub allow_download: bool,
+    /// Optional `<repo_dir>/<file_name> -> sha256_hex` override used only in hermetic tests.
+    pub expected_hashes_override: Option<BTreeMap<String, String>>,
+}
+
+impl ModelStoreContext {
+    /// Construct the default runtime resolution context from OS environment and executable path.
+    pub fn from_process_env(explicit_dir: Option<PathBuf>) -> Self {
+        let env_dir = std::env::var_os(ENV_OCR_MODEL_DIR)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        let download_base_url = std::env::var(ENV_OCR_MODEL_BASE_URL)
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_MODEL_DOWNLOAD_BASE_URL.to_string());
+        let offline = std::env::var(ENV_OCR_OFFLINE).ok().is_some_and(|v| {
+            matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes")
+        });
+
+        Self {
+            explicit_dir,
+            env_dir,
+            bundled_dirs: default_bundled_candidate_dirs(),
+            cache_dir: default_os_cache_dir(),
+            download_base_url,
+            allow_download: !offline,
+            expected_hashes_override: None,
+        }
+    }
+}
+
+/// Candidate bundled `ocr-models` directories relative to the running executable.
+pub fn default_bundled_candidate_dirs() -> Vec<PathBuf> {
+    let Ok(exe) = std::env::current_exe() else {
+        return Vec::new();
+    };
+    bundled_candidate_dirs_for_exe(&exe)
+}
+
+/// Pure helper computing bundled `ocr-models` candidate directories for a given executable path.
+pub fn bundled_candidate_dirs_for_exe(exe_path: &Path) -> Vec<PathBuf> {
+    let Some(exe_dir) = exe_path.parent() else {
+        return Vec::new();
+    };
+    let mut dirs = vec![
+        exe_dir.join("ocr-models"),
+        exe_dir.join("resources").join("ocr-models"),
+    ];
+    // macOS `.app/Contents/MacOS/<bin>` -> `.app/Contents/Resources/ocr-models`
+    if let Some(contents_dir) = exe_dir.parent() {
+        dirs.push(contents_dir.join("Resources").join("ocr-models"));
+        dirs.push(
+            contents_dir
+                .join("Resources")
+                .join("resources")
+                .join("ocr-models"),
+        );
+    }
+    dirs
+}
+
+/// Default OS user cache directory for `pdfukei` OCR models.
+pub fn default_os_cache_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
+            return Some(PathBuf::from(xdg).join("pdfukei").join("ocr-models"));
+        }
+        std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(|home| {
+                PathBuf::from(home)
+                    .join("Library")
+                    .join("Caches")
+                    .join("pdfukei")
+                    .join("ocr-models")
+            })
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            return Some(PathBuf::from(local).join("pdfukei").join("ocr-models"));
+        }
+        std::env::var_os("USERPROFILE")
+            .filter(|v| !v.is_empty())
+            .map(|p| {
+                PathBuf::from(p)
+                    .join("AppData")
+                    .join("Local")
+                    .join("pdfukei")
+                    .join("ocr-models")
+            })
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
+            return Some(PathBuf::from(xdg).join("pdfukei").join("ocr-models"));
+        }
+        std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(|home| {
+                PathBuf::from(home)
+                    .join(".cache")
+                    .join("pdfukei")
+                    .join("ocr-models")
+            })
+    }
+}
+
+/// Resolve PP-OCRv6 `det` and `rec` model directories following the strict 3-tier order.
+pub fn resolve_model_paths(
+    variant: OcrModelVariant,
+    ctx: &ModelStoreContext,
+) -> Result<ResolvedModelPaths> {
+    // Tier 1a: Explicit `--ocr-model-dir` (strict: never fall back on failure)
+    if let Some(ref dir) = ctx.explicit_dir {
+        let (det_dir, rec_dir) = validate_explicit_or_env_dir(dir, variant, "--ocr-model-dir")?;
+        return Ok(ResolvedModelPaths {
+            variant,
+            source: OcrModelSource::ExplicitDir,
+            det_dir,
+            rec_dir,
+        });
+    }
+
+    // Tier 1b: `PDFUKEI_OCR_MODEL_DIR` env var (strict: never fall back on failure)
+    if let Some(ref dir) = ctx.env_dir {
+        let (det_dir, rec_dir) = validate_explicit_or_env_dir(dir, variant, ENV_OCR_MODEL_DIR)?;
+        return Ok(ResolvedModelPaths {
+            variant,
+            source: OcrModelSource::EnvDir,
+            det_dir,
+            rec_dir,
+        });
+    }
+
+    // Tier 2: Bundled resource directory beside executable
+    for bundled_root in &ctx.bundled_dirs {
+        if let Some((det_dir, rec_dir)) = find_variant_layout_in_root(bundled_root, variant, false)
+            && validate_stage_files(&det_dir, &rec_dir).is_ok()
+            && verify_optional_sha256_manifest(bundled_root).is_ok()
+        {
+            return Ok(ResolvedModelPaths {
+                variant,
+                source: OcrModelSource::Bundled,
+                det_dir,
+                rec_dir,
+            });
+        }
+    }
+
+    // Tier 3: OS standard cache directory (with verified on-demand download)
+    let cache_root = ctx.cache_dir.as_ref().ok_or_else(|| {
+        PdfukeiError::OcrModel(
+            "Could not determine OS cache directory; specify --ocr-model-dir explicitly"
+                .to_string(),
+        )
+    })?;
+
+    ensure_cached_official_model(cache_root, variant, ctx)
+}
+
+fn validate_explicit_or_env_dir(
+    root: &Path,
+    variant: OcrModelVariant,
+    label: &str,
+) -> Result<(PathBuf, PathBuf)> {
+    if !root.exists() {
+        return Err(PdfukeiError::OcrModel(format!(
+            "{label} directory '{}' does not exist",
+            root.display()
+        )));
+    }
+    if !root.is_dir() {
+        return Err(PdfukeiError::OcrModel(format!(
+            "{label} path '{}' is not a directory",
+            root.display()
+        )));
+    }
+
+    verify_optional_sha256_manifest(root)?;
+
+    let (det_dir, rec_dir) = find_variant_layout_in_root(root, variant, true).ok_or_else(|| {
+        PdfukeiError::OcrModel(format!(
+            "{label} '{}' does not contain expected PP-OCRv6 model directories (expected '{}/' + '{}/', or '{}/det' + '{}/rec', or 'det/' + 'rec/')",
+            root.display(),
+            variant.official_det_dir_name(),
+            variant.official_rec_dir_name(),
+            variant.as_code(),
+            variant.as_code(),
+        ))
+    })?;
+
+    validate_stage_files(&det_dir, &rec_dir)?;
+    Ok((det_dir, rec_dir))
+}
+
+/// Locate `(det_dir, rec_dir)` inside `root` supporting:
+/// - Layout A: `<root>/PP-OCRv6_<variant>_det_onnx` + `<root>/PP-OCRv6_<variant>_rec_onnx`
+/// - Layout B: `<root>/<variant>/det` + `<root>/<variant>/rec`
+/// - Layout C (`allow_direct_det_rec == true`): `<root>/det` + `<root>/rec`
+fn find_variant_layout_in_root(
+    root: &Path,
+    variant: OcrModelVariant,
+    allow_direct_det_rec: bool,
+) -> Option<(PathBuf, PathBuf)> {
+    let official_det = root.join(variant.official_det_dir_name());
+    let official_rec = root.join(variant.official_rec_dir_name());
+    if official_det.is_dir() && official_rec.is_dir() {
+        return Some((official_det, official_rec));
+    }
+
+    let sub_root = root.join(variant.as_code());
+    let sub_det = sub_root.join("det");
+    let sub_rec = sub_root.join("rec");
+    if sub_det.is_dir() && sub_rec.is_dir() {
+        return Some((sub_det, sub_rec));
+    }
+
+    if allow_direct_det_rec {
+        let direct_det = root.join("det");
+        let direct_rec = root.join("rec");
+        if direct_det.is_dir() && direct_rec.is_dir() {
+            return Some((direct_det, direct_rec));
+        }
+    }
+
+    None
+}
+
+fn validate_stage_files(det_dir: &Path, rec_dir: &Path) -> Result<()> {
+    for (stage, dir) in [("det", det_dir), ("rec", rec_dir)] {
+        for file_name in ["inference.onnx", "inference.yml"] {
+            let path = dir.join(file_name);
+            let meta = std::fs::metadata(&path).map_err(|e| {
+                PdfukeiError::OcrModel(format!(
+                    "Missing required {stage} model file '{}': {e}",
+                    path.display()
+                ))
+            })?;
+            if !meta.is_file() || meta.len() == 0 {
+                return Err(PdfukeiError::OcrModel(format!(
+                    "Model file '{}' is empty or not a regular file",
+                    path.display()
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// If `SHA256SUMS` or `SHA256SUMS.txt` exists in `root`, verify every listed relative file.
+fn verify_optional_sha256_manifest(root: &Path) -> Result<()> {
+    for manifest_name in ["SHA256SUMS", "SHA256SUMS.txt"] {
+        let manifest_path = root.join(manifest_name);
+        if !manifest_path.is_file() {
+            continue;
+        }
+        let content = std::fs::read_to_string(&manifest_path).map_err(|e| {
+            PdfukeiError::OcrModel(format!(
+                "Failed to read checksum manifest '{}': {e}",
+                manifest_path.display()
+            ))
+        })?;
+        for (line_idx, raw_line) in content.lines().enumerate() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let mut parts = line.split_whitespace();
+            let Some(expected_hex) = parts.next() else {
+                continue;
+            };
+            let Some(rel_raw) = parts.next() else {
+                return Err(PdfukeiError::OcrModel(format!(
+                    "Malformed line {} in '{}'",
+                    line_idx + 1,
+                    manifest_path.display()
+                )));
+            };
+            let rel_clean = rel_raw.trim_start_matches('*');
+            let target = root.join(rel_clean);
+            let actual_hex = compute_file_sha256_hex(&target)?;
+            if !actual_hex.eq_ignore_ascii_case(expected_hex) {
+                return Err(PdfukeiError::OcrModel(format!(
+                    "SHA-256 mismatch for '{}' (expected {}, got {})",
+                    target.display(),
+                    expected_hex.to_ascii_lowercase(),
+                    actual_hex
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn ensure_cached_official_model(
+    cache_root: &Path,
+    variant: OcrModelVariant,
+    ctx: &ModelStoreContext,
+) -> Result<ResolvedModelPaths> {
+    let base_url = ctx.download_base_url.trim_end_matches('/');
+    let mut agent: Option<ureq::Agent> = None;
+
+    for asset in variant.official_assets() {
+        let key = format!("{}/{}", asset.repo_dir, asset.file_name);
+        let expected_sha = ctx
+            .expected_hashes_override
+            .as_ref()
+            .and_then(|m| m.get(&key).map(String::as_str))
+            .unwrap_or(asset.sha256_hex);
+
+        let target_dir = cache_root.join(asset.repo_dir);
+        let target_path = target_dir.join(asset.file_name);
+
+        if target_path.is_file()
+            && let Ok(actual) = compute_file_sha256_hex(&target_path)
+            && actual.eq_ignore_ascii_case(expected_sha)
+        {
+            continue;
+        }
+
+        if !ctx.allow_download {
+            return Err(PdfukeiError::OcrModel(format!(
+                "Cached OCR model file '{}' is missing or unverified and offline mode is active",
+                target_path.display()
+            )));
+        }
+
+        std::fs::create_dir_all(&target_dir).map_err(|e| {
+            PdfukeiError::OcrModel(format!(
+                "Failed to create model cache directory '{}': {e}",
+                target_dir.display()
+            ))
+        })?;
+
+        let http = agent.get_or_insert_with(|| build_http_agent(Duration::from_secs(120)));
+        let url = format!(
+            "{base_url}/{}/resolve/main/{}",
+            asset.repo_dir, asset.file_name
+        );
+        download_and_verify_atomic(http, &url, &target_path, expected_sha)?;
+    }
+
+    let det_dir = cache_root.join(variant.official_det_dir_name());
+    let rec_dir = cache_root.join(variant.official_rec_dir_name());
+    validate_stage_files(&det_dir, &rec_dir)?;
+
+    Ok(ResolvedModelPaths {
+        variant,
+        source: OcrModelSource::Cache,
+        det_dir,
+        rec_dir,
+    })
+}
+
+/// Build a Pure Rust `ureq::Agent` backed by `rustls` + `ring` (avoiding `aws-lc-rs` CMake/NASM
+/// build dependencies across Linux, macOS, and Windows).
+#[allow(deprecated)]
+pub(crate) fn build_http_agent(timeout: Duration) -> ureq::Agent {
+    let tls = ureq::tls::TlsConfig::builder()
+        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .build();
+    let config = ureq::Agent::config_builder()
+        .tls_config(tls)
+        .timeout_global(Some(timeout))
+        .build();
+    ureq::Agent::new_with_config(config)
+}
+
+fn download_and_verify_atomic(
+    agent: &ureq::Agent,
+    url: &str,
+    target_path: &Path,
+    expected_sha256: &str,
+) -> Result<()> {
+    let pid = std::process::id();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
+    let file_name = target_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("model");
+    let part_path = target_path.with_file_name(format!(".{file_name}.part.{pid}.{nanos}"));
+
+    let result: Result<()> = (|| {
+        let mut resp = agent.get(url).call().map_err(|e| {
+            PdfukeiError::OcrModel(format!("Failed to download OCR model from '{url}': {e}"))
+        })?;
+
+        let mut file = std::fs::File::create(&part_path).map_err(|e| {
+            PdfukeiError::OcrModel(format!(
+                "Failed to create temporary download file '{}': {e}",
+                part_path.display()
+            ))
+        })?;
+
+        let mut hasher = Sha256::new();
+        let mut reader = resp.body_mut().as_reader();
+        let mut buf = [0u8; 64 * 1024];
+        let mut total_bytes = 0u64;
+        loop {
+            let n = reader.read(&mut buf).map_err(|e| {
+                PdfukeiError::OcrModel(format!("Network read error downloading '{url}': {e}"))
+            })?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+            file.write_all(&buf[..n]).map_err(|e| {
+                PdfukeiError::OcrModel(format!(
+                    "Failed writing temporary model file '{}': {e}",
+                    part_path.display()
+                ))
+            })?;
+            total_bytes += n as u64;
+        }
+        file.flush().map_err(|e| {
+            PdfukeiError::OcrModel(format!(
+                "Failed flushing temporary model file '{}': {e}",
+                part_path.display()
+            ))
+        })?;
+        drop(file);
+
+        if total_bytes == 0 {
+            return Err(PdfukeiError::OcrModel(format!(
+                "Downloaded empty payload from '{url}'"
+            )));
+        }
+
+        let actual_hex = bytes_to_lower_hex(&hasher.finalize());
+        if !actual_hex.eq_ignore_ascii_case(expected_sha256) {
+            return Err(PdfukeiError::OcrModel(format!(
+                "SHA-256 verification failed for '{url}' (expected {}, got {actual_hex})",
+                expected_sha256.to_ascii_lowercase()
+            )));
+        }
+
+        std::fs::rename(&part_path, target_path).map_err(|e| {
+            PdfukeiError::OcrModel(format!(
+                "Failed to finalize model file '{}': {e}",
+                target_path.display()
+            ))
+        })?;
+        Ok(())
+    })();
+
+    if result.is_err() {
+        let _ = std::fs::remove_file(&part_path);
+    }
+    result
+}
+
+/// Compute lowercase hex SHA-256 digest of a file on disk.
+pub fn compute_file_sha256_hex(path: &Path) -> Result<String> {
+    let mut file = std::fs::File::open(path).map_err(|e| {
+        PdfukeiError::OcrModel(format!(
+            "Failed to open '{}' for hashing: {e}",
+            path.display()
+        ))
+    })?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| {
+            PdfukeiError::OcrModel(format!(
+                "Failed reading '{}' for hashing: {e}",
+                path.display()
+            ))
+        })?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(bytes_to_lower_hex(&hasher.finalize()))
+}
+
+fn bytes_to_lower_hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+
+    fn populate_official_layout(
+        root: &Path,
+        variant: OcrModelVariant,
+        tag: &[u8],
+    ) -> BTreeMap<String, String> {
+        let mut hashes = BTreeMap::new();
+        for asset in variant.official_assets() {
+            let dir = root.join(asset.repo_dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut payload = Vec::from(tag);
+            payload.extend_from_slice(asset.repo_dir.as_bytes());
+            payload.extend_from_slice(asset.file_name.as_bytes());
+            let path = dir.join(asset.file_name);
+            std::fs::write(&path, &payload).unwrap();
+            let hex = compute_file_sha256_hex(&path).unwrap();
+            hashes.insert(format!("{}/{}", asset.repo_dir, asset.file_name), hex);
+        }
+        hashes
+    }
+
+    #[test]
+    fn model_store_priority_explicit_over_bundled_over_cache() {
+        let tmp = tempfile::tempdir().unwrap();
+        let explicit = tmp.path().join("explicit");
+        let bundled = tmp.path().join("bundled");
+        let cache = tmp.path().join("cache");
+
+        populate_official_layout(&explicit, OcrModelVariant::Small, b"explicit");
+        populate_official_layout(&bundled, OcrModelVariant::Small, b"bundled");
+        let cache_hashes = populate_official_layout(&cache, OcrModelVariant::Small, b"cache");
+
+        // 1. Explicit wins over bundled and cache
+        let ctx1 = ModelStoreContext {
+            explicit_dir: Some(explicit.clone()),
+            env_dir: None,
+            bundled_dirs: vec![bundled.clone()],
+            cache_dir: Some(cache.clone()),
+            download_base_url: "http://127.0.0.1:9".to_string(),
+            allow_download: false,
+            expected_hashes_override: Some(cache_hashes.clone()),
+        };
+        let r1 = resolve_model_paths(OcrModelVariant::Small, &ctx1).unwrap();
+        assert_eq!(r1.source, OcrModelSource::ExplicitDir);
+        assert!(r1.det_dir.starts_with(&explicit));
+
+        // 2. Bundled wins over cache when explicit/env are unset
+        let ctx2 = ModelStoreContext {
+            explicit_dir: None,
+            env_dir: None,
+            bundled_dirs: vec![bundled.clone()],
+            cache_dir: Some(cache.clone()),
+            download_base_url: "http://127.0.0.1:9".to_string(),
+            allow_download: false,
+            expected_hashes_override: Some(cache_hashes.clone()),
+        };
+        let r2 = resolve_model_paths(OcrModelVariant::Small, &ctx2).unwrap();
+        assert_eq!(r2.source, OcrModelSource::Bundled);
+        assert!(r2.det_dir.starts_with(&bundled));
+
+        // 3. Cache is used when bundled does not have the requested variant
+        let ctx3 = ModelStoreContext {
+            explicit_dir: None,
+            env_dir: None,
+            bundled_dirs: vec![tmp.path().join("no_bundled")],
+            cache_dir: Some(cache.clone()),
+            download_base_url: "http://127.0.0.1:9".to_string(),
+            allow_download: false,
+            expected_hashes_override: Some(cache_hashes),
+        };
+        let r3 = resolve_model_paths(OcrModelVariant::Small, &ctx3).unwrap();
+        assert_eq!(r3.source, OcrModelSource::Cache);
+        assert!(r3.det_dir.starts_with(&cache));
+    }
+
+    #[test]
+    fn explicit_dir_failure_never_falls_back_to_bundled_or_cache() {
+        let tmp = tempfile::tempdir().unwrap();
+        let broken_explicit = tmp.path().join("broken_explicit");
+        std::fs::create_dir_all(broken_explicit.join("det")).unwrap();
+        // Missing inference.onnx / rec dir!
+        let bundled = tmp.path().join("bundled");
+        populate_official_layout(&bundled, OcrModelVariant::Small, b"bundled");
+
+        let ctx = ModelStoreContext {
+            explicit_dir: Some(broken_explicit),
+            env_dir: None,
+            bundled_dirs: vec![bundled],
+            cache_dir: Some(tmp.path().join("cache")),
+            download_base_url: "http://127.0.0.1:9".to_string(),
+            allow_download: false,
+            expected_hashes_override: None,
+        };
+        let err = resolve_model_paths(OcrModelVariant::Small, &ctx).unwrap_err();
+        assert!(matches!(err, PdfukeiError::OcrModel(_)));
+        assert!(err.to_string().contains("--ocr-model-dir"));
+    }
+
+    #[test]
+    fn explicit_dir_sha256_manifest_mismatch_is_rejected() {
+        let tmp = tempfile::tempdir().unwrap();
+        let explicit = tmp.path().join("explicit_bad_sha");
+        populate_official_layout(&explicit, OcrModelVariant::Small, b"payload");
+        std::fs::write(
+            explicit.join("SHA256SUMS"),
+            "0000000000000000000000000000000000000000000000000000000000000000  PP-OCRv6_small_det_onnx/inference.onnx\n",
+        )
+        .unwrap();
+
+        let ctx = ModelStoreContext {
+            explicit_dir: Some(explicit),
+            env_dir: None,
+            bundled_dirs: Vec::new(),
+            cache_dir: None,
+            download_base_url: "http://127.0.0.1:9".to_string(),
+            allow_download: false,
+            expected_hashes_override: None,
+        };
+        let err = resolve_model_paths(OcrModelVariant::Small, &ctx).unwrap_err();
+        assert!(err.to_string().contains("SHA-256 mismatch"));
+    }
+
+    #[test]
+    fn on_demand_download_verifies_sha256_and_cleans_up_part_file_on_mismatch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let server_files = tmp.path().join("server");
+        let valid_hashes = populate_official_layout(&server_files, OcrModelVariant::Small, b"srv");
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_root = server_files.clone();
+
+        // Spawn a minimal local HTTP server serving up to 5 requests
+        let handle = std::thread::spawn(move || {
+            for stream in listener.incoming().take(5) {
+                let Ok(mut stream) = stream else { break };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut req_line = String::new();
+                if reader.read_line(&mut req_line).is_err() {
+                    break;
+                }
+                // Drain headers
+                loop {
+                    let mut h = String::new();
+                    if reader.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
+                        break;
+                    }
+                }
+                // Path format: `GET /<repo_dir>/resolve/main/<file_name> HTTP/1.1`
+                let url_path = req_line.split_whitespace().nth(1).unwrap_or("/");
+                let segs: Vec<&str> = url_path.trim_start_matches('/').split('/').collect();
+                if segs.len() == 4 && segs[1] == "resolve" && segs[2] == "main" {
+                    let fp = server_root.join(segs[0]).join(segs[3]);
+                    if let Ok(body) = std::fs::read(&fp) {
+                        let header = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(header.as_bytes());
+                        let _ = stream.write_all(&body);
+                        continue;
+                    }
+                }
+                let _ = stream.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+
+        // Case A: Wrong expected hash -> download must fail AND remove `.part` file
+        let bad_cache = tmp.path().join("bad_cache");
+        let mut wrong_hashes = valid_hashes.clone();
+        wrong_hashes.insert(
+            "PP-OCRv6_small_det_onnx/inference.onnx".to_string(),
+            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff".to_string(),
+        );
+        let bad_ctx = ModelStoreContext {
+            explicit_dir: None,
+            env_dir: None,
+            bundled_dirs: Vec::new(),
+            cache_dir: Some(bad_cache.clone()),
+            download_base_url: format!("http://{addr}"),
+            allow_download: true,
+            expected_hashes_override: Some(wrong_hashes),
+        };
+        let err = resolve_model_paths(OcrModelVariant::Small, &bad_ctx).unwrap_err();
+        assert!(err.to_string().contains("SHA-256 verification failed"));
+        let det_cache_dir = bad_cache.join("PP-OCRv6_small_det_onnx");
+        if det_cache_dir.exists() {
+            let leftover: Vec<_> = std::fs::read_dir(&det_cache_dir)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .collect();
+            assert!(
+                leftover.is_empty(),
+                "corrupted .part or final file must be purged on SHA-256 mismatch: {leftover:?}"
+            );
+        }
+
+        // Case B: Valid expected hashes -> all 4 files download and verify cleanly
+        let good_cache = tmp.path().join("good_cache");
+        let good_ctx = ModelStoreContext {
+            explicit_dir: None,
+            env_dir: None,
+            bundled_dirs: Vec::new(),
+            cache_dir: Some(good_cache.clone()),
+            download_base_url: format!("http://{addr}"),
+            allow_download: true,
+            expected_hashes_override: Some(valid_hashes),
+        };
+        let resolved = resolve_model_paths(OcrModelVariant::Small, &good_ctx).unwrap();
+        assert_eq!(resolved.source, OcrModelSource::Cache);
+        assert!(resolved.det_dir.join("inference.onnx").is_file());
+        assert!(resolved.rec_dir.join("inference.yml").is_file());
+
+        let _ = handle.join();
+    }
+}

@@ -29,6 +29,10 @@ fn all_cases() -> Vec<(SplitDecision, &'static str)> {
             "Page    7: KEEP  (ratio=1.67, below threshold)",
         ),
         (
+            SplitDecision::KeepSingle(KeepReason::SplitDisabled),
+            "Page    7: KEEP  (ratio=1.67, split disabled)",
+        ),
+        (
             SplitDecision::KeepSingle(KeepReason::BlankPage { page_stddev: 1.5 }),
             "Page    7: KEEP  (ratio=1.67, blank page: stddev=1.50)",
         ),
@@ -123,6 +127,11 @@ fn code_and_text_cases() -> Vec<(SplitDecision, &'static str, &'static str)> {
             SplitDecision::KeepSingle(KeepReason::AspectRatioBelowThreshold),
             "keep_ratio",
             "単ページ維持（アスペクト比がしきい値未満）",
+        ),
+        (
+            SplitDecision::KeepSingle(KeepReason::SplitDisabled),
+            "keep_no_split",
+            "単ページ維持（分割無効指定）",
         ),
         (
             SplitDecision::KeepSingle(KeepReason::BlankPage { page_stddev: 1.5 }),

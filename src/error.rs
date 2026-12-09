@@ -20,6 +20,14 @@ pub enum PdfukeiError {
     #[error("--gutter-threshold must be a finite non-negative number (got {0})")]
     InvalidGutterThreshold(f64),
 
+    /// `--ocr-min-score` is non-finite or outside `[0.0, 1.0]`.
+    #[error("--ocr-min-score must be in the range [0.0, 1.0] (got {0})")]
+    InvalidOcrMinScore(f64),
+
+    /// Unrecognized `--ocr-model` variant string.
+    #[error("Invalid OCR model variant '{0}' (expected 'small' or 'medium')")]
+    InvalidOcrModel(String),
+
     /// A 0 page number was passed to a 1-based override flag.
     #[error("{flag} expects 1-based page numbers (got 0)")]
     ZeroPageNumber { flag: &'static str },
@@ -91,4 +99,12 @@ pub enum PdfukeiError {
     /// `hayro` failed to parse or encode visual preview / analysis output.
     #[error("{0}")]
     VisualRender(String),
+
+    /// OCR model resolution, validation, or SHA-256 verification failed.
+    #[error("OCR model error: {0}")]
+    OcrModel(String),
+
+    /// On-device OCR engine initialization or page inference failed.
+    #[error("OCR inference failed: {0}")]
+    OcrInference(String),
 }

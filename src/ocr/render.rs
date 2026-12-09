@@ -1,0 +1,287 @@
+//! `CropBox`- and `/Rotate`-aware rasterization of post-split PDF pages via `hayro`.
+
+use std::sync::Arc;
+
+use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_syntax::Pdf;
+use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+use image::{DynamicImage, RgbImage};
+use lopdf::Document;
+
+use crate::splitter::OutputPageLayout;
+use crate::{PdfukeiError, Result};
+
+/// Default rasterization resolution (DPI) for OCR inference.
+pub const DEFAULT_OCR_DPI: f32 = 150.0;
+
+/// Maximum pixel width or height of a rendered OCR page image to bound peak memory.
+const MAX_OCR_RENDER_DIM_PX: f32 = 3200.0;
+
+/// Rasterized upright RGB image for a single post-split output page.
+#[derive(Debug, Clone)]
+pub struct RenderedOcrPage {
+    pub layout: OutputPageLayout,
+    pub image: DynamicImage,
+    pub width_px: u32,
+    pub height_px: u32,
+}
+
+/// Rasterize every output page of an already-split `lopdf::Document` at `dpi`,
+/// clipped to each page's `CropBox` and rotated upright according to `/Rotate`.
+pub fn render_split_document_pages(
+    split_doc: &mut Document,
+    output_layout: &[OutputPageLayout],
+    dpi: f32,
+) -> Result<Vec<RenderedOcrPage>> {
+    let mut pdf_bytes = Vec::new();
+    split_doc.save_to(&mut pdf_bytes).map_err(|e| {
+        PdfukeiError::VisualRender(format!(
+            "Failed to serialize split PDF for OCR rendering: {e}"
+        ))
+    })?;
+    render_split_pdf_bytes(pdf_bytes, output_layout, dpi)
+}
+
+/// Rasterize every page of serialized post-split PDF bytes using `hayro`.
+pub fn render_split_pdf_bytes(
+    split_pdf_bytes: Vec<u8>,
+    output_layout: &[OutputPageLayout],
+    dpi: f32,
+) -> Result<Vec<RenderedOcrPage>> {
+    let pdf = Pdf::new(Arc::new(split_pdf_bytes)).map_err(|e| {
+        PdfukeiError::VisualRender(format!(
+            "Failed to parse split PDF with hayro for OCR: {e:?}"
+        ))
+    })?;
+    let pages = pdf.pages();
+    if pages.len() != output_layout.len() {
+        return Err(PdfukeiError::PdfStructure(format!(
+            "Split PDF page count ({}) does not match output layout count ({})",
+            pages.len(),
+            output_layout.len()
+        )));
+    }
+
+    let base_scale = (dpi / 72.0).clamp(0.5, 4.0);
+    let cache = RenderCache::new();
+    let interpreter = InterpreterSettings::default();
+    let render_settings = RenderSettings::default();
+
+    let mut rendered = Vec::with_capacity(output_layout.len());
+    for (idx, layout) in output_layout.iter().copied().enumerate() {
+        let page = pages.get(idx).ok_or(PdfukeiError::PageOutOfRange {
+            page: idx + 1,
+            total: pages.len(),
+        })?;
+        let (disp_w, disp_h) = page.render_dimensions();
+        let max_side = disp_w.max(disp_h);
+        let scale = if max_side > 0.0 && max_side * base_scale > MAX_OCR_RENDER_DIM_PX {
+            (MAX_OCR_RENDER_DIM_PX / max_side).max(0.25)
+        } else {
+            base_scale
+        };
+
+        let pixmap = render(
+            page,
+            &cache,
+            &interpreter,
+            &render_settings,
+            &PixmapSettings {
+                x_scale: scale,
+                y_scale: scale,
+                ..Default::default()
+            },
+        );
+        let width_px = u32::from(pixmap.width());
+        let height_px = u32::from(pixmap.height());
+        let rgb = rgba_premul_to_rgb_on_white(pixmap.data_as_u8_slice(), width_px, height_px);
+        rendered.push(RenderedOcrPage {
+            layout,
+            image: DynamicImage::ImageRgb8(rgb),
+            width_px,
+            height_px,
+        });
+    }
+
+    Ok(rendered)
+}
+
+/// Composite premultiplied RGBA8 pixels over opaque white `(255, 255, 255)` into an [`RgbImage`].
+pub fn rgba_premul_to_rgb_on_white(rgba_premul: &[u8], width: u32, height: u32) -> RgbImage {
+    let pixel_count = (width as usize) * (height as usize);
+    let mut rgb = Vec::with_capacity(pixel_count * 3);
+    for px in rgba_premul.as_chunks::<4>().0.iter().take(pixel_count) {
+        let inv_a = 255u16.saturating_sub(u16::from(px[3]));
+        rgb.push((u16::from(px[0]) + inv_a).min(255) as u8);
+        rgb.push((u16::from(px[1]) + inv_a).min(255) as u8);
+        rgb.push((u16::from(px[2]) + inv_a).min(255) as u8);
+    }
+    RgbImage::from_raw(width, height, rgb).expect("RGB buffer size matches width * height * 3")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::detector::DirectionMode;
+    use crate::splitter::{SplitOptions, split_pdf_bytes};
+    use lopdf::content::{Content, Operation};
+    use lopdf::{Object, Stream, dictionary};
+
+    /// Build a single spread PDF rotated by `rotate_deg` (`0`, `90`, `180`, `270`) where:
+    /// - The visual TOP-LEFT corner of the LEFT page has a dark red marker;
+    /// - The visual BOTTOM-RIGHT corner of the RIGHT page has a dark blue marker;
+    /// - Center gutter is uniform light gray so `split_pdf_bytes` splits it into 2 upright pages.
+    fn build_rotated_spread_with_corner_markers(rotate_deg: i64) -> Vec<u8> {
+        // Choose unrotated MediaBox so display size is ALWAYS 800 (wide) x 600 (tall).
+        let (raw_w, raw_h) = match rotate_deg {
+            90 | 270 => (600.0f32, 800.0f32),
+            _ => (800.0f32, 600.0f32),
+        };
+
+        // Helper mapping display coordinates `(dx, dy)` in `[0..800] x [0..600]`
+        // (origin at visual top-left, y-down!) to raw unrotated PDF user space `(rx, ry)` (origin bottom-left, y-up).
+        let disp_rect_to_raw = |dx: f32, dy: f32, dw: f32, dh: f32| -> (f32, f32, f32, f32) {
+            match rotate_deg {
+                0 => (dx, 600.0 - dy - dh, dw, dh),
+                90 => (dy, dx, dh, dw),
+                180 => (800.0 - dx - dw, dy, dw, dh),
+                270 => (600.0 - dy - dh, 800.0 - dx - dw, dh, dw),
+                _ => unreachable!(),
+            }
+        };
+
+        let mut ops = Vec::new();
+        // Left page visual top-left marker: dx=30..110, dy=30..110 -> pure RED (0.8, 0.0, 0.0)
+        let (rx, ry, rw, rh) = disp_rect_to_raw(30.0, 30.0, 80.0, 80.0);
+        ops.push(Operation::new(
+            "rg",
+            vec![Object::Real(0.85), Object::Real(0.0), Object::Real(0.0)],
+        ));
+        ops.push(Operation::new(
+            "re",
+            vec![
+                Object::Real(rx),
+                Object::Real(ry),
+                Object::Real(rw),
+                Object::Real(rh),
+            ],
+        ));
+        ops.push(Operation::new("f", vec![]));
+
+        // Right page visual bottom-right marker: dx=690..770, dy=490..570 -> pure BLUE (0.0, 0.0, 0.85)
+        let (bx, by, bw, bh) = disp_rect_to_raw(690.0, 490.0, 80.0, 80.0);
+        ops.push(Operation::new(
+            "rg",
+            vec![Object::Real(0.0), Object::Real(0.0), Object::Real(0.85)],
+        ));
+        ops.push(Operation::new(
+            "re",
+            vec![
+                Object::Real(bx),
+                Object::Real(by),
+                Object::Real(bw),
+                Object::Real(bh),
+            ],
+        ));
+        ops.push(Operation::new("f", vec![]));
+
+        // Center gutter dx=385..415, dy=0..600 -> uniform light gray
+        let (gx, gy, gw, gh) = disp_rect_to_raw(385.0, 0.0, 30.0, 600.0);
+        ops.push(Operation::new(
+            "rg",
+            vec![Object::Real(0.95), Object::Real(0.95), Object::Real(0.95)],
+        ));
+        ops.push(Operation::new(
+            "re",
+            vec![
+                Object::Real(gx),
+                Object::Real(gy),
+                Object::Real(gw),
+                Object::Real(gh),
+            ],
+        ));
+        ops.push(Operation::new("f", vec![]));
+
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let content_id = doc.add_object(Stream::new(
+            dictionary! {},
+            Content { operations: ops }.encode().unwrap(),
+        ));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), Object::Real(raw_w), Object::Real(raw_h)],
+            "Rotate" => Object::Integer(rotate_deg),
+            "Contents" => content_id,
+            "Resources" => dictionary! {},
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![Object::Reference(page_id)],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+        let mut buf = Vec::new();
+        doc.save_to(&mut buf).unwrap();
+        buf
+    }
+
+    #[test]
+    fn render_split_pages_clips_cropbox_and_orients_upright_for_all_rotations() {
+        let opts = SplitOptions {
+            direction_mode: DirectionMode::Ltr,
+            no_visual: true, // Split deterministically into Left (page 1) and Right (page 2)
+            ..SplitOptions::default()
+        };
+
+        for deg in [0, 90, 180, 270] {
+            let pdf = build_rotated_spread_with_corner_markers(deg);
+            let (mut split_doc, report) = split_pdf_bytes(pdf, &opts).unwrap();
+            assert_eq!(report.output_pages, 2);
+
+            // Render at 72 DPI so 1 px == 1 display pt (each half is 400 x 600 px)
+            let pages =
+                render_split_document_pages(&mut split_doc, &report.output_layout, 72.0).unwrap();
+            assert_eq!(pages.len(), 2);
+
+            let p1 = pages[0].image.to_rgb8();
+            let p2 = pages[1].image.to_rgb8();
+            assert_eq!((p1.width(), p1.height()), (400, 600), "deg={deg}");
+            assert_eq!((p2.width(), p2.height()), (400, 600), "deg={deg}");
+
+            // Page 1 (visual left half) must have the RED marker near top-left (70, 70)
+            // and WHITE near bottom-right (330, 530) — zero bleed from right page!
+            let p1_tl = p1.get_pixel(70, 70);
+            let p1_br = p1.get_pixel(330, 530);
+            assert!(
+                p1_tl[0] > 180 && p1_tl[1] < 40 && p1_tl[2] < 40,
+                "deg={deg}: left page top-left expected red, got {p1_tl:?}"
+            );
+            assert!(
+                p1_br[0] > 240 && p1_br[1] > 240 && p1_br[2] > 240,
+                "deg={deg}: left page bottom-right expected white, got {p1_br:?}"
+            );
+
+            // Page 2 (visual right half, dx=400..800 -> local x=290..370, y=490..570)
+            // must have the BLUE marker near bottom-right (330, 530) and WHITE near top-left (70, 70)!
+            let p2_tl = p2.get_pixel(70, 70);
+            let p2_br = p2.get_pixel(330, 530);
+            assert!(
+                p2_tl[0] > 240 && p2_tl[1] > 240 && p2_tl[2] > 240,
+                "deg={deg}: right page top-left expected white, got {p2_tl:?}"
+            );
+            assert!(
+                p2_br[2] > 180 && p2_br[0] < 40 && p2_br[1] < 40,
+                "deg={deg}: right page bottom-right expected blue, got {p2_br:?}"
+            );
+        }
+    }
+}

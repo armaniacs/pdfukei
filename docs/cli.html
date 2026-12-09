@@ -158,6 +158,31 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <td>出力から外すページ（例: 1,10）</td>
 </tr>
 <tr>
+<td><code>--no-split</code></td>
+<td>-</td>
+<td>見開きの自動分割を行わず単ページ維持（単ページスキャンの OCR 用）</td>
+</tr>
+<tr>
+<td><code>--ocr</code></td>
+<td>-</td>
+<td>オンデバイス日本語 OCR（PP-OCRv6）を各出力ページに実行（--dry-run --format json で抽出結果を確認可）</td>
+</tr>
+<tr>
+<td><code>--ocr-model &lt;VARIANT&gt;</code></td>
+<td><code>small</code></td>
+<td>OCR モデル（small: 約31MB / medium: 約139MBで高精度）</td>
+</tr>
+<tr>
+<td><code>--ocr-model-dir &lt;DIR&gt;</code></td>
+<td>-</td>
+<td>PP-OCRv6 の ONNX モデル入りディレクトリを明示指定（未指定時は同梱→OS標準キャッシュの順に探索）</td>
+</tr>
+<tr>
+<td><code>--ocr-min-score &lt;FLOAT&gt;</code></td>
+<td><code>0.5</code></td>
+<td>OCR テキスト行を採用する信頼度のしきい値（範囲 0.0..=1.0、未満は除外）</td>
+</tr>
+<tr>
 <td><code>-q, --quiet</code></td>
 <td>-</td>
 <td>ページごとのログを出さない</td>
@@ -186,6 +211,7 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <li>単発の <code>--dry-run --format json</code>: <code>input_pages</code> / <code>split_count</code> / <code>dropped_count</code> / <code>output_pages</code> / <code>detected_direction</code> / <code>effective_rtl</code> / <code>direction_reason</code> / <code>pages[]</code>。</li>
 <li>一括の <code>--format json</code>: <code>total_files</code> / <code>succeeded</code> / <code>failed</code> / <code>results[]</code>。成功時は <code>input</code> / <code>file_name</code> / <code>output</code> / <code>ok: true</code> / <code>error: null</code> / <code>input_pages</code> / <code>output_pages</code> / <code>split_count</code> / <code>effective_rtl</code> / <code>direction_reason</code>。失敗時は同じキーで <code>output: null</code> / <code>ok: false</code> / <code>error</code> に理由文字列、件数は 0、<code>effective_rtl: false</code> / <code>direction_reason: ""</code>。</li>
 <li>一括の <code>--dry-run --format json</code>: 成功時は上記の代わりに <code>inspection</code>（単発と同じ構成）を持ち、<code>output</code> キーはありません。失敗時は一括と同じ形状です。</li>
+<li><code>--ocr</code> 指定時は <code>ocr</code> オブジェクト（<code>model</code> / <code>model_source</code> / <code>min_score</code> / <code>total_lines</code> / <code>pages[]</code>）が付きます。<code>pages[]</code> の1件は <code>output_page_number</code> / <code>source_input_page</code> / <code>image_width_px</code> / <code>image_height_px</code> / <code>rotation_degrees</code> / <code>vertical_layout</code> / <code>crop_box</code> / <code>text</code> / <code>lines[]</code>（<code>text</code> / <code>confidence</code> / <code>vertical</code> / <code>quad</code> / <code>polygon</code>）を持ちます。</li>
 </ul>
 <pre class="cmd-block"><code># 単発の検査結果をJSONで取得
 pdfukei --dry-run --format json book.pdf
