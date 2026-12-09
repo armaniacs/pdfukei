@@ -305,9 +305,29 @@ pub fn extract_ocr_on_split_document<B: OcrBackend + ?Sized>(
     ocr_options: &OcrOptions,
     backend: &mut B,
 ) -> Result<OcrDocumentResult> {
+    extract_ocr_on_split_document_with_progress(
+        split_doc,
+        output_layout,
+        ocr_options,
+        backend,
+        None,
+    )
+}
+
+/// [`extract_ocr_on_split_document`] with per-page progress reporting.
+///
+/// `progress`, when set, is invoked as `progress(done_pages, total_pages)`
+/// after each output page finishes inference (rendering included in page 1).
+pub fn extract_ocr_on_split_document_with_progress<B: OcrBackend + ?Sized>(
+    split_doc: &mut Document,
+    output_layout: &[OutputPageLayout],
+    ocr_options: &OcrOptions,
+    backend: &mut B,
+    progress: Option<&dyn Fn(usize, usize)>,
+) -> Result<OcrDocumentResult> {
     ocr_options.validate()?;
     let rendered_pages = render_split_document_pages(split_doc, output_layout, ocr_options.dpi)?;
-    extract_ocr_on_rendered_pages(&rendered_pages, ocr_options, backend)
+    extract_ocr_on_rendered_pages(&rendered_pages, ocr_options, backend, progress)
 }
 
 /// Run OCR across pre-rendered output pages, warming up once and filtering/sorting lines per page.
@@ -315,6 +335,7 @@ pub fn extract_ocr_on_rendered_pages<B: OcrBackend + ?Sized>(
     rendered_pages: &[RenderedOcrPage],
     ocr_options: &OcrOptions,
     backend: &mut B,
+    progress: Option<&dyn Fn(usize, usize)>,
 ) -> Result<OcrDocumentResult> {
     ocr_options.validate()?;
 
@@ -322,10 +343,11 @@ pub fn extract_ocr_on_rendered_pages<B: OcrBackend + ?Sized>(
         backend.warmup_once(first.width_px, first.height_px)?;
     }
 
-    let mut pages = Vec::with_capacity(rendered_pages.len());
+    let total = rendered_pages.len();
+    let mut pages = Vec::with_capacity(total);
     let mut total_lines = 0usize;
 
-    for page in rendered_pages {
+    for (idx, page) in rendered_pages.iter().enumerate() {
         let raw_lines = backend.recognize_image(&page.image)?;
         let (lines, vertical_layout) = filter_and_sort_lines(raw_lines, ocr_options.min_score);
         total_lines += lines.len();
@@ -339,6 +361,9 @@ pub fn extract_ocr_on_rendered_pages<B: OcrBackend + ?Sized>(
             vertical_layout,
             lines,
         });
+        if let Some(report) = progress {
+            report(idx + 1, total);
+        }
     }
 
     Ok(OcrDocumentResult {
@@ -409,6 +434,38 @@ mod tests {
     }
 
     #[test]
+    fn progress_callback_reports_each_page() {
+        let dummy_img = DynamicImage::ImageRgb8(RgbImage::new(200, 300));
+        let rendered: Vec<RenderedOcrPage> = (1..=3)
+            .map(|n| RenderedOcrPage {
+                layout: OutputPageLayout {
+                    output_page_number: n,
+                    source_input_page: n.div_ceil(2),
+                    crop_box: PdfRect::new(0.0, 0.0, 400.0, 600.0),
+                    rotation: Rotation::Deg0,
+                },
+                image: dummy_img.clone(),
+                width_px: 200,
+                height_px: 300,
+            })
+            .collect();
+
+        let mut backend = CountingMockBackend {
+            warmups: 0,
+            runs: 0,
+        };
+        let seen = std::cell::RefCell::new(Vec::new());
+        extract_ocr_on_rendered_pages(
+            &rendered,
+            &OcrOptions::default(),
+            &mut backend,
+            Some(&|done, total| seen.borrow_mut().push((done, total))),
+        )
+        .unwrap();
+        assert_eq!(*seen.borrow(), vec![(1, 3), (2, 3), (3, 3)]);
+    }
+
+    #[test]
     fn multi_page_pipeline_warms_up_once_and_reuses_backend() {
         let dummy_img = DynamicImage::ImageRgb8(RgbImage::new(200, 300));
         let rendered: Vec<RenderedOcrPage> = (1..=3)
@@ -430,7 +487,8 @@ mod tests {
             runs: 0,
         };
         let doc_res =
-            extract_ocr_on_rendered_pages(&rendered, &OcrOptions::default(), &mut backend).unwrap();
+            extract_ocr_on_rendered_pages(&rendered, &OcrOptions::default(), &mut backend, None)
+                .unwrap();
 
         assert_eq!(backend.warmups, 1, "engine warmup must execute once");
         assert_eq!(

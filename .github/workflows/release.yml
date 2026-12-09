@@ -71,7 +71,32 @@ jobs:
           New-Item -ItemType Directory -Force -Path staging-gui | Out-Null
           Compress-Archive -Path target/release/pdfukei.exe -DestinationPath release-assets/pdfukei-cli-windows-x86_64.zip -Force
           Copy-Item target/release/pdfukei-gui.exe staging-gui/pdfukei.exe
-          Compress-Archive -Path staging-gui/pdfukei.exe -DestinationPath release-assets/pdfukei-gui-windows-x86_64.zip -Force
+
+      - name: Stage bundled PP-OCRv6 small model (SHA-256 verified)
+        run: |
+          $manifest = Get-Content scripts/ocr-models-small.json -Raw | ConvertFrom-Json
+          $dest = "staging-gui/ocr-models"
+          foreach ($asset in $manifest.assets) {
+            $dir = Join-Path $dest $asset.repo_dir
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $target = Join-Path $dir $asset.file_name
+            $expected = $asset.sha256_hex.ToLower()
+            $skip = $false
+            if (Test-Path $target) {
+              if ((Get-FileHash $target -Algorithm SHA256).Hash.ToLower() -eq $expected) {
+                Write-Host "skip (verified): $target"
+                $skip = $true
+              }
+            }
+            if (-not $skip) {
+              $url = "$($manifest.base_url.TrimEnd('/'))/$($asset.repo_dir)/resolve/main/$($asset.file_name)"
+              Write-Host "downloading: $url"
+              Invoke-WebRequest -Uri $url -OutFile $target -MaximumRetryCount 3
+              $actual = (Get-FileHash $target -Algorithm SHA256).Hash.ToLower()
+              if ($actual -ne $expected) { throw "SHA-256 mismatch for $url" }
+            }
+          }
+          Compress-Archive -Path staging-gui/* -DestinationPath release-assets/pdfukei-gui-windows-x86_64.zip -Force
 
       - name: Upload Windows release artifacts
         uses: actions/upload-artifact@v7

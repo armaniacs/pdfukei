@@ -95,3 +95,7 @@ PLIST
 
 echo "==> Done! Created: $APP_BUNDLE"
 echo "    Run with: open \"$APP_BUNDLE\""
+
+echo "==> Staging bundled PP-OCRv6 small model (SHA-256 verified)..."
+python3 "$ROOT_DIR/scripts/stage-ocr-models.py" "$APP_BUNDLE/Contents/Resources"
+echo "==> Model staging complete: $APP_BUNDLE/Contents/Resources/ocr-models"

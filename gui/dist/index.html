@@ -131,6 +131,101 @@
           </form>
         </section>
 
+        <section class="sidebar-section options-section">
+          <div class="section-header">
+            <h2>OCR・AI</h2>
+            <button type="button" id="btn-reset-ai" class="text-action">初期値に戻す</button>
+          </div>
+
+          <label class="checkbox-row" for="opt-ocr">
+            <input type="checkbox" id="opt-ocr" />
+            <span>透明テキストOCRを埋め込む（日本語・オフライン）</span>
+          </label>
+
+          <div class="field-row" id="ocr-model-row" hidden>
+            <label for="opt-ocr-model">OCRモデル</label>
+            <select id="opt-ocr-model" class="text-input">
+              <option value="small" selected>small（約31MB・同梱）</option>
+              <option value="medium">medium（約139MB・要ダウンロード）</option>
+            </select>
+          </div>
+
+          <label class="checkbox-row" for="opt-force-ocr" id="force-ocr-row" hidden>
+            <input type="checkbox" id="opt-force-ocr" />
+            <span>既存テキスト層にも再埋め込みする</span>
+          </label>
+
+          <hr class="section-divider" />
+
+          <label class="checkbox-row" for="opt-suggest">
+            <input type="checkbox" id="opt-suggest" />
+            <span>AIでファイル名・分類・要約を提案</span>
+          </label>
+
+          <div id="ai-settings-block" hidden>
+            <div class="field-row">
+              <label for="ai-provider">AIプロバイダ</label>
+              <select id="ai-provider" class="text-input">
+                <option value="auto" selected>自動（オンデバイス）</option>
+                <option value="heuristic">ルールベース</option>
+                <option value="openai-compat">OpenAI互換</option>
+              </select>
+            </div>
+
+            <div id="ai-openai-fields" hidden>
+              <div class="field-row">
+                <label for="ai-base-url">ベースURL</label>
+                <input type="text" id="ai-base-url" class="text-input" placeholder="https://…" autocomplete="off" spellcheck="false" />
+              </div>
+              <div class="field-row">
+                <label for="ai-model">モデル名</label>
+                <input type="text" id="ai-model" class="text-input" placeholder="model-id" autocomplete="off" spellcheck="false" />
+              </div>
+              <div class="field-row">
+                <label for="ai-key-env">APIキー環境変数</label>
+                <input type="text" id="ai-key-env" class="text-input" placeholder="PDFUKEI_AI_API_KEY" autocomplete="off" spellcheck="false" />
+              </div>
+              <div class="field-row">
+                <label for="ai-key-session">APIキー（メモリのみ）</label>
+                <input type="password" id="ai-key-session" class="text-input" placeholder="保存されません" autocomplete="off" spellcheck="false" />
+              </div>
+            </div>
+
+            <div id="comm-badge" class="comm-badge" hidden>
+              <span class="comm-spinner" aria-hidden="true"></span>
+              <span id="comm-badge-text">通信中…</span>
+            </div>
+
+            <div class="button-row">
+              <button type="button" id="btn-suggest" class="btn-secondary">選択中の提案を確認</button>
+              <button type="button" id="btn-open-comm-log" class="text-action">通信ログを開く（7日間保存）</button>
+            </div>
+
+            <div id="proposal-card" class="proposal-card" hidden>
+              <div class="field-row">
+                <label for="proposal-filename">ファイル名案</label>
+                <input type="text" id="proposal-filename" class="text-input" autocomplete="off" spellcheck="false" />
+              </div>
+              <div class="proposal-meta">
+                <span id="proposal-category" class="category-badge"></span>
+                <span id="proposal-provider" class="provider-label"></span>
+              </div>
+              <p id="proposal-summary" class="proposal-summary"></p>
+              <p id="proposal-fallback" class="proposal-fallback" hidden></p>
+              <div class="button-row">
+                <button type="button" id="btn-approve-rename" class="btn-secondary">承認して出力名に使う</button>
+                <button type="button" id="btn-reject-rename" class="text-action">却下</button>
+              </div>
+            </div>
+
+            <label class="checkbox-row" for="opt-apply-rename">
+              <input type="checkbox" id="opt-apply-rename" />
+              <span>提案ファイル名で出力する（元PDFは不変）</span>
+            </label>
+            <p id="ai-status-line" class="status-line" aria-live="polite"></p>
+          </div>
+        </section>
+
         <footer class="run-footer">
           <div id="progress-box" class="progress-box" hidden>
             <div class="progress-text-row">

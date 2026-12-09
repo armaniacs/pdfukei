@@ -3797,6 +3797,7 @@ version = "0.9.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "lopdf",
  "pdfukei",
  "serde",
  "serde_json",
@@ -3804,6 +3805,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
+ "tempfile",
 ]
 
 [[package]]

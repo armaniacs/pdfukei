@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_BUNDLE="$ROOT_DIR/dist/pdfukei.app"
 
 echo "==> [GUI E2E 1/4] Checking frontend assets..."
-for f in index.html styles.css app.js settings.js; do
+for f in index.html styles.css app.js settings.js ai_metadata.js; do
   if [[ ! -s "$ROOT_DIR/gui/dist/$f" ]]; then
     echo "FAIL: missing or empty gui/dist/$f" >&2
     exit 1
@@ -13,7 +13,9 @@ for f in index.html styles.css app.js settings.js; do
 done
 node --check "$ROOT_DIR/gui/dist/app.js"
 node --check "$ROOT_DIR/gui/dist/settings.js"
+node --check "$ROOT_DIR/gui/dist/ai_metadata.js"
 node --test "$ROOT_DIR/gui/tests/settings.test.mjs"
+node --test "$ROOT_DIR/gui/tests/ai_metadata.test.mjs"
 
 echo "==> [GUI E2E 2/4] Running pdfukei-gui backend tests..."
 cargo test -p pdfukei-gui --manifest-path "$ROOT_DIR/Cargo.toml"
@@ -49,6 +51,19 @@ if [[ ! -x "$EXEC_BIN" ]]; then
   exit 1
 fi
 file "$EXEC_BIN" | grep -q "Mach-O"
+
+echo "==> [GUI E2E 4.5/4] Verifying bundled OCR model..."
+for model_file in \
+  "ocr-models/PP-OCRv6_small_det_onnx/inference.onnx" \
+  "ocr-models/PP-OCRv6_small_det_onnx/inference.yml" \
+  "ocr-models/PP-OCRv6_small_rec_onnx/inference.onnx" \
+  "ocr-models/PP-OCRv6_small_rec_onnx/inference.yml"; do
+  if [[ ! -s "$APP_BUNDLE/Contents/Resources/$model_file" ]]; then
+    echo "FAIL: missing bundled model file: $model_file" >&2
+    exit 1
+  fi
+done
+echo "    Bundled PP-OCRv6 small model present."
 
 if [[ ! -s "$ICON_FILE" ]]; then
   echo "FAIL: icon.icns missing: $ICON_FILE" >&2

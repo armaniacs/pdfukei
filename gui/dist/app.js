@@ -2,6 +2,23 @@
 
 import { DEFAULT_OPTIONS, loadSettings, saveSettings } from "./settings.js";
 import {
+  DEFAULT_AI_METADATA_SETTINGS,
+  buildBatchAiParams,
+  buildBatchOcrParams,
+  buildRenameOverrides,
+  buildSuggestParams,
+  clearSessionApiKey,
+  commFinished,
+  commStarted,
+  createCommState,
+  getSessionApiKey,
+  loadAiSettings,
+  sanitizeSuggestion,
+  saveAiSettings,
+  setRenameDecision,
+  setSessionApiKey,
+} from "./ai_metadata.js";
+import {
   buildIssueBody,
   detectOsInfo,
 } from "./report.js";
@@ -29,6 +46,12 @@ const state = {
   allowOverwrite: false,
   /** Backend CPU arch (e.g. "aarch64"), filled at startup; null in browser. */
   systemArch: null,
+  /** OCR + AI metadata settings (persisted; never contains secrets). */
+  aiSettings: structuredClone(DEFAULT_AI_METADATA_SETTINGS),
+  /** Per-file rename approvals: { [path]: { mode: "approved"|"rejected", name } }. Session-only. */
+  renameDecisions: {},
+  /** AI communication indicator state. */
+  comm: createCommState(),
   /** Recent raw error strings for issue reports (capped, redacted at build time). */
   recentErrors: [],
   /** Cache rendered PNG data URLs by `${path}::${pageNumber}` */
@@ -45,7 +68,34 @@ const el = {
   btnResetOutput: document.getElementById("btn-reset-output"),
   optOverwrite: document.getElementById("opt-overwrite"),
   outputDirLabel: document.getElementById("output-dir-label"),
-  queueCount: document.getElementById("queue-count"),
+  btnResetAi: document.getElementById("btn-reset-ai"),
+  optOcr: document.getElementById("opt-ocr"),
+  optOcrModel: document.getElementById("opt-ocr-model"),
+  ocrModelRow: document.getElementById("ocr-model-row"),
+  optForceOcr: document.getElementById("opt-force-ocr"),
+  forceOcrRow: document.getElementById("force-ocr-row"),
+  optSuggest: document.getElementById("opt-suggest"),
+  aiSettingsBlock: document.getElementById("ai-settings-block"),
+  aiProvider: document.getElementById("ai-provider"),
+  aiOpenaiFields: document.getElementById("ai-openai-fields"),
+  aiBaseUrl: document.getElementById("ai-base-url"),
+  aiModel: document.getElementById("ai-model"),
+  aiKeyEnv: document.getElementById("ai-key-env"),
+  aiKeySession: document.getElementById("ai-key-session"),
+  optApplyRename: document.getElementById("opt-apply-rename"),
+  commBadge: document.getElementById("comm-badge"),
+  commBadgeText: document.getElementById("comm-badge-text"),
+  btnSuggest: document.getElementById("btn-suggest"),
+  btnOpenCommLog: document.getElementById("btn-open-comm-log"),
+  proposalCard: document.getElementById("proposal-card"),
+  proposalFilename: document.getElementById("proposal-filename"),
+  proposalCategory: document.getElementById("proposal-category"),
+  proposalProvider: document.getElementById("proposal-provider"),
+  proposalSummary: document.getElementById("proposal-summary"),
+  proposalFallback: document.getElementById("proposal-fallback"),
+  btnApproveRename: document.getElementById("btn-approve-rename"),
+  btnRejectRename: document.getElementById("btn-reject-rename"),
+  aiStatusLine: document.getElementById("ai-status-line"),  queueCount: document.getElementById("queue-count"),
   fileQueue: document.getElementById("file-queue"),
 
   directionGroup: document.getElementById("direction-group"),
@@ -677,6 +727,130 @@ function scheduleReinspect() {
   }, 220);
 }
 
+function persistAiSettings() {
+  // Secrets are never part of state.aiSettings; the module allowlists keys.
+  saveAiSettings(state.aiSettings);
+}
+
+function setAiStatus(text, isError = false) {
+  if (!el.aiStatusLine) return;
+  el.aiStatusLine.textContent = text ?? "";
+  el.aiStatusLine.classList.toggle("is-error", isError === true);
+}
+
+function applyAiSettingsToDom() {
+  const { ocr, ai } = state.aiSettings;
+  if (el.optOcr) el.optOcr.checked = ocr.enabled === true;
+  if (el.optOcrModel) el.optOcrModel.value = ocr.model;
+  if (el.optForceOcr) el.optForceOcr.checked = ocr.forceOcr === true;
+  if (el.optSuggest) el.optSuggest.checked = ai.suggest === true;
+  if (el.aiProvider) el.aiProvider.value = ai.provider;
+  if (el.aiBaseUrl) el.aiBaseUrl.value = ai.baseUrl;
+  if (el.aiModel) el.aiModel.value = ai.model;
+  if (el.aiKeyEnv) el.aiKeyEnv.value = ai.keyEnv;
+  if (el.optApplyRename) el.optApplyRename.checked = ai.applyRename === true;
+  syncAiVisibility();
+}
+
+function syncAiVisibility() {
+  const ocrOn = state.aiSettings.ocr.enabled === true;
+  const aiOn = state.aiSettings.ai.suggest === true;
+  if (el.ocrModelRow) el.ocrModelRow.hidden = !ocrOn;
+  if (el.forceOcrRow) el.forceOcrRow.hidden = !ocrOn;
+  if (el.aiSettingsBlock) el.aiSettingsBlock.hidden = !aiOn;
+  const openai = aiOn && state.aiSettings.ai.provider === "openai-compat";
+  if (el.aiOpenaiFields) el.aiOpenaiFields.hidden = !openai;
+  if (!aiOn && el.proposalCard) {
+    el.proposalCard.hidden = true;
+  }
+}
+
+function refreshCommBadge() {
+  if (!el.commBadge) return;
+  const active = state.comm.phase === "active";
+  el.commBadge.hidden = !active && state.comm.phase === "idle";
+  if (active) {
+    const host = state.comm.host ? ` ${state.comm.host}` : "";
+    if (el.commBadgeText) el.commBadgeText.textContent = `通信中…${host} (モデル: ${state.comm.model || "?"})`;
+  } else if (state.comm.phase === "done") {
+    if (el.commBadgeText) {
+      el.commBadgeText.textContent =
+        state.comm.status != null ? `通信完了 (${state.comm.status})` : "通信終了";
+    }
+  }
+}
+
+function renderProposalCard(item, suggestion) {
+  if (!el.proposalCard) return;
+  if (!suggestion) {
+    el.proposalCard.hidden = true;
+    return;
+  }
+  el.proposalCard.hidden = false;
+  if (el.proposalFilename) el.proposalFilename.value = suggestion.suggestedFilename;
+  if (el.proposalCategory) el.proposalCategory.textContent = suggestion.category || "その他";
+  if (el.proposalProvider) {
+    el.proposalProvider.textContent = `via ${suggestion.providerUsed || "?"}`;
+  }
+  if (el.proposalSummary) el.proposalSummary.textContent = suggestion.summary || "";
+  if (el.proposalFallback) {
+    if (suggestion.fallbackReason) {
+      el.proposalFallback.hidden = false;
+      el.proposalFallback.textContent = `フォールバック: ${suggestion.fallbackReason}`;
+    } else {
+      el.proposalFallback.hidden = true;
+      el.proposalFallback.textContent = "";
+    }
+  }
+  const decision = item ? state.renameDecisions[item.path] : null;
+  setAiStatus(
+    decision?.mode === "approved"
+      ? "承認済み: 実行時にこのファイル名で出力します"
+      : decision?.mode === "rejected"
+        ? "却下済み: 既定のファイル名で出力します"
+        : "内容を確認し、承認または却下してください"
+  );
+}
+
+async function runSuggestPreview() {
+  const item = state.queue.find((q) => q.path === state.selectedPath);
+  if (!item || !invoke) return;
+  setAiStatus("提案を生成しています…");
+  if (el.proposalCard) el.proposalCard.hidden = true;
+  try {
+    const params = buildSuggestParams({
+      filePath: item.path,
+      options: state.options,
+      pageOverrides: item.overrides,
+      ocr: state.aiSettings.ocr,
+      ai: state.aiSettings.ai,
+      sessionKey: getSessionApiKey(),
+    });
+    const raw = await invoke("suggest_metadata", params);
+    const suggestion = sanitizeSuggestion(raw);
+    if (!suggestion) {
+      throw new Error("提案の形式が不正です");
+    }
+    renderProposalCard(item, suggestion);
+    appendLog(`[AI提案] ${item.name}: ${suggestion.suggestedFilename} [${suggestion.category}] (${suggestion.providerUsed})`);
+  } catch (err) {
+    setAiStatus(`提案の生成に失敗しました: ${err}`, true);
+    appendLog(`[AI提案失敗] ${item.name}: ${err}`, "error");
+  }
+}
+
+async function openCommLog() {
+  if (!invoke) return;
+  setAiStatus("通信ログフォルダを開いています…");
+  try {
+    const dir = await invoke("get_ai_comm_log_dir");
+    await invoke("reveal_in_finder", { path: dir });
+    setAiStatus("");
+  } catch (err) {
+    setAiStatus(`通信ログを開けませんでした: ${err}`, true);
+  }
+}
+
 async function runBatchSplit() {
   if (state.busy || state.queue.length === 0 || !invoke) return;
   state.busy = true;
@@ -704,6 +878,12 @@ async function runBatchSplit() {
       options: state.options,
       fileOverrides,
       force: state.allowOverwrite === true,
+      ocr: buildBatchOcrParams(state.aiSettings.ocr),
+      ai: buildBatchAiParams({
+        ai: state.aiSettings.ai,
+        sessionKey: getSessionApiKey(),
+        renameOverrides: buildRenameOverrides(state.renameDecisions),
+      }),
     });
 
     for (const fileRes of res.results) {
@@ -789,6 +969,98 @@ function wireEvents() {
     applyOptionsToDom();
     persistSettings();
     scheduleReinspect();
+  });
+
+  el.btnResetAi.addEventListener("click", () => {
+    state.aiSettings = structuredClone(DEFAULT_AI_METADATA_SETTINGS);
+    state.renameDecisions = {};
+    clearSessionApiKey();
+    if (el.aiKeySession) el.aiKeySession.value = "";
+    applyAiSettingsToDom();
+    persistAiSettings();
+    setAiStatus("");
+  });
+
+  const readAiSettingsFromDom = () => {
+    state.aiSettings = {
+      ocr: {
+        enabled: el.optOcr?.checked === true,
+        model: el.optOcrModel?.value === "medium" ? "medium" : "small",
+        minScore: state.aiSettings.ocr.minScore,
+        forceOcr: el.optForceOcr?.checked === true,
+      },
+      ai: {
+        suggest: el.optSuggest?.checked === true,
+        provider: el.aiProvider?.value ?? "auto",
+        baseUrl: el.aiBaseUrl?.value.trim() ?? "",
+        model: el.aiModel?.value.trim() ?? "",
+        keyEnv: el.aiKeyEnv?.value.trim() || "PDFUKEI_AI_API_KEY",
+        timeoutSecs: state.aiSettings.ai.timeoutSecs,
+        applyRename: el.optApplyRename?.checked === true,
+      },
+    };
+  };
+
+  el.optOcr.addEventListener("change", () => {
+    readAiSettingsFromDom();
+    persistAiSettings();
+    syncAiVisibility();
+  });
+
+  el.optOcrModel.addEventListener("change", () => {
+    readAiSettingsFromDom();
+    persistAiSettings();
+  });
+
+  el.optForceOcr.addEventListener("change", () => {
+    readAiSettingsFromDom();
+    persistAiSettings();
+  });
+
+  el.optSuggest.addEventListener("change", () => {
+    readAiSettingsFromDom();
+    persistAiSettings();
+    syncAiVisibility();
+  });
+
+  el.aiProvider.addEventListener("change", () => {
+    readAiSettingsFromDom();
+    persistAiSettings();
+    syncAiVisibility();
+  });
+
+  for (const input of [el.aiBaseUrl, el.aiModel, el.aiKeyEnv, el.optApplyRename]) {
+    input?.addEventListener("change", () => {
+      readAiSettingsFromDom();
+      persistAiSettings();
+    });
+  }
+
+  el.aiKeySession.addEventListener("input", () => {
+    // Session-only: stored in module memory, never persisted.
+    setSessionApiKey(el.aiKeySession.value);
+  });
+
+  el.btnSuggest.addEventListener("click", () => runSuggestPreview());
+  el.btnOpenCommLog.addEventListener("click", () => openCommLog());
+
+  el.btnApproveRename.addEventListener("click", () => {
+    const item = state.queue.find((q) => q.path === state.selectedPath);
+    if (!item || !el.proposalFilename) return;
+    const name = el.proposalFilename.value.trim();
+    if (!name) {
+      setAiStatus("ファイル名案が空です", true);
+      return;
+    }
+    state.renameDecisions = setRenameDecision(state.renameDecisions, item.path, "approved", name);
+    setAiStatus("承認しました: 実行時にこのファイル名で出力します");
+  });
+
+  el.btnRejectRename.addEventListener("click", () => {
+    const item = state.queue.find((q) => q.path === state.selectedPath);
+    if (!item) return;
+    state.renameDecisions = setRenameDecision(state.renameDecisions, item.path, "rejected");
+    setAiStatus("却下しました: 既定のファイル名で出力します");
   });
 
   el.optDropBlank.addEventListener("change", () => {
@@ -957,6 +1229,16 @@ function wireEvents() {
       el.progressPercent.textContent = `${pct}%`;
       el.progressLabel.textContent = p.message;
     });
+    listen("pdfukei://ai-network-status", (event) => {
+      const p = event.payload;
+      if (!p) return;
+      if (p.active) {
+        state.comm = commStarted(state.comm, { host: p.host, model: p.model });
+      } else {
+        state.comm = commFinished(state.comm, { status: p.status ?? null });
+      }
+      refreshCommBadge();
+    });
   }
 }
 
@@ -1066,8 +1348,11 @@ async function copyReportToClipboard(body) {
 const restored = loadSettings();
 state.options = { ...restored.options };
 state.outputDir = restored.outputDir;
+state.aiSettings = loadAiSettings();
+clearSessionApiKey();
 applyOptionsToDom();
 applyOutputDirToDom();
+applyAiSettingsToDom();
 wireEvents();
 renderQueue();
 

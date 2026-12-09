@@ -47,8 +47,10 @@ check: ## Run fmt check, clippy, JS, shell, Python and JSON syntax checks
 	node --check gui/dist/app.js
 	node --check gui/dist/report.js
 	node --check gui/dist/settings.js
+	node --check gui/dist/ai_metadata.js
 	node --test gui/tests/report.test.mjs
 	node --test gui/tests/settings.test.mjs
+	node --test gui/tests/ai_metadata.test.mjs
 	node --test gui/tests/overwrite.test.mjs
 	bash -n scripts/build-macos-app.sh
 	bash -n scripts/e2e-gui.sh

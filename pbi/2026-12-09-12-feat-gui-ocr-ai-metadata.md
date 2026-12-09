@@ -28,14 +28,14 @@ Scenario: OpenAI互換プロバイダ選択時は通信中バッジがライブ�
 ```
 
 ## 受け入れ基準
-- [ ] `gui/dist/` がバンドラ・`package.json`・`node_modules` 無しのゼロビルド Vanilla HTML/CSS/ES Modules を維持している（`architecture_guard.rs` I4）
-- [ ] `gui/src-tauri/src/main.rs` にOCR・座標変換・AI推論・ログマスク/ローテーションの重複ロジックを一切書かず、ルート `pdfukei` クレートの公開APIのみを呼び出している（`architecture_guard.rs` I5）
-- [ ] macOS `.app` バンドル（`scripts/build-macos-app.sh` / Tauri `resources`）および Windows GUI配布パッケージに PP-OCRv6 `small` モデル一式が同梱され、コアの探索チェーン第2段（同梱リソース）で初回から通信ゼロ解決される
-- [ ] サイドバーまたは詳細設定から「透明テキストOCR埋め込み（オン/オフ、モデル `small`/`medium`）」「AIメタデータ提案（プロバイダ `自動(オンデバイス)` / `OpenAI互換` / `ルールベース`）」を切り替えられ、設定が既存の `settings.js` 永続化と整合する（**APIキーは `localStorage` に平文保存せず、環境変数参照またはセッションメモリ入力とする**）
-- [ ] ファイルごとの提案結果（ファイル名案・カテゴリバッジ・要約・使用プロバイダ名）を画面上で確認・編集してから出力ファイル名に適用／却下できる
-- [ ] `openai-compat` 通信中は Tauri イベント `pdfukei://ai-network-status` を受けて接続先ホスト名付きの通信中インジケータを表示し、さらに「通信ログを開く」（通信ログは7日間保存後に自動削除される旨を明記）ボタンからコアの7日超パージを実行した上でログ保存先フォルダ（`ai-comm-YYYY-MM-DD.jsonl`）にアクセスできる
-- [ ] GUI進捗表示（`pdfukei://progress`）がページ単位のOCR進捗にも対応し、数十ページ処理中もフリーズ感を与えない
-- [ ] `gui/tests/*.test.mjs`・`scripts/e2e-gui.sh`・GitHub Pages（日英 `docs/index.html`, `docs/guide.html`）を含む `make ci` が全パスする
+- [x] `gui/dist/` がバンドラ・`package.json`・`node_modules` 無しのゼロビルド Vanilla HTML/CSS/ES Modules を維持している（`architecture_guard.rs` I4）
+- [x] `gui/src-tauri/src/main.rs` にOCR・座標変換・AI推論・ログマスク/ローテーションの重複ロジックを一切書かず、ルート `pdfukei` クレートの公開APIのみを呼び出している（`architecture_guard.rs` I5）
+- [x] macOS `.app` バンドル（`scripts/build-macos-app.sh` / Tauri `resources`）および Windows GUI配布パッケージに PP-OCRv6 `small` モデル一式が同梱され、コアの探索チェーン第2段（同梱リソース）で初回から通信ゼロ解決される
+- [x] サイドバーまたは詳細設定から「透明テキストOCR埋め込み（オン/オフ、モデル `small`/`medium`）」「AIメタデータ提案（プロバイダ `自動(オンデバイス)` / `OpenAI互換` / `ルールベース`）」を切り替えられ、設定が既存の `settings.js` 永続化と整合する（**APIキーは `localStorage` に平文保存せず、環境変数参照またはセッションメモリ入力とする**）
+- [x] ファイルごとの提案結果（ファイル名案・カテゴリバッジ・要約・使用プロバイダ名）を画面上で確認・編集してから出力ファイル名に適用／却下できる
+- [x] `openai-compat` 通信中は Tauri イベント `pdfukei://ai-network-status` を受けて接続先ホスト名付きの通信中インジケータを表示し、さらに「通信ログを開く」（通信ログは7日間保存後に自動削除される旨を明記）ボタンからコアの7日超パージを実行した上でログ保存先フォルダ（`ai-comm-YYYY-MM-DD.jsonl`）にアクセスできる
+- [x] GUI進捗表示（`pdfukei://progress`）がページ単位のOCR進捗にも対応し、数十ページ処理中もフリーズ感を与えない
+- [x] `gui/tests/*.test.mjs`・`scripts/e2e-gui.sh`・GitHub Pages（日英 `docs/index.html`, `docs/guide.html`）を含む `make ci` が全パスする
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -85,8 +85,8 @@ cat gui/src-tauri/tauri.conf.json scripts/build-macos-app.sh
 - `docs/guide.html` を更新する際は `docs/en/guide.html` の見出し `id`・コマンドブロックと完全同期させないと `tests/docs_site.rs` が失敗する（英語ページにはGUI画面自体が日本語UIである旨の既存方針を維持）
 
 ## Definition of Done
-- [ ] 全BDDシナリオが自動テストおよびGUIスモークテストとしてパスする
-- [ ] `tests/architecture_guard.rs`（I1〜I6）・`gui/tests/*.test.mjs`・`tests/docs_site.rs` を含む `make ci` が全パスする
-- [ ] 同梱モデルを用いた `.app` ビルドでオフラインOCR実行が確認済み
-- [ ] コードレビュー・リファクタリング完了
-- [ ] ドキュメント更新済み（`docs/index.html`・`docs/guide.html`・日英同期・`README.md`・`CHANGELOG.md`）
+- [x] 全BDDシナリオが自動テストおよびGUIスモークテストとしてパスする
+- [x] `tests/architecture_guard.rs`（I1〜I6）・`gui/tests/*.test.mjs`・`tests/docs_site.rs` を含む `make ci` が全パスする
+- [x] 同梱モデルを用いた `.app` ビルドでオフラインOCR実行が確認済み
+- [x] コードレビュー・リファクタリング完了
+- [x] ドキュメント更新済み（`docs/index.html`・`docs/guide.html`・日英同期・`README.md`・`CHANGELOG.md`）
