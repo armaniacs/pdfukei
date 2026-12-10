@@ -473,8 +473,13 @@ fn embed_and_save(
     force_ocr: bool,
 ) -> Result<()> {
     if let Some(ocr) = ocr_result {
-        embed_transparent_text_layer(doc, &report.output_layout, &ocr.pages, TextEmbedMode::from(force_ocr))
-            .map_err(|e| pdfukei::PdfukeiError::TransparentText(format!("{e:#}")))?;
+        embed_transparent_text_layer(
+            doc,
+            &report.output_layout,
+            &ocr.pages,
+            TextEmbedMode::from(force_ocr),
+        )
+        .map_err(|e| pdfukei::PdfukeiError::TransparentText(format!("{e:#}")))?;
     }
     save_split_document(input, output_path, doc)?;
     Ok(())

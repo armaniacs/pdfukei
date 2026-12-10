@@ -13,7 +13,9 @@ use lopdf::{Document, Object, ObjectId, Stream, dictionary};
 
 use pdfukei::geometry::{PdfRect, Rotation};
 use pdfukei::ocr::{OcrPageResult, OcrTextLine};
-use pdfukei::pdf_text::{TextEmbedMode, embed_transparent_text_layer, has_existing_text_operations};
+use pdfukei::pdf_text::{
+    TextEmbedMode, embed_transparent_text_layer, has_existing_text_operations,
+};
 use pdfukei::splitter::{OutputPageLayout, SplitOptions, split_pdf_bytes};
 
 const DPI_PX_PER_PT: f64 = 2.0;
@@ -560,13 +562,7 @@ fn rotate_90_placement_matches_display_geometry() {
             false,
         )],
     )];
-    embed_transparent_text_layer(
-        &mut doc,
-        &[layout],
-        &pages,
-        TextEmbedMode::KeepExisting,
-    )
-    .unwrap();
+    embed_transparent_text_layer(&mut doc, &[layout], &pages, TextEmbedMode::KeepExisting).unwrap();
 
     // Display pt rect: dx 100..200, dy 100..150.
     // Deg90 inverse: x = x0+dy -> 100..150, y = y0+dx -> 100..200.
@@ -648,7 +644,10 @@ fn replace_mode_strips_old_text_then_embeds_fresh_ocr() {
     let overlay = stream_bytes(&doc, refs[1]);
     let text = extract_overlay_text(&doc, &overlay);
     assert!(text.contains("あたらしい"), "got: {text:?}");
-    assert!(!text.contains("existing"), "old text must be gone, got: {text:?}");
+    assert!(
+        !text.contains("existing"),
+        "old text must be gone, got: {text:?}"
+    );
 
     // Page 2 keeps pristine bytes (no lines → skipped, never stripped).
     let page2 = stream_bytes(&doc, contents_refs(&doc, page_ids[1])[0]);

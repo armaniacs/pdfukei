@@ -320,7 +320,7 @@ impl From<bool> for TextEmbedMode {
 
 /// Append transparent-text overlays for `ocr_pages` to the already-split `doc`.
 ///
-/// Pages that already carry text are skipped unless `force_ocr` is set; pages
+/// Pages that already carry text are skipped unless `mode` is `ReplaceExisting`; pages
 /// without OCR lines are always skipped. Returns per-page outcome counts.
 /// When nothing needs embedding, the document is left completely untouched
 /// (no font objects are added).
@@ -648,11 +648,7 @@ mod tests {
         assert_eq!(stats.streams_rewritten, 1);
         assert!(!has_existing_text_operations(&doc, page_id).unwrap());
         let stream = doc.get_object(content_id).unwrap();
-        let decoded = stream
-            .as_stream()
-            .unwrap()
-            .decode_content()
-            .unwrap();
+        let decoded = stream.as_stream().unwrap().decode_content().unwrap();
         let names: Vec<&str> = decoded
             .operations
             .iter()
