@@ -1667,6 +1667,32 @@ mod tests {
             resolve_text_mode(None, None, "/a.pdf"),
             TextEmbedMode::KeepExisting
         );
+        // override map without this file falls back to global
+        assert_eq!(
+            resolve_text_mode(
+                Some(true),
+                Some(&{
+                    let mut m = BTreeMap::new();
+                    m.insert("/other.pdf".to_string(), false);
+                    m
+                }),
+                "/a.pdf"
+            ),
+            TextEmbedMode::ReplaceExisting
+        );
+        // override for this file wins over global
+        assert_eq!(
+            resolve_text_mode(
+                Some(false),
+                Some(&{
+                    let mut m = BTreeMap::new();
+                    m.insert("/a.pdf".to_string(), true);
+                    m
+                }),
+                "/a.pdf"
+            ),
+            TextEmbedMode::ReplaceExisting
+        );
     }
 
     #[test]
