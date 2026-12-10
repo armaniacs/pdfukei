@@ -374,6 +374,46 @@ fn e2e_dry_run_reports_text_layer_presence() {
 }
 
 #[test]
+fn e2e_batch_dry_run_reports_text_layer_per_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let text_path = dir.path().join("text.pdf");
+    std::fs::write(&text_path, build_text_layer_pdf()).unwrap();
+    let blank_path = dir.path().join("blank.pdf");
+    std::fs::write(&blank_path, build_spread_scan_pdf()).unwrap();
+
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--dry-run",
+            "--format",
+            "json",
+            "--no-split",
+            text_path.to_str().unwrap(),
+            blank_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei");
+    assert!(
+        out.status.success(),
+        "expected exit 0, stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let results = json["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2, "expected two batch results");
+    let layer_for = |name: &str| {
+        results
+            .iter()
+            .find(|r| r["input"].as_str().unwrap().ends_with(name))
+            .unwrap_or_else(|| panic!("missing result for {name}"))
+            .pointer("/inspection/text_layer")
+            .unwrap_or_else(|| panic!("missing text_layer for {name}"))
+            .clone()
+    };
+    assert_eq!(layer_for("text.pdf")["pages_with_text"], 1);
+    assert_eq!(layer_for("blank.pdf")["pages_with_text"], 0);
+}
+
+#[test]
 fn e2e_cli_ocr_skips_text_pages_unless_force_ocr() {
     let dir = tempfile::tempdir().unwrap();
     let input_path = dir.path().join("text.pdf");

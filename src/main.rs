@@ -62,13 +62,7 @@ fn run_single(
             (Some(split_doc), ocr_result, text_layer)
         } else {
             // Presence display splits in-memory; never fails the inspection.
-            let raw_bytes = std::fs::read(input).map_err(|source| pdfukei::PdfukeiError::Io {
-                path: input.to_path_buf(),
-                source,
-            })?;
-            let text_layer = split_pdf_bytes(raw_bytes, options)
-                .ok()
-                .and_then(|(doc, report)| page_text_presence(&doc, &report.output_layout).ok());
+            let text_layer = best_effort_text_layer(input, options);
             (None, None, text_layer)
         };
         let metadata = match (ai_request, ocr_result.as_ref()) {
@@ -302,17 +296,7 @@ fn run_batch(
                     (Some(split_doc), ocr_res, text_layer)
                 } else {
                     // Presence display splits in-memory; never fails the inspection.
-                    let raw_bytes =
-                        std::fs::read(input).map_err(|source| pdfukei::PdfukeiError::Io {
-                            path: input.to_path_buf(),
-                            source,
-                        })?;
-                    let text_layer =
-                        split_pdf_bytes(raw_bytes, options)
-                            .ok()
-                            .and_then(|(doc, report)| {
-                                page_text_presence(&doc, &report.output_layout).ok()
-                            });
+                    let text_layer = best_effort_text_layer(input, options);
                     (None, None, text_layer)
                 };
                 let metadata = match (ai_request, ocr_res.as_ref()) {
@@ -363,15 +347,7 @@ fn run_batch(
                         insp_json["metadata"] = meta.to_json();
                     }
                     if let Some(ref pages) = text_layer {
-                        insp_json["text_layer"] = serde_json::json!({
-                            "pages_with_text": pages.iter().filter(|p| p.has_text_layer).count(),
-                            "total_output_pages": pages.len(),
-                            "pages": pages.iter().filter(|p| p.has_text_layer).map(|p| serde_json::json!({
-                                "output_page_number": p.output_page_number,
-                                "source_input_page": p.source_input_page,
-                                "has_text_layer": p.has_text_layer,
-                            })).collect::<Vec<_>>(),
-                        });
+                        insp_json["text_layer"] = text_layer_json(pages);
                     }
                     results.push(serde_json::json!({
                         "input": input.to_string_lossy(),
@@ -530,6 +506,32 @@ fn embed_and_save(
     Ok(())
 }
 
+/// Machine-readable embedded-text presence object for dry-run JSON output.
+fn text_layer_json(pages: &[TextLayerPage]) -> serde_json::Value {
+    serde_json::json!({
+        "pages_with_text": pages.iter().filter(|p| p.has_text_layer).count(),
+        "total_output_pages": pages.len(),
+        "pages": pages.iter().filter(|p| p.has_text_layer).map(|p| serde_json::json!({
+            "output_page_number": p.output_page_number,
+            "source_input_page": p.source_input_page,
+            "has_text_layer": p.has_text_layer,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+/// Best-effort embedded-text presence for dry-run display: splits in-memory
+/// and never fails the inspection (`None` means "not computed").
+fn best_effort_text_layer(input: &Path, options: &SplitOptions) -> Option<Vec<TextLayerPage>> {
+    let raw = std::fs::read(input)
+        .map_err(|source| pdfukei::PdfukeiError::Io {
+            path: input.to_path_buf(),
+            source,
+        })
+        .ok()?;
+    let (doc, report) = split_pdf_bytes(raw, options).ok()?;
+    page_text_presence(&doc, &report.output_layout).ok()
+}
+
 fn print_inspection(
     inspection: &pdfukei::preview::PdfInspection,
     ocr_result: Option<&OcrDocumentResult>,
@@ -548,15 +550,7 @@ fn print_inspection(
                 v["metadata"] = meta.to_json();
             }
             if let Some(pages) = text_layer {
-                v["text_layer"] = serde_json::json!({
-                    "pages_with_text": pages.iter().filter(|p| p.has_text_layer).count(),
-                    "total_output_pages": pages.len(),
-                    "pages": pages.iter().filter(|p| p.has_text_layer).map(|p| serde_json::json!({
-                        "output_page_number": p.output_page_number,
-                        "source_input_page": p.source_input_page,
-                        "has_text_layer": p.has_text_layer,
-                    })).collect::<Vec<_>>(),
-                });
+                v["text_layer"] = text_layer_json(pages);
             }
             println!("{v}");
         }
