@@ -23,7 +23,9 @@ use pdfukei::ocr::{
     DEFAULT_OCR_DPI, OcrModelVariant, OcrOptions, PureOnnxOcrBackend,
     extract_ocr_on_split_document, extract_ocr_on_split_document_with_progress,
 };
-use pdfukei::pdf_text::{TextEmbedMode, embed_transparent_text_layer, extract_document_text};
+use pdfukei::pdf_text::{
+    TextEmbedMode, embed_transparent_text_layer, extract_document_text, page_text_presence,
+};
 use pdfukei::preview::{inspect_pdf_file as core_inspect_pdf, render_page_preview_png};
 use pdfukei::splitter::{SplitOptions, save_split_document, split_pdf_bytes};
 use serde::{Deserialize, Serialize};
@@ -331,6 +333,23 @@ struct InspectResponse {
     effective_rtl: bool,
     direction_reason: String,
     pages: Vec<PageInspectionDto>,
+    text_layer: Option<TextLayerSummaryDto>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TextLayerPageDto {
+    output_page_number: usize,
+    source_input_page: usize,
+    has_text_layer: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TextLayerSummaryDto {
+    pages_with_text: usize,
+    total_output_pages: usize,
+    pages: Vec<TextLayerPageDto>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -431,6 +450,27 @@ async fn inspect_pdf_file(
                 log_line: pg.log_line,
             })
             .collect();
+        let text_layer = std::fs::read(&p)
+            .ok()
+            .and_then(|raw| split_pdf_bytes(raw, &core_opts).ok())
+            .map(|(doc, report)| {
+                let pages: Vec<TextLayerPageDto> = page_text_presence(&doc, &report.output_layout)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|pg| pg.has_text_layer)
+                    .map(|pg| TextLayerPageDto {
+                        output_page_number: pg.output_page_number,
+                        source_input_page: pg.source_input_page,
+                        has_text_layer: true,
+                    })
+                    .collect();
+                let total = report.output_layout.len();
+                TextLayerSummaryDto {
+                    pages_with_text: pages.len(),
+                    total_output_pages: total,
+                    pages,
+                }
+            });
         Ok(InspectResponse {
             file_name: file_name_of(&p),
             path,
@@ -442,6 +482,7 @@ async fn inspect_pdf_file(
             effective_rtl: inspection.effective_rtl,
             direction_reason: inspection.direction_reason,
             pages,
+            text_layer,
         })
     })
     .await
@@ -482,6 +523,7 @@ async fn process_batch(
     force: Option<bool>,
     ocr: Option<GuiOcrOptions>,
     ai: Option<GuiAiOptions>,
+    force_ocr_overrides: Option<BTreeMap<String, bool>>,
 ) -> Result<BatchResponse, String> {
     // Validate base options upfront.
     let _ = options.to_core(BTreeMap::new())?;
@@ -556,6 +598,7 @@ async fn process_batch(
                 ocr.as_ref(),
                 ai.as_ref(),
                 force,
+                force_ocr_overrides.as_ref(),
                 &mut used_names,
             ) {
                 Ok(FileSuccess {
@@ -672,6 +715,19 @@ fn emit_progress(
     );
 }
 
+/// Effective embed mode for one file: per-file override wins, else global flag.
+fn resolve_text_mode(
+    global_force_ocr: Option<bool>,
+    overrides: Option<&BTreeMap<String, bool>>,
+    file_str: &str,
+) -> TextEmbedMode {
+    let force = overrides
+        .and_then(|m| m.get(file_str))
+        .copied()
+        .unwrap_or(global_force_ocr.unwrap_or(false));
+    TextEmbedMode::from(force)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn process_single_file(
     app: &AppHandle,
@@ -685,6 +741,7 @@ fn process_single_file(
     ocr: Option<&GuiOcrOptions>,
     ai: Option<&GuiAiOptions>,
     force: bool,
+    force_ocr_overrides: Option<&BTreeMap<String, bool>>,
     used_names: &mut std::collections::HashSet<String>,
 ) -> Result<FileSuccess, String> {
     let mut core_opts = core_opts;
@@ -740,7 +797,11 @@ fn process_single_file(
             &mut doc,
             &report.output_layout,
             &extracted.pages,
-            TextEmbedMode::from(ocr_opts_gui.force_ocr),
+            resolve_text_mode(
+                ocr.as_ref().map(|o| o.force_ocr),
+                force_ocr_overrides,
+                file_str,
+            ),
         )
         .map_err(|e| format!("{:#}", format_gui_error(e)))?;
         ocr_result = Some(extracted);
@@ -1579,5 +1640,51 @@ mod tests {
                 "GUI message must be Japanese: {msg}"
             );
         }
+    }
+
+    #[test]
+    fn text_decision_resolves_per_file_over_global() {
+        use std::collections::BTreeMap;
+        // override wins
+        assert_eq!(
+            resolve_text_mode(
+                Some(true),
+                Some(&{
+                    let mut m = BTreeMap::new();
+                    m.insert("/a.pdf".to_string(), false);
+                    m
+                }),
+                "/a.pdf"
+            ),
+            TextEmbedMode::KeepExisting
+        );
+        // no override falls back to global
+        assert_eq!(
+            resolve_text_mode(Some(true), None, "/a.pdf"),
+            TextEmbedMode::ReplaceExisting
+        );
+        assert_eq!(
+            resolve_text_mode(None, None, "/a.pdf"),
+            TextEmbedMode::KeepExisting
+        );
+    }
+
+    #[test]
+    fn inspect_response_carries_text_layer_summary() {
+        let dto = TextLayerSummaryDto {
+            pages_with_text: 2,
+            total_output_pages: 4,
+            pages: vec![TextLayerPageDto {
+                output_page_number: 1,
+                source_input_page: 1,
+                has_text_layer: true,
+            }],
+        };
+        let json = serde_json::to_value(&dto).unwrap();
+        // DTOs are camelCase (like every other GUI DTO): pagesWithText, hasTextLayer.
+        assert_eq!(json["pagesWithText"], 2);
+        assert_eq!(json["totalOutputPages"], 4);
+        assert_eq!(json["pages"][0]["hasTextLayer"], true);
+        assert_eq!(json["pages"][0]["outputPageNumber"], 1);
     }
 }
