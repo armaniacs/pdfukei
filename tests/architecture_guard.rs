@@ -109,8 +109,10 @@ fn resolve_contents_bytes(doc: &Document, page_id: lopdf::ObjectId) -> Vec<u8> {
         .expect("decompress content stream")
 }
 
-/// I1: splitting must be lossless — only `CropBox` is rewritten, the page
-/// content streams are shared byte-for-byte (no recompression).
+/// I1: splitting must be lossless — only `CropBox` is rewritten. Lossless
+/// means image streams stay byte-identical (no recompression); content
+/// streams are shared byte-for-byte by the split itself, but OCR Replace
+/// mode (`--force-ocr`) may additionally drop text-showing operators.
 #[test]
 fn lossless_crop_split_shares_content_streams() {
     let input = build_wide_gutter_pdf();

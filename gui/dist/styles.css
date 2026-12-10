@@ -1330,3 +1330,15 @@ progress {
   color: var(--text-secondary);
   margin: 6px 0;
 }
+
+.text-layer-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--brand);
+  color: var(--brand-text);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}

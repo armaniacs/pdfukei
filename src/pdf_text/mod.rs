@@ -14,6 +14,7 @@ pub mod font;
 
 use std::collections::BTreeMap;
 
+use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, ObjectId, Stream, StringFormat, dictionary};
 
 use crate::geometry::Rotation;
@@ -39,8 +40,10 @@ const TEXT_SHOW_OPS: [&str; 4] = ["Tj", "TJ", "'", "\""];
 pub struct EmbedSummary {
     /// Pages that gained a transparent-text overlay.
     pub embedded_pages: usize,
-    /// Pages left untouched (pre-existing text without `--force-ocr`, or no lines).
+    /// Pages left untouched (no OCR lines, or pre-existing text in Keep mode).
     pub skipped_pages: usize,
+    /// Pages whose pre-existing text layer was stripped before embedding.
+    pub stripped_pages: usize,
 }
 
 /// Collect the direct content-stream ids of `page_id` (`Reference` or `Array`).
@@ -89,6 +92,67 @@ pub fn has_existing_text_operations(doc: &Document, page_id: ObjectId) -> Result
         }
     }
     Ok(false)
+}
+
+/// Outcome of [`strip_text_showing_operators`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StrippedStats {
+    /// Content streams rewritten.
+    pub streams_rewritten: usize,
+    /// Text-showing operations removed.
+    pub ops_removed: usize,
+}
+
+/// Remove text-showing operators (`Tj` / `TJ` / `'` / `"`) from every content
+/// stream of `page_id`, leaving all other operations (including empty
+/// `BT...ET` blocks and text-state operators) untouched.
+///
+/// Re-encoded with `set_plain_content`, so a stale `Filter` can never make
+/// viewers decompress plain bytes. Image `XObject`s are never touched.
+pub fn strip_text_showing_operators(
+    doc: &mut Document,
+    page_id: ObjectId,
+) -> Result<StrippedStats> {
+    let mut stats = StrippedStats::default();
+    for id in page_content_ids(doc, page_id)? {
+        let kept: Vec<Operation> = {
+            let stream = doc.get_object(id).map_err(|_| {
+                PdfukeiError::PdfStructure(format!("Failed to dereference content {id:?}"))
+            })?;
+            let stream = stream.as_stream().map_err(|_| {
+                PdfukeiError::PdfStructure(format!("Content {id:?} is not a stream"))
+            })?;
+            let decoded = stream.decode_content().map_err(|e| {
+                PdfukeiError::PdfStructure(format!("Failed to parse content stream {id:?}: {e}"))
+            })?;
+            decoded
+                .operations
+                .into_iter()
+                .filter(|op| {
+                    let keep = !TEXT_SHOW_OPS.contains(&op.operator.as_str());
+                    if !keep {
+                        stats.ops_removed += 1;
+                    }
+                    keep
+                })
+                .collect()
+        };
+        let bytes = Content { operations: kept }.encode().map_err(|e| {
+            PdfukeiError::PdfStructure(format!("Failed to re-encode content stream {id:?}: {e}"))
+        })?;
+        match doc.get_object_mut(id).map_err(|_| {
+            PdfukeiError::PdfStructure(format!("Failed to dereference content {id:?}"))
+        })? {
+            Object::Stream(s) => s.set_plain_content(bytes),
+            _ => {
+                return Err(PdfukeiError::PdfStructure(format!(
+                    "Content {id:?} is not a stream"
+                )));
+            }
+        }
+        stats.streams_rewritten += 1;
+    }
+    Ok(stats)
 }
 
 /// Format a PDF number: whole values as integers, others trimmed to 3 decimals.
@@ -231,9 +295,69 @@ fn build_overlay_stream(page: &OcrPageResult, font_cids: &BTreeMap<char, u32>) -
     out.into_bytes()
 }
 
+/// How [`embed_transparent_text_layer`] treats pages that already carry text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextEmbedMode {
+    /// Leave text pages untouched (previous default behavior).
+    #[default]
+    KeepExisting,
+    /// Strip the pre-existing text layer, then embed fresh OCR text.
+    /// Pages where OCR produced no lines are still left untouched (never
+    /// destroy the only text a page has).
+    ReplaceExisting,
+}
+
+impl From<bool> for TextEmbedMode {
+    /// Maps the legacy `--force-ocr` flag: `true` replaces, `false` keeps.
+    fn from(force_ocr: bool) -> Self {
+        if force_ocr {
+            Self::ReplaceExisting
+        } else {
+            Self::KeepExisting
+        }
+    }
+}
+
+/// Per-output-page text-layer presence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextLayerPage {
+    /// 1-based page index in the post-split output PDF.
+    pub output_page_number: usize,
+    /// 1-based page index in the original input PDF.
+    pub source_input_page: usize,
+    /// Whether the page already carries an embedded text layer.
+    pub has_text_layer: bool,
+}
+
+/// Report embedded-text presence for each post-split output page.
+pub fn page_text_presence(
+    doc: &Document,
+    output_layout: &[OutputPageLayout],
+) -> Result<Vec<TextLayerPage>> {
+    let page_map = doc.get_pages();
+    output_layout
+        .iter()
+        .map(|layout| {
+            let page_id = page_map
+                .get(&(layout.output_page_number as u32))
+                .ok_or_else(|| {
+                    PdfukeiError::PdfStructure(format!(
+                        "Output page {} missing from document page tree",
+                        layout.output_page_number
+                    ))
+                })?;
+            Ok(TextLayerPage {
+                output_page_number: layout.output_page_number,
+                source_input_page: layout.source_input_page,
+                has_text_layer: has_existing_text_operations(doc, *page_id)?,
+            })
+        })
+        .collect()
+}
+
 /// Append transparent-text overlays for `ocr_pages` to the already-split `doc`.
 ///
-/// Pages that already carry text are skipped unless `force_ocr` is set; pages
+/// Pages that already carry text are skipped unless `mode` is `ReplaceExisting`; pages
 /// without OCR lines are always skipped. Returns per-page outcome counts.
 /// When nothing needs embedding, the document is left completely untouched
 /// (no font objects are added).
@@ -241,7 +365,7 @@ pub fn embed_transparent_text_layer(
     doc: &mut Document,
     output_layout: &[OutputPageLayout],
     ocr_pages: &[OcrPageResult],
-    force_ocr: bool,
+    mode: TextEmbedMode,
 ) -> Result<EmbedSummary> {
     let page_map = doc.get_pages();
     let ocr_by_page: BTreeMap<usize, &OcrPageResult> = ocr_pages
@@ -252,6 +376,7 @@ pub fn embed_transparent_text_layer(
     // Decide per page first so a no-op run adds zero objects.
     let mut plan: Vec<(OutputPageLayout, &OcrPageResult)> = Vec::new();
     let mut skipped_pages = 0usize;
+    let mut stripped_pages = 0usize;
     for layout in output_layout {
         let page_id = page_map
             .get(&(layout.output_page_number as u32))
@@ -267,9 +392,17 @@ pub fn embed_transparent_text_layer(
             skipped_pages += 1;
             continue;
         }
-        if !force_ocr && has_existing_text_operations(doc, *page_id)? {
-            skipped_pages += 1;
-            continue;
+        let has_text = has_existing_text_operations(doc, *page_id)?;
+        match (mode, has_text) {
+            (_, false) => {}
+            (TextEmbedMode::KeepExisting, true) => {
+                skipped_pages += 1;
+                continue;
+            }
+            (TextEmbedMode::ReplaceExisting, true) => {
+                strip_text_showing_operators(doc, *page_id)?;
+                stripped_pages += 1;
+            }
         }
         plan.push((*layout, ocr.expect("checked above")));
     }
@@ -277,6 +410,7 @@ pub fn embed_transparent_text_layer(
         return Ok(EmbedSummary {
             embedded_pages: 0,
             skipped_pages,
+            stripped_pages,
         });
     }
 
@@ -407,12 +541,14 @@ pub fn embed_transparent_text_layer(
     Ok(EmbedSummary {
         embedded_pages,
         skipped_pages,
+        stripped_pages,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geometry::PdfRect;
     use lopdf::content::{Content, Operation};
 
     fn text_layer_doc() -> Document {
@@ -493,5 +629,140 @@ mod tests {
             pages[0]
         );
         assert_eq!(pages[1], "日本語");
+    }
+
+    #[test]
+    fn strip_removes_only_text_showing_operators() {
+        let mut doc = Document::with_version("1.7");
+        let ops = vec![
+            Operation::new("q", vec![]),
+            Operation::new("g", vec![Object::Real(0.5)]),
+            Operation::new(
+                "Tj",
+                vec![Object::String(b"old".to_vec(), StringFormat::Literal)],
+            ),
+            Operation::new(
+                "cm",
+                vec![
+                    Object::Integer(1),
+                    Object::Integer(0),
+                    Object::Integer(0),
+                    Object::Integer(1),
+                    Object::Integer(0),
+                    Object::Integer(0),
+                ],
+            ),
+            Operation::new(
+                "TJ",
+                vec![Object::Array(vec![
+                    Object::String(b"x".to_vec(), StringFormat::Literal),
+                    Object::Integer(-40),
+                ])],
+            ),
+            Operation::new(
+                "'",
+                vec![Object::String(b"y".to_vec(), StringFormat::Literal)],
+            ),
+            Operation::new(
+                "\"",
+                vec![
+                    Object::Integer(0),
+                    Object::Integer(0),
+                    Object::String(b"z".to_vec(), StringFormat::Literal),
+                ],
+            ),
+            Operation::new("Q", vec![]),
+        ];
+        let bytes = Content { operations: ops }.encode().unwrap();
+        let content_id = doc.add_object(Stream::new(dictionary! {}, bytes));
+        let page_id = doc.add_object(Object::Dictionary(dictionary! {
+            "Type" => "Page",
+            "Contents" => content_id,
+        }));
+
+        let stats = strip_text_showing_operators(&mut doc, page_id).unwrap();
+
+        assert_eq!(stats.ops_removed, 4);
+        assert_eq!(stats.streams_rewritten, 1);
+        assert!(!has_existing_text_operations(&doc, page_id).unwrap());
+        let stream = doc.get_object(content_id).unwrap();
+        let decoded = stream.as_stream().unwrap().decode_content().unwrap();
+        let names: Vec<&str> = decoded
+            .operations
+            .iter()
+            .map(|op| op.operator.as_str())
+            .collect();
+        assert_eq!(names, vec!["q", "g", "cm", "Q"]);
+    }
+
+    #[test]
+    fn page_text_presence_maps_each_output_page() {
+        let mut doc = Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let with_text = doc.add_object(Stream::new(
+            dictionary! {},
+            Content {
+                operations: vec![Operation::new(
+                    "Tj",
+                    vec![Object::String(b"hi".to_vec(), StringFormat::Literal)],
+                )],
+            }
+            .encode()
+            .unwrap(),
+        ));
+        let plain = doc.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
+        let mut mk_page = |contents| {
+            doc.add_object(Object::Dictionary(dictionary! {
+                "Type" => "Page",
+                "Parent" => pages_id,
+                "MediaBox" => vec![0.into(), 0.into(), 100.into(), 100.into()],
+                "Contents" => contents,
+            }))
+        };
+        let p1 = mk_page(with_text);
+        let p2 = mk_page(plain);
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![Object::Reference(p1), Object::Reference(p2)],
+                "Count" => 2,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+        let layout = vec![
+            OutputPageLayout {
+                output_page_number: 1,
+                source_input_page: 1,
+                crop_box: PdfRect::new(0.0, 0.0, 100.0, 100.0),
+                rotation: Rotation::Deg0,
+            },
+            OutputPageLayout {
+                output_page_number: 2,
+                source_input_page: 2,
+                crop_box: PdfRect::new(0.0, 0.0, 100.0, 100.0),
+                rotation: Rotation::Deg0,
+            },
+        ];
+        let presence = page_text_presence(&doc, &layout).unwrap();
+        assert_eq!(
+            presence,
+            vec![
+                TextLayerPage {
+                    output_page_number: 1,
+                    source_input_page: 1,
+                    has_text_layer: true
+                },
+                TextLayerPage {
+                    output_page_number: 2,
+                    source_input_page: 2,
+                    has_text_layer: false
+                },
+            ]
+        );
     }
 }

@@ -92,7 +92,7 @@ pdfukei [OPTIONS] <INPUT>...
 | `--ocr-model <VARIANT>` | `small` | OCR モデル（`small`: 約31MB / `medium`: 約139MBで高精度） |
 | `--ocr-model-dir <DIR>` | (なし) | PP-OCRv6 の ONNX モデル入りディレクトリを明示指定（未指定時は同梱→OS標準キャッシュの順に探索） |
 | `--ocr-min-score <FLOAT>` | `0.5` | OCR テキスト行を採用する信頼度のしきい値（範囲 `0.0..=1.0`、未満は除外） |
-| `--force-ocr` | `false` | 既にテキスト層があるページにも OCR 透明テキストを再埋め込みする |
+| `--force-ocr` | `false` | 既存テキスト層を除去して OCR 透明テキストに置き換える（未指定時は既存テキスト層を保持） |
 | `--suggest-metadata` | `false` | AIメタデータ提案（ファイル名案・カテゴリ・要約）を出力する（`--dry-run --format json` の `metadata` オブジェクトでも確認可） |
 | `--apply-rename` | `false` | 出力ファイル名を提案ファイル名に変更する（入力は変更しない。要 `--suggest-metadata`） |
 | `--ai-provider <PROVIDER>` | `auto` | メタデータ生成元（`auto`: Apple Intelligence（対応環境）→ヒューリスティック / `apple` / `heuristic`）。外部通信なし |

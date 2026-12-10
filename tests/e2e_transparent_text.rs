@@ -288,6 +288,131 @@ fn contents_len(doc: &Document, page_id: lopdf::ObjectId) -> usize {
     }
 }
 
+/// Concatenate every literal `Tj` string across all page content streams.
+///
+/// Unlike [`extract_embedded_text`] this reads raw bytes without `ToUnicode`
+/// decoding, so pre-existing text (e.g. the fixture's `Hello`) shows up
+/// verbatim while OCR overlay CIDs decode to garbage that never matches it.
+fn extract_full_text(doc: &Document, page_id: lopdf::ObjectId) -> String {
+    let mut out = String::new();
+    let dict = doc.get_dictionary(page_id).unwrap();
+    let refs: Vec<lopdf::ObjectId> = match dict.get(b"Contents").unwrap() {
+        Object::Array(arr) => arr.iter().map(|o| o.as_reference().unwrap()).collect(),
+        Object::Reference(id) => vec![*id],
+        other => panic!("unexpected Contents: {other:?}"),
+    };
+    for id in refs {
+        let bytes = doc
+            .get_object(id)
+            .unwrap()
+            .as_stream()
+            .unwrap()
+            .decompressed_content()
+            .unwrap();
+        let content = Stream::new(dictionary! {}, bytes).decode_content().unwrap();
+        for op in &content.operations {
+            if op.operator == "Tj"
+                && let Some(Object::String(b, _)) = op.operands.first()
+            {
+                out.push_str(&String::from_utf8_lossy(b));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn e2e_dry_run_reports_text_layer_presence() {
+    let dir = tempfile::tempdir().unwrap();
+    let input_path = dir.path().join("text.pdf");
+    std::fs::write(&input_path, build_text_layer_pdf()).unwrap();
+
+    // Text output carries the summary line.
+    let out = Command::new(pdfukei_bin())
+        .args(["--dry-run", input_path.to_str().unwrap()])
+        .output()
+        .expect("run pdfukei");
+    assert!(out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("Text layer: 1/1"),
+        "expected text-layer summary, got stdout={stdout:?} stderr={stderr:?}"
+    );
+
+    // JSON output carries the machine-readable object.
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--dry-run",
+            "--format",
+            "json",
+            input_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei");
+    assert!(out.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let layer = &json["text_layer"];
+    assert_eq!(layer["pages_with_text"], 1);
+    assert_eq!(layer["total_output_pages"], 1);
+    assert_eq!(layer["pages"][0]["has_text_layer"], true);
+    assert_eq!(layer["pages"][0]["output_page_number"], 1);
+
+    // A scan PDF without embedded text reports zero pages with text.
+    let blank_path = dir.path().join("blank.pdf");
+    std::fs::write(&blank_path, build_spread_scan_pdf()).unwrap();
+    let out = Command::new(pdfukei_bin())
+        .args(["--dry-run", "--no-split", blank_path.to_str().unwrap()])
+        .output()
+        .expect("run pdfukei");
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("Text layer: 0/1"),
+        "expected zero-text summary, got stdout={stdout:?}"
+    );
+}
+
+#[test]
+fn e2e_batch_dry_run_reports_text_layer_per_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let text_path = dir.path().join("text.pdf");
+    std::fs::write(&text_path, build_text_layer_pdf()).unwrap();
+    let blank_path = dir.path().join("blank.pdf");
+    std::fs::write(&blank_path, build_spread_scan_pdf()).unwrap();
+
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--dry-run",
+            "--format",
+            "json",
+            "--no-split",
+            text_path.to_str().unwrap(),
+            blank_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei");
+    assert!(
+        out.status.success(),
+        "expected exit 0, stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let results = json["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2, "expected two batch results");
+    let layer_for = |name: &str| {
+        results
+            .iter()
+            .find(|r| r["input"].as_str().unwrap().ends_with(name))
+            .unwrap_or_else(|| panic!("missing result for {name}"))
+            .pointer("/inspection/text_layer")
+            .unwrap_or_else(|| panic!("missing text_layer for {name}"))
+            .clone()
+    };
+    assert_eq!(layer_for("text.pdf")["pages_with_text"], 1);
+    assert_eq!(layer_for("blank.pdf")["pages_with_text"], 0);
+}
+
 #[test]
 fn e2e_cli_ocr_skips_text_pages_unless_force_ocr() {
     let dir = tempfile::tempdir().unwrap();
@@ -327,5 +452,19 @@ fn e2e_cli_ocr_skips_text_pages_unless_force_ocr() {
             if expect_overlay { 2 } else { 1 },
             "text page overlay expectation (force-ocr={expect_overlay})"
         );
+        // Replace semantics: --force-ocr strips the old text layer, keeping it
+        // means the old text survives verbatim.
+        let text = extract_full_text(&out_doc, page_id);
+        if expect_overlay {
+            assert!(
+                !text.contains("Hello"),
+                "old text must be stripped, got: {text:?}"
+            );
+        } else {
+            assert!(
+                text.contains("Hello"),
+                "kept text must survive, got: {text:?}"
+            );
+        }
     }
 }

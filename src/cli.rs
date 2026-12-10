@@ -150,7 +150,7 @@ pub struct Cli {
     #[arg(long, default_value_t = DEFAULT_OCR_MIN_SCORE, allow_hyphen_values = true)]
     pub ocr_min_score: f64,
 
-    /// Re-run OCR embedding even on pages that already carry a text layer
+    /// Replace embedded text with fresh OCR transparent text
     #[arg(long)]
     pub force_ocr: bool,
 

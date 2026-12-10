@@ -43,7 +43,7 @@
 
 ## 2. CLI 表面
 
-- `--dry-run`（テキスト）: 末尾に `Text: 3/10 出力ページにテキスト層あり（#2, #5, #7）` を追加。ゼロ件時も `Text: 0/10 ...` と出し、未検査との区別をつける。
+- `--dry-run`（テキスト）: 末尾に `Text layer: 3/10 output page(s) have embedded text (#2, #5, #7)` を追加。ゼロ件時も `Text layer: 0/10 output page(s) have embedded text` と出し、未検査との区別をつける。
 - `--dry-run --format json`: トップレベルに `text_layer` オブジェクトを追加する。`pages` はテキスト層ありのページのみ列挙する。既存キーは不変（後方互換）。
   ```json
   "text_layer": {
@@ -59,7 +59,7 @@
 
 ## 3. GUI 表面
 
-- `inspect_pdf_file` の `InspectResponse` に `textLayer` を追加する（`{pagesWithText, totalPages, pages: [{outputPageNumber, sourceInputPage, hasTextLayer}]}`、camelCase は既存DTOの慣例通り）。
+- `inspect_pdf_file` の `InspectResponse` に `textLayer` を追加する（`{pagesWithText, totalOutputPages, pages: [{outputPageNumber, sourceInputPage, hasTextLayer}]}`、camelCase は既存DTOの慣例通り）。
 - 表示2箇所:
   1. キューのファイル行: サマリバッジ「テキスト 3/10p」。
   2. プレビューパネル: ページ送り付近に「テキスト層あり」バッジ。

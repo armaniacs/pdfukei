@@ -293,7 +293,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 </section>
 <section id="ocr-ai-metadata" class="guide-section">
 <h2>5. OCR and AI metadata</h2>
-<p>Enable “Embed transparent-text OCR” in the “OCR &amp; AI” panel to embed Japanese transparent text into each output page (the bundled PP-OCRv6 small model works offline from the first run).</p>
+<p>Enable “Embed transparent-text OCR” in the “OCR &amp; AI” panel to embed Japanese transparent text into each output page (the bundled PP-OCRv6 small model works offline from the first run). Pages that already have a text layer are kept as-is by default and gain no OCR text. Turning on 「既存テキスト層を置き換える」 (Replace existing text layer; CLI: <code>--force-ocr</code>) removes the old text layer and replaces it with fresh OCR transparent text (selectable per file).</p>
 <p>Enable “Suggest filenames, categories, and summaries with AI” to preview content-based filename proposals, categories, and summaries in the proposal card via “Check the selected file”. You can edit the proposed filename, “Approve for output names” to apply it on the next run, or “Reject” to keep the default name (per file). Enabling “Output with suggested filenames” renames outputs per approval or proposal (input PDFs are never changed).</p>
 <ul>
 <li>The “Auto” AI provider uses on-device inference on supported Macs and built-in rules elsewhere (no network access).</li>

@@ -161,6 +161,41 @@ export function buildRenameOverrides(decisions) {
   return overrides;
 }
 
+// --- Per-file text decisions: { [path]: "keep" | "replace" } ---
+
+export function setTextDecision(decisions, path, mode) {
+  const next = { ...(decisions ?? {}) };
+  if (mode !== "keep" && mode !== "replace") {
+    delete next[path];
+    return next;
+  }
+  next[path] = mode;
+  return next;
+}
+
+export function clearTextDecision(decisions, path) {
+  const next = { ...(decisions ?? {}) };
+  delete next[path];
+  return next;
+}
+
+/**
+ * Build the `force_ocr_overrides` map for `process_batch`:
+ * "replace" -> true, "keep" -> false. Missing entries fall back
+ * to the global checkbox.
+ */
+export function buildTextOverrides(decisions) {
+  const overrides = {};
+  for (const [path, mode] of Object.entries(decisions ?? {})) {
+    if (mode === "replace") {
+      overrides[path] = true;
+    } else if (mode === "keep") {
+      overrides[path] = false;
+    }
+  }
+  return overrides;
+}
+
 // --- Communication indicator state machine ---
 
 export function createCommState() {
