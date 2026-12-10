@@ -9,7 +9,7 @@ export const AI_SETTINGS_STORAGE_KEY = "pdfukei.ai.settings.v1";
 
 export const DEFAULT_OCR_SETTINGS = Object.freeze({
   enabled: false,
-  model: "small",
+  model: "medium",
   minScore: 0.5,
   forceOcr: false,
 });

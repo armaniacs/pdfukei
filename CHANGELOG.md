@@ -20,9 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - BREAKING: `--force-ocr` now *replaces* the embedded text layer instead of overlaying on top of it. There is no overlay mode anymore; omit the flag to keep the original text
+- オンデバイス OCR の精度を大幅向上：デフォルトモデルを `medium`（PP-OCRv6）に変更し、モデル公式の検出後処理設定（`det_postprocess_from_model_config(true)`）・`det_limit_side_len=1536`・250 DPI（上限 4096px）を有効化。さらに極小ルビ（ふりがな）行の除外、非 JIS X 0208 簡体字→日本新字体正規化（例: `满`→`満`）、見出し混在時の行クラスタリングおよび段組ページ番号の読み順を改善
 - GUI の OCR・AI 支援がベータ版である旨を明示（サイドバーの見出しにベータバッジ＋注意書き、`README.md` の GUI 節も「ベータ」表記に更新）
 
 ### Fixed
+- 透明テキスト埋め込みで `Tf` と `Tm` の二重スケールにより実効フォントサイズが爆発し、`pdftotext` や macOS プレビュー等で文字が欠落・バラバラな順序で抽出される問題を修正（`1 Tf`＋表示空間基底ベクトルに基づく 4 回転×縦横統一 `Tm` 計算へ刷新し、`Deg180` の Y 座標反転バグも解消）
 - OCR を有効にすると2ページ目以降が白紙になる問題を修正（透明テキスト埋め込み時にインライン `/Resources` を全ページで使い回し、各ページ固有の `/XObject` 画像参照が失われていた。参照共有の場合のみ再利用し、インライン辞書はページごとに書き直す。回帰テスト付き）
 - GUI の「選択中の提案を確認」で AI プロバイダが自動（オンデバイス）のまま実行するとアプリが異常終了する問題を修正（Apple Intelligence ブリッジの Swift 連携フラグが GUI バイナリに引き継がれず、初回のオンデバイス推論で SIGABRT していた。`gui/src-tauri/build.rs` でも弱リンク＋ランタイムパスを付与し、 linkage の CLI/GUI  parity を `architecture_guard` で固定）
 - GUI の一括処理でも既存出力ファイルへの黙示上書きを拒否し、CLI と同一の上書きガードを適用（入力と同一パスの指定は常に拒否）

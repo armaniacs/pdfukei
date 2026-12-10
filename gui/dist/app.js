@@ -1046,7 +1046,7 @@ function wireEvents() {
     state.aiSettings = {
       ocr: {
         enabled: el.optOcr?.checked === true,
-        model: el.optOcrModel?.value === "medium" ? "medium" : "small",
+        model: el.optOcrModel?.value === "small" ? "small" : "medium",
         minScore: state.aiSettings.ocr.minScore,
         forceOcr: el.optForceOcr?.checked === true,
       },

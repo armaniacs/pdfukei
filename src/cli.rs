@@ -35,10 +35,10 @@ impl From<CliDirection> for DirectionMode {
 /// CLI PP-OCRv6 model size variant (`small` or `medium`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
 pub enum CliOcrModel {
-    /// PP-OCRv6 small (~31 MB; default balanced Japanese accuracy and speed)
-    #[default]
+    /// PP-OCRv6 small (~31 MB; faster lightweight model)
     Small,
-    /// PP-OCRv6 medium (~139 MB; higher accuracy)
+    /// PP-OCRv6 medium (~139 MB; default higher Japanese accuracy)
+    #[default]
     Medium,
 }
 
@@ -139,7 +139,7 @@ pub struct Cli {
     pub ocr: bool,
 
     /// PP-OCRv6 model size variant for on-device OCR (`small` or `medium`)
-    #[arg(long, value_enum, default_value_t = CliOcrModel::Small)]
+    #[arg(long, value_enum, default_value_t = CliOcrModel::Medium)]
     pub ocr_model: CliOcrModel,
 
     /// Explicit directory containing PP-OCRv6 ONNX models (`det/` and `rec/`)

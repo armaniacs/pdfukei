@@ -22,7 +22,7 @@ use crate::ocr::OcrPageResult;
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
 
-use coords::quad_to_user_bbox;
+use coords::line_text_matrix;
 use font::{build_glyphless_font, to_unicode_cmap};
 
 /// Resource name of the shared overlay font (avoids collisions with `/F1` etc.).
@@ -157,11 +157,17 @@ pub fn strip_text_showing_operators(
 
 /// Format a PDF number: whole values as integers, others trimmed to 3 decimals.
 fn fmt_num(v: f64) -> String {
+    let v = if v.abs() < 1e-9 { 0.0 } else { v };
     if v.is_finite() && v.fract() == 0.0 && v.abs() < 1e15 {
         format!("{}", v as i64)
     } else {
         let s = format!("{v:.3}");
-        s.trim_end_matches('0').trim_end_matches('.').to_string()
+        let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+        if trimmed == "-0" {
+            "0".to_string()
+        } else {
+            trimmed.to_string()
+        }
     }
 }
 
@@ -253,43 +259,34 @@ fn build_overlay_stream(page: &OcrPageResult, font_cids: &BTreeMap<char, u32>) -
         if line.text.is_empty() {
             continue;
         }
-        let (min_x, min_y, max_x, max_y) = quad_to_user_bbox(
+        let char_count = line.text.chars().count();
+        let [a, b, c, d, tx, ty] = line_text_matrix(
             &line.quad,
+            char_count,
+            line.vertical,
             page.crop_box,
             rotation,
             page.image_width_px,
             page.image_height_px,
         );
-        let mut cid_bytes: Vec<u8> = Vec::with_capacity(line.text.len() * 2);
-        for c in line.text.chars() {
+        let mut cid_bytes: Vec<u8> = Vec::with_capacity(char_count * 2);
+        for ch in line.text.chars() {
             let cid = font_cids
-                .get(&c)
+                .get(&ch)
                 .copied()
                 .expect("overlay font is built from the same page text");
             cid_bytes.extend_from_slice(&(cid as u16).to_be_bytes());
         }
         let hex: String = cid_bytes.iter().map(|b| format!("{b:02X}")).collect();
-        if line.vertical {
-            let size = (max_x - min_x).clamp(1.0, 144.0);
-            out.push_str(&format!(
-                "BT /{OVERLAY_FONT_RESOURCE_NAME} {} Tf 3 Tr 0 {} {} 0 {} {} Tm <{hex}> Tj ET\n",
-                fmt_num(size),
-                fmt_num(-size),
-                fmt_num(size),
-                fmt_num(min_x),
-                fmt_num(max_y),
-            ));
-        } else {
-            let size = (max_y - min_y).clamp(1.0, 144.0);
-            out.push_str(&format!(
-                "BT /{OVERLAY_FONT_RESOURCE_NAME} {} Tf 3 Tr {} 0 0 {} {} {} Tm <{hex}> Tj ET\n",
-                fmt_num(size),
-                fmt_num(size),
-                fmt_num(size),
-                fmt_num(min_x),
-                fmt_num(min_y),
-            ));
-        }
+        out.push_str(&format!(
+            "BT /{OVERLAY_FONT_RESOURCE_NAME} 1 Tf 3 Tr {} {} {} {} {} {} Tm <{hex}> Tj ET\n",
+            fmt_num(a),
+            fmt_num(b),
+            fmt_num(c),
+            fmt_num(d),
+            fmt_num(tx),
+            fmt_num(ty),
+        ));
     }
     out.push_str("Q\n");
     out.into_bytes()

@@ -107,7 +107,7 @@ struct GuiOcrOptions {
 }
 
 fn default_ocr_model() -> String {
-    "small".to_string()
+    OcrModelVariant::default().as_code().to_string()
 }
 
 fn default_ocr_min_score() -> f64 {

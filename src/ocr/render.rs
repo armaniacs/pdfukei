@@ -12,10 +12,10 @@ use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
 
 /// Default rasterization resolution (DPI) for OCR inference.
-pub const DEFAULT_OCR_DPI: f32 = 150.0;
+pub const DEFAULT_OCR_DPI: f32 = 250.0;
 
 /// Maximum pixel width or height of a rendered OCR page image to bound peak memory.
-const MAX_OCR_RENDER_DIM_PX: f32 = 3200.0;
+const MAX_OCR_RENDER_DIM_PX: f32 = 4096.0;
 
 /// Rasterized upright RGB image for a single post-split output page.
 #[derive(Debug, Clone)]

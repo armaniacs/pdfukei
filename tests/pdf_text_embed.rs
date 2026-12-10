@@ -396,25 +396,30 @@ fn embed_adds_searchable_overlay_without_touching_original_streams() {
         .collect();
     assert_eq!(image_before, image_after, "image streams must be untouched");
 
-    // Left page line px (100,100)-(900,200) at 2px/pt on a 500x600pt box:
-    // display pt (50,50)-(450,100) -> user (50,500)-(450,550), size 50.
+    // Left page line "日本語テスト" (6 chars): px (100,100)-(900,200) at 2px/pt on a 500x600pt box:
+    // display pt (50,50)-(450,100): width=400 (char_adv=66.667), height=50, baseline dy=90 -> user y=510.
+    // Tf must be 1 (no Tfs*Tm double scaling).
     let overlay0 = stream_bytes(&doc, contents_refs(&doc, page_ids[0])[1]);
-    let tm = decode_ops(&overlay0)
-        .into_iter()
-        .find(|op| op.operator == "Tm")
-        .expect("Tm op");
+    let ops0 = decode_ops(&overlay0);
+    let tf = ops0.iter().find(|op| op.operator == "Tf").expect("Tf op");
     assert_eq!(
-        tm.operands,
-        vec![
-            Object::Integer(50),
-            Object::Integer(0),
-            Object::Integer(0),
-            Object::Integer(50),
-            Object::Integer(50),
-            Object::Integer(500),
-        ],
-        "Tm must place the line baseline at user-space bottom-left with size=line height"
+        tf.operands[1],
+        Object::Integer(1),
+        "Tf size must be 1 so Tm alone encodes scale without Tfs*Tm double scaling"
     );
+    let tm = ops0.iter().find(|op| op.operator == "Tm").expect("Tm op");
+    let tm_vals: Vec<f64> = tm.operands.iter().map(obj_to_f64).collect();
+    assert_eq!(tm_vals.len(), 6);
+    assert!(
+        (tm_vals[0] - (400.0 / 6.0)).abs() < 1e-2,
+        "a={}",
+        tm_vals[0]
+    );
+    assert!((tm_vals[1] - 0.0).abs() < 1e-3, "b={}", tm_vals[1]);
+    assert!((tm_vals[2] - 0.0).abs() < 1e-3, "c={}", tm_vals[2]);
+    assert!((tm_vals[3] - 50.0).abs() < 1e-3, "d={}", tm_vals[3]);
+    assert!((tm_vals[4] - 50.0).abs() < 1e-3, "tx={}", tm_vals[4]);
+    assert!((tm_vals[5] - 510.0).abs() < 1e-3, "ty={}", tm_vals[5]);
 }
 
 #[test]
@@ -564,25 +569,34 @@ fn rotate_90_placement_matches_display_geometry() {
     )];
     embed_transparent_text_layer(&mut doc, &[layout], &pages, TextEmbedMode::KeepExisting).unwrap();
 
-    // Display pt rect: dx 100..200, dy 100..150.
-    // Deg90 inverse: x = x0+dy -> 100..150, y = y0+dx -> 100..200.
-    // Baseline at (100, 100), size = height 100.
+    // Display pt rect: dx 100..200 (width 100 across 3 chars -> 33.333pt/char),
+    // dy 100..150 (height 50pt, baseline dy = 150 - 0.2*50 = 140).
+    // Under /Rotate 90: e_right=(0,1), -e_down=(-1,0), origin=(140,100).
     let overlay = stream_bytes(&doc, contents_refs(&doc, page_id)[1]);
-    let tm = decode_ops(&overlay)
-        .into_iter()
-        .find(|op| op.operator == "Tm")
-        .expect("Tm op");
+    let ops = decode_ops(&overlay);
+    let tf = ops.iter().find(|op| op.operator == "Tf").expect("Tf op");
     assert_eq!(
-        tm.operands,
-        vec![
-            Object::Integer(100),
-            Object::Integer(0),
-            Object::Integer(0),
-            Object::Integer(100),
-            Object::Integer(100),
-            Object::Integer(100),
-        ]
+        tf.operands[1],
+        Object::Integer(1),
+        "Tf size must be 1 on rotated pages too"
     );
+    let tm = ops.iter().find(|op| op.operator == "Tm").expect("Tm op");
+    let vals: Vec<f64> = tm
+        .operands
+        .iter()
+        .map(|o| match o {
+            Object::Integer(i) => *i as f64,
+            Object::Real(r) => f64::from(*r),
+            other => panic!("expected number in Tm, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(vals.len(), 6);
+    assert!((vals[0] - 0.0).abs() < 1e-3, "a={}", vals[0]);
+    assert!((vals[1] - (100.0 / 3.0)).abs() < 1e-2, "b={}", vals[1]);
+    assert!((vals[2] - (-50.0)).abs() < 1e-3, "c={}", vals[2]);
+    assert!((vals[3] - 0.0).abs() < 1e-3, "d={}", vals[3]);
+    assert!((vals[4] - 140.0).abs() < 1e-3, "tx={}", vals[4]);
+    assert!((vals[5] - 100.0).abs() < 1e-3, "ty={}", vals[5]);
 }
 
 #[test]
@@ -652,4 +666,172 @@ fn replace_mode_strips_old_text_then_embeds_fresh_ocr() {
     // Page 2 keeps pristine bytes (no lines → skipped, never stripped).
     let page2 = stream_bytes(&doc, contents_refs(&doc, page_ids[1])[0]);
     assert_eq!(page2, orig_bytes, "untouched page must stay byte-identical");
+}
+
+fn obj_to_f64(o: &Object) -> f64 {
+    match o {
+        Object::Integer(i) => *i as f64,
+        Object::Real(r) => f64::from(*r),
+        other => panic!("expected PDF number, got {other:?}"),
+    }
+}
+
+fn user_to_display(ux: f64, uy: f64, crop: PdfRect, rot: Rotation) -> (f64, f64) {
+    match rot {
+        Rotation::Deg0 => (ux - crop.x0, crop.y1 - uy),
+        Rotation::Deg90 => (uy - crop.y0, ux - crop.x0),
+        Rotation::Deg180 => (crop.x1 - ux, uy - crop.y0),
+        Rotation::Deg270 => (crop.y1 - uy, crop.x1 - ux),
+    }
+}
+
+/// Regression: an exam cover page with `/Rotate 90` must emit non-overlapping
+/// display-space glyph bounding boxes (no `Tfs * Tm` double-scaling explosion,
+/// proper 90-degree text rotation) so spatial PDF extractors (`pdftotext`,
+/// Apple `PDFKit`) reconstruct the exact reading order from line 1 onward.
+#[test]
+fn exam_cover_rotate_90_preserves_display_bboxes_and_spatial_reading_order() {
+    let mut doc = Document::with_version("1.7");
+    let pages_id = doc.add_object(dictionary! {
+        "Type" => "Pages",
+        "Kids" => Vec::<Object>::new(),
+        "Count" => 0,
+    });
+    let image_id = add_test_image(&mut doc);
+    // Raw landscape MediaBox 842x595 with /Rotate 90 -> upright A4 portrait 595x842.
+    let page_id = add_page(
+        &mut doc,
+        pages_id,
+        image_id,
+        [0, 0, 842, 595],
+        Some(90),
+        false,
+    );
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(page_id)],
+            "Count" => 1,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+
+    let crop = PdfRect::new(0.0, 0.0, 842.0, 595.0);
+    let layout = OutputPageLayout {
+        output_page_number: 1,
+        source_input_page: 1,
+        crop_box: crop,
+        rotation: Rotation::Deg90,
+    };
+    let expected_lines = [
+        ("江戸川学園取手中学校", [300.0, 120.0, 900.0, 180.0]),
+        (
+            "2023年度 入学試験問題（第1回）",
+            [260.0, 210.0, 940.0, 260.0],
+        ),
+        ("社会", [480.0, 340.0, 720.0, 460.0]),
+        ("満点", [200.0, 520.0, 320.0, 560.0]),
+        ("50点", [360.0, 520.0, 480.0, 560.0]),
+    ];
+    let ocr_lines: Vec<OcrTextLine> = expected_lines
+        .iter()
+        .map(|(text, [x0, y0, x1, y1])| {
+            synth_line(
+                text,
+                [[*x0, *y0], [*x1, *y0], [*x1, *y1], [*x0, *y1]],
+                false,
+            )
+        })
+        .collect();
+    // synth_page uses 2px/pt on display 595x842 -> 1190x1684px.
+    let page = synth_page(1, crop, Rotation::Deg90, 595.0, 842.0, ocr_lines);
+
+    embed_transparent_text_layer(&mut doc, &[layout], &[page], TextEmbedMode::KeepExisting)
+        .expect("embed");
+
+    let overlay = stream_bytes(&doc, contents_refs(&doc, page_id)[1]);
+    let ops = decode_ops(&overlay);
+    let mut reconstructed: Vec<(f64, f64, f64, f64)> = Vec::new();
+    let mut cur_tfs = 0.0f64;
+    let mut cur_tm = [0.0f64; 6];
+    let mut line_idx = 0usize;
+    for op in &ops {
+        match op.operator.as_str() {
+            "Tf" => {
+                cur_tfs = obj_to_f64(&op.operands[1]);
+                assert!(
+                    (cur_tfs - 1.0).abs() < 1e-6,
+                    "Tfs must stay 1.0 to avoid double scaling, got {cur_tfs}"
+                );
+            }
+            "Tm" => {
+                for (k, v) in op.operands.iter().enumerate() {
+                    cur_tm[k] = obj_to_f64(v);
+                }
+            }
+            "Tj" => {
+                let n = expected_lines[line_idx].0.chars().count() as f64;
+                let [a, b, c, d, tx, ty] = cur_tm;
+                // Effective text rendering matrix Trm = diag(Tfs, Tfs) * Tm
+                let (ea, eb, ec, ed) = (cur_tfs * a, cur_tfs * b, cur_tfs * c, cur_tfs * d);
+                let mut min_dx = f64::INFINITY;
+                let mut min_dy = f64::INFINITY;
+                let mut max_dx = f64::NEG_INFINITY;
+                let mut max_dy = f64::NEG_INFINITY;
+                for u in [0.0, n] {
+                    for v in [-0.2, 0.8] {
+                        let ux = tx + ea * u + ec * v;
+                        let uy = ty + eb * u + ed * v;
+                        let (dx, dy) = user_to_display(ux, uy, crop, Rotation::Deg90);
+                        min_dx = min_dx.min(dx);
+                        min_dy = min_dy.min(dy);
+                        max_dx = max_dx.max(dx);
+                        max_dy = max_dy.max(dy);
+                    }
+                }
+                // Expected display pt = px / 2.0
+                let [ex0, ey0, ex1, ey1] = expected_lines[line_idx].1;
+                assert!((min_dx - ex0 / 2.0).abs() < 0.05, "line {line_idx} dx0");
+                assert!((min_dy - ey0 / 2.0).abs() < 0.05, "line {line_idx} dy0");
+                assert!((max_dx - ex1 / 2.0).abs() < 0.05, "line {line_idx} dx1");
+                assert!((max_dy - ey1 / 2.0).abs() < 0.05, "line {line_idx} dy1");
+                reconstructed.push((min_dx, min_dy, max_dx, max_dy));
+                line_idx += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(reconstructed.len(), expected_lines.len());
+    // Distinct vertical rows must not overlap vertically (the old 225pt+ bug caused massive overlap).
+    assert!(reconstructed[0].3 < reconstructed[1].1);
+    assert!(reconstructed[1].3 < reconstructed[2].1);
+    assert!(reconstructed[2].3 < reconstructed[3].1);
+    // Row 4 ("満点" and "50点") sits side-by-side left-to-right on the same row.
+    assert!((reconstructed[3].1 - reconstructed[4].1).abs() < 0.1);
+    assert!(reconstructed[3].2 < reconstructed[4].0);
+
+    // Spatial sort (top-to-bottom, left-to-right) reproduces exact cover reading order.
+    let mut order: Vec<usize> = (0..reconstructed.len()).collect();
+    order.sort_by(|&i, &j| {
+        let yi = (reconstructed[i].1 / 10.0).round() as i64;
+        let yj = (reconstructed[j].1 / 10.0).round() as i64;
+        yi.cmp(&yj)
+            .then_with(|| reconstructed[i].0.partial_cmp(&reconstructed[j].0).unwrap())
+    });
+    let ordered_texts: Vec<&str> = order.into_iter().map(|i| expected_lines[i].0).collect();
+    assert_eq!(
+        ordered_texts,
+        vec![
+            "江戸川学園取手中学校",
+            "2023年度 入学試験問題（第1回）",
+            "社会",
+            "満点",
+            "50点",
+        ]
+    );
 }

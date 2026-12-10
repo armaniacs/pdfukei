@@ -3,6 +3,7 @@
 pub mod model_store;
 pub mod reading_order;
 pub mod render;
+pub mod text_normalize;
 
 use std::path::{Path, PathBuf};
 
@@ -20,9 +21,16 @@ pub use model_store::{
 };
 pub use reading_order::{OcrRawLine, OcrTextLine, filter_and_sort_lines};
 pub use render::{DEFAULT_OCR_DPI, RenderedOcrPage, render_split_document_pages};
+pub use text_normalize::normalize_ocr_text;
 
 /// Default minimum CTC token confidence threshold (`[0.0, 1.0]`).
 pub const DEFAULT_OCR_MIN_SCORE: f64 = 0.5;
+
+/// Default detection max side length (`det_limit_side_len`) passed to `pure-onnx-ocr`.
+///
+/// Higher than the library's 960px default so small Japanese kana (`っ`, `ー`)
+/// and dense exam layouts remain crisp during DBNet text detection.
+pub const DEFAULT_OCR_DET_LIMIT_SIDE_LEN: u32 = 1536;
 
 /// User-configurable options for on-device OCR extraction.
 #[derive(Debug, Clone)]
@@ -36,7 +44,7 @@ pub struct OcrOptions {
 impl Default for OcrOptions {
     fn default() -> Self {
         Self {
-            model: OcrModelVariant::Small,
+            model: OcrModelVariant::default(),
             model_dir: None,
             min_score: DEFAULT_OCR_MIN_SCORE,
             dpi: DEFAULT_OCR_DPI,
@@ -172,6 +180,8 @@ impl PureOnnxOcrBackend {
         let engine = OcrEngineBuilder::new()
             .det_model_dir(&resolved.det_dir)
             .rec_model_dir(&resolved.rec_dir)
+            .det_postprocess_from_model_config(true)
+            .det_limit_side_len(DEFAULT_OCR_DET_LIMIT_SIDE_LEN)
             .build()
             .map_err(|e| {
                 PdfukeiError::OcrModel(format!("Failed to initialize pure-onnx-ocr: {e}"))
