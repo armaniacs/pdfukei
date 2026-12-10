@@ -318,6 +318,43 @@ impl From<bool> for TextEmbedMode {
     }
 }
 
+/// Per-output-page text-layer presence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextLayerPage {
+    /// 1-based page index in the post-split output PDF.
+    pub output_page_number: usize,
+    /// 1-based page index in the original input PDF.
+    pub source_input_page: usize,
+    /// Whether the page already carries an embedded text layer.
+    pub has_text_layer: bool,
+}
+
+/// Report embedded-text presence for each post-split output page.
+pub fn page_text_presence(
+    doc: &Document,
+    output_layout: &[OutputPageLayout],
+) -> Result<Vec<TextLayerPage>> {
+    let page_map = doc.get_pages();
+    output_layout
+        .iter()
+        .map(|layout| {
+            let page_id = page_map
+                .get(&(layout.output_page_number as u32))
+                .ok_or_else(|| {
+                    PdfukeiError::PdfStructure(format!(
+                        "Output page {} missing from document page tree",
+                        layout.output_page_number
+                    ))
+                })?;
+            Ok(TextLayerPage {
+                output_page_number: layout.output_page_number,
+                source_input_page: layout.source_input_page,
+                has_text_layer: has_existing_text_operations(doc, *page_id)?,
+            })
+        })
+        .collect()
+}
+
 /// Append transparent-text overlays for `ocr_pages` to the already-split `doc`.
 ///
 /// Pages that already carry text are skipped unless `mode` is `ReplaceExisting`; pages
@@ -511,6 +548,7 @@ pub fn embed_transparent_text_layer(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geometry::PdfRect;
     use lopdf::content::{Content, Operation};
 
     fn text_layer_doc() -> Document {
@@ -655,5 +693,76 @@ mod tests {
             .map(|op| op.operator.as_str())
             .collect();
         assert_eq!(names, vec!["q", "g", "cm", "Q"]);
+    }
+
+    #[test]
+    fn page_text_presence_maps_each_output_page() {
+        let mut doc = Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let with_text = doc.add_object(Stream::new(
+            dictionary! {},
+            Content {
+                operations: vec![Operation::new(
+                    "Tj",
+                    vec![Object::String(b"hi".to_vec(), StringFormat::Literal)],
+                )],
+            }
+            .encode()
+            .unwrap(),
+        ));
+        let plain = doc.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
+        let mut mk_page = |contents| {
+            doc.add_object(Object::Dictionary(dictionary! {
+                "Type" => "Page",
+                "Parent" => pages_id,
+                "MediaBox" => vec![0.into(), 0.into(), 100.into(), 100.into()],
+                "Contents" => contents,
+            }))
+        };
+        let p1 = mk_page(with_text);
+        let p2 = mk_page(plain);
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![Object::Reference(p1), Object::Reference(p2)],
+                "Count" => 2,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+        let layout = vec![
+            OutputPageLayout {
+                output_page_number: 1,
+                source_input_page: 1,
+                crop_box: PdfRect::new(0.0, 0.0, 100.0, 100.0),
+                rotation: Rotation::Deg0,
+            },
+            OutputPageLayout {
+                output_page_number: 2,
+                source_input_page: 2,
+                crop_box: PdfRect::new(0.0, 0.0, 100.0, 100.0),
+                rotation: Rotation::Deg0,
+            },
+        ];
+        let presence = page_text_presence(&doc, &layout).unwrap();
+        assert_eq!(
+            presence,
+            vec![
+                TextLayerPage {
+                    output_page_number: 1,
+                    source_input_page: 1,
+                    has_text_layer: true
+                },
+                TextLayerPage {
+                    output_page_number: 2,
+                    source_input_page: 2,
+                    has_text_layer: false
+                },
+            ]
+        );
     }
 }
