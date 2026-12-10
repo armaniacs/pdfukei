@@ -366,10 +366,46 @@ struct PreviewResponse {
 struct ProgressEvent {
     file_index: usize,
     total_files: usize,
+    page_done: Option<usize>,
+    page_total: Option<usize>,
+    percent: u8,
     file_path: String,
     file_name: String,
     stage: &'static str,
     message: String,
+}
+
+/// Compute overall batch progress percentage (`0..=100`) accounting for both
+/// completed files (`idx`) and intra-file stage/page progress.
+///
+/// Only terminal stages (`"done"`, `"error"`) may reach `100%`; in-flight
+/// stages (`"processing"`, `"ocr"`, `"ai"`) are capped at `99%` so a single-file
+/// job never falsely displays `100%` while pages are still being OCR'd.
+fn compute_progress_percent(
+    idx: usize,
+    total_files: usize,
+    stage: &str,
+    page_done: Option<usize>,
+    page_total: Option<usize>,
+) -> u8 {
+    if total_files == 0 {
+        return 0;
+    }
+    let (in_file, cap): (f64, u8) = match stage {
+        "done" | "error" => (1.0, 100),
+        "ocr" => {
+            let frac = match (page_done, page_total) {
+                (Some(done), Some(total)) if total > 0 => (done.min(total) as f64) / (total as f64),
+                _ => 0.0,
+            };
+            (frac, 99)
+        }
+        "ai" => (0.95, 99),
+        _ => (0.0, 99),
+    };
+    let ratio = ((idx as f64) + in_file) / (total_files as f64);
+    let pct = (ratio * 100.0).round().clamp(0.0, 100.0) as u8;
+    pct.min(cap)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -625,16 +661,14 @@ async fn process_batch(
                     {
                         message.push_str(&format!(" -> {}", meta.output_path));
                     }
-                    let _ = app.emit(
-                        "pdfukei://progress",
-                        ProgressEvent {
-                            file_index: idx + 1,
-                            total_files,
-                            file_path: file_str.clone(),
-                            file_name: file_name.clone(),
-                            stage: "done",
-                            message,
-                        },
+                    emit_progress(
+                        &app,
+                        idx,
+                        total_files,
+                        &file_str,
+                        &file_name,
+                        "done",
+                        message,
                     );
                     results.push(FileProcessResult {
                         input_path: file_str,
@@ -702,11 +736,40 @@ fn emit_progress(
     stage: &'static str,
     message: String,
 ) {
+    emit_progress_with_pages(
+        app,
+        idx,
+        total_files,
+        None,
+        None,
+        file_str,
+        file_name,
+        stage,
+        message,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_progress_with_pages(
+    app: &AppHandle,
+    idx: usize,
+    total_files: usize,
+    page_done: Option<usize>,
+    page_total: Option<usize>,
+    file_str: &str,
+    file_name: &str,
+    stage: &'static str,
+    message: String,
+) {
+    let percent = compute_progress_percent(idx, total_files, stage, page_done, page_total);
     let _ = app.emit(
         "pdfukei://progress",
         ProgressEvent {
             file_index: idx + 1,
             total_files,
+            page_done,
+            page_total,
+            percent,
             file_path: file_str.to_string(),
             file_name: file_name.to_string(),
             stage,
@@ -779,16 +842,24 @@ fn process_single_file(
             &ocr_options,
             &mut backend,
             Some(&|done, total| {
-                let _ = app_handle.emit(
-                    "pdfukei://progress",
-                    ProgressEvent {
-                        file_index: idx + 1,
-                        total_files,
-                        file_path: file_str.to_string(),
-                        file_name: file_label.clone(),
-                        stage: "ocr",
-                        message: format!("OCR処理中 ({done}/{total}ページ): {file_label}"),
-                    },
+                let message = if total_files > 1 {
+                    format!(
+                        "OCR処理中 ({}/{total_files}件・{done}/{total}ページ): {file_label}",
+                        idx + 1
+                    )
+                } else {
+                    format!("OCR処理中 ({done}/{total}ページ): {file_label}")
+                };
+                emit_progress_with_pages(
+                    &app_handle,
+                    idx,
+                    total_files,
+                    Some(done),
+                    Some(total),
+                    file_str,
+                    &file_label,
+                    "ocr",
+                    message,
                 );
             }),
         )
@@ -1712,5 +1783,38 @@ mod tests {
         assert_eq!(json["totalOutputPages"], 4);
         assert_eq!(json["pages"][0]["hasTextLayer"], true);
         assert_eq!(json["pages"][0]["outputPageNumber"], 1);
+    }
+
+    #[test]
+    fn progress_percent_tracks_pages_and_never_hits_100_while_in_flight() {
+        // Single-file job: 0% at start, tracks OCR pages, caps at 99% until done.
+        assert_eq!(compute_progress_percent(0, 1, "processing", None, None), 0);
+        assert_eq!(compute_progress_percent(0, 1, "ocr", Some(1), Some(16)), 6);
+        assert_eq!(compute_progress_percent(0, 1, "ocr", Some(8), Some(16)), 50);
+        assert_eq!(
+            compute_progress_percent(0, 1, "ocr", Some(15), Some(16)),
+            94
+        );
+        assert_eq!(
+            compute_progress_percent(0, 1, "ocr", Some(16), Some(16)),
+            99
+        );
+        assert_eq!(compute_progress_percent(0, 1, "ai", None, None), 95);
+        assert_eq!(compute_progress_percent(0, 1, "done", None, None), 100);
+
+        // Two-file batch: file 1 spans 0..50%, file 2 spans 50..100%.
+        assert_eq!(compute_progress_percent(0, 2, "processing", None, None), 0);
+        assert_eq!(compute_progress_percent(0, 2, "ocr", Some(8), Some(16)), 25);
+        assert_eq!(compute_progress_percent(0, 2, "done", None, None), 50);
+        assert_eq!(compute_progress_percent(1, 2, "processing", None, None), 50);
+        assert_eq!(
+            compute_progress_percent(1, 2, "ocr", Some(15), Some(16)),
+            97
+        );
+        assert_eq!(
+            compute_progress_percent(1, 2, "ocr", Some(16), Some(16)),
+            99
+        );
+        assert_eq!(compute_progress_percent(1, 2, "done", None, None), 100);
     }
 }

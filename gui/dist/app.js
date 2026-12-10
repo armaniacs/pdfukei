@@ -1284,7 +1284,16 @@ function wireEvents() {
     listen("pdfukei://progress", (event) => {
       const p = event.payload;
       if (!p) return;
-      const pct = p.totalFiles > 0 ? Math.round((p.fileIndex / p.totalFiles) * 100) : 0;
+      const pct =
+        typeof p.percent === "number" && Number.isFinite(p.percent)
+          ? Math.max(0, Math.min(100, Math.round(p.percent)))
+          : p.totalFiles > 0
+            ? Math.round(
+                (((p.stage === "done" || p.stage === "error" ? p.fileIndex : Math.max(0, p.fileIndex - 1)) /
+                  p.totalFiles) *
+                  100),
+              )
+            : 0;
       el.progressBox.hidden = false;
       el.progressBar.value = pct;
       el.progressPercent.textContent = `${pct}%`;
