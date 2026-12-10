@@ -366,7 +366,7 @@ fn run_batch(
                         insp_json["text_layer"] = serde_json::json!({
                             "pages_with_text": pages.iter().filter(|p| p.has_text_layer).count(),
                             "total_output_pages": pages.len(),
-                            "pages": pages.iter().map(|p| serde_json::json!({
+                            "pages": pages.iter().filter(|p| p.has_text_layer).map(|p| serde_json::json!({
                                 "output_page_number": p.output_page_number,
                                 "source_input_page": p.source_input_page,
                                 "has_text_layer": p.has_text_layer,
@@ -551,7 +551,7 @@ fn print_inspection(
                 v["text_layer"] = serde_json::json!({
                     "pages_with_text": pages.iter().filter(|p| p.has_text_layer).count(),
                     "total_output_pages": pages.len(),
-                    "pages": pages.iter().map(|p| serde_json::json!({
+                    "pages": pages.iter().filter(|p| p.has_text_layer).map(|p| serde_json::json!({
                         "output_page_number": p.output_page_number,
                         "source_input_page": p.source_input_page,
                         "has_text_layer": p.has_text_layer,
