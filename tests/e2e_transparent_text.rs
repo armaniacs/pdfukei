@@ -288,6 +288,39 @@ fn contents_len(doc: &Document, page_id: lopdf::ObjectId) -> usize {
     }
 }
 
+/// Concatenate every literal `Tj` string across all page content streams.
+///
+/// Unlike [`extract_embedded_text`] this reads raw bytes without `ToUnicode`
+/// decoding, so pre-existing text (e.g. the fixture's `Hello`) shows up
+/// verbatim while OCR overlay CIDs decode to garbage that never matches it.
+fn extract_full_text(doc: &Document, page_id: lopdf::ObjectId) -> String {
+    let mut out = String::new();
+    let dict = doc.get_dictionary(page_id).unwrap();
+    let refs: Vec<lopdf::ObjectId> = match dict.get(b"Contents").unwrap() {
+        Object::Array(arr) => arr.iter().map(|o| o.as_reference().unwrap()).collect(),
+        Object::Reference(id) => vec![*id],
+        other => panic!("unexpected Contents: {other:?}"),
+    };
+    for id in refs {
+        let bytes = doc
+            .get_object(id)
+            .unwrap()
+            .as_stream()
+            .unwrap()
+            .decompressed_content()
+            .unwrap();
+        let content = Stream::new(dictionary! {}, bytes).decode_content().unwrap();
+        for op in &content.operations {
+            if op.operator == "Tj"
+                && let Some(Object::String(b, _)) = op.operands.first()
+            {
+                out.push_str(&String::from_utf8_lossy(b));
+            }
+        }
+    }
+    out
+}
+
 #[test]
 fn e2e_dry_run_reports_text_layer_presence() {
     let dir = tempfile::tempdir().unwrap();
@@ -379,5 +412,19 @@ fn e2e_cli_ocr_skips_text_pages_unless_force_ocr() {
             if expect_overlay { 2 } else { 1 },
             "text page overlay expectation (force-ocr={expect_overlay})"
         );
+        // Replace semantics: --force-ocr strips the old text layer, keeping it
+        // means the old text survives verbatim.
+        let text = extract_full_text(&out_doc, page_id);
+        if expect_overlay {
+            assert!(
+                !text.contains("Hello"),
+                "old text must be stripped, got: {text:?}"
+            );
+        } else {
+            assert!(
+                text.contains("Hello"),
+                "kept text must survive, got: {text:?}"
+            );
+        }
     }
 }
