@@ -232,3 +232,30 @@ fn tauri_backend_reuses_core_crate_without_duplicate_logic() {
         "pdfukei-gui must depend on the root `pdfukei` crate via path"
     );
 }
+
+/// Apple Intelligence linkage parity — `cargo:rustc-link-arg` from the root
+/// `build.rs` does NOT propagate to downstream crates, so `gui/src-tauri`
+/// `build.rs` must emit the same two flags. Losing either in the GUI binary
+/// (missing `@rpath/libswift_Concurrency.dylib`) aborts the process
+/// (SIGABRT) inside FoundationModels type resolution on the first non-empty
+/// `suggest_metadata` call with provider `auto`/`apple`.
+#[test]
+fn apple_bridge_linkage_parity_between_cli_and_gui() {
+    for build_rs in [
+        manifest_dir().join("build.rs"),
+        manifest_dir().join("gui/src-tauri/build.rs"),
+    ] {
+        let text = std::fs::read_to_string(&build_rs)
+            .unwrap_or_else(|_| panic!("read {}", build_rs.display()));
+        assert!(
+            text.contains("-Wl,-weak_framework,FoundationModels"),
+            "{} must weak-link FoundationModels",
+            build_rs.display()
+        );
+        assert!(
+            text.contains("-Wl,-rpath,/usr/lib/swift"),
+            "{} must add /usr/lib/swift to the runtime search path",
+            build_rs.display()
+        );
+    }
+}

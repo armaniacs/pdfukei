@@ -125,6 +125,11 @@ fn try_enable_apple_intelligence() -> Result<(), String> {
     );
     // Weak-link so binaries still launch on macOS without the framework
     // (< 26); the bridge itself is additionally guarded by `@available`.
+    // NOTE: `cargo:rustc-link-arg` does NOT propagate to downstream crates,
+    // so every binary crate depending on `pdfukei` (currently
+    // `gui/src-tauri`) must emit the same two flags from its own build.rs,
+    // otherwise the GUI aborts (SIGABRT) inside FoundationModels type
+    // resolution on the first non-empty `suggest_metadata` call.
     println!("cargo:rustc-link-arg=-Wl,-weak_framework,FoundationModels");
     // The Swift 6 object references the concurrency back-deploy library via
     // `@rpath`; without this the loader aborts at the first bridge call.

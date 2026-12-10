@@ -355,6 +355,28 @@ pub fn page_text_presence(
         .collect()
 }
 
+/// Build a fresh `/Resources` dictionary for `page_id` with the overlay font
+/// added, preserving every other entry (`/XObject`, `/ProcSet`, existing
+/// `/Font`, ...). Always creates a new object; callers decide reuse.
+fn rewrite_resources_with_overlay_font(
+    doc: &mut Document,
+    page_id: ObjectId,
+    type0_id: ObjectId,
+) -> Result<ObjectId> {
+    let base_dict = match doc.get_dictionary(page_id).unwrap().get(b"Resources") {
+        Ok(obj) => deref_dict(doc, &obj.clone())?,
+        Err(_) => dictionary! {},
+    };
+    let mut fonts_dict = match base_dict.get(b"Font") {
+        Ok(obj) => deref_dict(doc, obj)?,
+        Err(_) => dictionary! {},
+    };
+    fonts_dict.set(OVERLAY_FONT_RESOURCE_NAME, Object::Reference(type0_id));
+    let mut new_resources = base_dict;
+    new_resources.set("Font", Object::Dictionary(fonts_dict));
+    Ok(doc.add_object(Object::Dictionary(new_resources)))
+}
+
 /// Append transparent-text overlays for `ocr_pages` to the already-split `doc`.
 ///
 /// Pages that already carry text are skipped unless `mode` is `ReplaceExisting`; pages
@@ -473,7 +495,12 @@ pub fn embed_transparent_text_layer(
 
     // Pages split from one spread share a `/Resources` reference; reuse the
     // rewritten dictionary instead of duplicating the font entry per page.
-    let mut resources_cache: BTreeMap<Option<ObjectId>, ObjectId> = BTreeMap::new();
+    // NOTE: only shared *references* may be reused. Inline (direct)
+    // `/Resources` dicts must always be rewritten per page: two pages can
+    // carry structurally identical inline dicts pointing at different
+    // `/XObject` images, and reusing the first page's rewrite orphans the
+    // other pages' images (blank output pages).
+    let mut resources_cache: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
     let mut embedded_pages = 0usize;
     for (layout, ocr_page) in &plan {
         let page_id = page_map[&(layout.output_page_number as u32)];
@@ -509,28 +536,17 @@ pub fn embed_transparent_text_layer(
             }
         }
 
-        let old_resources_key: Option<ObjectId> =
-            match doc.get_dictionary(page_id).unwrap().get(b"Resources") {
-                Ok(Object::Reference(id)) => Some(*id),
-                _ => None,
-            };
-        let new_resources_id = match resources_cache.entry(old_resources_key) {
-            std::collections::btree_map::Entry::Occupied(occupied) => *occupied.get(),
-            std::collections::btree_map::Entry::Vacant(vacant) => {
-                let base_dict = match doc.get_dictionary(page_id).unwrap().get(b"Resources") {
-                    Ok(obj) => deref_dict(doc, &obj.clone())?,
-                    Err(_) => dictionary! {},
-                };
-                let mut fonts_dict = match base_dict.get(b"Font") {
-                    Ok(obj) => deref_dict(doc, obj)?,
-                    Err(_) => dictionary! {},
-                };
-                fonts_dict.set(OVERLAY_FONT_RESOURCE_NAME, Object::Reference(type0_id));
-                let mut new_resources = base_dict;
-                new_resources.set("Font", Object::Dictionary(fonts_dict));
-                let new_id = doc.add_object(Object::Dictionary(new_resources));
-                *vacant.insert(new_id)
-            }
+        let new_resources_id = match doc.get_dictionary(page_id).unwrap().get(b"Resources") {
+            Ok(Object::Reference(id)) => match resources_cache.entry(*id) {
+                std::collections::btree_map::Entry::Occupied(occupied) => *occupied.get(),
+                std::collections::btree_map::Entry::Vacant(vacant) => {
+                    let new_id = rewrite_resources_with_overlay_font(doc, page_id, type0_id)?;
+                    *vacant.insert(new_id)
+                }
+            },
+            // Inline or missing `/Resources`: always rewrite per page, never
+            // reuse another page's dictionary (see cache comment above).
+            _ => rewrite_resources_with_overlay_font(doc, page_id, type0_id)?,
         };
         doc.get_dictionary_mut(page_id)
             .unwrap()
@@ -548,7 +564,9 @@ pub fn embed_transparent_text_layer(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geometry::PdfRect;
+    use crate::geometry::{PdfRect, Rotation};
+    use crate::ocr::{OcrPageResult, OcrTextLine};
+    use crate::splitter::OutputPageLayout;
     use lopdf::content::{Content, Operation};
 
     fn text_layer_doc() -> Document {
@@ -764,5 +782,116 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// Regression: pages with inline (direct) `/Resources` dicts pointing at
+    /// *different* `/XObject` images must keep their own images after
+    /// embedding. The old `resources_cache` keyed inline dicts by `None` and
+    /// reused page 1's rewrite for every later page, orphaning their images
+    /// (blank pages in viewers: `XObject '…' is unknown`).
+    #[test]
+    fn embed_keeps_per_page_inline_xobjects() {
+        let mut doc = Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let img1 = doc.add_object(Stream::new(dictionary! {}, b"img1".to_vec()));
+        let img2 = doc.add_object(Stream::new(dictionary! {}, b"img2".to_vec()));
+        let c1 = doc.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
+        let c2 = doc.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
+        let p1 = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+            "Contents" => c1,
+            "Resources" => dictionary! {
+                "XObject" => dictionary! { "Im1" => img1 },
+            },
+        });
+        let p2 = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+            "Contents" => c2,
+            "Resources" => dictionary! {
+                "XObject" => dictionary! { "Im2" => img2 },
+            },
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![Object::Reference(p1), Object::Reference(p2)],
+                "Count" => 2,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+
+        let layout = vec![
+            OutputPageLayout {
+                output_page_number: 1,
+                source_input_page: 1,
+                crop_box: PdfRect::new(0.0, 0.0, 600.0, 800.0),
+                rotation: Rotation::Deg0,
+            },
+            OutputPageLayout {
+                output_page_number: 2,
+                source_input_page: 2,
+                crop_box: PdfRect::new(0.0, 0.0, 600.0, 800.0),
+                rotation: Rotation::Deg0,
+            },
+        ];
+        let mk_page = |n: usize, text: &str| OcrPageResult {
+            output_page_number: n,
+            source_input_page: n,
+            image_width_px: 600,
+            image_height_px: 800,
+            crop_box: PdfRect::new(0.0, 0.0, 600.0, 800.0),
+            rotation_degrees: 0,
+            vertical_layout: false,
+            lines: vec![OcrTextLine {
+                text: text.to_string(),
+                confidence: 0.9,
+                quad: [[10.0, 20.0], [120.0, 20.0], [120.0, 45.0], [10.0, 45.0]],
+                polygon: vec![[10.0, 20.0], [120.0, 20.0], [120.0, 45.0], [10.0, 45.0]],
+                vertical: false,
+            }],
+        };
+        let ocr_pages = vec![mk_page(1, "page one"), mk_page(2, "page two")];
+
+        let summary = embed_transparent_text_layer(
+            &mut doc,
+            &layout,
+            &ocr_pages,
+            TextEmbedMode::KeepExisting,
+        )
+        .unwrap();
+        assert_eq!(summary.embedded_pages, 2);
+
+        for (page_id, img_id, name) in [(p1, img1, "Im1"), (p2, img2, "Im2")] {
+            let res_obj = doc
+                .get_dictionary(page_id)
+                .unwrap()
+                .get(b"Resources")
+                .unwrap()
+                .clone();
+            let res_dict = deref_dict(&doc, &res_obj).unwrap();
+            // Overlay font must be present.
+            let fonts = deref_dict(&doc, res_dict.get(b"Font").unwrap()).unwrap();
+            assert!(
+                fonts.get(OVERLAY_FONT_RESOURCE_NAME.as_bytes()).is_ok(),
+                "page {page_id:?} must reference the overlay font"
+            );
+            // The page's own image must survive the rewrite.
+            let xobjects = deref_dict(&doc, res_dict.get(b"XObject").unwrap()).unwrap();
+            let entry = xobjects.get(name.as_bytes()).unwrap().clone();
+            assert_eq!(
+                entry,
+                Object::Reference(img_id),
+                "page {page_id:?} must keep its own {name} image"
+            );
+        }
     }
 }
