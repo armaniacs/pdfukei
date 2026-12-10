@@ -14,6 +14,7 @@ pub mod font;
 
 use std::collections::BTreeMap;
 
+use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, ObjectId, Stream, StringFormat, dictionary};
 
 use crate::geometry::Rotation;
@@ -89,6 +90,67 @@ pub fn has_existing_text_operations(doc: &Document, page_id: ObjectId) -> Result
         }
     }
     Ok(false)
+}
+
+/// Outcome of [`strip_text_showing_operators`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StrippedStats {
+    /// Content streams rewritten.
+    pub streams_rewritten: usize,
+    /// Text-showing operations removed.
+    pub ops_removed: usize,
+}
+
+/// Remove text-showing operators (`Tj` / `TJ` / `'` / `"`) from every content
+/// stream of `page_id`, leaving all other operations (including empty
+/// `BT...ET` blocks and text-state operators) untouched.
+///
+/// Re-encoded with `set_plain_content`, so a stale `Filter` can never make
+/// viewers decompress plain bytes. Image `XObject`s are never touched.
+pub fn strip_text_showing_operators(
+    doc: &mut Document,
+    page_id: ObjectId,
+) -> Result<StrippedStats> {
+    let mut stats = StrippedStats::default();
+    for id in page_content_ids(doc, page_id)? {
+        let kept: Vec<Operation> = {
+            let stream = doc.get_object(id).map_err(|_| {
+                PdfukeiError::PdfStructure(format!("Failed to dereference content {id:?}"))
+            })?;
+            let stream = stream.as_stream().map_err(|_| {
+                PdfukeiError::PdfStructure(format!("Content {id:?} is not a stream"))
+            })?;
+            let decoded = stream.decode_content().map_err(|e| {
+                PdfukeiError::PdfStructure(format!("Failed to parse content stream {id:?}: {e}"))
+            })?;
+            decoded
+                .operations
+                .into_iter()
+                .filter(|op| {
+                    let keep = !TEXT_SHOW_OPS.contains(&op.operator.as_str());
+                    if !keep {
+                        stats.ops_removed += 1;
+                    }
+                    keep
+                })
+                .collect()
+        };
+        let bytes = Content { operations: kept }.encode().map_err(|e| {
+            PdfukeiError::PdfStructure(format!("Failed to re-encode content stream {id:?}: {e}"))
+        })?;
+        match doc.get_object_mut(id).map_err(|_| {
+            PdfukeiError::PdfStructure(format!("Failed to dereference content {id:?}"))
+        })? {
+            Object::Stream(s) => s.set_plain_content(bytes),
+            _ => {
+                return Err(PdfukeiError::PdfStructure(format!(
+                    "Content {id:?} is not a stream"
+                )));
+            }
+        }
+        stats.streams_rewritten += 1;
+    }
+    Ok(stats)
 }
 
 /// Format a PDF number: whole values as integers, others trimmed to 3 decimals.
@@ -493,5 +555,73 @@ mod tests {
             pages[0]
         );
         assert_eq!(pages[1], "日本語");
+    }
+
+    #[test]
+    fn strip_removes_only_text_showing_operators() {
+        let mut doc = Document::with_version("1.7");
+        let ops = vec![
+            Operation::new("q", vec![]),
+            Operation::new("g", vec![Object::Real(0.5)]),
+            Operation::new(
+                "Tj",
+                vec![Object::String(b"old".to_vec(), StringFormat::Literal)],
+            ),
+            Operation::new(
+                "cm",
+                vec![
+                    Object::Integer(1),
+                    Object::Integer(0),
+                    Object::Integer(0),
+                    Object::Integer(1),
+                    Object::Integer(0),
+                    Object::Integer(0),
+                ],
+            ),
+            Operation::new(
+                "TJ",
+                vec![Object::Array(vec![
+                    Object::String(b"x".to_vec(), StringFormat::Literal),
+                    Object::Integer(-40),
+                ])],
+            ),
+            Operation::new(
+                "'",
+                vec![Object::String(b"y".to_vec(), StringFormat::Literal)],
+            ),
+            Operation::new(
+                "\"",
+                vec![
+                    Object::Integer(0),
+                    Object::Integer(0),
+                    Object::String(b"z".to_vec(), StringFormat::Literal),
+                ],
+            ),
+            Operation::new("Q", vec![]),
+        ];
+        let bytes = Content { operations: ops }.encode().unwrap();
+        let content_id = doc.add_object(Stream::new(dictionary! {}, bytes));
+        let page_id = doc.add_object(Object::Dictionary(dictionary! {
+            "Type" => "Page",
+            "Contents" => content_id,
+        }));
+
+        let stats = strip_text_showing_operators(&mut doc, page_id).unwrap();
+
+        assert_eq!(stats.ops_removed, 4);
+        assert_eq!(stats.streams_rewritten, 1);
+        assert!(!has_existing_text_operations(&doc, page_id).unwrap());
+        let stream = doc.get_object(content_id).unwrap();
+        let decoded = stream
+            .as_stream()
+            .unwrap()
+            .decode_content()
+            .unwrap();
+        let names: Vec<&str> = decoded
+            .operations
+            .iter()
+            .map(|op| op.operator.as_str())
+            .collect();
+        assert_eq!(names, vec!["q", "g", "cm", "Q"]);
     }
 }
