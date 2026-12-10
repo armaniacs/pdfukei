@@ -15,7 +15,7 @@ use pdfukei::cli::{
 use pdfukei::ocr::{
     OcrDocumentResult, OcrOptions, PureOnnxOcrBackend, extract_ocr_on_split_document,
 };
-use pdfukei::pdf_text::{embed_transparent_text_layer, extract_document_text};
+use pdfukei::pdf_text::{TextEmbedMode, embed_transparent_text_layer, extract_document_text};
 use pdfukei::preview::inspect_pdf_file;
 use pdfukei::splitter::{SplitOptions, SplitReport, save_split_document, split_pdf_bytes};
 
@@ -473,7 +473,7 @@ fn embed_and_save(
     force_ocr: bool,
 ) -> Result<()> {
     if let Some(ocr) = ocr_result {
-        embed_transparent_text_layer(doc, &report.output_layout, &ocr.pages, force_ocr)
+        embed_transparent_text_layer(doc, &report.output_layout, &ocr.pages, TextEmbedMode::from(force_ocr))
             .map_err(|e| pdfukei::PdfukeiError::TransparentText(format!("{e:#}")))?;
     }
     save_split_document(input, output_path, doc)?;

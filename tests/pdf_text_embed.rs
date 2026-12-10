@@ -13,7 +13,7 @@ use lopdf::{Document, Object, ObjectId, Stream, dictionary};
 
 use pdfukei::geometry::{PdfRect, Rotation};
 use pdfukei::ocr::{OcrPageResult, OcrTextLine};
-use pdfukei::pdf_text::{embed_transparent_text_layer, has_existing_text_operations};
+use pdfukei::pdf_text::{TextEmbedMode, embed_transparent_text_layer, has_existing_text_operations};
 use pdfukei::splitter::{OutputPageLayout, SplitOptions, split_pdf_bytes};
 
 const DPI_PX_PER_PT: f64 = 2.0;
@@ -347,8 +347,13 @@ fn embed_adds_searchable_overlay_without_touching_original_streams() {
         ),
     ];
 
-    let summary = embed_transparent_text_layer(&mut doc, &report.output_layout, &pages, false)
-        .expect("embed");
+    let summary = embed_transparent_text_layer(
+        &mut doc,
+        &report.output_layout,
+        &pages,
+        TextEmbedMode::KeepExisting,
+    )
+    .expect("embed");
     assert_eq!(summary.embedded_pages, 2);
     assert_eq!(summary.skipped_pages, 0);
 
@@ -465,8 +470,13 @@ fn existing_text_pages_are_skipped_unless_forced() {
         ),
     ];
 
-    let summary =
-        embed_transparent_text_layer(&mut doc, &report.output_layout, &pages, false).unwrap();
+    let summary = embed_transparent_text_layer(
+        &mut doc,
+        &report.output_layout,
+        &pages,
+        TextEmbedMode::KeepExisting,
+    )
+    .unwrap();
     assert_eq!((summary.embedded_pages, summary.skipped_pages), (1, 1));
     assert_eq!(
         contents_refs(&doc, page_ids[0]).len(),
@@ -475,8 +485,13 @@ fn existing_text_pages_are_skipped_unless_forced() {
     );
     assert_eq!(contents_refs(&doc, page_ids[1]).len(), 2);
 
-    let summary =
-        embed_transparent_text_layer(&mut doc, &report.output_layout, &pages, true).unwrap();
+    let summary = embed_transparent_text_layer(
+        &mut doc,
+        &report.output_layout,
+        &pages,
+        TextEmbedMode::ReplaceExisting,
+    )
+    .unwrap();
     // `--force-ocr` re-embeds everywhere, including the page that already
     // carries our own overlay from the previous call (real CLI runs always
     // start from a freshly split document, so this only happens here).
@@ -545,7 +560,13 @@ fn rotate_90_placement_matches_display_geometry() {
             false,
         )],
     )];
-    embed_transparent_text_layer(&mut doc, &[layout], &pages, false).unwrap();
+    embed_transparent_text_layer(
+        &mut doc,
+        &[layout],
+        &pages,
+        TextEmbedMode::KeepExisting,
+    )
+    .unwrap();
 
     // Display pt rect: dx 100..200, dy 100..150.
     // Deg90 inverse: x = x0+dy -> 100..150, y = y0+dx -> 100..200.
@@ -566,4 +587,70 @@ fn rotate_90_placement_matches_display_geometry() {
             Object::Integer(100),
         ]
     );
+}
+
+#[test]
+fn replace_mode_strips_old_text_then_embeds_fresh_ocr() {
+    let input = build_image_only_spread();
+    let (mut doc, report) = split_pdf_bytes(input, &SplitOptions::default()).unwrap();
+    let mut page_ids: Vec<_> = doc.get_pages().into_values().collect();
+    page_ids.sort();
+    let orig_bytes = stream_bytes(&doc, contents_refs(&doc, page_ids[0])[0]);
+
+    // Page 1 gets its own text-carrying stream (halves share the input stream).
+    let mut with_text = orig_bytes.clone();
+    with_text.extend_from_slice(b"\nBT /F1 12 Tf 72 720 Td (existing) Tj ET");
+    let text_stream_id = doc.add_object(Stream::new(dictionary! {}, with_text));
+    doc.get_dictionary_mut(page_ids[0])
+        .unwrap()
+        .set("Contents", Object::Reference(text_stream_id));
+
+    let (ldw, ldh) = report.output_layout[0]
+        .crop_box
+        .display_size(Rotation::Deg0);
+    let pages = vec![synth_page(
+        1,
+        report.output_layout[0].crop_box,
+        Rotation::Deg0,
+        ldw,
+        ldh,
+        vec![synth_line(
+            "あたらしい",
+            [[10.0, 10.0], [200.0, 10.0], [200.0, 60.0], [10.0, 60.0]],
+            false,
+        )],
+    )];
+
+    let summary = embed_transparent_text_layer(
+        &mut doc,
+        &report.output_layout,
+        &pages,
+        TextEmbedMode::ReplaceExisting,
+    )
+    .unwrap();
+    assert_eq!(summary.stripped_pages, 1);
+    assert_eq!(summary.embedded_pages, 1);
+    assert_eq!(summary.skipped_pages, 1, "page 2 has no OCR lines");
+
+    // Page 1: old text stripped from its own stream, overlay appended, new text round-trips.
+    let refs = contents_refs(&doc, page_ids[0]);
+    assert_eq!(refs.len(), 2, "overlay appended, stripped stream slot kept");
+    let stripped = stream_bytes(&doc, refs[0]);
+    assert!(
+        !String::from_utf8_lossy(&stripped).contains("existing"),
+        "old text must be stripped from the original stream"
+    );
+    let stripped_ops = decode_ops(&stripped);
+    assert!(
+        stripped_ops.iter().any(|op| op.operator == "re"),
+        "non-text ops must survive stripping"
+    );
+    let overlay = stream_bytes(&doc, refs[1]);
+    let text = extract_overlay_text(&doc, &overlay);
+    assert!(text.contains("あたらしい"), "got: {text:?}");
+    assert!(!text.contains("existing"), "old text must be gone, got: {text:?}");
+
+    // Page 2 keeps pristine bytes (no lines → skipped, never stripped).
+    let page2 = stream_bytes(&doc, contents_refs(&doc, page_ids[1])[0]);
+    assert_eq!(page2, orig_bytes, "untouched page must stay byte-identical");
 }

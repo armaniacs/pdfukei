@@ -23,7 +23,7 @@ use pdfukei::ocr::{
     DEFAULT_OCR_DPI, OcrModelVariant, OcrOptions, PureOnnxOcrBackend,
     extract_ocr_on_split_document, extract_ocr_on_split_document_with_progress,
 };
-use pdfukei::pdf_text::{embed_transparent_text_layer, extract_document_text};
+use pdfukei::pdf_text::{TextEmbedMode, embed_transparent_text_layer, extract_document_text};
 use pdfukei::preview::{inspect_pdf_file as core_inspect_pdf, render_page_preview_png};
 use pdfukei::splitter::{SplitOptions, save_split_document, split_pdf_bytes};
 use serde::{Deserialize, Serialize};
@@ -740,7 +740,7 @@ fn process_single_file(
             &mut doc,
             &report.output_layout,
             &extracted.pages,
-            ocr_opts_gui.force_ocr,
+            TextEmbedMode::from(ocr_opts_gui.force_ocr),
         )
         .map_err(|e| format!("{:#}", format_gui_error(e)))?;
         ocr_result = Some(extracted);

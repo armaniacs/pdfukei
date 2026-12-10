@@ -40,8 +40,10 @@ const TEXT_SHOW_OPS: [&str; 4] = ["Tj", "TJ", "'", "\""];
 pub struct EmbedSummary {
     /// Pages that gained a transparent-text overlay.
     pub embedded_pages: usize,
-    /// Pages left untouched (pre-existing text without `--force-ocr`, or no lines).
+    /// Pages left untouched (no OCR lines, or pre-existing text in Keep mode).
     pub skipped_pages: usize,
+    /// Pages whose pre-existing text layer was stripped before embedding.
+    pub stripped_pages: usize,
 }
 
 /// Collect the direct content-stream ids of `page_id` (`Reference` or `Array`).
@@ -293,6 +295,29 @@ fn build_overlay_stream(page: &OcrPageResult, font_cids: &BTreeMap<char, u32>) -
     out.into_bytes()
 }
 
+/// How [`embed_transparent_text_layer`] treats pages that already carry text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextEmbedMode {
+    /// Leave text pages untouched (previous default behavior).
+    #[default]
+    KeepExisting,
+    /// Strip the pre-existing text layer, then embed fresh OCR text.
+    /// Pages where OCR produced no lines are still left untouched (never
+    /// destroy the only text a page has).
+    ReplaceExisting,
+}
+
+impl From<bool> for TextEmbedMode {
+    /// Maps the legacy `--force-ocr` flag: `true` replaces, `false` keeps.
+    fn from(force_ocr: bool) -> Self {
+        if force_ocr {
+            Self::ReplaceExisting
+        } else {
+            Self::KeepExisting
+        }
+    }
+}
+
 /// Append transparent-text overlays for `ocr_pages` to the already-split `doc`.
 ///
 /// Pages that already carry text are skipped unless `force_ocr` is set; pages
@@ -303,7 +328,7 @@ pub fn embed_transparent_text_layer(
     doc: &mut Document,
     output_layout: &[OutputPageLayout],
     ocr_pages: &[OcrPageResult],
-    force_ocr: bool,
+    mode: TextEmbedMode,
 ) -> Result<EmbedSummary> {
     let page_map = doc.get_pages();
     let ocr_by_page: BTreeMap<usize, &OcrPageResult> = ocr_pages
@@ -314,6 +339,7 @@ pub fn embed_transparent_text_layer(
     // Decide per page first so a no-op run adds zero objects.
     let mut plan: Vec<(OutputPageLayout, &OcrPageResult)> = Vec::new();
     let mut skipped_pages = 0usize;
+    let mut stripped_pages = 0usize;
     for layout in output_layout {
         let page_id = page_map
             .get(&(layout.output_page_number as u32))
@@ -329,9 +355,17 @@ pub fn embed_transparent_text_layer(
             skipped_pages += 1;
             continue;
         }
-        if !force_ocr && has_existing_text_operations(doc, *page_id)? {
-            skipped_pages += 1;
-            continue;
+        let has_text = has_existing_text_operations(doc, *page_id)?;
+        match (mode, has_text) {
+            (_, false) => {}
+            (TextEmbedMode::KeepExisting, true) => {
+                skipped_pages += 1;
+                continue;
+            }
+            (TextEmbedMode::ReplaceExisting, true) => {
+                strip_text_showing_operators(doc, *page_id)?;
+                stripped_pages += 1;
+            }
         }
         plan.push((*layout, ocr.expect("checked above")));
     }
@@ -339,6 +373,7 @@ pub fn embed_transparent_text_layer(
         return Ok(EmbedSummary {
             embedded_pages: 0,
             skipped_pages,
+            stripped_pages,
         });
     }
 
@@ -469,6 +504,7 @@ pub fn embed_transparent_text_layer(
     Ok(EmbedSummary {
         embedded_pages,
         skipped_pages,
+        stripped_pages,
     })
 }
 
