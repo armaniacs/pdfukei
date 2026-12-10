@@ -8,8 +8,10 @@ import {
   buildBatchOcrParams,
   buildRenameOverrides,
   buildSuggestParams,
+  buildTextOverrides,
   clearRenameDecision,
   clearSessionApiKey,
+  clearTextDecision,
   commFinished,
   commStarted,
   createCommState,
@@ -20,6 +22,7 @@ import {
   saveAiSettings,
   setRenameDecision,
   setSessionApiKey,
+  setTextDecision,
 } from "../dist/ai_metadata.js";
 
 function createMemoryStorage(initial = {}) {
@@ -198,4 +201,14 @@ test("builders keep IPC shapes stable and secrets out of settings", () => {
   });
   assert.equal(batch.provider, "heuristic");
   assert.equal(batch.applyRename, true);
+});
+
+test("text decisions build per-file overrides with explicit keep", () => {
+  let decisions = {};
+  decisions = setTextDecision(decisions, "/a.pdf", "replace");
+  decisions = setTextDecision(decisions, "/b.pdf", "keep");
+  decisions = setTextDecision(decisions, "/c.pdf", "bogus");
+  assert.deepEqual(buildTextOverrides(decisions), { "/a.pdf": true, "/b.pdf": false });
+  decisions = clearTextDecision(decisions, "/a.pdf");
+  assert.deepEqual(buildTextOverrides(decisions), { "/b.pdf": false });
 });

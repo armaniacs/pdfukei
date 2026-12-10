@@ -7,7 +7,9 @@ import {
   buildBatchOcrParams,
   buildRenameOverrides,
   buildSuggestParams,
+  buildTextOverrides,
   clearSessionApiKey,
+  clearTextDecision,
   commFinished,
   commStarted,
   createCommState,
@@ -17,6 +19,7 @@ import {
   saveAiSettings,
   setRenameDecision,
   setSessionApiKey,
+  setTextDecision,
 } from "./ai_metadata.js";
 import {
   buildIssueBody,
@@ -50,6 +53,8 @@ const state = {
   aiSettings: structuredClone(DEFAULT_AI_METADATA_SETTINGS),
   /** Per-file rename approvals: { [path]: { mode: "approved"|"rejected", name } }. Session-only. */
   renameDecisions: {},
+  /** Per-file text-layer decisions: { [path]: "keep"|"replace" }. Session-only; missing entries fall back to the global checkbox. */
+  textDecisions: {},
   /** AI communication indicator state. */
   comm: createCommState(),
   /** Recent raw error strings for issue reports (capped, redacted at build time). */
@@ -315,15 +320,17 @@ function renderQueue() {
     meta.className = "queue-item-meta";
     const ovCount = Object.keys(item.overrides).length;
     const ovNote = ovCount > 0 ? ` / 手動${ovCount}p` : "";
+    const textCount = item.inspection?.textLayer?.pagesWithText ?? 0;
+    const textNote = textCount > 0 ? ` / テキスト ${textCount}p` : "";
     if (item.error) {
       meta.textContent = `エラー: ${item.error}`;
     } else if (item.status === "inspecting") {
       meta.textContent = "判定中…";
     } else if (item.status === "done" && item.inspection) {
-      meta.textContent = `完了: ${item.inspection.inputPages}p → ${item.inspection.outputPages}p${ovNote}`;
+      meta.textContent = `完了: ${item.inspection.inputPages}p → ${item.inspection.outputPages}p${ovNote}${textNote}`;
     } else if (item.inspection) {
       const dirTag = getEffectiveRtl(item) ? "右開き" : "左開き";
-      meta.textContent = `${item.inspection.inputPages}p → ${item.inspection.outputPages}p (${dirTag}${ovNote})`;
+      meta.textContent = `${item.inspection.inputPages}p → ${item.inspection.outputPages}p (${dirTag}${ovNote})${textNote}`;
     } else {
       meta.textContent = "待機中";
     }
@@ -347,6 +354,37 @@ function renderQueue() {
         });
       });
       actions.appendChild(btnFinder);
+    }
+
+    if (textCount > 0) {
+      const textSelect = document.createElement("select");
+      textSelect.className = "text-decision";
+      textSelect.title = "このファイルのテキスト層の扱い";
+      textSelect.setAttribute("aria-label", `${item.name} のテキスト層の扱い`);
+      textSelect.disabled = state.busy;
+      for (const [value, label] of [
+        ["auto", "全体設定に従う"],
+        ["keep", "残す"],
+        ["replace", "置き換える"],
+      ]) {
+        const opt = document.createElement("option");
+        opt.value = value;
+        opt.textContent = label;
+        textSelect.appendChild(opt);
+      }
+      textSelect.value = state.textDecisions[item.path] ?? "auto";
+      textSelect.addEventListener("click", (e) => e.stopPropagation());
+      textSelect.addEventListener("change", (e) => {
+        e.stopPropagation();
+        const mode = e.target.value;
+        if (mode === "keep" || mode === "replace") {
+          state.textDecisions = setTextDecision(state.textDecisions, item.path, mode);
+        } else {
+          state.textDecisions = clearTextDecision(state.textDecisions, item.path);
+        }
+        renderQueue();
+      });
+      actions.appendChild(textSelect);
     }
 
     const btnRemove = document.createElement("button");
@@ -421,6 +459,8 @@ function clearPreview() {
   el.pageFilterGroup.disabled = true;
   el.btnPrevPage.disabled = true;
   el.btnNextPage.disabled = true;
+  const badge = document.getElementById("page-text-badge");
+  if (badge) badge.hidden = true;
 }
 
 async function selectFile(path) {
@@ -521,6 +561,7 @@ function updatePreviewControls() {
     el.verdictBanner.hidden = true;
     el.previewCanvasWrap.hidden = true;
     el.previewEmpty.hidden = false;
+    updateTextBadge(null, 0);
     return;
   }
 
@@ -547,6 +588,24 @@ function updatePreviewControls() {
   const pageInfo = filtered[idx];
   updateVerdictBanner(pageInfo);
   updateSplitOverlay(item, pageInfo);
+  updateTextBadge(item, state.currentPage);
+}
+
+function updateTextBadge(item, pageNumber) {
+  let badge = document.getElementById("page-text-badge");
+  if (!badge) {
+    badge = document.createElement("span");
+    badge.id = "page-text-badge";
+    badge.className = "text-layer-badge";
+    badge.textContent = "テキスト層あり";
+    document.querySelector(".page-nav")?.appendChild(badge);
+  }
+  const pages = item?.inspection?.textLayer?.pages;
+  // The preview pager addresses input pages; match via sourceInputPage
+  // (outputPageNumber shifts after splits, so it would misattribute).
+  const hasText =
+    Array.isArray(pages) && pages.some((pg) => pg?.sourceInputPage === pageNumber);
+  badge.hidden = !hasText;
 }
 
 function updateVerdictBanner(pageInfo) {
@@ -884,6 +943,7 @@ async function runBatchSplit() {
         sessionKey: getSessionApiKey(),
         renameOverrides: buildRenameOverrides(state.renameDecisions),
       }),
+      forceOcrOverrides: buildTextOverrides(state.textDecisions),
     });
 
     for (const fileRes of res.results) {
@@ -974,6 +1034,7 @@ function wireEvents() {
   el.btnResetAi.addEventListener("click", () => {
     state.aiSettings = structuredClone(DEFAULT_AI_METADATA_SETTINGS);
     state.renameDecisions = {};
+    state.textDecisions = {};
     clearSessionApiKey();
     if (el.aiKeySession) el.aiKeySession.value = "";
     applyAiSettingsToDom();
