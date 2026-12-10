@@ -289,6 +289,58 @@ fn contents_len(doc: &Document, page_id: lopdf::ObjectId) -> usize {
 }
 
 #[test]
+fn e2e_dry_run_reports_text_layer_presence() {
+    let dir = tempfile::tempdir().unwrap();
+    let input_path = dir.path().join("text.pdf");
+    std::fs::write(&input_path, build_text_layer_pdf()).unwrap();
+
+    // Text output carries the summary line.
+    let out = Command::new(pdfukei_bin())
+        .args(["--dry-run", input_path.to_str().unwrap()])
+        .output()
+        .expect("run pdfukei");
+    assert!(out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("Text layer: 1/1"),
+        "expected text-layer summary, got stdout={stdout:?} stderr={stderr:?}"
+    );
+
+    // JSON output carries the machine-readable object.
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--dry-run",
+            "--format",
+            "json",
+            input_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei");
+    assert!(out.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let layer = &json["text_layer"];
+    assert_eq!(layer["pages_with_text"], 1);
+    assert_eq!(layer["total_output_pages"], 1);
+    assert_eq!(layer["pages"][0]["has_text_layer"], true);
+    assert_eq!(layer["pages"][0]["output_page_number"], 1);
+
+    // A scan PDF without embedded text reports zero pages with text.
+    let blank_path = dir.path().join("blank.pdf");
+    std::fs::write(&blank_path, build_spread_scan_pdf()).unwrap();
+    let out = Command::new(pdfukei_bin())
+        .args(["--dry-run", "--no-split", blank_path.to_str().unwrap()])
+        .output()
+        .expect("run pdfukei");
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("Text layer: 0/1"),
+        "expected zero-text summary, got stdout={stdout:?}"
+    );
+}
+
+#[test]
 fn e2e_cli_ocr_skips_text_pages_unless_force_ocr() {
     let dir = tempfile::tempdir().unwrap();
     let input_path = dir.path().join("text.pdf");

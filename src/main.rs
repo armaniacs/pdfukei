@@ -15,7 +15,10 @@ use pdfukei::cli::{
 use pdfukei::ocr::{
     OcrDocumentResult, OcrOptions, PureOnnxOcrBackend, extract_ocr_on_split_document,
 };
-use pdfukei::pdf_text::{TextEmbedMode, embed_transparent_text_layer, extract_document_text};
+use pdfukei::pdf_text::{
+    TextEmbedMode, TextLayerPage, embed_transparent_text_layer, extract_document_text,
+    page_text_presence,
+};
 use pdfukei::preview::inspect_pdf_file;
 use pdfukei::splitter::{SplitOptions, SplitReport, save_split_document, split_pdf_bytes};
 
@@ -52,12 +55,21 @@ fn run_single(
 
     if cli.dry_run {
         let inspection = inspect_pdf_file(input, options)?;
-        let (split_doc, ocr_result) = if ocr_backend.is_some() {
-            let (split_doc, _, ocr_result) =
+        let (split_doc, ocr_result, text_layer) = if ocr_backend.is_some() {
+            let (split_doc, report, ocr_result) =
                 split_and_extract_ocr(input, options, ocr_options, ocr_backend)?;
-            (Some(split_doc), ocr_result)
+            let text_layer = page_text_presence(&split_doc, &report.output_layout).ok();
+            (Some(split_doc), ocr_result, text_layer)
         } else {
-            (None, None)
+            // Presence display splits in-memory; never fails the inspection.
+            let raw_bytes = std::fs::read(input).map_err(|source| pdfukei::PdfukeiError::Io {
+                path: input.to_path_buf(),
+                source,
+            })?;
+            let text_layer = split_pdf_bytes(raw_bytes, options)
+                .ok()
+                .and_then(|(doc, report)| page_text_presence(&doc, &report.output_layout).ok());
+            (None, None, text_layer)
         };
         let metadata = match (ai_request, ocr_result.as_ref()) {
             (Some(AiRequest::Suggest(provider)), _) => {
@@ -84,6 +96,7 @@ fn run_single(
             metadata.as_ref(),
             cli.format,
             cli.quiet,
+            text_layer.as_deref(),
         );
         return Ok(());
     }
@@ -249,6 +262,15 @@ fn resolve_real_output(
     }
 }
 
+/// Best-effort dry-run outcome for one batch input: inspection, OCR result,
+/// metadata suggestion, and embedded-text presence (never fails the inspection).
+type BatchDryRunOutcome = (
+    pdfukei::preview::PdfInspection,
+    Option<OcrDocumentResult>,
+    Option<MetadataSuggestion>,
+    Option<Vec<TextLayerPage>>,
+);
+
 fn run_batch(
     cli: &Cli,
     options: &SplitOptions,
@@ -267,22 +289,31 @@ fn run_batch(
 
     for input in &cli.inputs {
         if cli.dry_run {
-            let dry_outcome: anyhow::Result<(
-                pdfukei::preview::PdfInspection,
-                Option<OcrDocumentResult>,
-                Option<MetadataSuggestion>,
-            )> = (|| {
+            let dry_outcome: anyhow::Result<BatchDryRunOutcome> = (|| {
                 let inspection = inspect_pdf_file(input, options)?;
-                let (split_doc, ocr_res) = if ocr_backend.is_some() {
-                    let (split_doc, _, ocr_res) = split_and_extract_ocr(
+                let (split_doc, ocr_res, text_layer) = if ocr_backend.is_some() {
+                    let (split_doc, report, ocr_res) = split_and_extract_ocr(
                         input,
                         options,
                         ocr_options,
                         ocr_backend.as_deref_mut(),
                     )?;
-                    (Some(split_doc), ocr_res)
+                    let text_layer = page_text_presence(&split_doc, &report.output_layout).ok();
+                    (Some(split_doc), ocr_res, text_layer)
                 } else {
-                    (None, None)
+                    // Presence display splits in-memory; never fails the inspection.
+                    let raw_bytes =
+                        std::fs::read(input).map_err(|source| pdfukei::PdfukeiError::Io {
+                            path: input.to_path_buf(),
+                            source,
+                        })?;
+                    let text_layer =
+                        split_pdf_bytes(raw_bytes, options)
+                            .ok()
+                            .and_then(|(doc, report)| {
+                                page_text_presence(&doc, &report.output_layout).ok()
+                            });
+                    (None, None, text_layer)
                 };
                 let metadata = match (ai_request, ocr_res.as_ref()) {
                     (Some(AiRequest::Suggest(provider)), _) => {
@@ -297,11 +328,11 @@ fn run_batch(
                     }
                     _ => None,
                 };
-                Ok((inspection, ocr_res, metadata))
+                Ok((inspection, ocr_res, metadata, text_layer))
             })();
 
             match dry_outcome {
-                Ok((inspection, ocr_res, metadata)) => {
+                Ok((inspection, ocr_res, metadata, text_layer)) => {
                     succeeded += 1;
                     if cli.format == OutputFormat::Text && !cli.quiet {
                         println!("== {}: inspect ok ==", input.display());
@@ -311,6 +342,9 @@ fn run_batch(
                         }
                         if let Some(ref ocr) = ocr_res {
                             print_ocr_text_summary(ocr);
+                        }
+                        if let Some(ref pages) = text_layer {
+                            print_text_layer_summary(pages);
                         }
                         if let Some(ref meta) = metadata {
                             print_metadata_summary(meta);
@@ -327,6 +361,17 @@ fn run_batch(
                     }
                     if let Some(ref meta) = metadata {
                         insp_json["metadata"] = meta.to_json();
+                    }
+                    if let Some(ref pages) = text_layer {
+                        insp_json["text_layer"] = serde_json::json!({
+                            "pages_with_text": pages.iter().filter(|p| p.has_text_layer).count(),
+                            "total_output_pages": pages.len(),
+                            "pages": pages.iter().map(|p| serde_json::json!({
+                                "output_page_number": p.output_page_number,
+                                "source_input_page": p.source_input_page,
+                                "has_text_layer": p.has_text_layer,
+                            })).collect::<Vec<_>>(),
+                        });
                     }
                     results.push(serde_json::json!({
                         "input": input.to_string_lossy(),
@@ -491,6 +536,7 @@ fn print_inspection(
     metadata: Option<&MetadataSuggestion>,
     format: OutputFormat,
     quiet: bool,
+    text_layer: Option<&[TextLayerPage]>,
 ) {
     match format {
         OutputFormat::Json => {
@@ -500,6 +546,17 @@ fn print_inspection(
             }
             if let Some(meta) = metadata {
                 v["metadata"] = meta.to_json();
+            }
+            if let Some(pages) = text_layer {
+                v["text_layer"] = serde_json::json!({
+                    "pages_with_text": pages.iter().filter(|p| p.has_text_layer).count(),
+                    "total_output_pages": pages.len(),
+                    "pages": pages.iter().map(|p| serde_json::json!({
+                        "output_page_number": p.output_page_number,
+                        "source_input_page": p.source_input_page,
+                        "has_text_layer": p.has_text_layer,
+                    })).collect::<Vec<_>>(),
+                });
             }
             println!("{v}");
         }
@@ -511,6 +568,9 @@ fn print_inspection(
                 }
                 if let Some(ocr) = ocr_result {
                     print_ocr_text_summary(ocr);
+                }
+                if let Some(pages) = text_layer {
+                    print_text_layer_summary(pages);
                 }
                 if let Some(meta) = metadata {
                     print_metadata_summary(meta);
@@ -528,6 +588,32 @@ fn print_inspection(
                 );
             }
         }
+    }
+}
+
+/// One-line embedded-text presence summary for dry-run text output.
+fn print_text_layer_summary(pages: &[TextLayerPage]) {
+    let with_text: Vec<usize> = pages
+        .iter()
+        .filter(|p| p.has_text_layer)
+        .map(|p| p.output_page_number)
+        .collect();
+    if with_text.is_empty() {
+        println!(
+            "Text layer: 0/{} output page(s) have embedded text",
+            pages.len()
+        );
+    } else {
+        let list = with_text
+            .iter()
+            .map(|n| format!("#{n}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        println!(
+            "Text layer: {}/{} output page(s) have embedded text ({list})",
+            with_text.len(),
+            pages.len()
+        );
     }
 }
 
