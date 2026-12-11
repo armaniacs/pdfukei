@@ -17,6 +17,7 @@ import {
   extractOutputFilename,
   getSessionApiKey,
   loadAiSettings,
+  reconcileOcrSettings,
   sanitizeSuggestion,
   saveAiSettings,
   setRenameDecision,
@@ -54,6 +55,8 @@ const state = {
   systemArch: null,
   /** OCR + AI metadata settings (persisted; never contains secrets). */
   aiSettings: structuredClone(DEFAULT_AI_METADATA_SETTINGS),
+  /** OCR engines reported by the backend: [{ id, variants, defaultVariant }]. Empty until loaded. */
+  ocrEngines: [],
   /** Per-file rename approvals: { [path]: { mode: "approved"|"rejected", name } }. Session-only. */
   renameDecisions: {},
   /** Per-file text-layer decisions: { [path]: "keep"|"replace" }. Session-only; missing entries fall back to the global checkbox. */
@@ -80,6 +83,8 @@ const el = {
   outputDirLabel: document.getElementById("output-dir-label"),
   btnResetAi: document.getElementById("btn-reset-ai"),
   optOcr: document.getElementById("opt-ocr"),
+  optOcrEngine: document.getElementById("opt-ocr-engine"),
+  ocrEngineRow: document.getElementById("ocr-engine-row"),
   optOcrModel: document.getElementById("opt-ocr-model"),
   ocrModelRow: document.getElementById("ocr-model-row"),
   optForceOcr: document.getElementById("opt-force-ocr"),
@@ -828,9 +833,47 @@ function setAiStatus(text, isError = false) {
   el.aiStatusLine.classList.toggle("is-error", isError === true);
 }
 
+function optionLabel(text) {
+  const opt = document.createElement("option");
+  opt.value = text;
+  opt.textContent = text;
+  return opt;
+}
+
+function renderOcrEngineOptions() {
+  if (state.ocrEngines.length === 0) return;
+  if (el.optOcrEngine) {
+    el.optOcrEngine.replaceChildren(...state.ocrEngines.map((e) => optionLabel(e.id)));
+    el.optOcrEngine.value = state.aiSettings.ocr.engine;
+  }
+  const current = state.ocrEngines.find((e) => e.id === state.aiSettings.ocr.engine);
+  if (current && el.optOcrModel) {
+    el.optOcrModel.replaceChildren(...current.variants.map(optionLabel));
+    el.optOcrModel.value = state.aiSettings.ocr.model;
+  }
+}
+
+async function loadOcrEngines() {
+  try {
+    const engines = await invoke("list_ocr_engines");
+    if (!Array.isArray(engines) || engines.length === 0) return;
+    state.ocrEngines = engines;
+    state.aiSettings = {
+      ...state.aiSettings,
+      ocr: reconcileOcrSettings(state.aiSettings.ocr, engines),
+    };
+    persistAiSettings();
+    applyAiSettingsToDom();
+  } catch {
+    // Keep the static fallback options when the backend command is unavailable.
+  }
+}
+
 function applyAiSettingsToDom() {
   const { ocr, ai } = state.aiSettings;
   if (el.optOcr) el.optOcr.checked = ocr.enabled === true;
+  renderOcrEngineOptions();
+  if (el.optOcrEngine) el.optOcrEngine.value = ocr.engine;
   if (el.optOcrModel) el.optOcrModel.value = ocr.model;
   if (el.optForceOcr) el.optForceOcr.checked = ocr.forceOcr === true;
   if (el.optSuggest) el.optSuggest.checked = ai.suggest === true;
@@ -846,6 +889,7 @@ function applyAiSettingsToDom() {
 function syncAiVisibility() {
   const ocrOn = state.aiSettings.ocr.enabled === true;
   const aiOn = state.aiSettings.ai.suggest === true;
+  if (el.ocrEngineRow) el.ocrEngineRow.hidden = !ocrOn || state.ocrEngines.length <= 1;
   if (el.ocrModelRow) el.ocrModelRow.hidden = !ocrOn;
   if (el.forceOcrRow) el.forceOcrRow.hidden = !ocrOn;
   if (el.aiSettingsBlock) el.aiSettingsBlock.hidden = !aiOn;
@@ -1117,12 +1161,16 @@ function wireEvents() {
 
   const readAiSettingsFromDom = () => {
     state.aiSettings = {
-      ocr: {
-        enabled: el.optOcr?.checked === true,
-        model: el.optOcrModel?.value === "small" ? "small" : "medium",
-        minScore: state.aiSettings.ocr.minScore,
-        forceOcr: el.optForceOcr?.checked === true,
-      },
+      ocr: reconcileOcrSettings(
+        {
+          enabled: el.optOcr?.checked === true,
+          engine: el.optOcrEngine?.value || state.aiSettings.ocr.engine,
+          model: el.optOcrModel?.value || state.aiSettings.ocr.model,
+          minScore: state.aiSettings.ocr.minScore,
+          forceOcr: el.optForceOcr?.checked === true,
+        },
+        state.ocrEngines
+      ),
       ai: {
         suggest: el.optSuggest?.checked === true,
         provider: el.aiProvider?.value ?? "auto",
@@ -1140,6 +1188,14 @@ function wireEvents() {
     readAiSettingsFromDom();
     persistAiSettings();
     syncAiVisibility();
+  });
+
+  el.optOcrEngine.addEventListener("change", () => {
+    state.aiSettings.ocr.engine = el.optOcrEngine.value;
+    state.aiSettings.ocr.model = "";
+    readAiSettingsFromDom();
+    renderOcrEngineOptions();
+    persistAiSettings();
   });
 
   el.optOcrModel.addEventListener("change", () => {
@@ -1518,6 +1574,10 @@ if (invoke && state.outputDir) {
       }
     })
     .catch(() => {});
+}
+
+if (invoke) {
+  loadOcrEngines();
 }
 
 if (invoke && el.appVersion) {

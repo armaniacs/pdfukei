@@ -9,6 +9,7 @@ export const AI_SETTINGS_STORAGE_KEY = "pdfukei.ai.settings.v1";
 
 export const DEFAULT_OCR_SETTINGS = Object.freeze({
   enabled: false,
+  engine: "pp-ocrv6",
   model: "medium",
   minScore: 0.5,
   forceOcr: false,
@@ -31,17 +32,23 @@ export const DEFAULT_AI_METADATA_SETTINGS = Object.freeze({
 });
 
 export const AI_PROVIDERS = Object.freeze(["auto", "apple", "heuristic", "openai-compat"]);
-export const OCR_MODELS = Object.freeze(["small", "medium"]);
 
 function isFiniteInRange(value, min, max) {
   return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
+}
+
+const OCR_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,31}$/;
+
+function sanitizeOcrId(value, fallback) {
+  return typeof value === "string" && OCR_ID_PATTERN.test(value) ? value : fallback;
 }
 
 function sanitizeOcr(raw) {
   const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
   return {
     enabled: src.enabled === true,
-    model: OCR_MODELS.includes(src.model) ? src.model : DEFAULT_OCR_SETTINGS.model,
+    engine: sanitizeOcrId(src.engine, DEFAULT_OCR_SETTINGS.engine),
+    model: sanitizeOcrId(src.model, DEFAULT_OCR_SETTINGS.model),
     minScore: isFiniteInRange(src.minScore, 0.0, 1.0)
       ? src.minScore
       : DEFAULT_OCR_SETTINGS.minScore,
@@ -304,6 +311,7 @@ export function buildSuggestParams({ filePath, options, pageOverrides, ocr, ai, 
     suggest: {
       ocr: ocr?.enabled
         ? {
+            engine: ocr.engine ?? DEFAULT_OCR_SETTINGS.engine,
             model: ocr.model,
             minScore: ocr.minScore,
             noSplit: false,
@@ -338,9 +346,25 @@ export function buildBatchAiParams({ ai, sessionKey, renameOverrides }) {
   };
 }
 
+/**
+ * Snap `ocr.engine` / `ocr.model` onto the engines the backend reports.
+ * Unknown engines fall back to the default (or first) engine; unknown variants to its default.
+ */
+export function reconcileOcrSettings(ocr, engines) {
+  const list = Array.isArray(engines) ? engines : [];
+  const engine =
+    list.find((e) => e.id === ocr.engine) ??
+    list.find((e) => e.id === DEFAULT_OCR_SETTINGS.engine) ??
+    list[0];
+  if (!engine) return ocr;
+  const model = engine.variants.includes(ocr.model) ? ocr.model : engine.defaultVariant;
+  return { ...ocr, engine: engine.id, model };
+}
+
 export function buildBatchOcrParams(ocr) {
   if (!ocr?.enabled) return null;
   return {
+    engine: ocr.engine ?? DEFAULT_OCR_SETTINGS.engine,
     model: ocr.model,
     minScore: ocr.minScore,
     noSplit: false,
