@@ -28,6 +28,22 @@ pub enum PdfukeiError {
     #[error("Invalid OCR model variant '{0}' (expected 'small' or 'medium')")]
     InvalidOcrModel(String),
 
+    /// `--ocr-engine` names an engine that is not compiled into this build.
+    #[error(
+        "Unknown OCR engine '{id}' (available: {available}; other engines require a build with their cargo feature enabled)"
+    )]
+    UnknownOcrEngine { id: String, available: String },
+
+    /// The model variant is not offered by the selected OCR engine.
+    #[error(
+        "OCR engine '{engine}' does not support model variant '{variant}' (supported: {supported})"
+    )]
+    UnsupportedOcrModel {
+        engine: String,
+        variant: String,
+        supported: String,
+    },
+
     /// A 0 page number was passed to a 1-based override flag.
     #[error("{flag} expects 1-based page numbers (got 0)")]
     ZeroPageNumber { flag: &'static str },

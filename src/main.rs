@@ -17,7 +17,7 @@ use pdfukei::cli::{
 };
 use pdfukei::metadata::embed_ai_metadata;
 use pdfukei::ocr::{
-    OcrDocumentResult, OcrOptions, PureOnnxOcrBackend, extract_ocr_on_split_document,
+    OcrBackend, OcrDocumentResult, OcrOptions, build_backend, extract_ocr_on_split_document,
 };
 use pdfukei::pdf_text::{
     TextEmbedMode, TextLayerPage, embed_transparent_text_layer, extract_document_text,
@@ -25,6 +25,9 @@ use pdfukei::pdf_text::{
 };
 use pdfukei::preview::inspect_pdf_file;
 use pdfukei::splitter::{SplitOptions, SplitReport, save_split_document, split_pdf_bytes};
+
+/// Reusable OCR backend borrowed across pages and batch files.
+type OcrBackendSlot<'a> = Option<&'a mut (dyn OcrBackend + 'static)>;
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -36,23 +39,23 @@ fn main() -> Result<()> {
     }
 
     let mut ocr_backend = if cli.ocr {
-        Some(PureOnnxOcrBackend::from_options(&ocr_options)?)
+        Some(build_backend(&ocr_options)?)
     } else {
         None
     };
 
     if cli.inputs.len() == 1 {
-        return run_single(&cli, &options, &ocr_options, ocr_backend.as_mut());
+        return run_single(&cli, &options, &ocr_options, ocr_backend.as_deref_mut());
     }
 
-    run_batch(&cli, &options, &ocr_options, ocr_backend.as_mut())
+    run_batch(&cli, &options, &ocr_options, ocr_backend.as_deref_mut())
 }
 
 fn run_single(
     cli: &Cli,
     options: &SplitOptions,
     ocr_options: &OcrOptions,
-    ocr_backend: Option<&mut PureOnnxOcrBackend>,
+    ocr_backend: OcrBackendSlot<'_>,
 ) -> Result<()> {
     let input = cli.single_input()?;
     let ai_request = cli.ai_request()?;
@@ -284,7 +287,7 @@ fn run_batch(
     cli: &Cli,
     options: &SplitOptions,
     ocr_options: &OcrOptions,
-    mut ocr_backend: Option<&mut PureOnnxOcrBackend>,
+    mut ocr_backend: OcrBackendSlot<'_>,
 ) -> Result<()> {
     if let Some(dup) = cli.find_duplicate_input() {
         return Err(pdfukei::PdfukeiError::DuplicateInput { path: dup }.into());
@@ -479,7 +482,7 @@ fn split_and_extract_ocr(
     input: &Path,
     options: &SplitOptions,
     ocr_options: &OcrOptions,
-    ocr_backend: Option<&mut PureOnnxOcrBackend>,
+    ocr_backend: OcrBackendSlot<'_>,
 ) -> Result<(lopdf::Document, SplitReport, Option<OcrDocumentResult>)> {
     options.validate()?;
     let raw_bytes = std::fs::read(input).map_err(|source| pdfukei::PdfukeiError::Io {
@@ -647,8 +650,9 @@ fn print_metadata_summary(meta: &MetadataSuggestion) {
 
 fn print_ocr_text_summary(ocr: &OcrDocumentResult) {
     println!(
-        "OCR: model={} (source={}, min_score={:.2}, total_lines={})",
-        ocr.model.as_code(),
+        "OCR: engine={} model={} (source={}, min_score={:.2}, total_lines={})",
+        ocr.engine,
+        ocr.model,
         ocr.model_source.as_code(),
         ocr.min_score,
         ocr.total_lines,

@@ -24,8 +24,7 @@ use pdfukei::cli::{
 use pdfukei::detector::{DirectionMode, PageOverride};
 use pdfukei::metadata::embed_ai_metadata;
 use pdfukei::ocr::{
-    DEFAULT_OCR_DPI, OcrModelVariant, OcrOptions, PureOnnxOcrBackend,
-    extract_ocr_on_split_document_with_progress,
+    OcrModelVariant, OcrOptions, build_backend, extract_ocr_on_split_document_with_progress,
 };
 use pdfukei::pdf_text::{
     TextEmbedMode, embed_transparent_text_layer, extract_document_text, page_text_presence,
@@ -120,15 +119,10 @@ fn default_ocr_min_score() -> f64 {
 
 impl GuiOcrOptions {
     fn to_core(&self) -> Result<OcrOptions, String> {
-        let model = self
-            .model
-            .parse::<OcrModelVariant>()
-            .map_err(format_gui_error)?;
         let opts = OcrOptions {
-            model,
-            model_dir: None,
+            model: Some(self.model.clone()),
             min_score: self.min_score,
-            dpi: DEFAULT_OCR_DPI,
+            ..OcrOptions::default()
         };
         opts.validate().map_err(format_gui_error)?;
         Ok(opts)
@@ -884,15 +878,14 @@ fn process_single_file(
     let mut ocr_result = None;
     if let Some(ocr_opts_gui) = ocr {
         let ocr_options = ocr_opts_gui.to_core()?;
-        let mut backend =
-            PureOnnxOcrBackend::from_options(&ocr_options).map_err(format_gui_error)?;
+        let mut backend = build_backend(&ocr_options).map_err(format_gui_error)?;
         let app_handle = app.clone();
         let file_label = file_name.to_string();
         let extracted = extract_ocr_on_split_document_with_progress(
             &mut doc,
             &report.output_layout,
             &ocr_options,
-            &mut backend,
+            &mut *backend,
             Some(&|done, total| {
                 let message = if total_files > 1 {
                     format!(
@@ -1013,9 +1006,7 @@ fn process_single_file(
     if let Some(ref ocr) = ocr_result {
         logs.push(format!(
             "OCR: {}行を抽出 (モデル={}, 信頼度しきい値={})",
-            ocr.total_lines,
-            ocr.model.as_code(),
-            ocr.min_score
+            ocr.total_lines, ocr.model, ocr.min_score
         ));
     }
 
@@ -1180,13 +1171,12 @@ fn suggest_metadata_impl(
             None,
             None,
         );
-        let mut backend =
-            PureOnnxOcrBackend::from_options(&ocr_options).map_err(format_gui_error)?;
+        let mut backend = build_backend(&ocr_options).map_err(format_gui_error)?;
         let extracted = extract_ocr_on_split_document_with_progress(
             &mut doc,
             &report.output_layout,
             &ocr_options,
-            &mut backend,
+            &mut *backend,
             Some(&|done, total| {
                 emit_suggest_progress(
                     app,
@@ -1739,9 +1729,9 @@ mod tests {
             force_ocr: true,
         };
         let core = opts.to_core().expect("valid OCR options");
-        assert_eq!(core.model, OcrModelVariant::Medium);
+        assert_eq!(core.model.as_deref(), Some("medium"));
         assert!((core.min_score - 0.7).abs() < 1e-12);
-        assert!((core.dpi - DEFAULT_OCR_DPI).abs() < f32::EPSILON);
+        assert!((core.dpi - pdfukei::ocr::DEFAULT_OCR_DPI).abs() < f32::EPSILON);
         assert!(
             core.model_dir.is_none(),
             "GUI always uses bundled/cache models"

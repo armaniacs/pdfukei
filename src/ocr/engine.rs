@@ -1,0 +1,193 @@
+//! OCR engine registry: engine id -> model variants -> backend factory.
+
+use super::{OcrBackend, OcrOptions};
+use crate::{PdfukeiError, Result};
+
+/// Engine used when none is requested.
+pub const DEFAULT_ENGINE_ID: &str = "pp-ocrv6";
+
+/// Environment variable selecting the engine when `--ocr-engine` is omitted.
+pub const ENV_OCR_ENGINE: &str = "PDFUKEI_OCR_ENGINE";
+
+/// Builds a ready-to-run backend for an already-validated `variant`.
+pub type BackendFactory = fn(&OcrOptions, &str) -> Result<Box<dyn OcrBackend>>;
+
+/// Static description of one OCR engine compiled into this build.
+#[derive(Clone, Copy)]
+pub struct EngineDescriptor {
+    pub id: &'static str,
+    pub variants: &'static [&'static str],
+    pub default_variant: &'static str,
+    pub build: BackendFactory,
+}
+
+/// Engines compiled into this build. Optional engines are appended behind `#[cfg(feature = ...)]`.
+pub fn registry() -> Vec<EngineDescriptor> {
+    vec![super::engines::pp_ocrv6::DESCRIPTOR]
+}
+
+/// Look up `engine` in `registry` and validate `model` (engine default when `None`).
+pub fn resolve_engine<'a>(
+    registry: &'a [EngineDescriptor],
+    engine: &str,
+    model: Option<&str>,
+) -> Result<(&'a EngineDescriptor, &'static str)> {
+    let desc =
+        registry
+            .iter()
+            .find(|d| d.id == engine)
+            .ok_or_else(|| PdfukeiError::UnknownOcrEngine {
+                id: engine.to_string(),
+                available: registry.iter().map(|d| d.id).collect::<Vec<_>>().join(", "),
+            })?;
+    let variant = match model {
+        None => desc.default_variant,
+        Some(m) => desc
+            .variants
+            .iter()
+            .copied()
+            .find(|v| *v == m)
+            .ok_or_else(|| PdfukeiError::UnsupportedOcrModel {
+                engine: desc.id.to_string(),
+                variant: m.to_string(),
+                supported: desc.variants.join(", "),
+            })?,
+    };
+    Ok((desc, variant))
+}
+
+/// Build a backend from an explicit registry (used by tests to inject engines).
+pub fn build_backend_in(
+    registry: &[EngineDescriptor],
+    options: &OcrOptions,
+) -> Result<Box<dyn OcrBackend>> {
+    options.validate_bounds()?;
+    let (desc, variant) = resolve_engine(registry, &options.engine, options.model.as_deref())?;
+    (desc.build)(options, variant)
+}
+
+/// Build the backend selected by `options.engine` / `options.model` from the compiled-in registry.
+pub fn build_backend(options: &OcrOptions) -> Result<Box<dyn OcrBackend>> {
+    build_backend_in(&registry(), options)
+}
+
+/// Human-readable engine list printed by `--list-ocr-engines`.
+pub fn format_engine_list(registry: &[EngineDescriptor]) -> String {
+    registry
+        .iter()
+        .map(|d| {
+            format!(
+                "{}: variants {} (default: {})\n",
+                d.id,
+                d.variants.join(", "),
+                d.default_variant
+            )
+        })
+        .collect()
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use image::DynamicImage;
+
+    use super::*;
+    use crate::ocr::OcrRawLine;
+
+    pub struct DummyBackend;
+
+    impl OcrBackend for DummyBackend {
+        fn engine_id(&self) -> &str {
+            "dummy"
+        }
+
+        fn model_variant(&self) -> &str {
+            "tiny"
+        }
+
+        fn recognize_image(&mut self, _image: &DynamicImage) -> Result<Vec<OcrRawLine>> {
+            let quad = [[0.0, 0.0], [10.0, 0.0], [10.0, 5.0], [0.0, 5.0]];
+            Ok(vec![OcrRawLine {
+                text: "dummy".to_string(),
+                confidence: 0.9,
+                quad,
+                polygon: quad.to_vec(),
+            }])
+        }
+    }
+
+    fn build_dummy(_options: &OcrOptions, _variant: &str) -> Result<Box<dyn OcrBackend>> {
+        Ok(Box::new(DummyBackend))
+    }
+
+    pub const DUMMY: EngineDescriptor = EngineDescriptor {
+        id: "dummy",
+        variants: &["tiny", "big"],
+        default_variant: "tiny",
+        build: build_dummy,
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::DUMMY;
+    use super::*;
+
+    #[test]
+    fn default_build_registers_only_pp_ocrv6() {
+        let reg = registry();
+        assert_eq!(reg.len(), 1);
+        assert_eq!(reg[0].id, DEFAULT_ENGINE_ID);
+        assert_eq!(reg[0].variants, &["small", "medium"]);
+        assert_eq!(reg[0].default_variant, "medium");
+    }
+
+    #[test]
+    fn resolve_uses_default_variant_when_model_omitted() {
+        let reg = [DUMMY];
+        let (desc, variant) = resolve_engine(&reg, "dummy", None).unwrap();
+        assert_eq!(desc.id, "dummy");
+        assert_eq!(variant, "tiny");
+        let (_, variant) = resolve_engine(&reg, "dummy", Some("big")).unwrap();
+        assert_eq!(variant, "big");
+    }
+
+    #[test]
+    fn resolve_rejects_unknown_engine_listing_available_ids() {
+        let reg = [DUMMY];
+        let err = resolve_engine(&reg, "nope", None).err().unwrap();
+        assert!(matches!(err, PdfukeiError::UnknownOcrEngine { .. }));
+        let msg = err.to_string();
+        assert!(msg.contains("'nope'"), "{msg}");
+        assert!(msg.contains("available: dummy"), "{msg}");
+        assert!(msg.contains("cargo feature"), "{msg}");
+    }
+
+    #[test]
+    fn resolve_rejects_unsupported_variant_listing_supported() {
+        let reg = [DUMMY];
+        let err = resolve_engine(&reg, "dummy", Some("xl")).err().unwrap();
+        assert!(matches!(err, PdfukeiError::UnsupportedOcrModel { .. }));
+        assert_eq!(
+            err.to_string(),
+            "OCR engine 'dummy' does not support model variant 'xl' (supported: tiny, big)"
+        );
+    }
+
+    #[test]
+    fn build_backend_in_dispatches_to_selected_engine() {
+        let opts = OcrOptions {
+            engine: "dummy".to_string(),
+            model: Some("big".to_string()),
+            ..OcrOptions::default()
+        };
+        let backend = build_backend_in(&[DUMMY], &opts).unwrap();
+        assert_eq!(backend.engine_id(), "dummy");
+        assert_eq!(backend.model_variant(), "tiny");
+    }
+
+    #[test]
+    fn format_engine_list_shows_variants_and_default() {
+        let text = format_engine_list(&[DUMMY]);
+        assert_eq!(text, "dummy: variants tiny, big (default: tiny)\n");
+    }
+}

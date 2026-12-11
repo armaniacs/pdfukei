@@ -348,7 +348,8 @@ impl Cli {
     /// Build and validate [`OcrOptions`] from parsed CLI arguments.
     pub fn to_ocr_options(&self) -> Result<OcrOptions> {
         let opts = OcrOptions {
-            model: self.ocr_model.into(),
+            engine: crate::ocr::DEFAULT_ENGINE_ID.to_string(),
+            model: Some(OcrModelVariant::from(self.ocr_model).as_code().to_string()),
             model_dir: self.ocr_model_dir.clone(),
             min_score: self.ocr_min_score,
             dpi: DEFAULT_OCR_DPI,
@@ -619,7 +620,7 @@ mod tests {
         let ocr_opts = cli.to_ocr_options().unwrap();
         assert!(cli.ocr);
         assert!(cli.force_ocr);
-        assert_eq!(ocr_opts.model, OcrModelVariant::Medium);
+        assert_eq!(ocr_opts.model.as_deref(), Some("medium"));
         assert_eq!(ocr_opts.model_dir, Some(PathBuf::from("/tmp/models")));
         assert_eq!(ocr_opts.min_score, 0.75);
     }
