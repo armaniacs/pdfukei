@@ -13,6 +13,8 @@ import {
   commFinished,
   commStarted,
   createCommState,
+  createSuggestProgressState,
+  extractOutputFilename,
   getSessionApiKey,
   loadAiSettings,
   sanitizeSuggestion,
@@ -20,6 +22,7 @@ import {
   setRenameDecision,
   setSessionApiKey,
   setTextDecision,
+  updateSuggestProgress,
 } from "./ai_metadata.js";
 import {
   buildIssueBody,
@@ -57,6 +60,8 @@ const state = {
   textDecisions: {},
   /** AI communication indicator state. */
   comm: createCommState(),
+  /** Single-file AI suggestion live progress state. */
+  suggestProgress: createSuggestProgressState(),
   /** Recent raw error strings for issue reports (capped, redacted at build time). */
   recentErrors: [],
   /** Cache rendered PNG data URLs by `${path}::${pageNumber}` */
@@ -93,6 +98,10 @@ const el = {
   commBadgeText: document.getElementById("comm-badge-text"),
   btnSuggest: document.getElementById("btn-suggest"),
   btnOpenCommLog: document.getElementById("btn-open-comm-log"),
+  aiSuggestProgress: document.getElementById("ai-suggest-progress"),
+  aiSuggestProgressText: document.getElementById("ai-suggest-progress-text"),
+  aiSuggestProgressPct: document.getElementById("ai-suggest-progress-pct"),
+  aiSuggestProgressBar: document.getElementById("ai-suggest-progress-bar"),
   proposalCard: document.getElementById("proposal-card"),
   proposalFilename: document.getElementById("proposal-filename"),
   proposalCategory: document.getElementById("proposal-category"),
@@ -292,6 +301,7 @@ function renderQueue() {
   el.queueCount.textContent = `(${state.queue.length})`;
   el.btnClearQueue.disabled = state.queue.length === 0 || state.busy;
   el.btnRun.disabled = state.queue.length === 0 || state.busy;
+  refreshSuggestProgress();
 
   el.fileQueue.innerHTML = "";
   if (state.queue.length === 0) {
@@ -309,13 +319,33 @@ function renderQueue() {
       li.classList.add("selected");
     }
 
+    const outputName = extractOutputFilename(item.outputPath);
+
     const main = document.createElement("div");
     main.className = "queue-item-main";
-    main.title = item.path;
+    main.title = outputName ? `${item.path}\n出力: ${item.outputPath}` : item.path;
 
     const name = document.createElement("div");
     name.className = "queue-item-name";
-    name.textContent = item.name;
+    if (outputName) {
+      name.classList.add("has-output");
+      const srcSpan = document.createElement("span");
+      srcSpan.className = "queue-item-source";
+      srcSpan.textContent = item.name;
+      const arrow = document.createElement("span");
+      arrow.className = "queue-item-arrow";
+      arrow.setAttribute("aria-hidden", "true");
+      arrow.textContent = "→";
+      const outSpan = document.createElement("span");
+      outSpan.className = "queue-item-output";
+      outSpan.textContent = outputName;
+      outSpan.title = item.outputPath;
+      name.appendChild(srcSpan);
+      name.appendChild(arrow);
+      name.appendChild(outSpan);
+    } else {
+      name.textContent = item.name;
+    }
 
     const meta = document.createElement("div");
     meta.className = "queue-item-meta";
@@ -841,6 +871,38 @@ function refreshCommBadge() {
   }
 }
 
+function refreshSuggestProgress() {
+  const sp = state.suggestProgress;
+  if (el.aiSuggestProgress) {
+    el.aiSuggestProgress.hidden = !sp.active;
+  }
+  if (sp.active) {
+    if (el.aiSuggestProgressText) {
+      el.aiSuggestProgressText.textContent = sp.message || "提案を生成しています…";
+    }
+    const hasPct = typeof sp.percent === "number";
+    if (el.aiSuggestProgressPct) {
+      el.aiSuggestProgressPct.hidden = !hasPct;
+      el.aiSuggestProgressPct.textContent = hasPct ? `${sp.percent}%` : "";
+    }
+    if (el.aiSuggestProgressBar) {
+      el.aiSuggestProgressBar.hidden = !hasPct;
+      el.aiSuggestProgressBar.value = hasPct ? sp.percent : 0;
+    }
+  } else {
+    if (el.aiSuggestProgressPct) el.aiSuggestProgressPct.hidden = true;
+    if (el.aiSuggestProgressBar) {
+      el.aiSuggestProgressBar.hidden = true;
+      el.aiSuggestProgressBar.value = 0;
+    }
+  }
+  if (el.btnSuggest) {
+    el.btnSuggest.disabled = state.busy || sp.active || !state.selectedPath;
+    el.btnSuggest.setAttribute("aria-busy", sp.active ? "true" : "false");
+    el.btnSuggest.textContent = sp.active ? "提案を生成中…" : "選択中の提案を確認";
+  }
+}
+
 function renderProposalCard(item, suggestion) {
   if (!el.proposalCard) return;
   if (!suggestion) {
@@ -875,9 +937,15 @@ function renderProposalCard(item, suggestion) {
 
 async function runSuggestPreview() {
   const item = state.queue.find((q) => q.path === state.selectedPath);
-  if (!item || !invoke) return;
-  setAiStatus("提案を生成しています…");
+  if (!item || !invoke || state.suggestProgress.active) return;
+  setAiStatus("");
   if (el.proposalCard) el.proposalCard.hidden = true;
+  state.suggestProgress = updateSuggestProgress({
+    active: true,
+    stage: "prepare",
+    message: `PDFを解析しています: ${item.name}`,
+  });
+  refreshSuggestProgress();
   try {
     const params = buildSuggestParams({
       filePath: item.path,
@@ -897,6 +965,9 @@ async function runSuggestPreview() {
   } catch (err) {
     setAiStatus(`提案の生成に失敗しました: ${err}`, true);
     appendLog(`[AI提案失敗] ${item.name}: ${err}`, "error");
+  } finally {
+    state.suggestProgress = createSuggestProgressState();
+    refreshSuggestProgress();
   }
 }
 
@@ -1311,6 +1382,10 @@ function wireEvents() {
         state.comm = commFinished(state.comm, { status: p.status ?? null });
       }
       refreshCommBadge();
+    });
+    listen("pdfukei://ai-suggest-progress", (event) => {
+      state.suggestProgress = updateSuggestProgress(event.payload);
+      refreshSuggestProgress();
     });
   }
 }

@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - BREAKING: `--force-ocr` now *replaces* the embedded text layer instead of overlaying on top of it. There is no overlay mode anymore; omit the flag to keep the original text
 - AI メタデータ提案（ファイル名・カテゴリ・要約）の品質を大幅向上：カテゴリ体系を用途・文書形態ベースの12種（`試験・評価` / `教材・学習資料` / `契約・法務` / `会計・経理` / `公的・行政・手続き` / `業務・企画・会議` / `マニュアル・仕様書・手順書` / `論文・調査レポート` / `一般書籍` / `技術書` / `漫画・コミック` / `その他・一時保管`）へ拡張し全プロバイダで単一正本化。ページ構造を保持する冒頭＋末尾ゾーン抽出（`sample_context`）、Apple Intelligence の `DynamicGenerationSchema` 制約付き日本語構造化出力、OpenAI 互換プロンプト統一、年度・漢数字和暦・複数行表紙統合対応ヒューリスティック、AI プロバイダ（`apple` / `openai-compat`）出力への既定オンのヒューリスティック補正（漢数字和暦→算用数字正規化・表紙年度補完・CLI `--no-ai-heuristic` / GUI トグルで無効化可）、および既 OCR 済み・デジタル日本語 PDF 向けの `ToUnicode` CMap テキスト復号を実装
 - オンデバイス OCR の精度を大幅向上：デフォルトモデルを `medium`（PP-OCRv6）に変更し、モデル公式の検出後処理設定（`det_postprocess_from_model_config(true)`）・`det_limit_side_len=1536`・250 DPI（上限 4096px）を有効化。さらに極小ルビ（ふりがな）行の除外、非 JIS X 0208 簡体字→日本新字体正規化（例: `满`→`満`）、見出し混在時の行クラスタリングおよび段組ページ番号の読み順を改善
+- GUI の「選択中の提案を確認」実行中にスピナー・処理ステップ（PDF 解析→OCR モデル準備→ページ別 OCR 進捗バー→AI 推論）とボタン無効化表示を追加し、一括処理でも全 AI プロバイダで AI 提案生成ステージを表示
+- GUI の対象ファイル一覧で変換完了後に元ファイル名の隣へ変換後ファイル名（`元.pdf → 変換後.pdf`）を表示するように改善
 - GUI の OCR・AI 支援がベータ版である旨を明示（サイドバーの見出しにベータバッジ＋注意書き、`README.md` の GUI 節も「ベータ」表記に更新）
 
 ### Fixed

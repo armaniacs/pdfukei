@@ -207,6 +207,15 @@
               <button type="button" id="btn-open-comm-log" class="text-action">通信ログを開く（7日間保存）</button>
             </div>
 
+            <div id="ai-suggest-progress" class="ai-suggest-progress" role="status" aria-live="polite" hidden>
+              <div class="ai-suggest-progress-row">
+                <span class="comm-spinner" aria-hidden="true"></span>
+                <span id="ai-suggest-progress-text" class="ai-suggest-progress-text">提案を準備しています…</span>
+                <span id="ai-suggest-progress-pct" class="ai-suggest-progress-pct tabular-num" hidden></span>
+              </div>
+              <progress id="ai-suggest-progress-bar" class="ai-suggest-progress-bar" max="100" value="0" hidden></progress>
+            </div>
+
             <div id="proposal-card" class="proposal-card" hidden>
               <div class="field-row">
                 <label for="proposal-filename">ファイル名案</label>
