@@ -200,7 +200,7 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <tr>
 <td><code>--ai-provider &lt;PROVIDER&gt;</code></td>
 <td><code>auto</code></td>
-<td>Metadata backend (auto: Apple Intelligence when available, else heuristic / apple / heuristic). No network access</td>
+<td>Metadata backend (auto: Apple Intelligence when available, else heuristic / apple / heuristic / openai-compat). No network access except openai-compat</td>
 </tr>
 <tr>
 <td><code>--no-ai-heuristic</code></td>
@@ -262,12 +262,12 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <li>Batch <code>--format json</code>: <code>total_files</code> / <code>succeeded</code> / <code>failed</code> / <code>results[]</code>. On success: <code>input</code> / <code>file_name</code> / <code>output</code> / <code>ok: true</code> / <code>error: null</code> / <code>input_pages</code> / <code>output_pages</code> / <code>split_count</code> / <code>effective_rtl</code> / <code>direction_reason</code>. On failure the same keys with <code>output: null</code> / <code>ok: false</code> / an <code>error</code> message, zero counts, <code>effective_rtl: false</code> / <code>direction_reason: ""</code>.</li>
 <li>Batch <code>--dry-run --format json</code>: on success each result carries <code>inspection</code> (same layout as single) instead, with no <code>output</code> key. Failures look the same as batch.</li>
 <li>With <code>--ocr</code>, an <code>ocr</code> object is added (<code>model</code> / <code>model_source</code> / <code>min_score</code> / <code>total_lines</code> / <code>pages[]</code>). Each <code>pages[]</code> entry has <code>output_page_number</code> / <code>source_input_page</code> / <code>image_width_px</code> / <code>image_height_px</code> / <code>rotation_degrees</code> / <code>vertical_layout</code> / <code>crop_box</code> / <code>text</code> / <code>lines[]</code> (<code>text</code> / <code>confidence</code> / <code>vertical</code> / <code>quad</code> / <code>polygon</code>).</li>
-<li>With <code>--suggest-metadata</code>, a <code>metadata</code> object is added (<code>suggested_filename</code> / <code>category</code> / <code>summary</code> / <code>provider_used</code> (<code>apple</code> / <code>heuristic</code>) / <code>fallback_reason</code> (string on fallback, otherwise <code>null</code>)). With <code>--apply-rename</code>, <code>output</code> becomes the suggested filename (suffixed <code>_2</code>, … on collisions).</li>
+<li>With <code>--suggest-metadata</code>, a <code>metadata</code> object is added (<code>suggested_filename</code> / <code>category</code> / <code>summary</code> / <code>provider_used</code> (<code>apple</code> / <code>heuristic</code> / <code>openai-compat</code>) / <code>fallback_reason</code> (string on fallback, otherwise <code>null</code>)). With <code>--apply-rename</code>, <code>output</code> becomes the suggested filename (suffixed <code>_2</code>, … on collisions).</li>
 </ul>
-<pre class="cmd-block"><code># 単発の検査結果をJSONで取得
+<pre class="cmd-block"><code># Inspect a single PDF as JSON
 pdfukei --dry-run --format json book.pdf
 
-# 一括処理の結果をJSONで取得（失敗時は exit 非ゼロ）
+# Run a batch with JSON summary (non-zero exit on failure)
 pdfukei --format json a.pdf b.pdf</code></pre>
 </section>
 <section id="gui-differences" class="guide-section">
