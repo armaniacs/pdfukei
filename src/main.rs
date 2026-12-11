@@ -31,6 +31,13 @@ type OcrBackendSlot<'a> = Option<&'a mut (dyn OcrBackend + 'static)>;
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    if cli.list_ocr_engines {
+        print!(
+            "{}",
+            pdfukei::ocr::engine::format_engine_list(&pdfukei::ocr::engine::registry())
+        );
+        return Ok(());
+    }
     let options = cli.to_split_options()?;
     let ocr_options = cli.to_ocr_options()?;
 

@@ -168,9 +168,19 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <td>Run on-device Japanese OCR (PP-OCRv6) on each output page (inspect with --dry-run --format json)</td>
 </tr>
 <tr>
+<td><code>--ocr-engine &lt;ID&gt;</code></td>
+<td><code>pp-ocrv6</code></td>
+<td>OCR engine id (also settable via PDFUKEI_OCR_ENGINE)</td>
+</tr>
+<tr>
+<td><code>--list-ocr-engines</code></td>
+<td>-</td>
+<td>List OCR engines compiled into this build and exit (INPUT not required)</td>
+</tr>
+<tr>
 <td><code>--ocr-model &lt;VARIANT&gt;</code></td>
-<td><code>medium</code></td>
-<td>OCR model (medium: ~139MB, default higher accuracy / small: ~31MB, lightweight)</td>
+<td>engine default</td>
+<td>Model variant within the selected engine (pp-ocrv6: medium ~139MB, default higher accuracy / small ~31MB, lightweight)</td>
 </tr>
 <tr>
 <td><code>--ocr-model-dir &lt;DIR&gt;</code></td>

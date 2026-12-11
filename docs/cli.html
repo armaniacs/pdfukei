@@ -168,9 +168,19 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <td>オンデバイス日本語 OCR（PP-OCRv6）を各出力ページに実行（--dry-run --format json で抽出結果を確認可）</td>
 </tr>
 <tr>
+<td><code>--ocr-engine &lt;ID&gt;</code></td>
+<td><code>pp-ocrv6</code></td>
+<td>OCR エンジン ID（環境変数 PDFUKEI_OCR_ENGINE でも指定可）</td>
+</tr>
+<tr>
+<td><code>--list-ocr-engines</code></td>
+<td>-</td>
+<td>このビルドに組み込まれた OCR エンジンを一覧表示して終了（INPUT 不要）</td>
+</tr>
+<tr>
 <td><code>--ocr-model &lt;VARIANT&gt;</code></td>
-<td><code>medium</code></td>
-<td>OCR モデル（medium: 約139MB・既定の高精度 / small: 約31MB・軽量）</td>
+<td>エンジン既定</td>
+<td>選択したエンジン内のモデルバリアント（pp-ocrv6: medium 約139MB・既定の高精度 / small 約31MB・軽量）</td>
 </tr>
 <tr>
 <td><code>--ocr-model-dir &lt;DIR&gt;</code></td>

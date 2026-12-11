@@ -60,6 +60,7 @@ fn e2e_cli_ocr_dry_run_json_splits_spread_and_extracts_japanese_lines() {
         .expect("ocr field must exist when --ocr is set");
     assert_eq!(ocr["model"], "small");
     assert_eq!(ocr["model_source"], "explicit_dir");
+    assert_eq!(ocr["engine"], "pp-ocrv6");
 
     let ocr_pages = ocr["pages"].as_array().expect("ocr.pages array");
     assert_eq!(
