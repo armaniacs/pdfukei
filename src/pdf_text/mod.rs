@@ -22,7 +22,7 @@ use crate::ocr::OcrPageResult;
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
 
-use coords::quad_to_user_bbox;
+use coords::line_text_matrix;
 use font::{build_glyphless_font, to_unicode_cmap};
 
 /// Resource name of the shared overlay font (avoids collisions with `/F1` etc.).
@@ -157,11 +157,17 @@ pub fn strip_text_showing_operators(
 
 /// Format a PDF number: whole values as integers, others trimmed to 3 decimals.
 fn fmt_num(v: f64) -> String {
+    let v = if v.abs() < 1e-9 { 0.0 } else { v };
     if v.is_finite() && v.fract() == 0.0 && v.abs() < 1e15 {
         format!("{}", v as i64)
     } else {
         let s = format!("{v:.3}");
-        s.trim_end_matches('0').trim_end_matches('.').to_string()
+        let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+        if trimmed == "-0" {
+            "0".to_string()
+        } else {
+            trimmed.to_string()
+        }
     }
 }
 
@@ -183,12 +189,15 @@ fn deref_dict(doc: &Document, obj: &Object) -> Result<lopdf::Dictionary> {
 
 /// Best-effort per-page text of an already-loaded document, in page-tree order.
 ///
-/// Decodes `Tj` / `TJ` / `'` / `"` string operands (UTF-16BE when BOM-marked,
-/// lossy otherwise). Intended as the metadata-suggestion fallback for born-digital
-/// PDFs; scanned pages without OCR contribute empty strings.
+/// Decodes `Tj` / `TJ` / `'` / `"` string operands using the active font's
+/// `/ToUnicode` CMap when present (so Type0/CIDFont Japanese PDFs and
+/// `pdfukei --ocr` outputs round-trip cleanly), falling back to UTF-16BE BOM
+/// or UTF-8 decoding. Scanned pages without text contribute empty strings.
 pub fn extract_document_text(doc: &Document) -> Vec<String> {
     let mut pages = Vec::new();
     for (_, page_id) in doc.get_pages() {
+        let font_maps = page_to_unicode_maps(doc, page_id);
+        let mut current_font: Option<Vec<u8>> = None;
         let mut chunks = Vec::new();
         if let Ok(ids) = page_content_ids(doc, page_id) {
             for id in ids {
@@ -203,22 +212,30 @@ pub fn extract_document_text(doc: &Document) -> Vec<String> {
                 };
                 for op in &decoded.operations {
                     match op.operator.as_str() {
+                        "Tf" => {
+                            if let Some(Object::Name(name)) = op.operands.first() {
+                                current_font = Some(name.clone());
+                            }
+                        }
                         "Tj" | "'" => {
                             if let Some(Object::String(bytes, _)) = op.operands.first() {
-                                chunks.push(decode_text_bytes(bytes));
+                                let cmap = current_font.as_deref().and_then(|f| font_maps.get(f));
+                                chunks.push(decode_text_with_cmap(bytes, cmap));
                             }
                         }
                         "\"" => {
                             if let Some(Object::String(bytes, _)) = op.operands.last() {
-                                chunks.push(decode_text_bytes(bytes));
+                                let cmap = current_font.as_deref().and_then(|f| font_maps.get(f));
+                                chunks.push(decode_text_with_cmap(bytes, cmap));
                             }
                         }
                         "TJ" => {
                             if let Some(Object::Array(items)) = op.operands.first() {
+                                let cmap = current_font.as_deref().and_then(|f| font_maps.get(f));
                                 let mut run = String::new();
                                 for item in items {
                                     if let Object::String(bytes, _) = item {
-                                        run.push_str(&decode_text_bytes(bytes));
+                                        run.push_str(&decode_text_with_cmap(bytes, cmap));
                                     }
                                 }
                                 chunks.push(run);
@@ -232,6 +249,376 @@ pub fn extract_document_text(doc: &Document) -> Vec<String> {
         pages.push(chunks.join("\n"));
     }
     pages
+}
+
+#[derive(Debug, Default)]
+struct ToUnicodeMap {
+    map_1byte: BTreeMap<u8, String>,
+    map_2byte: BTreeMap<u16, String>,
+    prefer_two_byte: bool,
+}
+
+impl ToUnicodeMap {
+    fn decode(&self, bytes: &[u8]) -> Option<String> {
+        if self.map_1byte.is_empty() && self.map_2byte.is_empty() {
+            return None;
+        }
+        let mut out = String::new();
+        let mut i = 0;
+        let mut matched_any = false;
+        while i < bytes.len() {
+            if self.prefer_two_byte && i + 1 < bytes.len() {
+                let code = u16::from_be_bytes([bytes[i], bytes[i + 1]]);
+                if let Some(s) = self.map_2byte.get(&code) {
+                    out.push_str(s);
+                    matched_any = true;
+                    i += 2;
+                    continue;
+                }
+                if let Some(s) = self.map_1byte.get(&bytes[i]) {
+                    out.push_str(s);
+                    matched_any = true;
+                    i += 1;
+                    continue;
+                }
+                i += 2;
+            } else {
+                if let Some(s) = self.map_1byte.get(&bytes[i]) {
+                    out.push_str(s);
+                    matched_any = true;
+                    i += 1;
+                    continue;
+                }
+                if i + 1 < bytes.len() {
+                    let code = u16::from_be_bytes([bytes[i], bytes[i + 1]]);
+                    if let Some(s) = self.map_2byte.get(&code) {
+                        out.push_str(s);
+                        matched_any = true;
+                        i += 2;
+                        continue;
+                    }
+                }
+                i += 1;
+            }
+        }
+        matched_any.then_some(out)
+    }
+}
+
+fn page_to_unicode_maps(doc: &Document, page_id: ObjectId) -> BTreeMap<Vec<u8>, ToUnicodeMap> {
+    let mut maps = BTreeMap::new();
+    let Some(res_dict) = resolve_inherited_resources(doc, page_id) else {
+        return maps;
+    };
+    let Ok(font_obj) = res_dict.get(b"Font") else {
+        return maps;
+    };
+    let Ok(font_dict) = deref_dict(doc, font_obj) else {
+        return maps;
+    };
+    for (font_name, entry) in font_dict.iter() {
+        let Ok(fdict) = deref_dict(doc, entry) else {
+            continue;
+        };
+        let Ok(tu_obj) = fdict.get(b"ToUnicode") else {
+            continue;
+        };
+        let stream = match tu_obj {
+            Object::Reference(id) => doc.get_object(*id).ok().and_then(|o| o.as_stream().ok()),
+            Object::Stream(s) => Some(s),
+            _ => None,
+        };
+        let Some(stream) = stream else {
+            continue;
+        };
+        let bytes = stream
+            .decompressed_content()
+            .unwrap_or_else(|_| stream.content.clone());
+        let parsed = parse_to_unicode_cmap(&bytes);
+        if !parsed.map_1byte.is_empty() || !parsed.map_2byte.is_empty() {
+            maps.insert(font_name.clone(), parsed);
+        }
+    }
+    maps
+}
+
+fn resolve_inherited_resources(doc: &Document, mut node_id: ObjectId) -> Option<lopdf::Dictionary> {
+    for _ in 0..32 {
+        let dict = doc.get_dictionary(node_id).ok()?;
+        if let Ok(res_obj) = dict.get(b"Resources")
+            && let Ok(res_dict) = deref_dict(doc, res_obj)
+        {
+            return Some(res_dict);
+        }
+        match dict.get(b"Parent").ok() {
+            Some(Object::Reference(parent_id)) => node_id = *parent_id,
+            _ => break,
+        }
+    }
+    None
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CmapToken {
+    Hex(Vec<u8>),
+    LBracket,
+    RBracket,
+    Word(String),
+}
+
+fn tokenize_cmap(data: &[u8]) -> Vec<CmapToken> {
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    let n = data.len();
+    while i < n {
+        let b = data[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if b == b'%' {
+            while i < n && data[i] != b'\n' && data[i] != b'\r' {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'<' {
+            if i + 1 < n && data[i + 1] == b'<' {
+                i += 2;
+                continue;
+            }
+            i += 1;
+            let mut hex_digits = Vec::new();
+            while i < n && data[i] != b'>' {
+                if data[i].is_ascii_hexdigit() {
+                    hex_digits.push(data[i]);
+                }
+                i += 1;
+            }
+            if i < n && data[i] == b'>' {
+                i += 1;
+            }
+            if hex_digits.len() % 2 == 1 {
+                hex_digits.push(b'0');
+            }
+            let mut bytes = Vec::with_capacity(hex_digits.len() / 2);
+            for pair in hex_digits.as_chunks::<2>().0 {
+                if let (Some(hi), Some(lo)) = (hex_val(pair[0]), hex_val(pair[1])) {
+                    bytes.push((hi << 4) | lo);
+                }
+            }
+            tokens.push(CmapToken::Hex(bytes));
+            continue;
+        }
+        if b == b'>' {
+            i += 1;
+            continue;
+        }
+        if b == b'[' {
+            tokens.push(CmapToken::LBracket);
+            i += 1;
+            continue;
+        }
+        if b == b']' {
+            tokens.push(CmapToken::RBracket);
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < n
+            && !data[i].is_ascii_whitespace()
+            && !matches!(data[i], b'<' | b'>' | b'[' | b']' | b'%')
+        {
+            i += 1;
+        }
+        if let Ok(word) = std::str::from_utf8(&data[start..i]) {
+            tokens.push(CmapToken::Word(word.to_string()));
+        }
+    }
+    tokens
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn decode_utf16be_hex(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() {
+        return None;
+    }
+    if bytes.len() == 1 {
+        return char::from_u32(u32::from(bytes[0])).map(|c| c.to_string());
+    }
+    let (chunks, _) = bytes.as_chunks::<2>();
+    let units: Vec<u16> = chunks.iter().map(|c| u16::from_be_bytes(*c)).collect();
+    Some(String::from_utf16_lossy(&units))
+}
+
+fn bytes_to_code(bytes: &[u8]) -> Option<(usize, u16)> {
+    match bytes.len() {
+        1 => Some((1, u16::from(bytes[0]))),
+        2 => Some((2, u16::from_be_bytes([bytes[0], bytes[1]]))),
+        _ => None,
+    }
+}
+
+fn parse_to_unicode_cmap(data: &[u8]) -> ToUnicodeMap {
+    let tokens = tokenize_cmap(data);
+    let mut map = ToUnicodeMap::default();
+    let mut i = 0;
+    let n = tokens.len();
+
+    while i < n {
+        match &tokens[i] {
+            CmapToken::Word(w) if w == "begincodespacerange" => {
+                i += 1;
+                while i < n {
+                    if matches!(&tokens[i], CmapToken::Word(end) if end == "endcodespacerange") {
+                        i += 1;
+                        break;
+                    }
+                    if let (Some(CmapToken::Hex(lo)), Some(CmapToken::Hex(hi))) =
+                        (tokens.get(i), tokens.get(i + 1))
+                    {
+                        if lo.len() == 2 && hi.len() == 2 {
+                            map.prefer_two_byte = true;
+                        }
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            CmapToken::Word(w) if w == "beginbfchar" => {
+                i += 1;
+                while i < n {
+                    if matches!(&tokens[i], CmapToken::Word(end) if end == "endbfchar") {
+                        i += 1;
+                        break;
+                    }
+                    if let (Some(CmapToken::Hex(src)), Some(CmapToken::Hex(dst))) =
+                        (tokens.get(i), tokens.get(i + 1))
+                    {
+                        if let (Some((len, code)), Some(text)) =
+                            (bytes_to_code(src), decode_utf16be_hex(dst))
+                        {
+                            if len == 1 {
+                                map.map_1byte.insert(code as u8, text);
+                            } else {
+                                map.map_2byte.insert(code, text);
+                                map.prefer_two_byte = true;
+                            }
+                        }
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            CmapToken::Word(w) if w == "beginbfrange" => {
+                i += 1;
+                while i < n {
+                    if matches!(&tokens[i], CmapToken::Word(end) if end == "endbfrange") {
+                        i += 1;
+                        break;
+                    }
+                    let (Some(CmapToken::Hex(lo_b)), Some(CmapToken::Hex(hi_b))) =
+                        (tokens.get(i), tokens.get(i + 1))
+                    else {
+                        i += 1;
+                        continue;
+                    };
+                    let (Some((len, lo)), Some((hi_len, hi))) =
+                        (bytes_to_code(lo_b), bytes_to_code(hi_b))
+                    else {
+                        i += 2;
+                        continue;
+                    };
+                    if len != hi_len || lo > hi {
+                        i += 2;
+                        continue;
+                    }
+                    match tokens.get(i + 2) {
+                        Some(CmapToken::Hex(dst_start)) => {
+                            let span = usize::from(hi - lo);
+                            if span <= 4096 && !dst_start.is_empty() {
+                                let mut dst = dst_start.clone();
+                                for offset in 0..=span {
+                                    let code = lo + offset as u16;
+                                    if let Some(text) = decode_utf16be_hex(&dst) {
+                                        if len == 1 {
+                                            map.map_1byte.insert(code as u8, text);
+                                        } else {
+                                            map.map_2byte.insert(code, text);
+                                            map.prefer_two_byte = true;
+                                        }
+                                    }
+                                    // Increment last byte(s) big-endian.
+                                    if dst.len() >= 2 {
+                                        let tail = dst.len() - 2;
+                                        let next = u16::from_be_bytes([dst[tail], dst[tail + 1]])
+                                            .wrapping_add(1);
+                                        let be = next.to_be_bytes();
+                                        dst[tail] = be[0];
+                                        dst[tail + 1] = be[1];
+                                    } else {
+                                        dst[0] = dst[0].wrapping_add(1);
+                                    }
+                                }
+                            }
+                            i += 3;
+                        }
+                        Some(CmapToken::LBracket) => {
+                            i += 3;
+                            let mut offset = 0u16;
+                            while i < n {
+                                match &tokens[i] {
+                                    CmapToken::RBracket => {
+                                        i += 1;
+                                        break;
+                                    }
+                                    CmapToken::Hex(dst) => {
+                                        if let Some(code) = lo.checked_add(offset)
+                                            && code <= hi
+                                            && let Some(text) = decode_utf16be_hex(dst)
+                                        {
+                                            if len == 1 {
+                                                map.map_1byte.insert(code as u8, text);
+                                            } else {
+                                                map.map_2byte.insert(code, text);
+                                                map.prefer_two_byte = true;
+                                            }
+                                        }
+                                        offset = offset.saturating_add(1);
+                                        i += 1;
+                                    }
+                                    _ => i += 1,
+                                }
+                            }
+                        }
+                        _ => i += 2,
+                    }
+                }
+            }
+            _ => i += 1,
+        }
+    }
+
+    map
+}
+
+fn decode_text_with_cmap(bytes: &[u8], cmap: Option<&ToUnicodeMap>) -> String {
+    if let Some(map) = cmap
+        && let Some(decoded) = map.decode(bytes)
+    {
+        return decoded;
+    }
+    decode_text_bytes(bytes)
 }
 
 fn decode_text_bytes(bytes: &[u8]) -> String {
@@ -253,43 +640,34 @@ fn build_overlay_stream(page: &OcrPageResult, font_cids: &BTreeMap<char, u32>) -
         if line.text.is_empty() {
             continue;
         }
-        let (min_x, min_y, max_x, max_y) = quad_to_user_bbox(
+        let char_count = line.text.chars().count();
+        let [a, b, c, d, tx, ty] = line_text_matrix(
             &line.quad,
+            char_count,
+            line.vertical,
             page.crop_box,
             rotation,
             page.image_width_px,
             page.image_height_px,
         );
-        let mut cid_bytes: Vec<u8> = Vec::with_capacity(line.text.len() * 2);
-        for c in line.text.chars() {
+        let mut cid_bytes: Vec<u8> = Vec::with_capacity(char_count * 2);
+        for ch in line.text.chars() {
             let cid = font_cids
-                .get(&c)
+                .get(&ch)
                 .copied()
                 .expect("overlay font is built from the same page text");
             cid_bytes.extend_from_slice(&(cid as u16).to_be_bytes());
         }
         let hex: String = cid_bytes.iter().map(|b| format!("{b:02X}")).collect();
-        if line.vertical {
-            let size = (max_x - min_x).clamp(1.0, 144.0);
-            out.push_str(&format!(
-                "BT /{OVERLAY_FONT_RESOURCE_NAME} {} Tf 3 Tr 0 {} {} 0 {} {} Tm <{hex}> Tj ET\n",
-                fmt_num(size),
-                fmt_num(-size),
-                fmt_num(size),
-                fmt_num(min_x),
-                fmt_num(max_y),
-            ));
-        } else {
-            let size = (max_y - min_y).clamp(1.0, 144.0);
-            out.push_str(&format!(
-                "BT /{OVERLAY_FONT_RESOURCE_NAME} {} Tf 3 Tr {} 0 0 {} {} {} Tm <{hex}> Tj ET\n",
-                fmt_num(size),
-                fmt_num(size),
-                fmt_num(size),
-                fmt_num(min_x),
-                fmt_num(min_y),
-            ));
-        }
+        out.push_str(&format!(
+            "BT /{OVERLAY_FONT_RESOURCE_NAME} 1 Tf 3 Tr {} {} {} {} {} {} Tm <{hex}> Tj ET\n",
+            fmt_num(a),
+            fmt_num(b),
+            fmt_num(c),
+            fmt_num(d),
+            fmt_num(tx),
+            fmt_num(ty),
+        ));
     }
     out.push_str("Q\n");
     out.into_bytes()
@@ -353,6 +731,28 @@ pub fn page_text_presence(
             })
         })
         .collect()
+}
+
+/// Build a fresh `/Resources` dictionary for `page_id` with the overlay font
+/// added, preserving every other entry (`/XObject`, `/ProcSet`, existing
+/// `/Font`, ...). Always creates a new object; callers decide reuse.
+fn rewrite_resources_with_overlay_font(
+    doc: &mut Document,
+    page_id: ObjectId,
+    type0_id: ObjectId,
+) -> Result<ObjectId> {
+    let base_dict = match doc.get_dictionary(page_id).unwrap().get(b"Resources") {
+        Ok(obj) => deref_dict(doc, &obj.clone())?,
+        Err(_) => dictionary! {},
+    };
+    let mut fonts_dict = match base_dict.get(b"Font") {
+        Ok(obj) => deref_dict(doc, obj)?,
+        Err(_) => dictionary! {},
+    };
+    fonts_dict.set(OVERLAY_FONT_RESOURCE_NAME, Object::Reference(type0_id));
+    let mut new_resources = base_dict;
+    new_resources.set("Font", Object::Dictionary(fonts_dict));
+    Ok(doc.add_object(Object::Dictionary(new_resources)))
 }
 
 /// Append transparent-text overlays for `ocr_pages` to the already-split `doc`.
@@ -473,7 +873,12 @@ pub fn embed_transparent_text_layer(
 
     // Pages split from one spread share a `/Resources` reference; reuse the
     // rewritten dictionary instead of duplicating the font entry per page.
-    let mut resources_cache: BTreeMap<Option<ObjectId>, ObjectId> = BTreeMap::new();
+    // NOTE: only shared *references* may be reused. Inline (direct)
+    // `/Resources` dicts must always be rewritten per page: two pages can
+    // carry structurally identical inline dicts pointing at different
+    // `/XObject` images, and reusing the first page's rewrite orphans the
+    // other pages' images (blank output pages).
+    let mut resources_cache: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
     let mut embedded_pages = 0usize;
     for (layout, ocr_page) in &plan {
         let page_id = page_map[&(layout.output_page_number as u32)];
@@ -509,28 +914,17 @@ pub fn embed_transparent_text_layer(
             }
         }
 
-        let old_resources_key: Option<ObjectId> =
-            match doc.get_dictionary(page_id).unwrap().get(b"Resources") {
-                Ok(Object::Reference(id)) => Some(*id),
-                _ => None,
-            };
-        let new_resources_id = match resources_cache.entry(old_resources_key) {
-            std::collections::btree_map::Entry::Occupied(occupied) => *occupied.get(),
-            std::collections::btree_map::Entry::Vacant(vacant) => {
-                let base_dict = match doc.get_dictionary(page_id).unwrap().get(b"Resources") {
-                    Ok(obj) => deref_dict(doc, &obj.clone())?,
-                    Err(_) => dictionary! {},
-                };
-                let mut fonts_dict = match base_dict.get(b"Font") {
-                    Ok(obj) => deref_dict(doc, obj)?,
-                    Err(_) => dictionary! {},
-                };
-                fonts_dict.set(OVERLAY_FONT_RESOURCE_NAME, Object::Reference(type0_id));
-                let mut new_resources = base_dict;
-                new_resources.set("Font", Object::Dictionary(fonts_dict));
-                let new_id = doc.add_object(Object::Dictionary(new_resources));
-                *vacant.insert(new_id)
-            }
+        let new_resources_id = match doc.get_dictionary(page_id).unwrap().get(b"Resources") {
+            Ok(Object::Reference(id)) => match resources_cache.entry(*id) {
+                std::collections::btree_map::Entry::Occupied(occupied) => *occupied.get(),
+                std::collections::btree_map::Entry::Vacant(vacant) => {
+                    let new_id = rewrite_resources_with_overlay_font(doc, page_id, type0_id)?;
+                    *vacant.insert(new_id)
+                }
+            },
+            // Inline or missing `/Resources`: always rewrite per page, never
+            // reuse another page's dictionary (see cache comment above).
+            _ => rewrite_resources_with_overlay_font(doc, page_id, type0_id)?,
         };
         doc.get_dictionary_mut(page_id)
             .unwrap()
@@ -548,7 +942,9 @@ pub fn embed_transparent_text_layer(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geometry::PdfRect;
+    use crate::geometry::{PdfRect, Rotation};
+    use crate::ocr::{OcrPageResult, OcrTextLine};
+    use crate::splitter::OutputPageLayout;
     use lopdf::content::{Content, Operation};
 
     fn text_layer_doc() -> Document {
@@ -629,6 +1025,102 @@ mod tests {
             pages[0]
         );
         assert_eq!(pages[1], "日本語");
+    }
+
+    #[test]
+    fn extracts_japanese_text_from_embedded_to_unicode_cmap() {
+        let mut doc = Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let content_id = doc.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+            "Contents" => content_id,
+            "Resources" => dictionary! {},
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![Object::Reference(page_id)],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+
+        let layout = vec![OutputPageLayout {
+            output_page_number: 1,
+            source_input_page: 1,
+            crop_box: PdfRect::new(0.0, 0.0, 600.0, 800.0),
+            rotation: Rotation::Deg0,
+        }];
+        let ocr_pages = vec![OcrPageResult {
+            output_page_number: 1,
+            source_input_page: 1,
+            image_width_px: 600,
+            image_height_px: 800,
+            crop_box: PdfRect::new(0.0, 0.0, 600.0, 800.0),
+            rotation_degrees: 0,
+            vertical_layout: false,
+            lines: vec![
+                OcrTextLine {
+                    text: "2023年度 入学試験問題".to_string(),
+                    confidence: 0.99,
+                    quad: [[50.0, 50.0], [400.0, 50.0], [400.0, 90.0], [50.0, 90.0]],
+                    polygon: vec![[50.0, 50.0], [400.0, 50.0], [400.0, 90.0], [50.0, 90.0]],
+                    vertical: false,
+                },
+                OcrTextLine {
+                    text: "江戸川学園取手中学校 社会".to_string(),
+                    confidence: 0.99,
+                    quad: [[50.0, 110.0], [420.0, 110.0], [420.0, 150.0], [50.0, 150.0]],
+                    polygon: vec![[50.0, 110.0], [420.0, 110.0], [420.0, 150.0], [50.0, 150.0]],
+                    vertical: false,
+                },
+            ],
+        }];
+        embed_transparent_text_layer(&mut doc, &layout, &ocr_pages, TextEmbedMode::KeepExisting)
+            .unwrap();
+
+        let extracted = extract_document_text(&doc);
+        assert_eq!(extracted.len(), 1);
+        assert!(
+            extracted[0].contains("2023年度 入学試験問題"),
+            "got {:?}",
+            extracted[0]
+        );
+        assert!(
+            extracted[0].contains("江戸川学園取手中学校 社会"),
+            "got {:?}",
+            extracted[0]
+        );
+    }
+
+    #[test]
+    fn parses_bfrange_scalar_and_array_to_unicode_cmaps() {
+        let cmap = b"
+            1 begincodespacerange
+            <0000> <FFFF>
+            endcodespacerange
+            2 beginbfrange
+            <0001> <0003> <0041>
+            <0010> <0011> [<65E5> <672C>]
+            endbfrange
+        ";
+        let parsed = parse_to_unicode_cmap(cmap);
+        assert_eq!(
+            parsed.decode(&[0x00, 0x01, 0x00, 0x02, 0x00, 0x03]),
+            Some("ABC".to_string())
+        );
+        assert_eq!(
+            parsed.decode(&[0x00, 0x10, 0x00, 0x11]),
+            Some("日本".to_string())
+        );
     }
 
     #[test]
@@ -764,5 +1256,116 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// Regression: pages with inline (direct) `/Resources` dicts pointing at
+    /// *different* `/XObject` images must keep their own images after
+    /// embedding. The old `resources_cache` keyed inline dicts by `None` and
+    /// reused page 1's rewrite for every later page, orphaning their images
+    /// (blank pages in viewers: `XObject '…' is unknown`).
+    #[test]
+    fn embed_keeps_per_page_inline_xobjects() {
+        let mut doc = Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let img1 = doc.add_object(Stream::new(dictionary! {}, b"img1".to_vec()));
+        let img2 = doc.add_object(Stream::new(dictionary! {}, b"img2".to_vec()));
+        let c1 = doc.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
+        let c2 = doc.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
+        let p1 = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+            "Contents" => c1,
+            "Resources" => dictionary! {
+                "XObject" => dictionary! { "Im1" => img1 },
+            },
+        });
+        let p2 = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+            "Contents" => c2,
+            "Resources" => dictionary! {
+                "XObject" => dictionary! { "Im2" => img2 },
+            },
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![Object::Reference(p1), Object::Reference(p2)],
+                "Count" => 2,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+
+        let layout = vec![
+            OutputPageLayout {
+                output_page_number: 1,
+                source_input_page: 1,
+                crop_box: PdfRect::new(0.0, 0.0, 600.0, 800.0),
+                rotation: Rotation::Deg0,
+            },
+            OutputPageLayout {
+                output_page_number: 2,
+                source_input_page: 2,
+                crop_box: PdfRect::new(0.0, 0.0, 600.0, 800.0),
+                rotation: Rotation::Deg0,
+            },
+        ];
+        let mk_page = |n: usize, text: &str| OcrPageResult {
+            output_page_number: n,
+            source_input_page: n,
+            image_width_px: 600,
+            image_height_px: 800,
+            crop_box: PdfRect::new(0.0, 0.0, 600.0, 800.0),
+            rotation_degrees: 0,
+            vertical_layout: false,
+            lines: vec![OcrTextLine {
+                text: text.to_string(),
+                confidence: 0.9,
+                quad: [[10.0, 20.0], [120.0, 20.0], [120.0, 45.0], [10.0, 45.0]],
+                polygon: vec![[10.0, 20.0], [120.0, 20.0], [120.0, 45.0], [10.0, 45.0]],
+                vertical: false,
+            }],
+        };
+        let ocr_pages = vec![mk_page(1, "page one"), mk_page(2, "page two")];
+
+        let summary = embed_transparent_text_layer(
+            &mut doc,
+            &layout,
+            &ocr_pages,
+            TextEmbedMode::KeepExisting,
+        )
+        .unwrap();
+        assert_eq!(summary.embedded_pages, 2);
+
+        for (page_id, img_id, name) in [(p1, img1, "Im1"), (p2, img2, "Im2")] {
+            let res_obj = doc
+                .get_dictionary(page_id)
+                .unwrap()
+                .get(b"Resources")
+                .unwrap()
+                .clone();
+            let res_dict = deref_dict(&doc, &res_obj).unwrap();
+            // Overlay font must be present.
+            let fonts = deref_dict(&doc, res_dict.get(b"Font").unwrap()).unwrap();
+            assert!(
+                fonts.get(OVERLAY_FONT_RESOURCE_NAME.as_bytes()).is_ok(),
+                "page {page_id:?} must reference the overlay font"
+            );
+            // The page's own image must survive the rewrite.
+            let xobjects = deref_dict(&doc, res_dict.get(b"XObject").unwrap()).unwrap();
+            let entry = xobjects.get(name.as_bytes()).unwrap().clone();
+            assert_eq!(
+                entry,
+                Object::Reference(img_id),
+                "page {page_id:?} must keep its own {name} image"
+            );
+        }
     }
 }

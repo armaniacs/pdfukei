@@ -36,6 +36,12 @@
   --err-text-light: #b91c1c;
   --err-text-dark: #fca5a5;
 
+  /* Beta badge (amber): OCR・AI features are experimental */
+  --beta-bg-light: #b45309;
+  --beta-bg-dark: #f59e0b;
+  --beta-text-light: #ffffff;
+  --beta-text-dark: #231303;
+
   /* Base light defaults (fallback for browsers without light-dark()) */
   --bg-window: var(--bg-window-light);
   --bg-panel: var(--bg-panel-light);
@@ -52,6 +58,8 @@
   --split-color: var(--split-color-light);
   --ok-text: var(--ok-text-light);
   --err-text: var(--err-text-light);
+  --beta-bg: var(--beta-bg-light);
+  --beta-text: var(--beta-text-light);
 
   @media (prefers-color-scheme: dark) {
     --bg-window: var(--bg-window-dark);
@@ -69,6 +77,8 @@
     --split-color: var(--split-color-dark);
     --ok-text: var(--ok-text-dark);
     --err-text: var(--err-text-dark);
+    --beta-bg: var(--beta-bg-dark);
+    --beta-text: var(--beta-text-dark);
   }
 
   @supports (color: light-dark(white, black)) {
@@ -87,6 +97,8 @@
     --split-color: light-dark(var(--split-color-light), var(--split-color-dark));
     --ok-text: light-dark(var(--ok-text-light), var(--ok-text-dark));
     --err-text: light-dark(var(--err-text-light), var(--err-text-dark));
+    --beta-bg: light-dark(var(--beta-bg-light), var(--beta-bg-dark));
+    --beta-text: light-dark(var(--beta-text-light), var(--beta-text-dark));
   }
 
   /* Strict 3-size body scale (all >= 13px / 0.8125rem) */
@@ -1341,4 +1353,23 @@ progress {
   font-size: var(--text-sm);
   font-weight: 600;
   white-space: nowrap;
+}
+
+.beta-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--beta-bg);
+  color: var(--beta-text);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+
+.beta-note {
+  margin: 0 0 8px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
 }

@@ -7,11 +7,15 @@ use pdfukei::ai::heuristic::sample_context;
 use pdfukei::ai::openai_compat::{
     AiNetworkEvent, NetworkReporter, OpenAiCompatAdvisor, OpenAiCompatConfig,
 };
-use pdfukei::ai::{AiProvider, MetadataAdvisor, MetadataSuggestion, suggest_for_provider};
+use pdfukei::ai::{
+    AiProvider, MetadataAdvisor, MetadataSuggestion, refine_with_heuristic,
+    suggest_for_provider_with_options,
+};
 use pdfukei::cli::{
     AiRequest, Cli, OutputFormat, ensure_writable_output, file_name_of, resolve_batch_output_path,
     resolve_renamed_output,
 };
+use pdfukei::metadata::embed_ai_metadata;
 use pdfukei::ocr::{
     OcrDocumentResult, OcrOptions, PureOnnxOcrBackend, extract_ocr_on_split_document,
 };
@@ -114,6 +118,7 @@ fn run_single(
         &mut doc,
         &report,
         ocr_result.as_ref(),
+        metadata.as_ref(),
         cli.force_ocr,
     )?;
 
@@ -185,6 +190,7 @@ fn resolve_suggestion(
 ) -> Result<MetadataSuggestion> {
     let refs: Vec<&str> = pages.iter().map(String::as_str).collect();
     let context = sample_context(&refs);
+    let heuristic_refine = !cli.no_ai_heuristic;
     match provider {
         AiProvider::OpenAiCompat => {
             let config = OpenAiCompatConfig::resolve(
@@ -196,9 +202,18 @@ fn resolve_suggestion(
             )?;
             let advisor =
                 OpenAiCompatAdvisor::new(config, Some(file_name_of(input)), stderr_reporter());
-            Ok(advisor.suggest(&context)?)
+            let suggestion = advisor.suggest(&context)?;
+            Ok(if heuristic_refine {
+                refine_with_heuristic(suggestion, &context)
+            } else {
+                suggestion
+            })
         }
-        other => Ok(suggest_for_provider(other, &context)?),
+        other => Ok(suggest_for_provider_with_options(
+            other,
+            &context,
+            heuristic_refine,
+        )?),
     }
 }
 
@@ -389,6 +404,7 @@ fn run_batch(
                 &mut doc,
                 &report,
                 ocr_res.as_ref(),
+                metadata.as_ref(),
                 cli.force_ocr,
             )?;
             Ok((report, ocr_res, metadata, output_path))
@@ -484,13 +500,15 @@ fn split_and_extract_ocr(
     Ok((doc, report, ocr_result))
 }
 
-/// Embed the OCR text layer (when present) and atomically save the document.
+/// Embed the OCR text layer and AI metadata (when present), then atomically
+/// save the document.
 fn embed_and_save(
     input: &Path,
     output_path: &Path,
     doc: &mut lopdf::Document,
     report: &SplitReport,
     ocr_result: Option<&OcrDocumentResult>,
+    metadata: Option<&MetadataSuggestion>,
     force_ocr: bool,
 ) -> Result<()> {
     if let Some(ocr) = ocr_result {
@@ -501,6 +519,9 @@ fn embed_and_save(
             TextEmbedMode::from(force_ocr),
         )
         .map_err(|e| pdfukei::PdfukeiError::TransparentText(format!("{e:#}")))?;
+    }
+    if let Some(meta) = metadata {
+        embed_ai_metadata(doc, meta);
     }
     save_split_document(input, output_path, doc)?;
     Ok(())

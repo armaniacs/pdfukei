@@ -88,6 +88,7 @@ const el = {
   aiKeyEnv: document.getElementById("ai-key-env"),
   aiKeySession: document.getElementById("ai-key-session"),
   optApplyRename: document.getElementById("opt-apply-rename"),
+  optAiHeuristicRefine: document.getElementById("opt-ai-heuristic-refine"),
   commBadge: document.getElementById("comm-badge"),
   commBadgeText: document.getElementById("comm-badge-text"),
   btnSuggest: document.getElementById("btn-suggest"),
@@ -808,6 +809,7 @@ function applyAiSettingsToDom() {
   if (el.aiModel) el.aiModel.value = ai.model;
   if (el.aiKeyEnv) el.aiKeyEnv.value = ai.keyEnv;
   if (el.optApplyRename) el.optApplyRename.checked = ai.applyRename === true;
+  if (el.optAiHeuristicRefine) el.optAiHeuristicRefine.checked = ai.heuristicRefine !== false;
   syncAiVisibility();
 }
 
@@ -1046,7 +1048,7 @@ function wireEvents() {
     state.aiSettings = {
       ocr: {
         enabled: el.optOcr?.checked === true,
-        model: el.optOcrModel?.value === "medium" ? "medium" : "small",
+        model: el.optOcrModel?.value === "small" ? "small" : "medium",
         minScore: state.aiSettings.ocr.minScore,
         forceOcr: el.optForceOcr?.checked === true,
       },
@@ -1058,6 +1060,7 @@ function wireEvents() {
         keyEnv: el.aiKeyEnv?.value.trim() || "PDFUKEI_AI_API_KEY",
         timeoutSecs: state.aiSettings.ai.timeoutSecs,
         applyRename: el.optApplyRename?.checked === true,
+        heuristicRefine: el.optAiHeuristicRefine?.checked !== false,
       },
     };
   };
@@ -1090,7 +1093,7 @@ function wireEvents() {
     syncAiVisibility();
   });
 
-  for (const input of [el.aiBaseUrl, el.aiModel, el.aiKeyEnv, el.optApplyRename]) {
+  for (const input of [el.aiBaseUrl, el.aiModel, el.aiKeyEnv, el.optApplyRename, el.optAiHeuristicRefine]) {
     input?.addEventListener("change", () => {
       readAiSettingsFromDom();
       persistAiSettings();
@@ -1284,7 +1287,16 @@ function wireEvents() {
     listen("pdfukei://progress", (event) => {
       const p = event.payload;
       if (!p) return;
-      const pct = p.totalFiles > 0 ? Math.round((p.fileIndex / p.totalFiles) * 100) : 0;
+      const pct =
+        typeof p.percent === "number" && Number.isFinite(p.percent)
+          ? Math.max(0, Math.min(100, Math.round(p.percent)))
+          : p.totalFiles > 0
+            ? Math.round(
+                (((p.stage === "done" || p.stage === "error" ? p.fileIndex : Math.max(0, p.fileIndex - 1)) /
+                  p.totalFiles) *
+                  100),
+              )
+            : 0;
       el.progressBox.hidden = false;
       el.progressBar.value = pct;
       el.progressPercent.textContent = `${pct}%`;

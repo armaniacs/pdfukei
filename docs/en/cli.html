@@ -169,8 +169,8 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 </tr>
 <tr>
 <td><code>--ocr-model &lt;VARIANT&gt;</code></td>
-<td><code>small</code></td>
-<td>OCR model (small: ~31MB / medium: ~139MB, higher accuracy)</td>
+<td><code>medium</code></td>
+<td>OCR model (medium: ~139MB, default higher accuracy / small: ~31MB, lightweight)</td>
 </tr>
 <tr>
 <td><code>--ocr-model-dir &lt;DIR&gt;</code></td>
@@ -190,7 +190,7 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <tr>
 <td><code>--suggest-metadata</code></td>
 <td>-</td>
-<td>Emit AI metadata proposals (filename, category, summary; also in --dry-run --format json as the metadata object)</td>
+<td>Emit AI metadata proposals (filename, category, summary) and embed category/summary into output PDF XMP (dc:subject / dc:description / pdf:Keywords) and /Info (/Keywords / /Subject) on real runs</td>
 </tr>
 <tr>
 <td><code>--apply-rename</code></td>
@@ -201,6 +201,11 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <td><code>--ai-provider &lt;PROVIDER&gt;</code></td>
 <td><code>auto</code></td>
 <td>Metadata backend (auto: Apple Intelligence when available, else heuristic / apple / heuristic). No network access</td>
+</tr>
+<tr>
+<td><code>--no-ai-heuristic</code></td>
+<td>-</td>
+<td>Disable heuristic post-processing (kanji-era normalization and cover-period complement) on AI provider suggestions</td>
 </tr>
 <tr>
 <td><code>--ai-base-url &lt;URL&gt;</code></td>

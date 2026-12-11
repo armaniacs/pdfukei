@@ -52,6 +52,7 @@ test("roundtrips OCR/AI settings without secrets", () => {
       keyEnv: "MY_KEY",
       timeoutSecs: 45,
       applyRename: true,
+      heuristicRefine: false,
     },
   };
   assert.equal(saveAiSettings(custom, storage), true);
@@ -201,6 +202,13 @@ test("builders keep IPC shapes stable and secrets out of settings", () => {
   });
   assert.equal(batch.provider, "heuristic");
   assert.equal(batch.applyRename, true);
+  assert.equal(batch.heuristicRefine, true);
+  const batchOptOut = buildBatchAiParams({
+    ai: { suggest: true, provider: "auto", applyRename: false, heuristicRefine: false },
+    sessionKey: "",
+    renameOverrides: {},
+  });
+  assert.equal(batchOptOut.heuristicRefine, false);
 });
 
 test("text decisions build per-file overrides with explicit keep", () => {

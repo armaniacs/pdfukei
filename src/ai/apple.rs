@@ -6,7 +6,9 @@
 //! so `--ai-provider auto` degrades to the heuristic engine.
 
 use super::{MetadataAdvisor, MetadataSuggestion, normalize_category, parse_model_json};
-use crate::ai::heuristic::sanitize_filename;
+use crate::ai::heuristic::{
+    MAX_CONTEXT_CHARS, MAX_SUMMARY_CHARS, sanitize_filename, truncate_chars,
+};
 use crate::{PdfukeiError, Result};
 
 /// Backend id for [`AppleAdvisor`].
@@ -34,29 +36,33 @@ impl MetadataAdvisor for AppleAdvisor {
                 "empty document context".to_string(),
             ));
         }
-        let raw = bridge_suggest(trimmed)?;
+        let bounded = truncate_chars(trimmed, MAX_CONTEXT_CHARS);
+        let raw = bridge_suggest(&bounded)?;
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw)
+            && let Some(err) = v.get("error").and_then(|e| e.as_str())
+        {
+            return Err(PdfukeiError::AiMetadata(format!(
+                "Apple Intelligence inference error: {err}"
+            )));
+        }
         let (filename, category, summary) = parse_model_json(&raw)?;
         Ok(MetadataSuggestion {
             suggested_filename: sanitize_filename(&filename),
             category: normalize_category(&category),
-            summary: truncate_chars(&summary, super::heuristic::MAX_SUMMARY_CHARS),
+            summary: truncate_chars(&summary, MAX_SUMMARY_CHARS),
             provider_used: PROVIDER_NAME.to_string(),
             fallback_reason: None,
         })
     }
 }
 
-fn truncate_chars(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.trim().to_string();
-    }
-    text.chars().take(max).collect()
-}
-
 #[cfg(pdfukei_apple_intelligence)]
 mod bridge {
     use std::ffi::{CStr, CString};
     use std::os::raw::c_char;
+
+    use crate::ai::build_metadata_instructions;
+    use crate::ai::heuristic::CATEGORIES;
 
     unsafe extern "C" {
         unsafe fn pdfukei_fm_available() -> bool;
@@ -70,7 +76,12 @@ mod bridge {
     }
 
     pub(super) fn bridge_suggest(context: &str) -> crate::Result<String> {
-        let payload = serde_json::json!({ "context": context }).to_string();
+        let payload = serde_json::json!({
+            "context": context,
+            "categories": CATEGORIES,
+            "instructions": build_metadata_instructions(),
+        })
+        .to_string();
         let input = CString::new(payload)
             .map_err(|e| crate::PdfukeiError::AiMetadata(format!("context contains NUL: {e}")))?;
         // SAFETY: `input` is a valid NUL-terminated string; the bridge copies
@@ -111,10 +122,13 @@ mod tests {
 
     #[test]
     fn parses_fenced_and_bare_model_json() {
-        let (f, c, s) = parse_model_json("```json\n{\"suggested_filename\": \"請求書_2026\", \"category\": \"請求書\", \"summary\": \"要約文\"}\n```").unwrap();
+        let (f, c, s) = parse_model_json(
+            "```json\n{\"suggested_filename\": \"2026-12-09_サンプル_請求書\", \"category\": \"会計・経理\", \"summary\": \"要約文\"}\n```",
+        )
+        .unwrap();
         assert_eq!(
             (f.as_str(), c.as_str(), s.as_str()),
-            ("請求書_2026", "請求書", "要約文")
+            ("2026-12-09_サンプル_請求書", "会計・経理", "要約文")
         );
         assert!(parse_model_json("not json at all").is_err());
         assert!(parse_model_json("{\"category\": \"x\"}").is_err());
@@ -122,8 +136,9 @@ mod tests {
 
     #[test]
     fn normalizes_unknown_categories_and_sanitizes_names() {
-        assert_eq!(normalize_category("invoice"), "その他");
-        assert_eq!(normalize_category("請求書"), "請求書");
+        assert_eq!(normalize_category("invoice"), "その他・一時保管");
+        assert_eq!(normalize_category("会計・経理"), "会計・経理");
+        assert_eq!(normalize_category("請求書"), "会計・経理");
     }
 
     #[test]

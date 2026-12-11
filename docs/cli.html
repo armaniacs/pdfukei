@@ -169,8 +169,8 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 </tr>
 <tr>
 <td><code>--ocr-model &lt;VARIANT&gt;</code></td>
-<td><code>small</code></td>
-<td>OCR モデル（small: 約31MB / medium: 約139MBで高精度）</td>
+<td><code>medium</code></td>
+<td>OCR モデル（medium: 約139MB・既定の高精度 / small: 約31MB・軽量）</td>
 </tr>
 <tr>
 <td><code>--ocr-model-dir &lt;DIR&gt;</code></td>
@@ -190,7 +190,7 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <tr>
 <td><code>--suggest-metadata</code></td>
 <td>-</td>
-<td>AIメタデータ提案（ファイル名案・カテゴリ・要約）を出力する（--dry-run --format json の metadata オブジェクトでも確認可）</td>
+<td>AIメタデータ提案（ファイル名案・カテゴリ・要約）を出力し、実出力 PDF の XMP（dc:subject / dc:description / pdf:Keywords）と /Info（/Keywords / /Subject）にも埋め込む（--dry-run --format json の metadata オブジェクトでも確認可）</td>
 </tr>
 <tr>
 <td><code>--apply-rename</code></td>
@@ -201,6 +201,11 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <td><code>--ai-provider &lt;PROVIDER&gt;</code></td>
 <td><code>auto</code></td>
 <td>メタデータ生成元（auto: Apple Intelligence（対応環境）→ヒューリスティック / apple / heuristic）。外部通信なし</td>
+</tr>
+<tr>
+<td><code>--no-ai-heuristic</code></td>
+<td>-</td>
+<td>AIプロバイダ（apple / openai-compat）の出力に対するヒューリスティック補正（漢数字和暦→算用数字変換・表紙年度の補完など）を無効にする</td>
 </tr>
 <tr>
 <td><code>--ai-base-url &lt;URL&gt;</code></td>

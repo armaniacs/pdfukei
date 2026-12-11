@@ -52,6 +52,7 @@ check: ## Run fmt check, clippy, JS, shell, Python and JSON syntax checks
 	node --test gui/tests/settings.test.mjs
 	node --test gui/tests/ai_metadata.test.mjs
 	node --test gui/tests/overwrite.test.mjs
+	node --test gui/tests/beta.test.mjs
 	bash -n scripts/build-macos-app.sh
 	bash -n scripts/e2e-gui.sh
 	python3 -m py_compile scripts/render-package-manifests.py

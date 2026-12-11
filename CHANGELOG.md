@@ -16,12 +16,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CLI の実出力時 `--ocr` による無劣化・透明テキスト PDF 埋め込み（極小 Glyphless フォント＋`ToUnicode` CMap＋`CropBox`/`Rotate` 整合の不可視テキスト追記。元画像・元コンテンツは無改変、既存テキスト層ページはスキップ、`--force-ocr` で置き換え。同一ディレクトリ一時書き込み＋アトミックリネーム保存）
 - CLI の `--suggest-metadata` による AI メタデータ提案（ファイル名案・カテゴリ・要約の `metadata` 出力。`--ai-provider auto` は Apple Intelligence（macOS 26+ 対応環境のオンデバイス推論、外部通信なし）→内蔵ヒューリスティック自動フォールバック、`apple`/`heuristic` で明示選択可。`--apply-rename` で出力名へ反映（入力不変・上書きガード・同名連番））
 - GUI の OCR・AI 支援統合（PBI-12: 透明テキストOCRトグル・AIメタデータ提案カード・承認/却下つきリネーム・OpenAI互換の通信中バッジと7日間保持の通信ログ閲覧。PP-OCRv6 `small` モデルを macOS `.app`・Windows 配布物に同梱し初回からオフライン動作。ロジックはコア共有・ゼロビルド維持、秘密情報は保存しない）
+- AI メタデータ提案時の PDF XMP・`/Info` 埋め込み（CLI `--suggest-metadata`・GUI AI 提案での実出力時に、固定12カテゴリを XMP `dc:subject` `<rdf:Bag>` 先頭および `pdf:Keywords`・`/Info` `/Keywords` へ、要約を `dc:description`・`/Info` `/Subject` へ同期書き込み。既存の XMP プロパティ・既存タグを重複排除しつつ保持し、既存 `/Metadata` ストリームはインプレース置換）
 - CLI の `--ai-provider openai-compat` によるユーザー選択式 OpenAI 互換プロバイダ連携（`--ai-base-url`/`--ai-model`/`--ai-api-key-env` 環境変数経由。`auto`/`apple`/`heuristic` では環境変数があっても通信しない。stderr 通信中インジケータ表示＋7日保持のマスク済み JSONL 通信ログ＋失敗時の元 PDF 無改変保証）
 
 ### Changed
 - BREAKING: `--force-ocr` now *replaces* the embedded text layer instead of overlaying on top of it. There is no overlay mode anymore; omit the flag to keep the original text
+- AI メタデータ提案（ファイル名・カテゴリ・要約）の品質を大幅向上：カテゴリ体系を用途・文書形態ベースの12種（`試験・評価` / `教材・学習資料` / `契約・法務` / `会計・経理` / `公的・行政・手続き` / `業務・企画・会議` / `マニュアル・仕様書・手順書` / `論文・調査レポート` / `一般書籍` / `技術書` / `漫画・コミック` / `その他・一時保管`）へ拡張し全プロバイダで単一正本化。ページ構造を保持する冒頭＋末尾ゾーン抽出（`sample_context`）、Apple Intelligence の `DynamicGenerationSchema` 制約付き日本語構造化出力、OpenAI 互換プロンプト統一、年度・漢数字和暦・複数行表紙統合対応ヒューリスティック、AI プロバイダ（`apple` / `openai-compat`）出力への既定オンのヒューリスティック補正（漢数字和暦→算用数字正規化・表紙年度補完・CLI `--no-ai-heuristic` / GUI トグルで無効化可）、および既 OCR 済み・デジタル日本語 PDF 向けの `ToUnicode` CMap テキスト復号を実装
+- オンデバイス OCR の精度を大幅向上：デフォルトモデルを `medium`（PP-OCRv6）に変更し、モデル公式の検出後処理設定（`det_postprocess_from_model_config(true)`）・`det_limit_side_len=1536`・250 DPI（上限 4096px）を有効化。さらに極小ルビ（ふりがな）行の除外、非 JIS X 0208 簡体字→日本新字体正規化（例: `满`→`満`）、見出し混在時の行クラスタリングおよび段組ページ番号の読み順を改善
+- GUI の OCR・AI 支援がベータ版である旨を明示（サイドバーの見出しにベータバッジ＋注意書き、`README.md` の GUI 節も「ベータ」表記に更新）
 
 ### Fixed
+- GUI の進捗バーで単一ファイル処理時や OCR 実行中（例: `15/16ページ`）に完了ファイル数ではなく 1 始まりの現在ファイル番号を割っていたため最初から `100%` と表示される不具合を修正（ファイル内ページ進捗を反映し、完了までは最大 `99%` とする）
+- 透明テキスト埋め込みで `Tf` と `Tm` の二重スケールにより実効フォントサイズが爆発し、`pdftotext` や macOS プレビュー等で文字が欠落・バラバラな順序で抽出される問題を修正（`1 Tf`＋表示空間基底ベクトルに基づく 4 回転×縦横統一 `Tm` 計算へ刷新し、`Deg180` の Y 座標反転バグも解消）
+- OCR を有効にすると2ページ目以降が白紙になる問題を修正（透明テキスト埋め込み時にインライン `/Resources` を全ページで使い回し、各ページ固有の `/XObject` 画像参照が失われていた。参照共有の場合のみ再利用し、インライン辞書はページごとに書き直す。回帰テスト付き）
+- GUI の「選択中の提案を確認」で AI プロバイダが自動（オンデバイス）のまま実行するとアプリが異常終了する問題を修正（Apple Intelligence ブリッジの Swift 連携フラグが GUI バイナリに引き継がれず、初回のオンデバイス推論で SIGABRT していた。`gui/src-tauri/build.rs` でも弱リンク＋ランタイムパスを付与し、 linkage の CLI/GUI  parity を `architecture_guard` で固定）
 - GUI の一括処理でも既存出力ファイルへの黙示上書きを拒否し、CLI と同一の上書きガードを適用（入力と同一パスの指定は常に拒否）
 - バッチの重複入力を事前に検出して理由つきで拒否し、同一実体（シンボリックリンク経由を含む）の入出力指定を見逃さないようにした
 - GUI の上書き拒否を日本語で案内し、アプリ内で上書き可否を選べるようにした

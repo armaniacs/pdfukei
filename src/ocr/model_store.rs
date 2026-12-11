@@ -35,10 +35,10 @@ pub const ENV_OCR_OFFLINE: &str = "PDFUKEI_OCR_OFFLINE";
 /// Supported PP-OCRv6 Japanese-capable model size variants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OcrModelVariant {
-    /// `PP-OCRv6_small_{det,rec}_onnx` (~31 MB total; default balanced speed/accuracy).
-    #[default]
+    /// `PP-OCRv6_small_{det,rec}_onnx` (~31 MB total; faster lightweight model).
     Small,
-    /// `PP-OCRv6_medium_{det,rec}_onnx` (~139 MB total; higher accuracy).
+    /// `PP-OCRv6_medium_{det,rec}_onnx` (~139 MB total; default higher Japanese accuracy).
+    #[default]
     Medium,
 }
 
