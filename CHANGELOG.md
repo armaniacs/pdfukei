@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - オンデバイス OCR の精度を大幅向上：デフォルトモデルを `medium`（PP-OCRv6）に変更し、モデル公式の検出後処理設定（`det_postprocess_from_model_config(true)`）・`det_limit_side_len=1536`・250 DPI（上限 4096px）を有効化。さらに極小ルビ（ふりがな）行の除外、非 JIS X 0208 簡体字→日本新字体正規化（例: `满`→`満`）、見出し混在時の行クラスタリングおよび段組ページ番号の読み順を改善
 - GUI の「選択中の提案を確認」実行中にスピナー・処理ステップ（PDF 解析→OCR モデル準備→ページ別 OCR 進捗バー→AI 推論）とボタン無効化表示を追加し、一括処理でも全 AI プロバイダで AI 提案生成ステージを表示
 - GUI の対象ファイル一覧で変換完了後に元ファイル名の隣へ変換後ファイル名（`元.pdf → 変換後.pdf`）を表示するように改善
+- `README.md` および GitHub Pages（日英 `index.html` / `guide.html` / `cli.html`）を最新の GUI 機能（OCR・AI 提案カード、段階進捗スピナー、12 カテゴリ＋XMP 埋め込み、変換後ファイル名表示、既存テキスト層の可視化と置換、上書き保護）と `v0.9.3` の最新画面スナップショット 8 枚で全面更新
 - GUI の OCR・AI 支援がベータ版である旨を明示（サイドバーの見出しにベータバッジ＋注意書き、`README.md` の GUI 節も「ベータ」表記に更新）
 
 ### Fixed

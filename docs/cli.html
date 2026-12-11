@@ -200,7 +200,7 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <tr>
 <td><code>--ai-provider &lt;PROVIDER&gt;</code></td>
 <td><code>auto</code></td>
-<td>メタデータ生成元（auto: Apple Intelligence（対応環境）→ヒューリスティック / apple / heuristic）。外部通信なし</td>
+<td>メタデータ生成元（auto: Apple Intelligence（対応環境）→ヒューリスティック / apple / heuristic / openai-compat）。openai-compat 以外は外部通信なし</td>
 </tr>
 <tr>
 <td><code>--no-ai-heuristic</code></td>
@@ -262,7 +262,7 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <li>一括の <code>--format json</code>: <code>total_files</code> / <code>succeeded</code> / <code>failed</code> / <code>results[]</code>。成功時は <code>input</code> / <code>file_name</code> / <code>output</code> / <code>ok: true</code> / <code>error: null</code> / <code>input_pages</code> / <code>output_pages</code> / <code>split_count</code> / <code>effective_rtl</code> / <code>direction_reason</code>。失敗時は同じキーで <code>output: null</code> / <code>ok: false</code> / <code>error</code> に理由文字列、件数は 0、<code>effective_rtl: false</code> / <code>direction_reason: ""</code>。</li>
 <li>一括の <code>--dry-run --format json</code>: 成功時は上記の代わりに <code>inspection</code>（単発と同じ構成）を持ち、<code>output</code> キーはありません。失敗時は一括と同じ形状です。</li>
 <li><code>--ocr</code> 指定時は <code>ocr</code> オブジェクト（<code>model</code> / <code>model_source</code> / <code>min_score</code> / <code>total_lines</code> / <code>pages[]</code>）が付きます。<code>pages[]</code> の1件は <code>output_page_number</code> / <code>source_input_page</code> / <code>image_width_px</code> / <code>image_height_px</code> / <code>rotation_degrees</code> / <code>vertical_layout</code> / <code>crop_box</code> / <code>text</code> / <code>lines[]</code>（<code>text</code> / <code>confidence</code> / <code>vertical</code> / <code>quad</code> / <code>polygon</code>）を持ちます。</li>
-<li><code>--suggest-metadata</code> 指定時は <code>metadata</code> オブジェクト（<code>suggested_filename</code> / <code>category</code> / <code>summary</code> / <code>provider_used</code>（<code>apple</code> / <code>heuristic</code>）/ <code>fallback_reason</code>（フォールバック時のみ文字列、通常は <code>null</code>））が付きます。<code>--apply-rename</code> 指定時は <code>output</code> が提案ファイル名（衝突時は <code>_2</code> 連番）になります。</li>
+<li><code>--suggest-metadata</code> 指定時は <code>metadata</code> オブジェクト（<code>suggested_filename</code> / <code>category</code> / <code>summary</code> / <code>provider_used</code>（<code>apple</code> / <code>heuristic</code> / <code>openai-compat</code>）/ <code>fallback_reason</code>（フォールバック時のみ文字列、通常は <code>null</code>））が付きます。<code>--apply-rename</code> 指定時は <code>output</code> が提案ファイル名（衝突時は <code>_2</code> 連番）になります。</li>
 </ul>
 <pre class="cmd-block"><code># 単発の検査結果をJSONで取得
 pdfukei --dry-run --format json book.pdf

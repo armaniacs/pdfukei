@@ -43,7 +43,9 @@
 </li>
 <li><a href="#batch-metadata">4. Batch and output</a>
 </li>
-<li><a href="#troubleshooting">5. Troubleshooting</a>
+<li><a href="#ocr-ai-metadata">5. OCR &amp; AI assistance (Beta)</a>
+</li>
+<li><a href="#troubleshooting">6. Troubleshooting</a>
 </li>
 </ul></aside>
 <article class="guide-article">
@@ -268,17 +270,19 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 <section id="batch-metadata" class="guide-section">
 <h2>4. Batch and output</h2>
 
-          <p>Queue multiple PDFs and click Split to process them in one pass. Open the Logs tab to inspect reading-order verdicts and every page action.</p>
+          <p>Queue multiple PDFs and click 「分割を実行」 (Split) to process them in one pass. While running, the bottom-left progress bar tracks per-file and per-page OCR progress (such as <code>OCR処理中 (8/16ページ)</code>) as well as AI metadata generation stages. Switch to the 「判定ログ」 (Logs) tab to inspect reading-order verdicts, per-page actions, OCR status, and AI proposals.</p>
+
+          <p>Once a file finishes, the queue displays the <strong>converted output filename</strong> directly beside the source name (for example <code>kokugo-2026.pdf → 2026年度_模擬入学試験_国語.pdf</code>). Long AI-renamed filenames wrap cleanly up to two lines and show the full source and output paths on hover.</p>
 
           <figure class="guide-shot">
             <img
               src="../assets/shot-batch-logs.png"
-              alt="Batch results and per-page verdict log"
+              alt="Queue showing converted output filenames with Finder links alongside batch split, OCR, and AI logs"
               loading="lazy"
               width="2360"
               height="1560"
             />
-            <figcaption>Completed files show a Finder (macOS) or Explorer (Windows) link to reveal the exported PDF immediately.</figcaption>
+            <figcaption>Completed files display "source.pdf → output.pdf" alongside a Finder (macOS) or Explorer (Windows) link to reveal the exported PDF immediately.</figcaption>
           </figure>
 
           <h3>Preserved PDF and OS metadata</h3>
@@ -292,14 +296,122 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 <p>If a same-named file already exists in the output folder, that file fails instead of being overwritten, to protect existing files. To replace it on purpose, turn on 「既存の出力ファイルを上書きする」 (Overwrite existing output files) before running (writing onto the input file itself is always refused). The overwrite switch is never saved and starts off at every launch.</p>
 </section>
 <section id="ocr-ai-metadata" class="guide-section">
-<h2>5. OCR and AI metadata</h2>
-<p>Enable “Embed transparent-text OCR” in the “OCR &amp; AI” panel to embed Japanese transparent text into each output page (the bundled PP-OCRv6 small model works offline from the first run). Pages that already have a text layer are kept as-is by default and gain no OCR text. Turning on 「既存テキスト層を置き換える」 (Replace existing text layer; CLI: <code>--force-ocr</code>) removes the old text layer and replaces it with fresh OCR transparent text (selectable per file).</p>
-<p>Enable “Suggest filenames, categories, and summaries with AI” to preview content-based filename proposals, categories, and summaries in the proposal card via “Check the selected file”. You can edit the proposed filename, “Approve for output names” to apply it on the next run, or “Reject” to keep the default name (per file). Enabling “Output with suggested filenames” renames outputs per approval or proposal (input PDFs are never changed).</p>
-<ul>
-<li>The “Auto” AI provider uses on-device inference on supported Macs and built-in rules elsewhere (no network access).</li>
-<li>Selecting “OpenAI-compatible” shows a “Communicating” indicator with the destination host while requesting. API keys are entered in the memory-only field or via an environment variable name and are never saved.</li>
-<li>“Open communication logs (kept 7 days)” reveals the masked 7-day communication logs.</li>
-</ul>
+<h2>5. OCR &amp; AI assistance (Beta)</h2>
+<p>The 「OCR・AI ベータ」 sidebar section adds offline Japanese transparent-text OCR and content-based filename, category, and summary proposals. Because these features are in beta, review recognized text and suggested metadata before finalizing.</p>
+
+          <figure class="guide-shot">
+            <img
+              src="../assets/shot-ocr-ai.png"
+              alt="OCR and AI beta sidebar with proposal card and vertical spread preview showing the text-layer badge"
+              loading="lazy"
+              width="2360"
+              height="1560"
+            />
+            <figcaption>Configure OCR models, AI provider, heuristic refinement, and the editable proposal card in the sidebar. Pages with an existing text layer show a 「テキスト層あり」 badge above the preview.</figcaption>
+          </figure>
+
+          <h3 id="ocr-layer">Transparent-text Japanese OCR (offline)</h3>
+          <p>Turn on 「透明テキストOCRを埋め込む（日本語・オフライン）」 to append an invisible Japanese text layer (with <code>ToUnicode</code> CMap) to each exported page without re-encoding scan images. It supports all four page rotations, vertical and horizontal layouts, tiny ruby (furigana) filtering, and simplified-to-Japanese kanji normalization.</p>
+
+          <div class="spec-table-wrap">
+            <table class="spec-table">
+              <thead>
+                <tr>
+                  <th>OCR model</th>
+                  <th>Details and availability</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>medium</code> (~139 MB, higher accuracy, default)</td>
+                  <td>Recommended default. Downloaded automatically on first run with SHA-256 verification and cached locally for offline reuse thereafter.</td>
+                </tr>
+                <tr>
+                  <td><code>small</code> (~31 MB, lightweight, bundled)</td>
+                  <td>Bundled inside the app so it runs completely offline from the very first launch.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h4>Detecting and replacing existing text layers</h4>
+          <ul>
+            <li>When a queued PDF already has embedded text, the preview pager shows a 「テキスト層あり」 badge, and the queue entry displays <code>テキスト Np</code> with a per-file dropdown (<code>全体設定に従う</code> / <code>残す</code> / <code>置き換える</code>).</li>
+            <li>By default, pages that already have text are left untouched. Enable 「既存テキスト層を置き換える」 (CLI: <code>--force-ocr</code>) or choose 「置き換える」 on a specific file to strip old text and replace it with fresh OCR text.</li>
+          </ul>
+
+          <h3 id="ai-proposal">AI filename, category, and summary proposals</h3>
+          <p>Enable 「AIでファイル名・分類・要約を提案」 to generate a filename proposal, category, and summary from OCR output or embedded PDF text.</p>
+
+          <div class="spec-table-wrap">
+            <table class="spec-table">
+              <thead>
+                <tr>
+                  <th>AI provider</th>
+                  <th>Behavior and privacy</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>自動（オンデバイス） (Auto)</td>
+                  <td>Uses on-device Apple Intelligence structured output on supported macOS 26+ Macs and falls back automatically to built-in rules elsewhere (zero network access).</td>
+                </tr>
+                <tr>
+                  <td>ルールベース (Heuristic)</td>
+                  <td>Runs built-in offline heuristics only, handling Japanese era/kanji numerals and multi-line cover titles.</td>
+                </tr>
+                <tr>
+                  <td>OpenAI互換 (OpenAI-compatible)</td>
+                  <td>Connects only when explicitly chosen. Displays a live 「通信中…」 badge with the host and model while requesting, keeps API keys in memory or via an environment variable (never persisted), and writes masked 7-day logs accessible via 「通信ログを開く（7日間保存）」.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <ul>
+            <li><strong>Heuristic refinement (on by default)</strong>: With 「AI提案にヒューリスティック補正を適用」 checked, AI provider outputs also receive kanji-era-to-Arabic numeral normalization and cover-year completion. Uncheck it to use raw provider output (CLI: <code>--no-ai-heuristic</code>).</li>
+            <li><strong>Live stage spinner and OCR progress</strong>: Clicking 「選択中の提案を確認」 disables the button (<code>提案を生成中…</code>) and shows a live spinner through PDF analysis, OCR model preparation, per-page OCR progress bar with percentage, and AI inference.</li>
+            <li><strong>Edit, approve, or reject per file</strong>: Edit the proposed filename directly in the proposal card and click 「承認して出力名に使う」 (Approve) or 「却下」 (Reject). Turn on 「提案ファイル名で出力する（元PDFは不変）」 to export using approved/proposed names (source PDFs are never modified; collisions receive a <code>_2</code> suffix).</li>
+          </ul>
+
+          <figure class="guide-shot">
+            <img
+              src="../assets/shot-suggest-progress.png"
+              alt="Live spinner and determinate OCR page progress bar (8/16 pages, 50%) while generating an AI metadata proposal"
+              loading="lazy"
+              width="2360"
+              height="1560"
+            />
+            <figcaption>While 「選択中の提案を確認」 runs, a spinner shows the active step and OCR displays a live per-page progress bar.</figcaption>
+          </figure>
+
+          <h3 id="xmp-categories">12 standardized categories and XMP / <code>/Info</code> embedding</h3>
+          <p>To keep tags consistent across search tools and document managers, proposals select from 12 fixed categories. On real exports with AI suggestions enabled, the category and summary are automatically embedded into the output PDF's XMP metadata (first item of <code>dc:subject</code> <code>&lt;rdf:Bag&gt;</code>, <code>dc:description</code>, and <code>pdf:Keywords</code>) as well as the legacy <code>/Info</code> dictionary (<code>/Keywords</code> and <code>/Subject</code>), preserving existing XMP properties and tags without duplicates.</p>
+
+          <div class="spec-table-wrap">
+            <table class="spec-table">
+              <thead>
+                <tr>
+                  <th>Category</th>
+                  <th>Typical documents</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td><code>試験・評価</code></td><td>Entrance exams, past papers, mock exams, tests, answer sheets, scores</td></tr>
+                <tr><td><code>教材・学習資料</code></td><td>Workbooks, textbooks, handouts, lecture slides, study notes</td></tr>
+                <tr><td><code>契約・法務</code></td><td>Contracts, terms, consent forms, agreements</td></tr>
+                <tr><td><code>会計・経理</code></td><td>Invoices, receipts, delivery slips, quotes, expense reports</td></tr>
+                <tr><td><code>公的・行政・手続き</code></td><td>Official notices, certificates, applications, tax returns, insurance, pension</td></tr>
+                <tr><td><code>業務・企画・会議</code></td><td>Meeting minutes, proposals, plans, reports, presentation decks</td></tr>
+                <tr><td><code>マニュアル・仕様書・手順書</code></td><td>Operations manuals, product guides, specifications, SOPs</td></tr>
+                <tr><td><code>論文・調査レポート</code></td><td>Academic papers, journals, white papers, survey data</td></tr>
+                <tr><td><code>一般書籍</code></td><td>Novels, business books, essays, non-fiction, illustrated reference books</td></tr>
+                <tr><td><code>技術書</code></td><td>Programming, infrastructure, architecture, math/statistics, specialist books</td></tr>
+                <tr><td><code>漫画・コミック</code></td><td>Manga volumes, magazines, doujinshi, art books</td></tr>
+                <tr><td><code>その他・一時保管</code></td><td>Tickets, flyers, pamphlets, uncategorized inbox items</td></tr>
+              </tbody>
+            </table>
+          </div>
 </section>
 <section id="troubleshooting" class="guide-section">
 <h2>6. Troubleshooting</h2>
@@ -322,6 +434,14 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 <tr>
 <td>The app does not open</td>
 <td>Follow the first-launch steps linked below.</td>
+</tr>
+<tr>
+<td>Cannot download the <code>medium</code> OCR model offline</td>
+<td>Switch the OCR model to the bundled <code>small</code> variant to run completely offline from the first launch.</td>
+</tr>
+<tr>
+<td>AI suggestions fall back to <code>via heuristic</code></td>
+<td>When Apple Intelligence is unavailable or disabled, pdfukei automatically falls back to built-in rules. Choose 「OpenAI互換」 if you want to connect an external endpoint.</td>
 </tr>
 </tbody></table></div>
 <p><a href="#first-launch">First-launch steps</a>

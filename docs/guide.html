@@ -43,7 +43,9 @@
 </li>
 <li><a href="#batch-metadata">4. 一括処理と出力先</a>
 </li>
-<li><a href="#troubleshooting">5. 困ったとき</a>
+<li><a href="#ocr-ai-metadata">5. OCR・AI 支援（ベータ）</a>
+</li>
+<li><a href="#troubleshooting">6. 困ったとき</a>
 </li>
 </ul></aside>
 <article class="guide-article">
@@ -268,17 +270,19 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 <section id="batch-metadata" class="guide-section">
 <h2>4. 一括処理と出力先</h2>
 
-          <p>対象ファイル欄に複数の PDF を入れて「分割を実行」を押すと、順番に一括処理します。上部の「判定ログ」タブへ切り替えると、ファイルごとの方向判定と全ページの処理結果を確認できます。</p>
+          <p>対象ファイル欄に複数の PDF を入れて「分割を実行」を押すと、順番に一括処理します。実行中は左下の進捗バーにファイル単位・OCR ページ単位の進捗（例: <code>OCR処理中 (8/16ページ)</code>）と AI 提案生成ステージがリアルタイムで表示され、上部の「判定ログ」タブから方向判定・各ページの処理結果・OCR や AI 提案の履歴を確認できます。</p>
+
+          <p>変換が完了した項目は、対象ファイル一覧で元ファイル名の隣に<strong>変換後のファイル名</strong>（例: <code>kokugo-2026.pdf → 2026年度_模擬入学試験_国語.pdf</code>）が表示されます。AI リネーム後の長い名前も最大 2 行まで折り返して表示され、ホバーすると入出力のフルパスをツールチップで確認できます。</p>
 
           <figure class="guide-shot">
             <img
               src="assets/shot-batch-logs.png"
-              alt="2ファイルのバッチ処理結果と判定ログ一覧"
+              alt="対象ファイル一覧に変換後ファイル名と Finder リンクが表示され、右側に判定・OCR・AI提案ログが出ている画面"
               loading="lazy"
               width="2360"
               height="1560"
             />
-            <figcaption>完了したファイルには Finder / Explorer リンクが表示され、ワンクリックで出力PDFの場所を開けます</figcaption>
+            <figcaption>変換完了後は対象ファイル一覧に「元ファイル名 → 変換後ファイル名」と Finder / Explorer リンクが表示され、ワンクリックで出力 PDF を開けます</figcaption>
           </figure>
 
           <h3>詳細情報と OS メタデータの引き継ぎ</h3>
@@ -292,14 +296,122 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 <p>出力先に同名のファイルがある場合、既存ファイルは保護のため上書きされず、そのファイルは失敗になります。置き換えてよい場合は「既存の出力ファイルを上書きする」を有効にしてから実行してください（入力ファイル自体への出力は常に拒否されます）。上書き設定は保存されず、起動ごとにオフに戻ります。</p>
 </section>
 <section id="ocr-ai-metadata" class="guide-section">
-<h2>5. OCR・AIメタデータ</h2>
-<p>「OCR・AI」欄で「透明テキストOCRを埋め込む」を有効にすると、分割後の各ページに日本語の透明テキストを埋め込みます（PP-OCRv6 small モデルを同梱しているため初回からオフラインで動作します）。既存のテキスト層があるページは既定で保持され、OCR テキストは追加されません。「既存テキスト層を置き換える」を有効にすると（CLI は <code>--force-ocr</code>）、既存テキスト層を除去して OCR の透明テキストに置き換えます（ファイルごとに選択可）。</p>
-<p>「AIでファイル名・分類・要約を提案」を有効にすると、「選択中の提案を確認」で内容に基づくファイル名案・カテゴリ・要約を提案カードに表示します。ファイル名案は編集でき、「承認して出力名に使う」で次回実行時の出力名に反映、「却下」で既定名のままにします（ファイルごと）。「提案ファイル名で出力する」を有効にすると、承認・提案に従って出力名が変わります（元PDFは変更されません）。</p>
-<ul>
-<li>AIプロバイダ「自動」は、対応Macではオンデバイス推論、それ以外は内蔵ルールで提案します（外部通信なし）。</li>
-<li>「OpenAI互換」を選んだ場合は、通信中に接続先ホスト名付きの「通信中」表示が出ます。APIキーは画面の「メモリのみ」欄か環境変数名で指定し、保存されません。</li>
-<li>「通信ログを開く（7日間保存）」で直近7日間のマスク済み通信ログを確認できます。</li>
-</ul>
+<h2>5. OCR・AI 支援（ベータ）</h2>
+<p>サイドバー下部の「OCR・AI（ベータ）」欄では、スキャン PDF への透明テキスト埋め込みと、内容にもとづくファイル名・カテゴリ・要約の自動提案を行えます。ベータ機能のため、認識結果や提案内容を確認のうえご利用ください。</p>
+
+          <figure class="guide-shot">
+            <img
+              src="assets/shot-ocr-ai.png"
+              alt="OCR・AI（ベータ）セクションと提案カード、プレビュー上部のテキスト層ありバッジ"
+              loading="lazy"
+              width="2360"
+              height="1560"
+            />
+            <figcaption>左サイドバーで OCR モデル・AI プロバイダ・ヒューリスティック補正・提案カード（編集／承認／却下）を操作できます。テキスト層のあるページには右上に「テキスト層あり」バッジが表示されます</figcaption>
+          </figure>
+
+          <h3 id="ocr-layer">透明テキスト OCR の埋め込み（日本語・オフライン）</h3>
+          <p>「透明テキストOCRを埋め込む（日本語・オフライン）」をオンにすると、分割後の各ページへ元画像を再圧縮せずに日本語の透明テキスト層（<code>ToUnicode</code> CMap つき）を追記し、検索・コピー可能な PDF を作ります。4 方向の回転・縦書き／横書き・極小ルビ（ふりがな）の除外・簡体字から日本新字体への正規化に対応しています。</p>
+
+          <div class="spec-table-wrap">
+            <table class="spec-table">
+              <thead>
+                <tr>
+                  <th>OCR モデル</th>
+                  <th>特徴と入手方法</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>medium</code>（約139MB・高精度・推奨）</td>
+                  <td>既定モデル。初回実行時に自動ダウンロードし、SHA-256 を検証して OS キャッシュへ保存します。2 回目以降は完全オフラインで動作します。</td>
+                </tr>
+                <tr>
+                  <td><code>small</code>（約31MB・軽量・同梱）</td>
+                  <td>アプリ本体に同梱されているため、初回からネットワーク接続なしで即座に利用できます。</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h4>既存テキスト層の確認と置き換え</h4>
+          <ul>
+            <li>既にテキスト層を含む PDF を読み込むと、プレビュー上部に「テキスト層あり」バッジ、対象ファイル一覧に <code>テキスト Np</code> とファイル別切替ドロップダウン（<code>全体設定に従う</code> / <code>残す</code> / <code>置き換える</code>）が表示されます。</li>
+            <li>既定では既存テキスト層があるページはそのまま保持します。古い OCR 結果を作り直したい場合は、全体設定の「既存テキスト層を置き換える」（CLI は <code>--force-ocr</code>）またはファイル別ドロップダウンで「置き換える」を選んでください。</li>
+          </ul>
+
+          <h3 id="ai-proposal">AI によるファイル名・分類・要約の提案</h3>
+          <p>「AIでファイル名・分類・要約を提案」をオンにすると、OCR 抽出テキストや PDF 内の既存テキストをもとに、ファイル名案・カテゴリ・要約を提案します。</p>
+
+          <div class="spec-table-wrap">
+            <table class="spec-table">
+              <thead>
+                <tr>
+                  <th>AI プロバイダ</th>
+                  <th>動作とプライバシー</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>自動（オンデバイス）</td>
+                  <td>macOS 26 以降の Apple Intelligence 対応環境ではオンデバイス構造化出力で推論し、非対応環境では内蔵ルールベースへ自動フォールバックします（外部通信なし）。</td>
+                </tr>
+                <tr>
+                  <td>ルールベース</td>
+                  <td>完全オフラインの内蔵ヒューリスティックのみを使用します。年度・漢数字和暦の変換や複数行の表紙タイトル結合に対応しています。</td>
+                </tr>
+                <tr>
+                  <td>OpenAI互換</td>
+                  <td>ユーザーが明示的に選んだときだけ指定ベース URL へ通信します。通信中は接続先ホスト名・モデル名つきの「通信中…」バッジを表示し、API キーは「メモリのみ」欄または環境変数名で扱いディスクへ保存しません。「通信ログを開く（7日間保存）」でマスク済みログを確認できます。</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <ul>
+            <li><strong>ヒューリスティック補正（既定オン）</strong>: 「AI提案にヒューリスティック補正を適用（漢数字和暦→算用数字など）」がオンのとき、Apple Intelligence や OpenAI 互換の提案結果に対しても和暦・漢数字の正規化や表紙年度の補完を適用します。AI の生出力をそのまま使いたい場合はオフにできます（CLI は <code>--no-ai-heuristic</code>）。</li>
+            <li><strong>選択中の提案を確認（段階進捗スピナー）</strong>: ボタンを押すとボタンが一時無効化（<code>提案を生成中…</code>）され、スピナーとともに「PDF解析 → OCRモデル準備 → OCRテキスト抽出（ページ進捗バーと%） → AI推論」の進行状況をリアルタイムに表示します。</li>
+            <li><strong>提案カードの編集・承認・却下</strong>: 提案カードの「ファイル名案」は直接編集でき、ファイルごとに「承認して出力名に使う」または「却下」を選べます。「提案ファイル名で出力する（元PDFは不変）」をオンにして「分割を実行」すると、承認・提案に従ったファイル名で書き出されます（元の PDF は変更されず、同名衝突時は <code>_2</code> 連番が付きます）。</li>
+          </ul>
+
+          <figure class="guide-shot">
+            <img
+              src="assets/shot-suggest-progress.png"
+              alt="選択中の提案を確認を実行中のスピナーと OCR ページ進捗バー（8/16ページ・50%）が表示された画面"
+              loading="lazy"
+              width="2360"
+              height="1560"
+            />
+            <figcaption>「選択中の提案を確認」実行中はスピナーと処理ステップ、OCR 抽出中はページ単位の進捗バーとパーセントが表示されます</figcaption>
+          </figure>
+
+          <h3 id="xmp-categories">固定 12 カテゴリと PDF メタデータ（XMP・<code>/Info</code>）埋め込み</h3>
+          <p>表記ゆれを防いで検索・整理しやすくするため、AI 分類は次の固定 12 カテゴリから選択されます。AI 提案を有効にして「分割を実行」すると、選ばれたカテゴリと要約が出力 PDF 自身の XMP（<code>dc:subject</code> の <code>&lt;rdf:Bag&gt;</code> 先頭・<code>dc:description</code>・<code>pdf:Keywords</code>）および従来の <code>/Info</code> 辞書（<code>/Keywords</code>・<code>/Subject</code>）へ自動で埋め込まれます（既存の XMP プロパティやタグは重複排除して保持されます）。</p>
+
+          <div class="spec-table-wrap">
+            <table class="spec-table">
+              <thead>
+                <tr>
+                  <th>カテゴリ</th>
+                  <th>主な対象文書</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td><code>試験・評価</code></td><td>入試・過去問・模試・定期テスト・解答用紙・採点結果</td></tr>
+                <tr><td><code>教材・学習資料</code></td><td>問題集・テキスト・プリント・講義資料・ノート</td></tr>
+                <tr><td><code>契約・法務</code></td><td>契約書・規約・同意書・覚書</td></tr>
+                <tr><td><code>会計・経理</code></td><td>請求書・領収書・納品書・見積書・経費精算</td></tr>
+                <tr><td><code>公的・行政・手続き</code></td><td>通知書・証明書・申請書・確定申告・保険・年金</td></tr>
+                <tr><td><code>業務・企画・会議</code></td><td>議事録・提案書・企画書・報告書・プレゼンスライド</td></tr>
+                <tr><td><code>マニュアル・仕様書・手順書</code></td><td>業務マニュアル・製品説明書・仕様書・規約類</td></tr>
+                <tr><td><code>論文・調査レポート</code></td><td>学術論文・紀要・白書・調査データ</td></tr>
+                <tr><td><code>一般書籍</code></td><td>小説・ビジネス書・エッセイ・新書・図鑑（技術書・漫画以外）</td></tr>
+                <tr><td><code>技術書</code></td><td>プログラミング・インフラ・設計・数学／統計・専門書</td></tr>
+                <tr><td><code>漫画・コミック</code></td><td>単行本・雑誌・同人・イラスト集</td></tr>
+                <tr><td><code>その他・一時保管</code></td><td>チケット・パンフレット・DM・仕分け待ち</td></tr>
+              </tbody>
+            </table>
+          </div>
 </section>
 <section id="troubleshooting" class="guide-section">
 <h2>6. 困ったとき</h2>
@@ -322,6 +434,14 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 <tr>
 <td>アプリが起動できない</td>
 <td>下のリンクから初回起動の手順を確認します。</td>
+</tr>
+<tr>
+<td>OCR モデル <code>medium</code> が取得できない（オフライン環境）</td>
+<td>OCR モデルを同梱済みの <code>small</code> に切り替えると、初回から完全オフラインで利用できます。</td>
+</tr>
+<tr>
+<td>AI 提案が <code>via heuristic</code> にフォールバックする</td>
+<td>Apple Intelligence 非対応環境や無効設定時は自動的に内蔵ルールベースへ切り替わります。外部モデルを使う場合は AI プロバイダで「OpenAI互換」を選択してください。</td>
 </tr>
 </tbody></table></div>
 <p><a href="#first-launch">初回起動の手順</a>
