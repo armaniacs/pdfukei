@@ -233,44 +233,202 @@ fn tauri_backend_reuses_core_crate_without_duplicate_logic() {
     );
 }
 
-/// Returns the native inference runtime dependencies in `[dependencies]` that are not optional.
-fn native_runtime_violations(manifest_text: &str) -> Vec<String> {
-    let deps = manifest_text
-        .split("[dependencies]")
-        .nth(1)
-        .and_then(|rest| rest.split("\n[").next())
-        .expect("[dependencies] section");
-    deps.lines()
-        .filter(|line| {
-            let name = line.split('=').next().unwrap_or("").trim();
-            ["ort", "ort-sys", "onnxruntime"].contains(&name) && !line.contains("optional = true")
-        })
-        .map(str::to_string)
-        .collect()
+const NATIVE_RUNTIME_CRATES: [&str; 3] = ["ort", "ort-sys", "onnxruntime"];
+
+#[derive(Default)]
+struct ManifestDep {
+    package: Option<String>,
+    optional: bool,
+    line: String,
 }
 
-/// I6: a native inference runtime (ONNX Runtime) may only enter the build behind an optional feature,
-/// so the default build stays pure Rust with a zero-build GUI.
+impl ManifestDep {
+    fn is_native_runtime(&self, key: &str) -> bool {
+        NATIVE_RUNTIME_CRATES.contains(&key)
+            || self
+                .package
+                .as_deref()
+                .is_some_and(|p| NATIVE_RUNTIME_CRATES.contains(&p))
+    }
+
+    /// Fold one `key = value` fragment (whitespace-insensitive) into this dependency.
+    fn absorb(&mut self, text: &str) {
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        if compact.contains("optional=true") {
+            self.optional = true;
+        }
+        if let Some(rest) = compact.split("package=\"").nth(1) {
+            self.package = rest.split('"').next().map(str::to_string);
+        }
+    }
+}
+
+/// Collect `[dependencies]`-style entries (plain, `[target.*.dependencies]` and table form),
+/// ignoring dev/build dependencies, plus the raw `[features]` entries.
+fn parse_manifest(
+    manifest_text: &str,
+) -> (
+    std::collections::BTreeMap<String, ManifestDep>,
+    std::collections::BTreeMap<String, Vec<String>>,
+) {
+    use std::collections::BTreeMap;
+    let mut deps: BTreeMap<String, ManifestDep> = BTreeMap::new();
+    let mut feature_text: Vec<String> = Vec::new();
+    let mut map_section = false;
+    let mut in_features = false;
+    let mut table_key: Option<String> = None;
+    for raw in manifest_text.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') {
+            let header = line.trim_matches(|c| c == '[' || c == ']').trim();
+            map_section = false;
+            in_features = header == "features";
+            table_key = None;
+            if header == "dependencies" || header.ends_with(".dependencies") {
+                map_section = true;
+            } else if let Some((left, key)) = header.rsplit_once('.')
+                && (left == "dependencies" || left.ends_with(".dependencies"))
+            {
+                let key = key.trim_matches('"').to_string();
+                deps.entry(key.clone()).or_default().line = format!("[{header}]");
+                table_key = Some(key);
+            }
+            continue;
+        }
+        if in_features {
+            feature_text.push(line.to_string());
+        } else if map_section {
+            let Some((lhs, rhs)) = line.split_once('=') else {
+                continue;
+            };
+            let lhs = lhs.trim();
+            let (name, dotted) = match lhs.split_once('.') {
+                Some((n, d)) => (n.trim(), Some(d.trim())),
+                None => (lhs, None),
+            };
+            let dep = deps.entry(name.to_string()).or_default();
+            if dep.line.is_empty() {
+                dep.line = line.to_string();
+            }
+            match dotted {
+                Some(d) => dep.absorb(&format!("{d}={rhs}")),
+                None => dep.absorb(rhs),
+            }
+        } else if let Some(key) = &table_key {
+            deps.entry(key.clone()).or_default().absorb(line);
+        }
+    }
+    (deps, parse_features(&feature_text.join("\n")))
+}
+
+fn parse_features(text: &str) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut rest = text;
+    while let Some((name, after)) = rest.split_once('=') {
+        let Some(open) = after.find('[') else { break };
+        let Some(close) = after[open..].find(']') else {
+            break;
+        };
+        let body = &after[open + 1..open + close];
+        let items = body
+            .split('"')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_string)
+            .collect();
+        out.insert(name.trim().to_string(), items);
+        rest = &after[open + close + 1..];
+    }
+    out
+}
+
+/// Returns native inference runtime dependencies that are either non-optional or reachable
+/// from the `default` feature set.
+fn native_runtime_violations(manifest_text: &str) -> Vec<String> {
+    let (deps, features) = parse_manifest(manifest_text);
+    let mut violations = Vec::new();
+    for (key, dep) in &deps {
+        if dep.is_native_runtime(key) && !dep.optional {
+            violations.push(dep.line.clone());
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut stack = vec!["default".to_string()];
+    while let Some(feature) = stack.pop() {
+        if !seen.insert(feature.clone()) {
+            continue;
+        }
+        for item in features.get(&feature).into_iter().flatten() {
+            let enabled_dep = if let Some(name) = item.strip_prefix("dep:") {
+                Some(name)
+            } else if let Some((name, _)) = item.split_once('/') {
+                // `name?/feat` only forwards when `name` is enabled elsewhere.
+                (!name.ends_with('?')).then_some(name)
+            } else if features.contains_key(item) {
+                stack.push(item.clone());
+                None
+            } else {
+                Some(item.as_str())
+            };
+            if let Some(name) = enabled_dep
+                && deps.get(name).is_some_and(|d| d.is_native_runtime(name))
+            {
+                violations.push(format!("default feature enables `{name}` via `{item}`"));
+            }
+        }
+    }
+    violations
+}
+
+/// I6: a native inference runtime (ONNX Runtime) may only enter the build behind an optional feature
+/// that the default feature set does not enable, so the default build stays pure Rust with a
+/// zero-build GUI.
 #[test]
 fn default_dependencies_have_no_native_inference_runtime() {
     let text = std::fs::read_to_string(manifest_dir().join("Cargo.toml")).expect("read Cargo.toml");
     let violations = native_runtime_violations(&text);
     assert!(
         violations.is_empty(),
-        "native inference runtime must be an optional dependency: {violations:?}"
+        "native inference runtime must be optional and outside default features: {violations:?}"
     );
 }
 
 #[test]
-fn native_runtime_guard_flags_only_non_optional_dependencies() {
+fn native_runtime_guard_flags_non_optional_dependencies() {
     let bad =
         "[package]\nname = \"x\"\n\n[dependencies]\nserde = \"1\"\nort = \"2\"\n\n[features]\n";
     assert_eq!(
         native_runtime_violations(bad),
         vec!["ort = \"2\"".to_string()]
     );
-    let ok = "[dependencies]\nort = { version = \"2\", optional = true }\n\n[features]\n";
-    assert!(native_runtime_violations(ok).is_empty());
+    let table = "[dependencies.ort]\nversion = \"2\"\n";
+    assert_eq!(native_runtime_violations(table).len(), 1);
+    let workspace = "[dependencies]\nort.workspace = true\n";
+    assert_eq!(native_runtime_violations(workspace).len(), 1);
+    let renamed = "[dependencies]\nrt = { package = \"ort\", version = \"2\" }\n";
+    assert_eq!(native_runtime_violations(renamed).len(), 1);
+}
+
+#[test]
+fn native_runtime_guard_flags_optional_dependency_enabled_by_default() {
+    let via_dep = "[dependencies]\nort = {version=\"2\",optional=true}\n\n[features]\ndefault = [\"ocr\"]\nocr = [\"dep:ort\"]\n";
+    assert_eq!(native_runtime_violations(via_dep).len(), 1);
+    let via_forward = "[dependencies]\nort = { version = \"2\", optional = true }\n\n[features]\ndefault = [\n  \"ocr\",\n]\nocr = [\"ort/download-binaries\"]\n";
+    assert_eq!(native_runtime_violations(via_forward).len(), 1);
+    let implicit =
+        "[dependencies.ort]\nversion = \"2\"\noptional = true\n\n[features]\ndefault = [\"ort\"]\n";
+    assert_eq!(native_runtime_violations(implicit).len(), 1);
+}
+
+#[test]
+fn native_runtime_guard_allows_opt_in_and_dev_only_dependencies() {
+    let opt_in = "[dependencies]\nort = { version = \"2\", optional = true }\n\n[features]\ndefault = []\nnative = [\"dep:ort\"]\n";
+    assert!(native_runtime_violations(opt_in).is_empty());
+    let dev = "[dev-dependencies]\nort = \"2\"\n\n[build-dependencies]\nort-sys = \"2\"\n\n[features]\ndefault = []\n";
+    assert!(native_runtime_violations(dev).is_empty());
 }
 
 /// Apple Intelligence linkage parity — `cargo:rustc-link-arg` from the root

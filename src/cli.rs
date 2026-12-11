@@ -336,9 +336,18 @@ impl Cli {
 
     /// Build and validate [`OcrOptions`] from parsed CLI arguments.
     pub fn to_ocr_options(&self) -> Result<OcrOptions> {
-        let env_engine = std::env::var(crate::ocr::engine::ENV_OCR_ENGINE).ok();
+        // A stale exported value must not break runs that never use OCR.
+        let env_engine = if self.ocr {
+            std::env::var(crate::ocr::engine::ENV_OCR_ENGINE).ok()
+        } else {
+            None
+        };
+        self.to_ocr_options_with_env(env_engine.as_deref())
+    }
+
+    fn to_ocr_options_with_env(&self, env_engine: Option<&str>) -> Result<OcrOptions> {
         let opts = OcrOptions {
-            engine: effective_ocr_engine(self.ocr_engine.as_deref(), env_engine.as_deref()),
+            engine: effective_ocr_engine(self.ocr_engine.as_deref(), env_engine),
             model: self.ocr_model.clone(),
             model_dir: self.ocr_model_dir.clone(),
             min_score: self.ocr_min_score,
@@ -652,6 +661,22 @@ mod tests {
             opts.model, None,
             "engine default variant applies when omitted"
         );
+    }
+
+    #[test]
+    fn env_engine_feeds_options_and_flag_wins() {
+        let cli = Cli::parse_from(["pdfukei", "--ocr", "scan.pdf"]);
+        assert!(matches!(
+            cli.to_ocr_options_with_env(Some("from-env")),
+            Err(PdfukeiError::UnknownOcrEngine { .. })
+        ));
+        assert_eq!(
+            cli.to_ocr_options_with_env(None).unwrap().engine,
+            "pp-ocrv6"
+        );
+        let cli = Cli::parse_from(["pdfukei", "--ocr", "--ocr-engine", "pp-ocrv6", "scan.pdf"]);
+        let opts = cli.to_ocr_options_with_env(Some("from-env")).unwrap();
+        assert_eq!(opts.engine, "pp-ocrv6");
     }
 
     #[test]

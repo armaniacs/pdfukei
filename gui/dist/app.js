@@ -180,6 +180,12 @@ const el = {
   btnReportCancel: document.getElementById("btn-report-cancel"),
 };
 
+// Captured before the first render replaces the static options with registry data.
+const staticOcrModelOptions = Array.from(el.optOcrModel?.options ?? [], (o) => [
+  o.value,
+  o.textContent,
+]);
+
 let reinspectTimer = null;
 
 function basename(path) {
@@ -848,7 +854,17 @@ function renderOcrEngineOptions() {
   }
   const current = state.ocrEngines.find((e) => e.id === state.aiSettings.ocr.engine);
   if (current && el.optOcrModel) {
-    el.optOcrModel.replaceChildren(...current.variants.map(optionLabel));
+    const labels = new Map(staticOcrModelOptions);
+    const sameSet =
+      labels.size === current.variants.length && current.variants.every((v) => labels.has(v));
+    const ordered = sameSet ? staticOcrModelOptions.map(([v]) => v) : current.variants;
+    el.optOcrModel.replaceChildren(
+      ...ordered.map((v) => {
+        const opt = optionLabel(v);
+        opt.textContent = labels.get(v) ?? v;
+        return opt;
+      })
+    );
     el.optOcrModel.value = state.aiSettings.ocr.model;
   }
 }
@@ -1193,7 +1209,12 @@ function wireEvents() {
   el.optOcrEngine.addEventListener("change", () => {
     state.aiSettings.ocr.engine = el.optOcrEngine.value;
     state.aiSettings.ocr.model = "";
+    el.optOcrModel.value = "";
     readAiSettingsFromDom();
+    state.aiSettings.ocr = reconcileOcrSettings(
+      { ...state.aiSettings.ocr, model: "" },
+      state.ocrEngines
+    );
     renderOcrEngineOptions();
     persistAiSettings();
   });

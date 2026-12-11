@@ -36,7 +36,7 @@ Box<dyn OcrBackend> -> extract_ocr_on_* -> filter_and_sort_lines
 ### ユニット
 
 - `src/ocr/engine.rs`: `EngineId`、`EngineDescriptor`、`registry()`、`build_backend(&OcrOptions) -> Result<Box<dyn OcrBackend>>`。依存先は `OcrBackend` と各エンジンのモジュールのみ。
-- `src/ocr/engines/pp_ocrv6.rs`: 現 `PureOnnxOcrBackend` を置く。`model_store.rs`（small / medium のアセット、SHA-256 検証付きダウンロード）は `src/ocr/` に残す。`OcrModelVariant` は PP-OCRv6 専用の型として残す。
+- `src/ocr/engines/pp_ocrv6.rs`: `PureOnnxOcrBackend` を置く。`model_store.rs`（small / medium のアセット、SHA-256 検証付きダウンロード）は `src/ocr/` に残す。`OcrModelVariant` は PP-OCRv6 専用の型として残す。
 - `OcrOptions.model`: `Option<String>`。`None` はエンジンの既定バリアント。`EngineDescriptor` のバリアント集合に対して検証し、不正な組み合わせは `InvalidOcrModel`。
 - feature ゲート: `pp-ocrv6` は既定有効。将来のエンジンは `#[cfg(feature = "...")]` でレジストリに登録する。
 - 呼び出し側: `src/main.rs` と GUI の `main.rs` は `Box<dyn OcrBackend>` を持ち回る。`warmup_count` / `run_count` はテスト用アクセサとして `PureOnnxOcrBackend` に残す。
@@ -53,7 +53,7 @@ Box<dyn OcrBackend> -> extract_ocr_on_* -> filter_and_sort_lines
 
 - OCR 設定に「エンジン」ドロップダウンを追加。選択肢は Tauri コマンドで取得した組み込み済みエンジン一覧。エンジンが 1 つだけなら非表示。
 - 「モデル」ドロップダウンは選択中エンジンのバリアントに連動する。
-- IPC は `ocr_engine`（任意）を追加。省略時は `pp-ocrv6`。
+- IPC は `ocr` オプションオブジェクト内に `engine`（camelCase・任意）を追加。省略時は `pp-ocrv6`。
 - フロントは静的ファイルのまま（ゼロビルド GUI を維持）。
 
 ## 出力スキーマ
@@ -69,10 +69,10 @@ Box<dyn OcrBackend> -> extract_ocr_on_* -> filter_and_sort_lines
 
 ## テスト
 
-- レジストリのユニットテスト: 既定ビルドで `pp-ocrv6` のみ登録、不明 ID・不正バリアント・未組み込み feature のエラー文言、バリアント省略時の既定。
+- レジストリのユニットテスト: 既定ビルドで `pp-ocrv6` のみ登録、不明 ID（feature 未組み込みの案内を含むエラー文言）・不正バリアント、バリアント省略時の既定。
 - ダミーエンジン登録テスト: `#[cfg(test)]` 専用のダミーエンジンをレジストリに差し込み、CLI 解決から `build_backend`、`extract_ocr_on_*` までがエンジン非依存で通ることと、JSON の `"engine"` 値を確認する。
 - 回帰: `tests/e2e_ocr.rs`、`tests/common_ocr_model.rs`、`tests/model_manifest_parity.rs` は `--ocr-engine` 省略時の挙動不変を保証する。
-- パリティ: `tests/cli_help_parity.rs` に `--ocr-engine` を反映。GUI IPC の `ocr_engine` 省略時と指定時のテストを追加。
+- パリティ: `tests/cli_help_parity.rs` に `--ocr-engine` を反映。GUI IPC の `ocr.engine` 省略時と指定時のテストを追加。
 - アーキテクチャガード: 既定ビルドの依存に `ort` などのネイティブ推論ランタイムが入らないことを `tests/architecture_guard.rs` に追加する。
 - 検証コマンドは `make ci`。
 

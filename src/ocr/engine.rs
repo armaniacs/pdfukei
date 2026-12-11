@@ -93,7 +93,9 @@ pub(crate) mod test_support {
     use super::*;
     use crate::ocr::OcrRawLine;
 
-    pub struct DummyBackend;
+    pub struct DummyBackend {
+        variant: String,
+    }
 
     impl OcrBackend for DummyBackend {
         fn engine_id(&self) -> &str {
@@ -101,7 +103,7 @@ pub(crate) mod test_support {
         }
 
         fn model_variant(&self) -> &str {
-            "tiny"
+            &self.variant
         }
 
         fn recognize_image(&mut self, _image: &DynamicImage) -> Result<Vec<OcrRawLine>> {
@@ -115,8 +117,10 @@ pub(crate) mod test_support {
         }
     }
 
-    fn build_dummy(_options: &OcrOptions, _variant: &str) -> Result<Box<dyn OcrBackend>> {
-        Ok(Box::new(DummyBackend))
+    fn build_dummy(_options: &OcrOptions, variant: &str) -> Result<Box<dyn OcrBackend>> {
+        Ok(Box::new(DummyBackend {
+            variant: variant.to_string(),
+        }))
     }
 
     pub const DUMMY: EngineDescriptor = EngineDescriptor {
@@ -182,7 +186,18 @@ mod tests {
         };
         let backend = build_backend_in(&[DUMMY], &opts).unwrap();
         assert_eq!(backend.engine_id(), "dummy");
-        assert_eq!(backend.model_variant(), "tiny");
+        assert_eq!(backend.model_variant(), "big");
+    }
+
+    #[test]
+    fn build_backend_in_validates_bounds_before_engine_lookup() {
+        let opts = OcrOptions {
+            engine: "nope".to_string(),
+            min_score: 2.0,
+            ..OcrOptions::default()
+        };
+        let err = build_backend_in(&[DUMMY], &opts).err().unwrap();
+        assert!(matches!(err, PdfukeiError::InvalidOcrMinScore(_)), "{err}");
     }
 
     #[test]
