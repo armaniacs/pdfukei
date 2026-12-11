@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-11
+
 ### Added
 - CLI の一括処理（複数 `<INPUT>`＋`--output-dir`。件別継続・サマリ出力。GUI `process_batch` 相当を CLI/API から利用可能に）
 - CLI の上書きガードと `--force`（既存出力への黙示上書きを拒否。入力と同じパスの指定は `--force` でも常に拒否）
