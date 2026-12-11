@@ -15,6 +15,8 @@ import {
   commFinished,
   commStarted,
   createCommState,
+  createSuggestProgressState,
+  extractOutputFilename,
   getSessionApiKey,
   loadAiSettings,
   sanitizeAiSettings,
@@ -23,6 +25,7 @@ import {
   setRenameDecision,
   setSessionApiKey,
   setTextDecision,
+  updateSuggestProgress,
 } from "../dist/ai_metadata.js";
 
 function createMemoryStorage(initial = {}) {
@@ -146,6 +149,52 @@ test("comm status machine tracks active/done with host and status", () => {
   assert.equal(failed.status, null);
 });
 
+test("suggest progress state tracks stages, OCR page progress, and reset", () => {
+  assert.deepEqual(createSuggestProgressState(), {
+    active: false,
+    stage: "idle",
+    message: "",
+    pageDone: null,
+    pageTotal: null,
+    percent: null,
+  });
+  assert.deepEqual(
+    updateSuggestProgress({ active: true, stage: "prepare", message: "PDFを解析しています…" }),
+    {
+      active: true,
+      stage: "prepare",
+      message: "PDFを解析しています…",
+      pageDone: null,
+      pageTotal: null,
+      percent: null,
+    }
+  );
+  assert.deepEqual(
+    updateSuggestProgress({
+      active: true,
+      stage: "ocr",
+      message: "OCRでテキストを抽出しています… (4/16ページ)",
+      pageDone: 4,
+      pageTotal: 16,
+    }),
+    {
+      active: true,
+      stage: "ocr",
+      message: "OCRでテキストを抽出しています… (4/16ページ)",
+      pageDone: 4,
+      pageTotal: 16,
+      percent: 25,
+    }
+  );
+  assert.equal(
+    updateSuggestProgress({ active: true, stage: "ocr", message: "x", pageDone: 20, pageTotal: 16 })
+      .percent,
+    100
+  );
+  assert.deepEqual(updateSuggestProgress({ active: false, stage: "done" }), createSuggestProgressState());
+  assert.deepEqual(updateSuggestProgress(null), createSuggestProgressState());
+});
+
 test("sanitizes suggestion DTOs and rejects empty filenames", () => {
   assert.equal(sanitizeSuggestion(null), null);
   assert.equal(sanitizeSuggestion({ suggestedFilename: "  " }), null);
@@ -219,4 +268,20 @@ test("text decisions build per-file overrides with explicit keep", () => {
   assert.deepEqual(buildTextOverrides(decisions), { "/a.pdf": true, "/b.pdf": false });
   decisions = clearTextDecision(decisions, "/a.pdf");
   assert.deepEqual(buildTextOverrides(decisions), { "/b.pdf": false });
+});
+
+test("extractOutputFilename returns converted basename for POSIX and Windows paths", () => {
+  assert.equal(
+    extractOutputFilename("/Users/a/docs/2023年度_江戸川学園取手中学校_社会.pdf"),
+    "2023年度_江戸川学園取手中学校_社会.pdf"
+  );
+  assert.equal(
+    extractOutputFilename("C:\\Users\\a\\out\\kokugo_split.pdf"),
+    "kokugo_split.pdf"
+  );
+  assert.equal(extractOutputFilename("shakai_split.pdf"), "shakai_split.pdf");
+  assert.equal(extractOutputFilename("/tmp/dir/"), "dir");
+  assert.equal(extractOutputFilename(null), null);
+  assert.equal(extractOutputFilename("   "), null);
+  assert.equal(extractOutputFilename("/"), null);
 });

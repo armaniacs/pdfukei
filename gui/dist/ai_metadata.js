@@ -222,6 +222,59 @@ export function commFinished(state, { status } = {}) {
   };
 }
 
+// --- Single-file AI suggestion live progress state ---
+
+export function createSuggestProgressState() {
+  return {
+    active: false,
+    stage: "idle",
+    message: "",
+    pageDone: null,
+    pageTotal: null,
+    percent: null,
+  };
+}
+
+export function updateSuggestProgress(payload) {
+  if (!payload || typeof payload !== "object" || payload.active !== true) {
+    return createSuggestProgressState();
+  }
+  const pageDone =
+    typeof payload.pageDone === "number" && Number.isFinite(payload.pageDone) && payload.pageDone >= 0
+      ? Math.floor(payload.pageDone)
+      : null;
+  const pageTotal =
+    typeof payload.pageTotal === "number" && Number.isFinite(payload.pageTotal) && payload.pageTotal > 0
+      ? Math.floor(payload.pageTotal)
+      : null;
+  const percent =
+    pageDone != null && pageTotal != null
+      ? Math.max(0, Math.min(100, Math.round((Math.min(pageDone, pageTotal) / pageTotal) * 100)))
+      : null;
+  const message =
+    typeof payload.message === "string" && payload.message.trim().length > 0
+      ? payload.message.trim()
+      : "提案を生成しています…";
+  return {
+    active: true,
+    stage: typeof payload.stage === "string" && payload.stage.length > 0 ? payload.stage : "working",
+    message,
+    pageDone,
+    pageTotal,
+    percent,
+  };
+}
+
+// --- Queue output filename formatting ---
+
+export function extractOutputFilename(outputPath) {
+  if (typeof outputPath !== "string") return null;
+  const trimmed = outputPath.trim().replace(/[\\/]+$/, "");
+  if (!trimmed) return null;
+  const name = trimmed.split(/[\\/]/).pop() || "";
+  return name.length > 0 ? name : null;
+}
+
 // --- Suggestion DTO validation (backend contract) ---
 
 export function sanitizeSuggestion(raw) {

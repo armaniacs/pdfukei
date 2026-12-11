@@ -25,7 +25,7 @@ use pdfukei::detector::{DirectionMode, PageOverride};
 use pdfukei::metadata::embed_ai_metadata;
 use pdfukei::ocr::{
     DEFAULT_OCR_DPI, OcrModelVariant, OcrOptions, PureOnnxOcrBackend,
-    extract_ocr_on_split_document, extract_ocr_on_split_document_with_progress,
+    extract_ocr_on_split_document_with_progress,
 };
 use pdfukei::pdf_text::{
     TextEmbedMode, embed_transparent_text_layer, extract_document_text, page_text_presence,
@@ -213,6 +213,48 @@ struct AiNetworkStatusEvent {
     host: String,
     model: String,
     status: Option<u16>,
+}
+
+/// Live progress event for single-file metadata suggestion (`pdfukei://ai-suggest-progress`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AiSuggestProgressEvent {
+    active: bool,
+    stage: &'static str,
+    message: String,
+    page_done: Option<usize>,
+    page_total: Option<usize>,
+}
+
+fn emit_suggest_progress(
+    app: Option<&AppHandle>,
+    active: bool,
+    stage: &'static str,
+    message: impl Into<String>,
+    page_done: Option<usize>,
+    page_total: Option<usize>,
+) {
+    if let Some(app_handle) = app {
+        let _ = app_handle.emit(
+            "pdfukei://ai-suggest-progress",
+            AiSuggestProgressEvent {
+                active,
+                stage,
+                message: message.into(),
+                page_done,
+                page_total,
+            },
+        );
+    }
+}
+
+fn suggest_infer_stage_message(provider: AiProvider) -> &'static str {
+    match provider {
+        AiProvider::Auto => "AI（オンデバイス）で提案を生成しています…",
+        AiProvider::Apple => "Apple Intelligenceで提案を生成しています…",
+        AiProvider::OpenAiCompat => "AI（OpenAI互換）で提案を生成しています…",
+        AiProvider::Heuristic => "ルールベースで提案を生成しています…",
+    }
 }
 
 fn format_gui_error(err: PdfukeiError) -> String {
@@ -898,17 +940,17 @@ fn process_single_file(
         };
         let refs: Vec<&str> = pages.iter().map(String::as_str).collect();
         let context = sample_context(&refs);
+        emit_progress(
+            app,
+            idx,
+            total_files,
+            file_str,
+            file_name,
+            "ai",
+            format!("AI提案を生成中: {file_name}"),
+        );
         let suggestion = match provider {
             AiProvider::OpenAiCompat => {
-                emit_progress(
-                    app,
-                    idx,
-                    total_files,
-                    file_str,
-                    file_name,
-                    "ai",
-                    format!("AI提案を生成中: {file_name}"),
-                );
                 let advisor = build_openai_advisor(
                     app,
                     ai_opts.ai_base_url.clone(),
@@ -1115,6 +1157,14 @@ fn suggest_metadata_impl(
     }
     let input_path = PathBuf::from(path);
     let file_name = file_name_of(&input_path);
+    emit_suggest_progress(
+        app,
+        true,
+        "prepare",
+        format!("PDFを解析しています: {file_name}"),
+        None,
+        None,
+    );
     let raw = std::fs::read(&input_path)
         .map_err(|e| format!("入力ファイルを読み込めませんでした: {e}"))?;
     let (mut doc, report) =
@@ -1122,23 +1172,57 @@ fn suggest_metadata_impl(
 
     let pages: Vec<String> = if let Some(ref ocr_opts_gui) = suggest.ocr {
         let ocr_options = ocr_opts_gui.to_core()?;
+        emit_suggest_progress(
+            app,
+            true,
+            "ocr_model",
+            format!("OCRモデル（{}）を準備しています…", ocr_opts_gui.model),
+            None,
+            None,
+        );
         let mut backend =
             PureOnnxOcrBackend::from_options(&ocr_options).map_err(format_gui_error)?;
-        let extracted = extract_ocr_on_split_document(
+        let extracted = extract_ocr_on_split_document_with_progress(
             &mut doc,
             &report.output_layout,
             &ocr_options,
             &mut backend,
+            Some(&|done, total| {
+                emit_suggest_progress(
+                    app,
+                    true,
+                    "ocr",
+                    format!("OCRでテキストを抽出しています… ({done}/{total}ページ)"),
+                    Some(done),
+                    Some(total),
+                );
+            }),
         )
         .map_err(|e| format!("{:#}", format_gui_error(e)))?;
         extracted.pages.iter().map(|p| p.full_text()).collect()
     } else {
+        emit_suggest_progress(
+            app,
+            true,
+            "extract_text",
+            "PDF内の埋め込みテキストを抽出しています…",
+            None,
+            None,
+        );
         extract_document_text(&doc)
     };
 
     let provider = parse_gui_ai_provider(&suggest.provider)?;
     let refs: Vec<&str> = pages.iter().map(String::as_str).collect();
     let context = sample_context(&refs);
+    emit_suggest_progress(
+        app,
+        true,
+        "infer",
+        suggest_infer_stage_message(provider),
+        None,
+        None,
+    );
     let suggestion = match provider {
         AiProvider::OpenAiCompat => {
             let app_handle = app
@@ -1177,7 +1261,10 @@ async fn suggest_metadata(
     suggest: GuiSuggestOptions,
 ) -> Result<MetadataDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        suggest_metadata_impl(Some(&app), &path, options, page_overrides, &suggest)
+        let result = suggest_metadata_impl(Some(&app), &path, options, page_overrides, &suggest);
+        let stage = if result.is_ok() { "done" } else { "error" };
+        emit_suggest_progress(Some(&app), false, stage, "", None, None);
+        result
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))?
@@ -1843,5 +1930,21 @@ mod tests {
             99
         );
         assert_eq!(compute_progress_percent(1, 2, "done", None, None), 100);
+    }
+
+    #[test]
+    fn suggest_infer_stage_message_covers_all_providers() {
+        for provider in [
+            AiProvider::Auto,
+            AiProvider::Apple,
+            AiProvider::OpenAiCompat,
+            AiProvider::Heuristic,
+        ] {
+            let msg = suggest_infer_stage_message(provider);
+            assert!(
+                msg.contains("提案を生成"),
+                "unexpected message for {provider:?}: {msg}"
+            );
+        }
     }
 }
