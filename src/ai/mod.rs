@@ -13,6 +13,7 @@ pub mod openai_compat;
 
 use apple::AppleAdvisor;
 use heuristic::HeuristicAdvisor;
+pub use heuristic::refine_with_heuristic;
 
 use crate::cli::CliAiProvider;
 use crate::{PdfukeiError, Result};
@@ -33,11 +34,11 @@ impl From<CliAiProvider> for AiProvider {
 pub struct MetadataSuggestion {
     /// Filesystem-safe base name (no extension, no separators).
     pub suggested_filename: String,
-    /// One of: 請求書, 領収書, 契約書, 教材, 書籍, 論文, その他.
+    /// One of the 12 shared categories in [`heuristic::CATEGORIES`].
     pub category: String,
     /// One-sentence summary (Japanese, max 200 chars).
     pub summary: String,
-    /// Backend that produced this suggestion (`apple` or `heuristic`).
+    /// Backend that produced this suggestion (`apple`, `openai-compat`, or `heuristic`).
     pub provider_used: String,
     /// Why the heuristic was used instead of Apple Intelligence, if applicable.
     pub fallback_reason: Option<String>,
@@ -58,7 +59,7 @@ impl MetadataSuggestion {
 
 /// Pluggable metadata backend.
 pub trait MetadataAdvisor {
-    /// Backend id reported as `provider_used` (`apple` or `heuristic`).
+    /// Backend id reported as `provider_used` (`apple`, `openai-compat`, or `heuristic`).
     fn provider_name(&self) -> &'static str;
     /// Propose metadata for the sampled document `context`.
     fn suggest(&self, context: &str) -> Result<MetadataSuggestion>;
@@ -87,12 +88,28 @@ pub enum AiProvider {
 /// requires endpoint configuration and is routed by the caller
 /// (`resolve_openai_suggestion`); reaching it here is an internal error.
 pub fn suggest_for_provider(provider: AiProvider, context: &str) -> Result<MetadataSuggestion> {
-    match provider {
-        AiProvider::Heuristic => HeuristicAdvisor.suggest(context),
-        AiProvider::Apple => AppleAdvisor.suggest(context),
-        AiProvider::OpenAiCompat => Err(PdfukeiError::AiMetadata(
-            "openai-compat requires endpoint configuration".to_string(),
-        )),
+    suggest_for_provider_with_options(provider, context, true)
+}
+
+/// Suggest metadata with an explicit backend and optional heuristic refinement.
+///
+/// When `heuristic_refine` is `true` (default), non-heuristic provider outputs
+/// (`apple` / `auto` resolving to `apple`) are passed through
+/// [`refine_with_heuristic`] to normalize kanji-numeral Japanese eras,
+/// complement missing cover dates/fiscal years, and rescue placeholder names.
+pub fn suggest_for_provider_with_options(
+    provider: AiProvider,
+    context: &str,
+    heuristic_refine: bool,
+) -> Result<MetadataSuggestion> {
+    let suggestion = match provider {
+        AiProvider::Heuristic => HeuristicAdvisor.suggest(context)?,
+        AiProvider::Apple => AppleAdvisor.suggest(context)?,
+        AiProvider::OpenAiCompat => {
+            return Err(PdfukeiError::AiMetadata(
+                "openai-compat requires endpoint configuration".to_string(),
+            ));
+        }
         AiProvider::Auto => {
             let apple = AppleAdvisor;
             let apple_ref: Option<&dyn MetadataAdvisor> = if AppleAdvisor::is_available() {
@@ -100,9 +117,33 @@ pub fn suggest_for_provider(provider: AiProvider, context: &str) -> Result<Metad
             } else {
                 None
             };
-            Ok(suggest_with_fallback(context, apple_ref, &HeuristicAdvisor))
+            suggest_with_fallback(context, apple_ref, &HeuristicAdvisor)
         }
+    };
+    if heuristic_refine && suggestion.provider_used != heuristic::PROVIDER_NAME {
+        Ok(refine_with_heuristic(suggestion, context))
+    } else {
+        Ok(suggestion)
     }
+}
+
+/// Build the shared Japanese instructions describing the 12-category taxonomy,
+/// filename convention, and whole-document summary rules.
+pub(crate) fn build_metadata_instructions() -> String {
+    let mut guide = String::new();
+    for spec in heuristic::CATEGORY_SPECS {
+        guide.push_str(&format!("- {}: {}\n", spec.name, spec.description));
+    }
+    format!(
+        "日本語スキャンPDFの整理アシスタントとして、冒頭・末尾ページ抜粋から文書全体のメタデータを作成してください。\n\
+         【カテゴリ（12種から1つ選択）】\n\
+         {guide}\
+         【ルール】\n\
+         - 個別の設問・引用文ではなく、表紙・見出し・解答用紙ヘッダー・奥付から文書全体を判断する。\n\
+         - 本文にない学校名・企業名・日付は捏造せず、不明項目は省略する。\n\
+         - suggested_filename: 日本語で「年度または日付_発行元や学校名_文書種別や科目」（拡張子なし、区切りは _ 、数字は算用数字、汎用名・ローマ字禁止）。例: 2025年度_○○中学校_入学試験問題_算数 / 2026-12-09_株式会社サンプル_請求書\n\
+         - summary: 文書全体が何の資料かを説明する自然な日本語1文（200字以内）。"
+    )
 }
 
 /// Extract the three contract keys from a model JSON reply.
@@ -132,13 +173,31 @@ pub(crate) fn parse_model_json(raw: &str) -> Result<(String, String, String)> {
     ))
 }
 
-/// Clamp to the shared category vocabulary, defaulting to その他.
+/// Clamp to the shared 12-category vocabulary, normalizing legacy names and
+/// defaulting to [`heuristic::DEFAULT_CATEGORY`].
 pub(crate) fn normalize_category(category: &str) -> String {
     let category = category.trim();
     if heuristic::CATEGORIES.contains(&category) {
         return category.to_string();
     }
-    "その他".to_string()
+    match category {
+        "試験問題" | "過去問" | "テスト" | "模試" => "試験・評価",
+        "教材" | "学習資料" | "問題集" => "教材・学習資料",
+        "契約書" | "規約" | "法務" => "契約・法務",
+        "請求書" | "領収書" | "領収証" | "納品書" | "見積書" | "経理" => {
+            "会計・経理"
+        }
+        "公的書類" | "行政書類" | "通知書" | "証明書" => "公的・行政・手続き",
+        "会議資料" | "議事録" | "提案書" | "報告書" => "業務・企画・会議",
+        "マニュアル" | "仕様書" | "手順書" | "説明書" => "マニュアル・仕様書・手順書",
+        "論文" | "調査レポート" | "レポート" => "論文・調査レポート",
+        "書籍" | "単行本" | "小説" => "一般書籍",
+        "専門書" => "技術書",
+        "漫画" | "コミック" | "マンガ" => "漫画・コミック",
+        "その他" => heuristic::DEFAULT_CATEGORY,
+        _ => heuristic::DEFAULT_CATEGORY,
+    }
+    .to_string()
 }
 
 /// `auto` provider policy: try `apple` first, fall back to `heuristic` with
@@ -206,7 +265,7 @@ mod tests {
         fn suggest(&self, _context: &str) -> Result<MetadataSuggestion> {
             Ok(MetadataSuggestion {
                 suggested_filename: "apple案".to_string(),
-                category: "書籍".to_string(),
+                category: "一般書籍".to_string(),
                 summary: "要約".to_string(),
                 provider_used: "apple".to_string(),
                 fallback_reason: None,
@@ -235,7 +294,7 @@ mod tests {
                 .unwrap_or_default()
                 .contains("apple_failed")
         );
-        assert_eq!(out.category, "請求書");
+        assert_eq!(out.category, "会計・経理");
     }
 
     #[test]
@@ -248,5 +307,21 @@ mod tests {
                 .unwrap_or_default()
                 .contains("apple_unavailable")
         );
+    }
+
+    #[test]
+    fn normalizes_all_12_categories_and_legacy_aliases() {
+        for cat in heuristic::CATEGORIES {
+            assert_eq!(normalize_category(cat), cat);
+        }
+        assert_eq!(normalize_category("請求書"), "会計・経理");
+        assert_eq!(normalize_category("領収書"), "会計・経理");
+        assert_eq!(normalize_category("契約書"), "契約・法務");
+        assert_eq!(normalize_category("試験問題"), "試験・評価");
+        assert_eq!(normalize_category("教材"), "教材・学習資料");
+        assert_eq!(normalize_category("書籍"), "一般書籍");
+        assert_eq!(normalize_category("論文"), "論文・調査レポート");
+        assert_eq!(normalize_category("その他"), "その他・一時保管");
+        assert_eq!(normalize_category("invoice"), "その他・一時保管");
     }
 }

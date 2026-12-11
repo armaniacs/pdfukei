@@ -22,6 +22,7 @@ export const DEFAULT_AI_SETTINGS = Object.freeze({
   keyEnv: "PDFUKEI_AI_API_KEY",
   timeoutSecs: 30,
   applyRename: false,
+  heuristicRefine: true,
 });
 
 export const DEFAULT_AI_METADATA_SETTINGS = Object.freeze({
@@ -69,6 +70,7 @@ function sanitizeAi(raw) {
         : DEFAULT_AI_SETTINGS.keyEnv,
     timeoutSecs: sanitizeTimeoutSecs(src.timeoutSecs),
     applyRename: src.applyRename === true,
+    heuristicRefine: src.heuristicRefine !== false,
   };
 }
 
@@ -256,6 +258,7 @@ export function buildSuggestParams({ filePath, options, pageOverrides, ocr, ai, 
           }
         : null,
       provider: ai?.provider ?? "auto",
+      heuristicRefine: ai?.heuristicRefine !== false,
       aiBaseUrl: ai?.baseUrl || null,
       aiModel: ai?.model || null,
       aiApiKeyEnv: ai?.keyEnv || null,
@@ -270,6 +273,7 @@ export function buildBatchAiParams({ ai, sessionKey, renameOverrides }) {
   if (!ai?.suggest) return null;
   return {
     provider: ai.provider,
+    heuristicRefine: ai.heuristicRefine !== false,
     applyRename: ai.applyRename === true,
     renameOverrides,
     aiBaseUrl: ai.baseUrl || null,

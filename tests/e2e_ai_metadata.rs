@@ -10,6 +10,7 @@ use std::process::Command;
 
 use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, Stream, dictionary};
+use pdfukei::metadata::{read_info_metadata_string, read_xmp_metadata};
 
 #[path = "common_ocr_model.rs"]
 mod common_ocr_model;
@@ -117,7 +118,7 @@ fn e2e_suggest_metadata_proposes_heuristic_filename_category_summary() {
         .get("metadata")
         .expect("metadata object in dry-run JSON");
     // No Japanese keyword present -> fallback category, dated filename.
-    assert_eq!(meta["category"], "その他");
+    assert_eq!(meta["category"], "その他・一時保管");
     assert_eq!(meta["provider_used"], "heuristic");
     assert!(
         meta["suggested_filename"]
@@ -169,6 +170,104 @@ fn e2e_apply_rename_redirects_output_and_keeps_input() {
     assert_eq!(
         json["metadata"]["suggested_filename"],
         "2026-12-09_Seikyu-sho"
+    );
+}
+
+#[test]
+fn e2e_suggest_metadata_embeds_xmp_dc_subject_and_info_keywords() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("scan_with_xmp.pdf");
+    let output = dir.path().join("out_xmp.pdf");
+
+    // Build an input PDF that already has an XMP packet with an existing tag
+    // and unrelated properties so we verify merge + preservation end-to-end.
+    write_text_pdf(&input, &["Seikyu-sho", "2026-12-09"]);
+    let mut seeded = Document::load(&input).unwrap();
+    let existing_xmp = "\
+<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>
+<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">
+  <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">
+    <rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\">
+      <xmp:CreatorTool>ExistingScanner</xmp:CreatorTool>
+    </rdf:Description>
+    <rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">
+      <dc:subject>
+        <rdf:Bag>
+          <rdf:li>既存タグ</rdf:li>
+        </rdf:Bag>
+      </dc:subject>
+    </rdf:Description>
+  </rdf:RDF>
+</x:xmpmeta>
+<?xpacket end=\"w\"?>";
+    let meta_id = seeded.add_object(Stream::new(
+        dictionary! { "Type" => "Metadata", "Subtype" => "XML" },
+        existing_xmp.as_bytes().to_vec(),
+    ));
+    let root_id = seeded.trailer.get(b"Root").unwrap().as_reference().unwrap();
+    seeded
+        .get_dictionary_mut(root_id)
+        .unwrap()
+        .set("Metadata", Object::Reference(meta_id));
+    seeded.save(&input).unwrap();
+
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--suggest-metadata",
+            "--ai-provider",
+            "heuristic",
+            "--format",
+            "json",
+            "-o",
+            output.to_str().unwrap(),
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let category = json["metadata"]["category"].as_str().unwrap();
+    let summary = json["metadata"]["summary"].as_str().unwrap();
+    assert_eq!(category, "その他・一時保管");
+    assert!(!summary.is_empty());
+
+    let out_doc = Document::load(&output).expect("load output PDF");
+    let xmp = read_xmp_metadata(&out_doc).expect("output PDF must have XMP /Metadata");
+    assert!(
+        xmp.contains("<xmp:CreatorTool>ExistingScanner</xmp:CreatorTool>"),
+        "existing unrelated XMP properties must be preserved"
+    );
+    let cat_pos = xmp
+        .find("<rdf:li>その他・一時保管</rdf:li>")
+        .expect("master category must be in dc:subject");
+    let existing_pos = xmp
+        .find("<rdf:li>既存タグ</rdf:li>")
+        .expect("existing dc:subject tag must be preserved");
+    assert!(
+        cat_pos < existing_pos,
+        "master category must be the first dc:subject entry"
+    );
+    assert!(
+        xmp.contains("<pdf:Keywords>その他・一時保管, 既存タグ</pdf:Keywords>"),
+        "pdf:Keywords must stay synced with dc:subject"
+    );
+    assert!(
+        xmp.contains("<dc:description>"),
+        "dc:description must be written when summary is non-empty"
+    );
+
+    assert_eq!(
+        read_info_metadata_string(&out_doc, b"Keywords").as_deref(),
+        Some("その他・一時保管, 既存タグ")
+    );
+    assert_eq!(
+        read_info_metadata_string(&out_doc, b"Subject").as_deref(),
+        Some(summary)
     );
 }
 

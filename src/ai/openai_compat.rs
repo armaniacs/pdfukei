@@ -15,8 +15,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::heuristic::sanitize_filename;
-use super::{MetadataAdvisor, MetadataSuggestion, normalize_category, parse_model_json};
+use super::heuristic::{MAX_SUMMARY_CHARS, sanitize_filename, truncate_chars};
+use super::{
+    MetadataAdvisor, MetadataSuggestion, build_metadata_instructions, normalize_category,
+    parse_model_json,
+};
 use crate::{PdfukeiError, Result};
 
 /// Backend id for [`OpenAiCompatAdvisor`].
@@ -649,11 +652,13 @@ impl OpenAiCompatAdvisor {
         }
     }
 
-    fn system_prompt() -> &'static str {
-        "You organize scanned documents. Reply with ONLY a JSON object (no markdown, no explanation) \
-         with exactly these string keys: \"suggested_filename\" (a short filesystem-safe base name, \
-         no extension, no path separators), \"category\" (one of: 請求書, 領収書, 契約書, 教材, 書籍, \
-         論文, その他), \"summary\" (one Japanese sentence, max 200 characters)."
+    fn system_prompt() -> String {
+        format!(
+            "{}\n\n\
+             出力形式: マークダウンや前置きは一切書かず、次の3つの文字列キーのみを持つ JSON オブジェクトだけを返してください:\n\
+             {{\"suggested_filename\": \"...\", \"category\": \"...\", \"summary\": \"...\"}}",
+            build_metadata_instructions()
+        )
     }
 
     fn call_once(
@@ -719,7 +724,7 @@ impl OpenAiCompatAdvisor {
                             MetadataSuggestion {
                                 suggested_filename: sanitize_filename(&filename),
                                 category: normalize_category(&category),
-                                summary,
+                                summary: truncate_chars(&summary, MAX_SUMMARY_CHARS),
                                 provider_used: PROVIDER_NAME.to_string(),
                                 fallback_reason: None,
                             },
@@ -1106,7 +1111,7 @@ mod tests {
             assert_eq!(auth, Some("Bearer sk-test-secret"));
             (
                 200,
-                r#"{"choices": [{"message": {"content": "{\"suggested_filename\": \"2026-12-09_請求書\", \"category\": \"請求書\", \"summary\": \"要約文\"}"}}]}"#.to_string(),
+                r#"{"choices": [{"message": {"content": "{\"suggested_filename\": \"2026-12-09_請求書\", \"category\": \"会計・経理\", \"summary\": \"要約文\"}"}}]}"#.to_string(),
             )
         });
         let dir = tempfile::tempdir().unwrap();
@@ -1124,7 +1129,7 @@ mod tests {
         );
         let suggestion = advisor.suggest("請求書 2026年12月9日").unwrap();
         assert_eq!(suggestion.provider_used, "openai-compat");
-        assert_eq!(suggestion.category, "請求書");
+        assert_eq!(suggestion.category, "会計・経理");
         assert_eq!(suggestion.suggested_filename, "2026-12-09_請求書");
         handle.join().unwrap();
 

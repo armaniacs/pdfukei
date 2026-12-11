@@ -13,12 +13,16 @@ use pdfukei::ai::openai_compat::{
     AiCommLogger, AiNetworkEvent, CommLogTarget, NetworkReporter, OpenAiCompatAdvisor,
     OpenAiCompatConfig, default_comm_log_dir,
 };
-use pdfukei::ai::{AiProvider, MetadataAdvisor, MetadataSuggestion, suggest_for_provider};
+use pdfukei::ai::{
+    AiProvider, MetadataAdvisor, MetadataSuggestion, refine_with_heuristic,
+    suggest_for_provider_with_options,
+};
 use pdfukei::cli::{
     build_split_options, ensure_writable_output, file_name_of, resolve_batch_output_path,
     resolve_renamed_output,
 };
 use pdfukei::detector::{DirectionMode, PageOverride};
+use pdfukei::metadata::embed_ai_metadata;
 use pdfukei::ocr::{
     DEFAULT_OCR_DPI, OcrModelVariant, OcrOptions, PureOnnxOcrBackend,
     extract_ocr_on_split_document, extract_ocr_on_split_document_with_progress,
@@ -137,6 +141,8 @@ impl GuiOcrOptions {
 struct GuiAiOptions {
     #[serde(default = "default_ai_provider")]
     provider: String,
+    #[serde(default = "default_heuristic_refine")]
+    heuristic_refine: bool,
     #[serde(default)]
     apply_rename: bool,
     #[serde(default)]
@@ -158,6 +164,10 @@ struct GuiAiOptions {
 
 fn default_ai_provider() -> String {
     "auto".to_string()
+}
+
+fn default_heuristic_refine() -> bool {
+    true
 }
 
 fn parse_gui_ai_provider(raw: &str) -> Result<AiProvider, String> {
@@ -909,10 +919,17 @@ fn process_single_file(
                     ai_opts.ai_comm_log.clone(),
                     file_name,
                 )?;
-                advisor.suggest(&context).map_err(|e| format!("{e:#}"))?
+                let raw = advisor.suggest(&context).map_err(|e| format!("{e:#}"))?;
+                if ai_opts.heuristic_refine {
+                    refine_with_heuristic(raw, &context)
+                } else {
+                    raw
+                }
             }
-            other => suggest_for_provider(other, &context).map_err(|e| format!("{e:#}"))?,
+            other => suggest_for_provider_with_options(other, &context, ai_opts.heuristic_refine)
+                .map_err(|e| format!("{e:#}"))?,
         };
+        embed_ai_metadata(&mut doc, &suggestion);
         let dto = MetadataDto::from(&suggestion);
         let rename_override = ai_opts
             .rename_overrides
@@ -1063,6 +1080,8 @@ struct GuiSuggestOptions {
     ocr: Option<GuiOcrOptions>,
     #[serde(default = "default_ai_provider")]
     provider: String,
+    #[serde(default = "default_heuristic_refine")]
+    heuristic_refine: bool,
     #[serde(default)]
     ai_base_url: Option<String>,
     #[serde(default)]
@@ -1135,9 +1154,15 @@ fn suggest_metadata_impl(
                 suggest.ai_comm_log.clone(),
                 &file_name,
             )?;
-            advisor.suggest(&context).map_err(|e| format!("{e:#}"))?
+            let raw = advisor.suggest(&context).map_err(|e| format!("{e:#}"))?;
+            if suggest.heuristic_refine {
+                refine_with_heuristic(raw, &context)
+            } else {
+                raw
+            }
         }
-        other => suggest_for_provider(other, &context).map_err(|e| format!("{e:#}"))?,
+        other => suggest_for_provider_with_options(other, &context, suggest.heuristic_refine)
+            .map_err(|e| format!("{e:#}"))?,
     };
     Ok(MetadataDto::from(&suggestion))
 }
@@ -1540,6 +1565,7 @@ mod tests {
             &GuiSuggestOptions {
                 ocr: None,
                 provider: "heuristic".to_string(),
+                heuristic_refine: true,
                 ai_base_url: None,
                 ai_model: None,
                 ai_api_key_env: None,
@@ -1549,7 +1575,7 @@ mod tests {
             },
         )
         .expect("heuristic suggestion works without Tauri runtime");
-        assert_eq!(dto.category, "その他");
+        assert_eq!(dto.category, "その他・一時保管");
         assert_eq!(dto.suggested_filename, "2026-12-09_Seikyu-sho");
         assert_eq!(dto.provider_used, "heuristic");
     }
@@ -1567,6 +1593,7 @@ mod tests {
             &GuiSuggestOptions {
                 ocr: None,
                 provider: "gpt".to_string(),
+                heuristic_refine: true,
                 ai_base_url: None,
                 ai_model: None,
                 ai_api_key_env: None,

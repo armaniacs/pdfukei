@@ -8,7 +8,8 @@ use super::{MetadataAdvisor, MetadataSuggestion};
 use crate::Result;
 
 /// Maximum sampled context length (chars) fed to any provider.
-pub const MAX_CONTEXT_CHARS: usize = 4000;
+/// Sized to stay comfortably inside on-device 4,096-token windows for Japanese text.
+pub const MAX_CONTEXT_CHARS: usize = 1500;
 /// Maximum suggested filename length (chars, pre-extension).
 pub const MAX_FILENAME_CHARS: usize = 100;
 /// Maximum summary length (chars).
@@ -17,15 +18,82 @@ pub const MAX_SUMMARY_CHARS: usize = 200;
 /// Backend id for [`HeuristicAdvisor`].
 pub const PROVIDER_NAME: &str = "heuristic";
 
-/// Category vocabulary shared with the Apple Intelligence prompt.
-pub const CATEGORIES: [&str; 7] = [
-    "請求書",
-    "領収書",
-    "契約書",
-    "教材",
-    "書籍",
-    "論文",
-    "その他",
+/// Fallback category when no specific category matches.
+pub const DEFAULT_CATEGORY: &str = "その他・一時保管";
+
+/// Category definition shared across all providers (Apple Intelligence, OpenAI-compat, Heuristic).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CategorySpec {
+    pub name: &'static str,
+    pub description: &'static str,
+}
+
+/// Shared 12-category taxonomy with short Japanese descriptions for LLM prompts.
+pub const CATEGORY_SPECS: [CategorySpec; 12] = [
+    CategorySpec {
+        name: "試験・評価",
+        description: "入試・過去問・模試・定期テスト・解答用紙・採点結果",
+    },
+    CategorySpec {
+        name: "教材・学習資料",
+        description: "問題集・テキスト・プリント・講義資料・ノート",
+    },
+    CategorySpec {
+        name: "契約・法務",
+        description: "契約書・規約・同意書・覚書",
+    },
+    CategorySpec {
+        name: "会計・経理",
+        description: "請求書・領収書・納品書・見積書・経費精算",
+    },
+    CategorySpec {
+        name: "公的・行政・手続き",
+        description: "通知書・証明書・申請書・確定申告・保険・年金",
+    },
+    CategorySpec {
+        name: "業務・企画・会議",
+        description: "議事録・提案書・企画書・報告書・プレゼンスライド",
+    },
+    CategorySpec {
+        name: "マニュアル・仕様書・手順書",
+        description: "業務マニュアル・製品説明書・仕様書・手順書",
+    },
+    CategorySpec {
+        name: "論文・調査レポート",
+        description: "学術論文・紀要・白書・調査データ",
+    },
+    CategorySpec {
+        name: "一般書籍",
+        description: "小説・ビジネス書・エッセイ・新書・図鑑（技術書・漫画以外）",
+    },
+    CategorySpec {
+        name: "技術書",
+        description: "プログラミング・インフラ・設計・数学/統計・専門書",
+    },
+    CategorySpec {
+        name: "漫画・コミック",
+        description: "単行本・雑誌・同人・イラスト集",
+    },
+    CategorySpec {
+        name: "その他・一時保管",
+        description: "チケット・パンフレット・DM・仕分け待ち",
+    },
+];
+
+/// Category vocabulary shared with Apple Intelligence and OpenAI-compatible prompts.
+pub const CATEGORIES: [&str; 12] = [
+    "試験・評価",
+    "教材・学習資料",
+    "契約・法務",
+    "会計・経理",
+    "公的・行政・手続き",
+    "業務・企画・会議",
+    "マニュアル・仕様書・手順書",
+    "論文・調査レポート",
+    "一般書籍",
+    "技術書",
+    "漫画・コミック",
+    "その他・一時保管",
 ];
 
 /// Infallible rule-based advisor (always returns `Ok`).
@@ -46,69 +114,193 @@ pub fn suggest_for_text(context: &str) -> MetadataSuggestion {
     if context.trim().is_empty() {
         return MetadataSuggestion {
             suggested_filename: "untitled".to_string(),
-            category: "その他".to_string(),
+            category: DEFAULT_CATEGORY.to_string(),
             summary: String::new(),
             provider_used: PROVIDER_NAME.to_string(),
             fallback_reason: None,
         };
     }
+    let sections = parse_page_sections(context);
     let category = classify_category(context).to_string();
-    let date = extract_date(context);
-    let heading = extract_heading(context);
-    let filename = compose_filename(date.as_deref(), heading.as_deref(), &category);
+    let period = extract_document_period(&sections);
+    let cover_parts = extract_cover_parts(&sections, period.as_deref());
+    let filename = compose_filename(period.as_deref(), &cover_parts, &category);
+    let summary = synthesize_summary(context, period.as_deref(), &cover_parts, &category);
     MetadataSuggestion {
         suggested_filename: sanitize_filename(&filename),
         category,
-        summary: make_summary(context),
+        summary,
         provider_used: PROVIDER_NAME.to_string(),
         fallback_reason: None,
     }
 }
 
-/// Join per-page texts, prioritizing signal lines (dates, amounts, headings),
-/// then truncate to [`MAX_CONTEXT_CHARS`] on a char boundary.
+/// Join per-page texts preserving page structure with `[ページ i/N]` headers.
+///
+/// For documents with more than 5 pages, samples the opening pages (1..=3, ~65%
+/// of budget) and the closing pages (N-1..=N, remaining budget) so cover pages,
+/// answer-sheet headers, and book colophons are preserved within [`MAX_CONTEXT_CHARS`].
 pub fn sample_context(page_texts: &[&str]) -> String {
-    let mut signal = Vec::new();
-    let mut rest = Vec::new();
-    for page in page_texts {
-        for line in page.lines() {
-            let line = line.trim();
-            if line.is_empty() {
-                continue;
-            }
-            if is_signal_line(line) {
-                signal.push(line);
-            } else {
-                rest.push(line);
-            }
-        }
+    sample_context_with_limit(page_texts, MAX_CONTEXT_CHARS)
+}
+
+fn sample_context_with_limit(page_texts: &[&str], max_chars: usize) -> String {
+    let total = page_texts.len();
+    if total == 0 || max_chars == 0 {
+        return String::new();
     }
+
+    let (front_indices, tail_indices): (Vec<usize>, Vec<usize>) = if total <= 5 {
+        ((0..total).collect(), Vec::new())
+    } else {
+        (vec![0, 1, 2], vec![total - 2, total - 1])
+    };
+
+    if tail_indices.is_empty() {
+        return format_page_zone(page_texts, &front_indices, total, max_chars);
+    }
+
+    // Reserve ~35% for the closing pages; if the opening zone uses less than its
+    // 65% share, pass the leftover budget to the closing zone.
+    let front_budget = (max_chars * 65) / 100;
+    let front = format_page_zone(page_texts, &front_indices, total, front_budget);
+    let front_chars = front.chars().count();
+    let separator_cost = usize::from(!front.is_empty());
+    let tail_budget = max_chars.saturating_sub(front_chars + separator_cost);
+    let tail = format_page_zone(page_texts, &tail_indices, total, tail_budget);
+
+    match (front.is_empty(), tail.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => front,
+        (true, false) => tail,
+        (false, false) => format!("{front}\n{tail}"),
+    }
+}
+
+fn format_page_zone(
+    page_texts: &[&str],
+    indices: &[usize],
+    total: usize,
+    zone_budget: usize,
+) -> String {
+    let non_empty: Vec<(usize, Vec<&str>)> = indices
+        .iter()
+        .filter_map(|&idx| {
+            let lines: Vec<&str> = page_texts
+                .get(idx)?
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .collect();
+            if lines.is_empty() {
+                None
+            } else {
+                Some((idx, lines))
+            }
+        })
+        .collect();
+
+    if non_empty.is_empty() || zone_budget == 0 {
+        return String::new();
+    }
+
     let mut out = String::new();
-    for line in signal.into_iter().chain(rest) {
-        if out.chars().count() + line.chars().count() + 1 > MAX_CONTEXT_CHARS {
+    let mut used = 0usize;
+
+    for (pos, (idx, lines)) in non_empty.iter().enumerate() {
+        let remaining_pages = non_empty.len() - pos;
+        let remaining_budget = zone_budget.saturating_sub(used);
+        if remaining_budget == 0 {
             break;
         }
-        if !out.is_empty() {
+        // Fair share per remaining page so an early verbose page cannot starve
+        // a cover or final-page colophon/answer-sheet header.
+        let page_cap = (remaining_budget / remaining_pages).max(1);
+        let header = format!("[ページ {}/{total}]", idx + 1);
+        let sep = usize::from(!out.is_empty());
+        let header_chars = header.chars().count();
+        if sep + header_chars + 2 > remaining_budget {
+            break;
+        }
+        let mut page_buf = String::new();
+        page_buf.push_str(&header);
+        let mut page_used = header_chars;
+
+        for line in lines {
+            let line_chars = line.chars().count();
+            if page_used + 1 + line_chars <= page_cap {
+                page_buf.push('\n');
+                page_buf.push_str(line);
+                page_used += 1 + line_chars;
+            } else {
+                let avail = page_cap.saturating_sub(page_used + 1);
+                if avail >= 16 {
+                    page_buf.push('\n');
+                    let clipped: String = line.chars().take(avail).collect();
+                    page_used += 1 + clipped.chars().count();
+                    page_buf.push_str(&clipped);
+                }
+                break;
+            }
+        }
+
+        if page_used == header_chars {
+            // Header alone without any content isn't useful; still allow at least
+            // the first line truncated to remaining_budget if feasible.
+            if let Some(first) = lines.first() {
+                let avail = remaining_budget.saturating_sub(sep + header_chars + 1);
+                if avail >= 2 {
+                    page_buf.push('\n');
+                    let clipped: String = first.chars().take(avail).collect();
+                    page_used += 1 + clipped.chars().count();
+                    page_buf.push_str(&clipped);
+                } else {
+                    break;
+                }
+            }
+        }
+
+        if sep > 0 {
             out.push('\n');
         }
-        out.push_str(line);
+        out.push_str(&page_buf);
+        used += sep + page_used;
     }
+
     out
 }
 
-fn is_signal_line(line: &str) -> bool {
-    let chars = line.chars().count();
-    if chars == 0 || chars > 120 {
-        return false;
+/// One page block parsed from `[ページ i/N]`-marked or plain text.
+struct PageSection<'a> {
+    lines: Vec<&'a str>,
+}
+
+fn is_page_marker(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.starts_with("[ページ ") && trimmed.ends_with(']')
+}
+
+fn parse_page_sections(context: &str) -> Vec<PageSection<'_>> {
+    let mut sections: Vec<PageSection<'_>> = Vec::new();
+    let mut current: Vec<&str> = Vec::new();
+    for raw in context.lines() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if is_page_marker(line) {
+            if !current.is_empty() {
+                sections.push(PageSection { lines: current });
+                current = Vec::new();
+            }
+            continue;
+        }
+        current.push(line);
     }
-    contains_date(line)
-        || line.contains("合計")
-        || line.contains("金額")
-        || line.contains("請求")
-        || line.contains("領収")
-        || line.contains("契約")
-        || line.contains("御中")
-        || line.contains("様宛")
+    if !current.is_empty() {
+        sections.push(PageSection { lines: current });
+    }
+    sections
 }
 
 /// Normalize full-width ASCII digits to ASCII.
@@ -122,6 +314,105 @@ fn normalize_digits(text: &str) -> String {
             }
         })
         .collect()
+}
+
+/// Parse a positive Japanese kanji numeral (1..=99), e.g. `五` -> 5, `三十一` -> 31, `十` -> 10.
+fn parse_kanji_number(text: &str) -> Option<(u32, usize)> {
+    let mut bytes_used = 0usize;
+    let mut total = 0u32;
+    let mut current = 0u32;
+    let mut saw_any = false;
+    let mut saw_ten = false;
+
+    for ch in text.chars() {
+        let digit = match ch {
+            '〇' | '零' => Some(0),
+            '一' => Some(1),
+            '二' => Some(2),
+            '三' => Some(3),
+            '四' => Some(4),
+            '五' => Some(5),
+            '六' => Some(6),
+            '七' => Some(7),
+            '八' => Some(8),
+            '九' => Some(9),
+            _ => None,
+        };
+        if let Some(d) = digit {
+            saw_any = true;
+            if saw_ten {
+                total += d;
+                bytes_used += ch.len_utf8();
+                return Some((total, bytes_used));
+            }
+            current = current * 10 + d;
+            bytes_used += ch.len_utf8();
+        } else if ch == '十' && !saw_ten {
+            saw_any = true;
+            saw_ten = true;
+            let tens = if current == 0 { 1 } else { current };
+            total += tens * 10;
+            current = 0;
+            bytes_used += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+
+    if !saw_any {
+        return None;
+    }
+    let val = total + current;
+    if (1..=99).contains(&val) {
+        Some((val, bytes_used))
+    } else {
+        None
+    }
+}
+
+/// Extract a fiscal/academic year label such as `2023年度`, `令和5年度`, `平成31年度`,
+/// or kanji-numeral forms like `平成三十一年度` -> `平成31年度`.
+pub fn extract_fiscal_year(text: &str) -> Option<String> {
+    let normalized = normalize_digits(text);
+    let idx: Vec<(usize, char)> = normalized.char_indices().collect();
+    let n = idx.len();
+    let mut k = 0;
+    while k < n {
+        let tail = &normalized[idx[k].0..];
+        // Japanese era fiscal year: 令和/平成/昭和 + (元 | digits | kanji) + 年度.
+        for era in ["令和", "平成", "昭和"] {
+            if let Some(rest) = tail.strip_prefix(era) {
+                if rest.starts_with("元年度") {
+                    return Some(format!("{era}元年度"));
+                }
+                let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if !digits.is_empty()
+                    && rest[digits.len()..].starts_with("年度")
+                    && let Ok(num) = digits.parse::<u32>()
+                    && (1..=99).contains(&num)
+                {
+                    return Some(format!("{era}{num}年度"));
+                }
+                if let Some((num, consumed)) = parse_kanji_number(rest)
+                    && rest[consumed..].starts_with("年度")
+                {
+                    return Some(format!("{era}{num}年度"));
+                }
+            }
+        }
+        // Western fiscal year: 4 digits + 年度.
+        if k + 4 <= n
+            && idx[k..k + 4].iter().all(|(_, c)| c.is_ascii_digit())
+            && (k == 0 || !idx[k - 1].1.is_ascii_digit())
+            && let Ok(year) = tail[..4].parse::<i32>()
+            && (1900..=2100).contains(&year)
+            && tail[4..].starts_with("年度")
+        {
+            return Some(format!("{year:04}年度"));
+        }
+        k += 1;
+    }
+    None
 }
 
 /// Extract the first date as `YYYY-MM-DD`, supporting `Y年M月D日`,
@@ -165,11 +456,16 @@ fn parse_era_year(rest: &str, base: i32) -> Option<(i32, usize)> {
         return Some((base + 1, "元年".len()));
     }
     let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-    if digits.is_empty() || !rest[digits.len()..].starts_with('年') {
-        return None;
+    if !digits.is_empty() && rest[digits.len()..].starts_with('年') {
+        let year: i32 = digits.parse().ok()?;
+        return Some((base + year, digits.len() + "年".len()));
     }
-    let year: i32 = digits.parse().ok()?;
-    Some((base + year, digits.len() + "年".len()))
+    if let Some((num, consumed)) = parse_kanji_number(rest)
+        && rest[consumed..].starts_with('年')
+    {
+        return Some((base + num as i32, consumed + "年".len()));
+    }
+    None
 }
 
 /// Parse `M月D日` (with or without a leading `年`), or `/M/D` / `-M-D`
@@ -224,49 +520,329 @@ fn parse_kanji_md(body: &str) -> Option<(u32, u32)> {
     None
 }
 
-fn contains_date(text: &str) -> bool {
-    extract_date(text).is_some()
+/// Pick the best document-level date or fiscal year, prioritizing cover/header
+/// lines over mid-document body prose (e.g., exam questions quoting historical dates).
+fn extract_document_period(sections: &[PageSection<'_>]) -> Option<String> {
+    // Pass 1: inspect short, non-prose lines per section in order (cover first).
+    // Within the same section, if an early title line has a fiscal year (e.g.
+    // `令和8年度 住民税決定通知書` or `2023年度 入学試験問題`), prefer it;
+    // otherwise take a full date (`YYYY-MM-DD`).
+    for section in sections {
+        let mut section_fy: Option<(usize, String)> = None;
+        let mut section_date: Option<(usize, String)> = None;
+        for (line_idx, line) in section.lines.iter().enumerate() {
+            if line.chars().count() > 60 || is_body_sentence(line) {
+                continue;
+            }
+            if section_fy.is_none()
+                && let Some(fy) = extract_fiscal_year(line)
+            {
+                section_fy = Some((line_idx, fy));
+            }
+            if section_date.is_none()
+                && let Some(d) = extract_date(line)
+            {
+                section_date = Some((line_idx, d));
+            }
+        }
+        match (section_fy, section_date) {
+            (Some((fi, fy)), Some((di, d))) => {
+                return Some(if fi <= di { fy } else { d });
+            }
+            (Some((_, fy)), None) => return Some(fy),
+            (None, Some((_, d))) => return Some(d),
+            (None, None) => {}
+        }
+    }
+
+    // Pass 2: fallback to any line in section order.
+    for section in sections {
+        for line in &section.lines {
+            if let Some(fy) = extract_fiscal_year(line) {
+                return Some(fy);
+            }
+            if let Some(d) = extract_date(line) {
+                return Some(d);
+            }
+        }
+    }
+    None
 }
 
-/// Classify into the shared category vocabulary by keyword priority.
+/// Keyword table for the 12-category classifier, ordered by specificity for tie-breaking.
+const CATEGORY_RULES: [(&str, &[&str]); 11] = [
+    (
+        "試験・評価",
+        &[
+            "入学試験",
+            "試験問題",
+            "過去問",
+            "解答用紙",
+            "答案用紙",
+            "受験番号",
+            "試問",
+            "模擬試験",
+            "模試",
+            "定期テスト",
+            "期末試験",
+            "中間試験",
+            "学力テスト",
+            "入試",
+            "試験時間",
+            "採点結果",
+            "成績表",
+            "答案",
+        ],
+    ),
+    (
+        "会計・経理",
+        &[
+            "請求書",
+            "御請求",
+            "ご請求",
+            "領収書",
+            "領収証",
+            "領収",
+            "納品書",
+            "見積書",
+            "御見積",
+            "経費精算",
+            "適格請求書",
+            "インボイス",
+            "お支払期限",
+            "振込先",
+        ],
+    ),
+    (
+        "契約・法務",
+        &[
+            "契約書",
+            "業務委託契約",
+            "売買契約",
+            "秘密保持契約",
+            "NDA",
+            "覚書",
+            "同意書",
+            "利用規約",
+            "約款",
+            "誓約書",
+            "合意書",
+        ],
+    ),
+    (
+        "公的・行政・手続き",
+        &[
+            "決定通知書",
+            "納税通知書",
+            "住民税",
+            "特別区民税",
+            "確定申告",
+            "源泉徴収票",
+            "住民票",
+            "戸籍",
+            "年金",
+            "健康保険",
+            "社会保険",
+            "申請書",
+            "届出書",
+            "証明書",
+            "市役所",
+            "区役所",
+            "税務署",
+            "区長",
+            "市長",
+            "知事",
+            "マイナンバー",
+        ],
+    ),
+    (
+        "マニュアル・仕様書・手順書",
+        &[
+            "マニュアル",
+            "取扱説明書",
+            "操作説明書",
+            "製品説明書",
+            "仕様書",
+            "設計書",
+            "手順書",
+            "運用手順",
+            "要件定義書",
+            "ユーザーガイド",
+            "API仕様",
+        ],
+    ),
+    (
+        "業務・企画・会議",
+        &[
+            "議事録",
+            "会議資料",
+            "定例会",
+            "提案書",
+            "企画書",
+            "報告書",
+            "進捗報告",
+            "アジェンダ",
+            "プレゼン",
+            "稟議書",
+            "事業計画",
+        ],
+    ),
+    (
+        "論文・調査レポート",
+        &[
+            "論文",
+            "学会",
+            "紀要",
+            "ジャーナル",
+            "Abstract",
+            "参考文献",
+            "白書",
+            "調査レポート",
+            "調査報告",
+            "実態調査",
+            "研究報告",
+        ],
+    ),
+    (
+        "漫画・コミック",
+        &[
+            "コミック",
+            "漫画",
+            "マンガ",
+            "COMICS",
+            "COMIC",
+            "同人誌",
+            "イラスト集",
+            "画集",
+            "第1話",
+            "第2話",
+        ],
+    ),
+    (
+        "技術書",
+        &[
+            "プログラミング",
+            "アルゴリズム",
+            "インフラ",
+            "アーキテクチャ",
+            "データベース",
+            "Kubernetes",
+            "Docker",
+            "Linux",
+            "Python",
+            "Rust",
+            "TypeScript",
+            "JavaScript",
+            "機械学習",
+            "ディープラーニング",
+            "統計学",
+            "線形代数",
+            "ソフトウェア設計",
+            "オライリー",
+            "技術評論社",
+            "翔泳社",
+        ],
+    ),
+    (
+        "教材・学習資料",
+        &[
+            "問題集",
+            "参考書",
+            "教材",
+            "教科書",
+            "ワークブック",
+            "演習問題",
+            "練習問題",
+            "講義資料",
+            "授業プリント",
+            "シラバス",
+            "学習ノート",
+            "ドリル",
+        ],
+    ),
+    (
+        "一般書籍",
+        &[
+            "書籍",
+            "単行本",
+            "文庫",
+            "新書",
+            "小説",
+            "エッセイ",
+            "図鑑",
+            "奥付",
+            "ISBN",
+            "第1刷",
+            "初版",
+            "発行所",
+        ],
+    ),
+];
+
+/// Classify into the shared 12-category vocabulary using cover-weighted keyword scoring.
 pub fn classify_category(text: &str) -> &'static str {
-    if text.contains("請求書") || text.contains("御請求") || text.contains("ご請求") {
-        return "請求書";
+    let mut best_cat = DEFAULT_CATEGORY;
+    let mut best_score = 0u32;
+
+    for (cat, keywords) in CATEGORY_RULES {
+        let mut score = 0u32;
+        for &kw in keywords {
+            let mut matched_header = false;
+            let mut matched_body = false;
+            for raw in text.lines() {
+                let line = raw.trim();
+                if line.is_empty() || is_page_marker(line) {
+                    continue;
+                }
+                if line.contains(kw) {
+                    if line.chars().count() <= 60 && !is_body_sentence(line) {
+                        matched_header = true;
+                        break;
+                    } else {
+                        matched_body = true;
+                    }
+                }
+            }
+            if matched_header {
+                score += 3;
+            } else if matched_body {
+                score += 1;
+            }
+        }
+        if score > best_score {
+            best_score = score;
+            best_cat = cat;
+        }
     }
-    if text.contains("領収書") || text.contains("領収証") || text.contains("領収") {
-        return "領収書";
-    }
-    if text.contains("契約書") || text.contains("約款") {
-        return "契約書";
-    }
-    if text.contains("答案")
-        || text.contains("試験")
-        || text.contains("模試")
-        || text.contains("問題集")
-        || text.contains("教材")
-        || text.contains("教科書")
-    {
-        return "教材";
-    }
-    if text.contains("論文") || text.contains("学会") || text.contains("ジャーナル") {
-        return "論文";
-    }
-    if text.contains("書籍") || text.contains("単行本") {
-        return "書籍";
-    }
-    "その他"
+
+    best_cat
 }
 
-/// First short non-date line (2–60 chars) as the heading candidate.
+/// First short non-date line (2–60 chars) as a heading candidate.
 pub fn extract_heading(context: &str) -> Option<String> {
-    for line in context.lines().map(str::trim).filter(|l| !l.is_empty()) {
+    let sections = parse_page_sections(context);
+    let period = extract_document_period(&sections);
+    let parts = extract_cover_parts(&sections, period.as_deref());
+    if !parts.is_empty() {
+        return Some(parts.join("_"));
+    }
+    for line in context
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !is_page_marker(l))
+    {
         let len = line.chars().count();
-        if (2..=60).contains(&len) && !is_date_only_line(line) {
+        if (2..=60).contains(&len) && !is_date_only_line(line) && !is_noise_line(line) {
             return Some(line.to_string());
         }
     }
-    // Fallback: first 30 chars of whitespace-collapsed text.
-    let collapsed: String = context.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Fallback: first 30 chars of whitespace-collapsed non-marker text.
+    let collapsed: String = context
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !is_page_marker(l))
+        .collect::<Vec<_>>()
+        .join(" ");
     let fallback: String = collapsed.chars().take(30).collect();
     if fallback.chars().count() >= 2 {
         return Some(fallback);
@@ -274,32 +850,415 @@ pub fn extract_heading(context: &str) -> Option<String> {
     None
 }
 
+const STRONG_TITLE_HINTS: &[&str] = &[
+    "試験問題",
+    "入学試験",
+    "解答用紙",
+    "答案用紙",
+    "試問",
+    "過去問",
+    "請求書",
+    "領収書",
+    "領収証",
+    "納品書",
+    "見積書",
+    "契約書",
+    "覚書",
+    "同意書",
+    "通知書",
+    "証明書",
+    "申請書",
+    "議事録",
+    "提案書",
+    "企画書",
+    "報告書",
+    "仕様書",
+    "設計書",
+    "手順書",
+    "マニュアル",
+    "説明書",
+    "中学校",
+    "高等学校",
+    "高校",
+    "大学",
+    "株式会社",
+    "有限会社",
+    "合同会社",
+    "御中",
+    "問題集",
+    "教科書",
+    "論文",
+    "コミック",
+];
+
+const FORM_LABEL_EXACT: &[&str] = &[
+    "氏名",
+    "受験番号",
+    "評点",
+    "号室",
+    "満点",
+    "注意",
+    "受験上の注意",
+    "解答欄",
+    "得点",
+    "合計",
+    "小計",
+    "回試",
+    "《語群》",
+    "語群",
+    "社会・理科",
+    "以上",
+];
+
+fn is_body_sentence(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.ends_with(['。', '？', '?']) {
+        return true;
+    }
+    for prefix in [
+        "次の",
+        "以下の",
+        "上記",
+        "※",
+        "注1",
+        "注2",
+        "注3",
+        "1．",
+        "2．",
+        "3．",
+        "4．",
+        "5．",
+        "6．",
+        "1.",
+        "2.",
+        "3.",
+        "4.",
+        "5.",
+        "6.",
+        "①",
+        "②",
+        "③",
+        "④",
+        "⑤",
+        "受験番号は",
+        "印らんには",
+        "下書き用",
+        "以上よろしく",
+    ] {
+        if trimmed.starts_with(prefix) {
+            return true;
+        }
+    }
+    for phrase in [
+        "答えなさい",
+        "記入しなさい",
+        "開けてはいけません",
+        "禁止します",
+        "かまいません",
+        "待ちなさい",
+        "読み、",
+        "読んで、",
+        "当てはまる",
+    ] {
+        if trimmed.contains(phrase) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_noise_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    let len = trimmed.chars().count();
+    if !(2..=50).contains(&len) {
+        return true;
+    }
+    if FORM_LABEL_EXACT.contains(&trimmed) {
+        return true;
+    }
+    if is_date_only_line(trimmed) || is_body_sentence(trimmed) {
+        return true;
+    }
+    // Purely numbers, punctuation, circled numbers, or short question markers (`問1`, `問三`, `50点`, `60分`, `4X 4Y`).
+    let normalized = normalize_digits(trimmed);
+    let non_punct: String = normalized
+        .chars()
+        .filter(|c| {
+            !matches!(
+                c,
+                '-' | '—'
+                    | '―'
+                    | '_'
+                    | '.'
+                    | '・'
+                    | '•'
+                    | '/'
+                    | '／'
+                    | '('
+                    | ')'
+                    | '（'
+                    | '）'
+                    | ' '
+                    | '\u{3000}'
+            )
+        })
+        .collect();
+    if non_punct.is_empty() {
+        return true;
+    }
+    if non_punct
+        .chars()
+        .all(|c| c.is_ascii_digit() || ('①'..='⑳').contains(&c))
+    {
+        return true;
+    }
+    if non_punct.starts_with('問') && non_punct.chars().count() <= 4 {
+        return true;
+    }
+    if (non_punct.ends_with('点') || non_punct.ends_with('分') || non_punct.ends_with('円'))
+        && non_punct
+            .chars()
+            .take(non_punct.chars().count().saturating_sub(1))
+            .all(|c| c.is_ascii_digit() || c == ',')
+    {
+        return true;
+    }
+    if trimmed.starts_with("試験時間")
+        || trimmed.starts_with("合計金額")
+        || trimmed.starts_with("ご請求金額")
+        || trimmed.starts_with("お支払期限")
+        || trimmed.starts_with("発行日")
+        || trimmed.starts_with("通知日")
+        || trimmed.starts_with("Gokei ")
+    {
+        return true;
+    }
+    // Grid / choice labels like `3A 3B`, `4X 4Y 4Z`.
+    if non_punct
+        .chars()
+        .all(|c| c.is_ascii_digit() || c.is_ascii_uppercase())
+        && non_punct.chars().any(|c| c.is_ascii_digit())
+    {
+        return true;
+    }
+    // Pure short katakana/hiragana fill-in-the-blank choices (<= 4 chars, e.g., `エン`, `カン`, `チョウ`).
+    if len <= 4
+        && trimmed
+            .chars()
+            .all(|c| ('\u{3041}'..='\u{30FF}').contains(&c))
+    {
+        return true;
+    }
+    false
+}
+
+fn strip_period_from_line(line: &str, period: Option<&str>) -> String {
+    let mut s = line.trim().to_string();
+    if let Some(p) = period {
+        if let Some(rest) = s.strip_prefix(p) {
+            s = rest.trim().to_string();
+        } else if let Some(rest) = s.strip_suffix(p) {
+            s = rest.trim().to_string();
+        }
+    }
+    // Also strip normalized full-width / kanji period prefix if present at start.
+    if let Some(fy) = extract_fiscal_year(&s)
+        && let Some(rest) = s.strip_prefix(&fy)
+    {
+        s = rest.trim().to_string();
+    }
+    s
+}
+
+fn section_cover_score(section: &PageSection<'_>) -> i32 {
+    let mut score = 0i32;
+    let mut good_lines = 0i32;
+    for line in section.lines.iter().take(15) {
+        if is_noise_line(line) {
+            continue;
+        }
+        good_lines += 1;
+        for hint in STRONG_TITLE_HINTS {
+            if line.contains(hint) {
+                score += 10;
+            }
+        }
+        if extract_fiscal_year(line).is_some() {
+            score += 4;
+        }
+    }
+    score + good_lines.min(3)
+}
+
+fn is_org_or_school(part: &str) -> bool {
+    [
+        "中学校",
+        "高等学校",
+        "高校",
+        "大学",
+        "株式会社",
+        "有限会社",
+        "合同会社",
+        "御中",
+        "役所",
+        "区長",
+        "市長",
+        "知事",
+        "協会",
+        "学会",
+    ]
+    .iter()
+    .any(|k| part.contains(k))
+}
+
+fn is_generic_doc_type_only(part: &str) -> bool {
+    matches!(
+        part,
+        "請求書"
+            | "御請求書"
+            | "ご請求書"
+            | "領収書"
+            | "領収証"
+            | "納品書"
+            | "見積書"
+            | "契約書"
+            | "議事録"
+            | "報告書"
+            | "仕様書"
+            | "通知書"
+    )
+}
+
+/// Extract up to 3 clean cover/title components (e.g. school + exam title + subject,
+/// or organization + document type) from the highest-scoring cover/header section.
+fn extract_cover_parts(sections: &[PageSection<'_>], period: Option<&str>) -> Vec<String> {
+    if sections.is_empty() {
+        return Vec::new();
+    }
+
+    // Pick the section with the strongest cover/title signal (earlier wins ties).
+    let best_idx = sections
+        .iter()
+        .enumerate()
+        .max_by(|(ia, a), (ib, b)| {
+            section_cover_score(a)
+                .cmp(&section_cover_score(b))
+                .then_with(|| ib.cmp(ia))
+        })
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+
+    let mut parts: Vec<String> = Vec::new();
+    for &raw_line in sections[best_idx].lines.iter().take(15) {
+        if is_noise_line(raw_line) {
+            continue;
+        }
+        let cleaned = strip_period_from_line(raw_line, period);
+        if cleaned.chars().count() < 2 || is_noise_line(&cleaned) {
+            continue;
+        }
+        // Clean trailing "発行元: " prefix if present.
+        let cleaned = cleaned
+            .strip_prefix("発行元:")
+            .or_else(|| cleaned.strip_prefix("発行元："))
+            .map(str::trim)
+            .unwrap_or(&cleaned)
+            .to_string();
+        if cleaned.is_empty() || parts.iter().any(|p| p == &cleaned) {
+            continue;
+        }
+        parts.push(cleaned);
+        if parts.len() >= 3 {
+            break;
+        }
+    }
+
+    // Prefer `発行元/学校名_文書種別` ordering when a bare doc type precedes an org name
+    // (e.g., `["請求書", "株式会社テスト御中"]` -> `["株式会社テスト御中", "請求書"]`).
+    if parts.len() >= 2 && is_generic_doc_type_only(&parts[0]) && is_org_or_school(&parts[1]) {
+        parts.swap(0, 1);
+    }
+
+    parts
+}
+
 fn is_date_only_line(line: &str) -> bool {
     let stripped: String = line
         .chars()
-        .filter(|c| !matches!(c, '0'..='9' | '／' | '/' | '-' | '年' | '月' | '日' | ' ' | '\u{FF10}'..='\u{FF19}'))
+        .filter(|c| {
+            !matches!(
+                c,
+                '0'..='9'
+                    | '／'
+                    | '/'
+                    | '-'
+                    | '年'
+                    | '月'
+                    | '日'
+                    | '度'
+                    | ' '
+                    | '\u{3000}'
+                    | '\u{FF10}'..='\u{FF19}'
+                    | '元'
+                    | '一'
+                    | '二'
+                    | '三'
+                    | '四'
+                    | '五'
+                    | '六'
+                    | '七'
+                    | '八'
+                    | '九'
+                    | '十'
+                    | '〇'
+            )
+        })
         .collect();
     stripped.is_empty() || stripped == "令和" || stripped == "平成" || stripped == "昭和"
 }
 
-fn compose_filename(date: Option<&str>, heading: Option<&str>, category: &str) -> String {
-    let stem = match heading {
-        Some(h) if !h.is_empty() => {
-            // Prefer a category keyword when the heading lacks one.
-            if CATEGORIES.iter().any(|c| h.contains(c)) {
-                h.to_string()
-            } else if category != "その他" {
-                format!("{category}_{h}")
-            } else {
-                h.to_string()
-            }
+fn has_specific_doc_noun(parts: &[String]) -> bool {
+    let joined = parts.join(" ");
+    STRONG_TITLE_HINTS.iter().any(|h| joined.contains(h))
+        || CATEGORIES.iter().any(|c| joined.contains(c))
+}
+
+fn compose_filename(period: Option<&str>, cover_parts: &[String], category: &str) -> String {
+    let stem = if !cover_parts.is_empty() {
+        let joined = cover_parts.join("_");
+        if has_specific_doc_noun(cover_parts) || category == DEFAULT_CATEGORY {
+            joined
+        } else {
+            format!("{category}_{joined}")
         }
-        _ => category.to_string(),
+    } else {
+        category.to_string()
     };
-    match date {
-        Some(d) => format!("{d}_{stem}"),
+    match period {
+        Some(p) => format!("{p}_{stem}"),
         None => stem,
     }
+}
+
+/// Synthesize a concise Japanese document-level summary from cover metadata,
+/// falling back to [`make_summary`] when no cover headings were extracted.
+fn synthesize_summary(
+    context: &str,
+    period: Option<&str>,
+    cover_parts: &[String],
+    category: &str,
+) -> String {
+    if !cover_parts.is_empty() {
+        let title = cover_parts.join(" ");
+        let raw = match (period, category == DEFAULT_CATEGORY) {
+            (Some(p), false) => format!("{p}の「{title}」（{category}）の文書です。"),
+            (Some(p), true) => format!("{p}の「{title}」に関する文書です。"),
+            (None, false) => format!("「{title}」（{category}）の文書です。"),
+            (None, true) => format!("「{title}」に関する文書です。"),
+        };
+        return truncate_chars(&raw, MAX_SUMMARY_CHARS);
+    }
+    make_summary(context)
 }
 
 /// First sentence-ish fragment (split at 。！？ or newline), max 200 chars.
@@ -307,28 +1266,28 @@ pub fn make_summary(context: &str) -> String {
     for fragment in context
         .split_inclusive(['。', '！', '？', '\n'])
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty() && !is_page_marker(s))
     {
         let cleaned = fragment.trim_end_matches(['。', '！', '？']).trim();
         if cleaned.chars().count() >= 4 {
             return truncate_chars(cleaned, MAX_SUMMARY_CHARS);
         }
     }
-    truncate_chars(
-        context
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .as_str(),
-        MAX_SUMMARY_CHARS,
-    )
+    let fallback: String = context
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !is_page_marker(l))
+        .collect::<Vec<_>>()
+        .join(" ");
+    truncate_chars(&fallback, MAX_SUMMARY_CHARS)
 }
 
-fn truncate_chars(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
+pub(crate) fn truncate_chars(text: &str, max: usize) -> String {
+    let trimmed = text.trim();
+    if trimmed.chars().count() <= max {
+        return trimmed.to_string();
     }
-    text.chars().take(max).collect()
+    trimmed.chars().take(max).collect()
 }
 
 /// Windows-reserved base names (case-insensitive, extensionless here).
@@ -376,6 +1335,261 @@ pub fn sanitize_filename(name: &str) -> String {
     truncate_chars(&out, MAX_FILENAME_CHARS)
 }
 
+/// Convert kanji-numeral Japanese eras (e.g. `平成三十一年度` -> `平成31年度`,
+/// `平成三十一年` -> `平成31年`, `令和五年` -> `令和5年`), 4-digit kanji years
+/// (`二〇二三年度` -> `2023年度`), full-width digits, and duplicated `年年度`
+/// into clean Arabic-digit Japanese notation.
+pub fn normalize_era_kanji(text: &str) -> String {
+    let normalized = normalize_digits(text);
+    let mut out = String::with_capacity(normalized.len());
+    let chars: Vec<(usize, char)> = normalized.char_indices().collect();
+    let n = chars.len();
+    let mut i = 0;
+
+    while i < n {
+        let tail = &normalized[chars[i].0..];
+
+        // 1. Japanese era + (元 | digits | kanji numeral) + 年[年]度 / 年.
+        let mut matched_era = false;
+        for era in ["令和", "平成", "昭和"] {
+            if let Some(rest) = tail.strip_prefix(era) {
+                if let Some(after) = rest.strip_prefix("元年年度") {
+                    let consumed = era.len() + "元年年度".len();
+                    let _ = after;
+                    out.push_str(era);
+                    out.push_str("元年度");
+                    i = advance_char_index(&chars, i, consumed);
+                    matched_era = true;
+                    break;
+                }
+                if let Some((num, num_bytes)) = parse_kanji_number(rest) {
+                    let after_num = &rest[num_bytes..];
+                    if after_num.starts_with("年年度") {
+                        let consumed = era.len() + num_bytes + "年年度".len();
+                        out.push_str(&format!("{era}{num}年度"));
+                        i = advance_char_index(&chars, i, consumed);
+                        matched_era = true;
+                        break;
+                    } else if after_num.starts_with("年度") {
+                        let consumed = era.len() + num_bytes + "年度".len();
+                        out.push_str(&format!("{era}{num}年度"));
+                        i = advance_char_index(&chars, i, consumed);
+                        matched_era = true;
+                        break;
+                    } else if after_num.starts_with('年') {
+                        let consumed = era.len() + num_bytes + "年".len();
+                        out.push_str(&format!("{era}{num}年"));
+                        i = advance_char_index(&chars, i, consumed);
+                        matched_era = true;
+                        break;
+                    }
+                }
+                let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if !digits.is_empty() && rest[digits.len()..].starts_with("年年度") {
+                    let consumed = era.len() + digits.len() + "年年度".len();
+                    out.push_str(&format!("{era}{digits}年度"));
+                    i = advance_char_index(&chars, i, consumed);
+                    matched_era = true;
+                    break;
+                }
+            }
+        }
+        if matched_era {
+            continue;
+        }
+
+        // 2. 4-character positional kanji Western year followed by 年 / 年度 (e.g. 二〇二三年度).
+        if i + 4 < n
+            && let Some(year) = parse_four_kanji_year(&chars[i..i + 4])
+        {
+            let after = &normalized[chars[i + 4].0..];
+            if after.starts_with("年年度") {
+                out.push_str(&format!("{year:04}年度"));
+                let consumed = (chars[i + 4].0 - chars[i].0) + "年年度".len();
+                i = advance_char_index(&chars, i, consumed);
+                continue;
+            } else if after.starts_with("年度") {
+                out.push_str(&format!("{year:04}年度"));
+                let consumed = (chars[i + 4].0 - chars[i].0) + "年度".len();
+                i = advance_char_index(&chars, i, consumed);
+                continue;
+            } else if after.starts_with('年') {
+                out.push_str(&format!("{year:04}年"));
+                let consumed = (chars[i + 4].0 - chars[i].0) + "年".len();
+                i = advance_char_index(&chars, i, consumed);
+                continue;
+            }
+        }
+
+        // 3. Fix duplicated `年年度` after ASCII Western years (e.g. `2023年年度`).
+        if tail.starts_with("年年度") {
+            out.push_str("年度");
+            i = advance_char_index(&chars, i, "年年度".len());
+            continue;
+        }
+
+        out.push(chars[i].1);
+        i += 1;
+    }
+
+    out
+}
+
+fn advance_char_index(chars: &[(usize, char)], start: usize, bytes: usize) -> usize {
+    let target = chars[start].0 + bytes;
+    let mut k = start;
+    while k < chars.len() && chars[k].0 < target {
+        k += 1;
+    }
+    k
+}
+
+fn parse_four_kanji_year(slice: &[(usize, char)]) -> Option<u32> {
+    if slice.len() != 4 {
+        return None;
+    }
+    let mut val = 0u32;
+    for &(_, ch) in slice {
+        let d = match ch {
+            '〇' | '零' | '○' => 0,
+            '一' => 1,
+            '二' => 2,
+            '三' => 3,
+            '四' => 4,
+            '五' => 5,
+            '六' => 6,
+            '七' => 7,
+            '八' => 8,
+            '九' => 9,
+            _ => return None,
+        };
+        val = val * 10 + d;
+    }
+    (1900..=2100).contains(&val).then_some(val)
+}
+
+fn is_generic_filename(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return true;
+    }
+    let stem = lower.trim_end_matches(|c: char| c.is_ascii_digit() || c == '_' || c == '-');
+    matches!(
+        stem,
+        "" | "untitled" | "document" | "doc" | "scan" | "scanned" | "file" | "output" | "pdf"
+    )
+}
+
+fn contains_year_or_date_token(text: &str) -> bool {
+    if extract_date(text).is_some() || extract_fiscal_year(text).is_some() {
+        return true;
+    }
+    let norm = normalize_digits(text);
+    // Match `YYYY年`, `令和N年`, `平成N年`, `昭和N年`, or standalone 4-digit year 1900..=2100.
+    for era in ["令和", "平成", "昭和"] {
+        if let Some(idx) = norm.find(era) {
+            let rest = &norm[idx + era.len()..];
+            if rest.starts_with("元年")
+                || rest.chars().take_while(|c| c.is_ascii_digit()).count() > 0
+                    && rest
+                        .trim_start_matches(|c: char| c.is_ascii_digit())
+                        .starts_with('年')
+            {
+                return true;
+            }
+        }
+    }
+    let bytes = norm.as_bytes();
+    for i in 0..bytes.len().saturating_sub(3) {
+        if bytes[i..i + 4].iter().all(u8::is_ascii_digit)
+            && (i == 0 || !bytes[i - 1].is_ascii_digit())
+            && (i + 4 == bytes.len() || !bytes[i + 4].is_ascii_digit())
+            && let Ok(y) = norm[i..i + 4].parse::<u32>()
+            && (1900..=2100).contains(&y)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn collapse_underscores(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut prev_sep = false;
+    for ch in name.trim().chars() {
+        if ch == '_' {
+            if !prev_sep && !out.is_empty() {
+                out.push('_');
+            }
+            prev_sep = true;
+        } else {
+            out.push(ch);
+            prev_sep = false;
+        }
+    }
+    while out.ends_with('_') {
+        out.pop();
+    }
+    out
+}
+
+/// Apply heuristic normalization and complement rules on top of an AI provider's
+/// metadata suggestion (`apple` or `openai-compat`):
+///
+/// 1. Converts kanji-numeral Japanese eras (`平成三十一年` -> `平成31年`,
+///    `平成三十一年度` -> `平成31年度`), kanji Western years, full-width digits,
+///    and `年年度` typos in both `suggested_filename` and `summary`.
+/// 2. Upgrades `平成31年` -> `平成31年度` (or `2023年` -> `2023年度`) in the
+///    filename when the document cover/header specifies a fiscal year (`年度`).
+/// 3. Prepends the cover/header period (`YYYY年度` / `YYYY-MM-DD`) when the AI
+///    filename omitted any date or year.
+/// 4. Rescues generic placeholder filenames (e.g. `document_01`, `untitled`)
+///    with the heuristic filename when the cover yields a concrete title.
+pub fn refine_with_heuristic(
+    mut suggestion: MetadataSuggestion,
+    context: &str,
+) -> MetadataSuggestion {
+    if context.trim().is_empty() {
+        return suggestion;
+    }
+
+    let sections = parse_page_sections(context);
+    let period = extract_document_period(&sections);
+
+    // 1. Normalize filename numerals/eras and tidy underscores.
+    let mut filename = normalize_era_kanji(&suggestion.suggested_filename);
+    filename = collapse_underscores(&filename);
+
+    // 2. If cover period is a fiscal year (`X年度`) and filename only has `X年`
+    //    (not `X年度`), upgrade `X年` -> `X年度` so it matches the document.
+    if let Some(ref p) = period
+        && let Some(year_stem) = p.strip_suffix('度')
+        && !filename.contains(p.as_str())
+        && filename.contains(year_stem)
+    {
+        filename = filename.replacen(year_stem, p, 1);
+    }
+
+    // 3. Rescue placeholder names or prepend missing period.
+    if is_generic_filename(&filename) {
+        let fallback = suggest_for_text(context);
+        if !is_generic_filename(&fallback.suggested_filename) {
+            filename = fallback.suggested_filename;
+        }
+    } else if let Some(ref p) = period
+        && !contains_year_or_date_token(&filename)
+    {
+        filename = format!("{p}_{filename}");
+    }
+
+    suggestion.suggested_filename = sanitize_filename(&filename);
+
+    // 4. Normalize kanji-numeral eras in summary too.
+    let refined_summary = normalize_era_kanji(&suggestion.summary);
+    suggestion.summary = truncate_chars(&refined_summary, MAX_SUMMARY_CHARS);
+    suggestion
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -415,14 +1629,67 @@ mod tests {
     }
 
     #[test]
-    fn classifies_by_keyword_priority() {
-        assert_eq!(classify_category("ご請求書 在中"), "請求書");
-        assert_eq!(classify_category("領収証"), "領収書");
-        assert_eq!(classify_category("売買契約書"), "契約書");
-        assert_eq!(classify_category("期末試験 答案"), "教材");
-        assert_eq!(classify_category("学会論文"), "論文");
-        assert_eq!(classify_category("単行本"), "書籍");
-        assert_eq!(classify_category("散歩メモ"), "その他");
+    fn extracts_fiscal_years_including_kanji_numerals() {
+        assert_eq!(
+            extract_fiscal_year("2023年度 入学試験問題"),
+            Some("2023年度".to_string())
+        );
+        assert_eq!(
+            extract_fiscal_year("２０２５年度 予定表"),
+            Some("2025年度".to_string())
+        );
+        assert_eq!(
+            extract_fiscal_year("令和8年度 住民税決定通知書"),
+            Some("令和8年度".to_string())
+        );
+        assert_eq!(
+            extract_fiscal_year("令和元年度 報告書"),
+            Some("令和元年度".to_string())
+        );
+        assert_eq!(
+            extract_fiscal_year("平成三十一年度"),
+            Some("平成31年度".to_string())
+        );
+        assert_eq!(
+            extract_fiscal_year("令和五年度 予算"),
+            Some("令和5年度".to_string())
+        );
+        assert_eq!(extract_fiscal_year("年度なし"), None);
+    }
+
+    #[test]
+    fn classifies_into_12_categories() {
+        assert_eq!(classify_category("ご請求書 在中"), "会計・経理");
+        assert_eq!(classify_category("領収証"), "会計・経理");
+        assert_eq!(classify_category("売買契約書"), "契約・法務");
+        assert_eq!(
+            classify_category("2023年度 入学試験問題 解答用紙"),
+            "試験・評価"
+        );
+        assert_eq!(
+            classify_category("中学理科 問題集 ドリル"),
+            "教材・学習資料"
+        );
+        assert_eq!(
+            classify_category("令和8年度 住民税決定通知書 東京都渋谷区長"),
+            "公的・行政・手続き"
+        );
+        assert_eq!(classify_category("週次定例会 議事録"), "業務・企画・会議");
+        assert_eq!(
+            classify_category("API仕様書 操作説明書 マニュアル"),
+            "マニュアル・仕様書・手順書"
+        );
+        assert_eq!(classify_category("学会論文 参考文献"), "論文・調査レポート");
+        assert_eq!(
+            classify_category("Rustプログラミング入門 オライリー ISBN 978-4"),
+            "技術書"
+        );
+        assert_eq!(
+            classify_category("冒険コミック 第1話 単行本 ISBN 978-4"),
+            "漫画・コミック"
+        );
+        assert_eq!(classify_category("単行本 小説 ISBN"), "一般書籍");
+        assert_eq!(classify_category("散歩メモ"), "その他・一時保管");
     }
 
     #[test]
@@ -441,17 +1708,123 @@ mod tests {
     }
 
     #[test]
-    fn samples_signal_lines_first_within_budget() {
+    fn samples_front_and_tail_pages_preserving_order() {
+        let long_body = "あ".repeat(1500);
         let pages = [
-            "これは本文の長い行です。あいうえおかきくけこさしすせそたちつてと。",
-            "請求書\n2026年12月9日\n合計金額 10000円",
+            "16",
+            "〇〇中学校\n2023年度 入学試験問題\n社会",
+            long_body.as_str(),
+            "令和3年10月1日現在、設問本文の途中行です。",
+            "設問ページ5",
+            "設問ページ6",
+            "〇〇中学校 社会 解答用紙",
+            "最終ページ奥付",
         ];
         let ctx = sample_context(&pages);
         assert!(ctx.chars().count() <= MAX_CONTEXT_CHARS);
-        let first: String = ctx.lines().next().unwrap().to_string();
-        assert!(
-            first.contains("請求書") || first.contains("2026年"),
-            "signal first: {first}"
+        let p2_pos = ctx.find("[ページ 2/8]").expect("cover page included");
+        let p3_pos = ctx.find("[ページ 3/8]").expect("page 3 included");
+        let p7_pos = ctx.find("[ページ 7/8]").expect("penultimate page included");
+        let p8_pos = ctx.find("[ページ 8/8]").expect("last page included");
+        assert!(p2_pos < p3_pos && p3_pos < p7_pos && p7_pos < p8_pos);
+        // Mid-document page 4 date must NOT be hoisted above page 2 cover.
+        assert!(!ctx.contains("設問本文の途中行"));
+    }
+
+    #[test]
+    fn exam_cover_beats_body_date_and_composes_japanese_filename() {
+        let pages = [
+            "16",
+            "〇〇学園中学校\n2023年度 入学試験問題（第1回）\n社会\n満点\n50点\n注意\n1．試験開始の指示があるまで問題用紙を開けてはいけません。",
+            "次の文章を読んで、以下の問いに答えなさい。\n令和3年10月1日現在、秋田県にいる10~14歳の男女の人数を合計すると、4万人を超えている。",
+        ];
+        let ctx = sample_context(&pages);
+        let s = suggest_for_text(&ctx);
+        assert_eq!(s.category, "試験・評価");
+        assert_eq!(
+            s.suggested_filename,
+            "2023年度_〇〇学園中学校_入学試験問題（第1回）_社会"
+        );
+        assert!(s.summary.contains("2023年度"), "got {}", s.summary);
+        assert!(s.summary.contains("試験・評価"), "got {}", s.summary);
+    }
+
+    #[test]
+    fn tail_answer_sheet_drives_metadata_when_front_has_no_cover() {
+        let pages = [
+            "次の①～⑤の\n①夏も終わり\nに当てはまる言葉を語群から選び、漢字で答えなさい。\n-1-",
+            "三 次の文章は、国際連合の活動後にまとめた手記の一部である。\n長い本文が続く。",
+            "本文3",
+            "本文4",
+            "下書き用（使っても使わなくてもかまいません）\n-15-",
+            "四\n②\n国語試問解答用紙\n平成三十一年度\n受験番号は解答用紙の右のらんにも記入しなさい。\n氏名\n受験番号",
+        ];
+        let ctx = sample_context(&pages);
+        let s = suggest_for_text(&ctx);
+        assert_eq!(s.category, "試験・評価");
+        assert_eq!(s.suggested_filename, "平成31年度_国語試問解答用紙");
+    }
+
+    #[test]
+    fn normalizes_kanji_eras_and_year_typos() {
+        assert_eq!(normalize_era_kanji("平成三十一年度"), "平成31年度");
+        assert_eq!(normalize_era_kanji("平成三十一年年度"), "平成31年度");
+        assert_eq!(normalize_era_kanji("平成三十一年"), "平成31年");
+        assert_eq!(normalize_era_kanji("令和五年度_予算"), "令和5年度_予算");
+        assert_eq!(normalize_era_kanji("昭和六十四年"), "昭和64年");
+        assert_eq!(normalize_era_kanji("二〇二三年度_入試"), "2023年度_入試");
+        assert_eq!(normalize_era_kanji("２０２５年度"), "2025年度");
+    }
+
+    #[test]
+    fn refine_with_heuristic_normalizes_apple_kanji_era_and_upgrades_nendo() {
+        let context = "[ページ 1/16]\n次の①～⑤\n[ページ 16/16]\n国語試問解答用紙\n平成三十一年度";
+        let raw = MetadataSuggestion {
+            suggested_filename: "平成三十一年_国語試問解答用紙_入学試験問題".to_string(),
+            category: "試験・評価".to_string(),
+            summary: "平成三十一年に行われた入学試験の国語解答用紙です。".to_string(),
+            provider_used: "apple".to_string(),
+            fallback_reason: None,
+        };
+        let refined = refine_with_heuristic(raw, context);
+        assert_eq!(
+            refined.suggested_filename,
+            "平成31年度_国語試問解答用紙_入学試験問題"
+        );
+        assert_eq!(
+            refined.summary,
+            "平成31年に行われた入学試験の国語解答用紙です。"
+        );
+        assert_eq!(refined.provider_used, "apple");
+    }
+
+    #[test]
+    fn refine_with_heuristic_prepends_missing_period_and_rescues_generic_names() {
+        let invoice_ctx = "[ページ 1/1]\n請求書\n株式会社テスト御中\n2026年12月9日";
+        let missing_date = MetadataSuggestion {
+            suggested_filename: "株式会社テスト_請求書".to_string(),
+            category: "会計・経理".to_string(),
+            summary: "請求書です。".to_string(),
+            provider_used: "apple".to_string(),
+            fallback_reason: None,
+        };
+        let refined = refine_with_heuristic(missing_date, invoice_ctx);
+        assert_eq!(
+            refined.suggested_filename,
+            "2026-12-09_株式会社テスト_請求書"
+        );
+
+        let generic = MetadataSuggestion {
+            suggested_filename: "document_01".to_string(),
+            category: "会計・経理".to_string(),
+            summary: "請求書です。".to_string(),
+            provider_used: "apple".to_string(),
+            fallback_reason: None,
+        };
+        let rescued = refine_with_heuristic(generic, invoice_ctx);
+        assert_eq!(
+            rescued.suggested_filename,
+            "2026-12-09_株式会社テスト御中_請求書"
         );
     }
 
@@ -459,17 +1832,8 @@ mod tests {
     fn end_to_end_invoice_suggestion() {
         let text = "請求書\n株式会社テスト御中\n2026年12月9日\n合計金額 55000円\n以上よろしくお願いします。";
         let s = suggest_for_text(text);
-        assert_eq!(s.category, "請求書");
-        assert!(
-            s.suggested_filename.starts_with("2026-12-09_"),
-            "got {}",
-            s.suggested_filename
-        );
-        assert!(
-            s.suggested_filename.contains("請求書"),
-            "got {}",
-            s.suggested_filename
-        );
+        assert_eq!(s.category, "会計・経理");
+        assert_eq!(s.suggested_filename, "2026-12-09_株式会社テスト御中_請求書");
         assert!(!s.summary.is_empty());
         assert_eq!(s.provider_used, "heuristic");
     }

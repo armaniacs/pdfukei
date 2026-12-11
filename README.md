@@ -93,9 +93,10 @@ pdfukei [OPTIONS] <INPUT>...
 | `--ocr-model-dir <DIR>` | (なし) | PP-OCRv6 の ONNX モデル入りディレクトリを明示指定（未指定時は同梱→OS標準キャッシュの順に探索） |
 | `--ocr-min-score <FLOAT>` | `0.5` | OCR テキスト行を採用する信頼度のしきい値（範囲 `0.0..=1.0`、未満は除外） |
 | `--force-ocr` | `false` | 既存テキスト層を除去して OCR 透明テキストに置き換える（未指定時は既存テキスト層を保持） |
-| `--suggest-metadata` | `false` | AIメタデータ提案（ファイル名案・カテゴリ・要約）を出力する（`--dry-run --format json` の `metadata` オブジェクトでも確認可） |
+| `--suggest-metadata` | `false` | AIメタデータ提案（ファイル名案・カテゴリ・要約）を出力し、実出力 PDF の XMP（`dc:subject` / `dc:description` / `pdf:Keywords`）と `/Info`（`/Keywords` / `/Subject`）にも埋め込む（`--dry-run --format json` の `metadata` オブジェクトでも確認可） |
 | `--apply-rename` | `false` | 出力ファイル名を提案ファイル名に変更する（入力は変更しない。要 `--suggest-metadata`） |
 | `--ai-provider <PROVIDER>` | `auto` | メタデータ生成元（`auto`: Apple Intelligence（対応環境）→ヒューリスティック / `apple` / `heuristic`）。外部通信なし |
+| `--no-ai-heuristic` | `false` | AI プロバイダ（`apple` / `openai-compat`）の出力に対するヒューリスティック補正（漢数字和暦→算用数字変換・表紙年度の補完など）を無効にする |
 | `--ai-base-url <URL>` | (なし) | OpenAI互換エンドポイントのベースURL（`--ai-provider openai-compat` 専用。環境変数 `PDFUKEI_AI_BASE_URL` も可。`http(s)://` のみ） |
 | `--ai-model <MODEL>` | (なし) | OpenAI互換のモデル名（`--ai-provider openai-compat` 専用。環境変数 `PDFUKEI_AI_MODEL` も可） |
 | `--ai-api-key-env <ENV_VAR>` | `PDFUKEI_AI_API_KEY` | APIキーを保持する環境変数名（キー平文のCLI引数は設けない） |
@@ -148,7 +149,7 @@ pdfukei -q input.pdf -o output.pdf
 OCR・AI機能はベータ版です。認識結果や提案内容を必ずご確認のうえご利用ください。
 
 - 「透明テキストOCRを埋め込む」で日本語の検索可能テキストを埋め込みます（PP-OCRv6 `small` を同梱し初回からオフライン動作。`medium` は初回実行時に検証付きで取得）。
-- 「AIでファイル名・分類・要約を提案」で内容に応じた提案カードを表示し、承認／却下をファイルごとに選べます。承認・提案に従う出力名変更は「提案ファイル名で出力する」で有効化（元PDF不変）。
+- 「AIでファイル名・分類・要約を提案」で内容に応じた提案カードを表示し、承認／却下をファイルごとに選べます。実出力時にはカテゴリと要約を出力 PDF の XMP（`dc:subject` / `dc:description` / `pdf:Keywords`）と `/Info`（`/Keywords` / `/Subject`）にも埋め込みます。承認・提案に従う出力名変更は「提案ファイル名で出力する」で有効化（元PDF不変）。
 - AIプロバイダ「自動」は対応Macでオンデバイス推論、それ以外は内蔵ルール（通信なし）。「OpenAI互換」選択時は通信中バッジと7日間保存のマスク済み通信ログ（「通信ログを開く」）で可視化します。APIキーは画面のメモリ専用欄か環境変数名で指定し、保存されません。
 
 ## 要望・不具合

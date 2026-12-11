@@ -174,7 +174,7 @@ fn e2e_openai_compat_success_logs_masked_record_and_shows_indicator() {
     let (base_url, seen, handle) = serve_canned(
         1,
         200,
-        suggestion_payload("2026-12-09_Seikyu-sho", "請求書", "要約文"),
+        suggestion_payload("2026-12-09_Seikyu-sho", "会計・経理", "要約文"),
     );
     unsafe {
         std::env::set_var(KEY_VAR, "sk-e2e-secret");
@@ -227,7 +227,7 @@ fn e2e_openai_compat_success_logs_masked_record_and_shows_indicator() {
     let meta = json.get("metadata").expect("metadata object");
     assert_eq!(meta["provider_used"], "openai-compat");
     assert_eq!(meta["suggested_filename"], "2026-12-09_Seikyu-sho");
-    assert_eq!(meta["category"], "請求書");
+    assert_eq!(meta["category"], "会計・経理");
     assert_eq!(meta.get("fallback_reason"), Some(&serde_json::Value::Null));
 
     let recorded = seen.lock().unwrap();
@@ -408,5 +408,149 @@ fn e2e_openai_compat_rejects_bad_config() {
         String::from_utf8_lossy(&out.stderr).contains("PDFUKEI_TEST_P11_MISSING_KEY"),
         "error must name the key variable, got: {}",
         String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn e2e_ai_heuristic_refinement_runs_by_default_and_can_be_disabled() {
+    let _guard = ENV_LOCK.lock().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("exam.pdf");
+    // UTF-16BE BOM text so extract_document_text reads Japanese directly without OCR.
+    let mut utf16 = vec![0xFE, 0xFF];
+    for u in "国語試問解答用紙\n平成三十一年度".encode_utf16() {
+        utf16.extend_from_slice(&u.to_be_bytes());
+    }
+    let mut doc = Document::with_version("1.7");
+    let pages_id = doc.new_object_id();
+    let ops = vec![
+        Operation::new("BT", vec![]),
+        Operation::new(
+            "Tj",
+            vec![Object::String(utf16, lopdf::StringFormat::Hexadecimal)],
+        ),
+        Operation::new("ET", vec![]),
+    ];
+    let content_id = doc.add_object(Stream::new(
+        dictionary! {},
+        Content { operations: ops }.encode().unwrap(),
+    ));
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+        "Contents" => content_id,
+        "Resources" => dictionary! {},
+    });
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(page_id)],
+            "Count" => 1,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    let mut buf = Vec::new();
+    doc.save_to(&mut buf).unwrap();
+    std::fs::write(&input, buf).unwrap();
+
+    let log_path = dir.path().join("comm.jsonl");
+    let (base_url, _, handle) = serve_canned(
+        2,
+        200,
+        suggestion_payload(
+            "平成三十一年_国語試問解答用紙",
+            "試験・評価",
+            "平成三十一年の国語試験の解答用紙です。",
+        ),
+    );
+    unsafe {
+        std::env::set_var(KEY_VAR, "sk-e2e-secret");
+        std::env::remove_var(BASE_VAR);
+        std::env::remove_var(MODEL_VAR);
+    }
+
+    // Default: heuristic refinement converts 平成三十一年 -> 平成31年度 (matching cover 年度) and summary era.
+    let out_default = Command::new(pdfukei_bin())
+        .env(KEY_VAR, "sk-e2e-secret")
+        .args([
+            "--suggest-metadata",
+            "--ai-provider",
+            "openai-compat",
+            "--ai-base-url",
+            &base_url,
+            "--ai-model",
+            "e2e-model",
+            "--ai-api-key-env",
+            KEY_VAR,
+            "--ai-comm-log",
+            log_path.to_str().unwrap(),
+            "--dry-run",
+            "--format",
+            "json",
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei default");
+    assert!(
+        out_default.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out_default.stderr)
+    );
+    let json_default: serde_json::Value = serde_json::from_slice(&out_default.stdout).unwrap();
+    assert_eq!(
+        json_default["metadata"]["suggested_filename"],
+        "平成31年度_国語試問解答用紙"
+    );
+    assert_eq!(
+        json_default["metadata"]["summary"],
+        "平成31年の国語試験の解答用紙です。"
+    );
+
+    // Opt-out via --no-ai-heuristic: preserves raw model output untouched.
+    let out_raw = Command::new(pdfukei_bin())
+        .env(KEY_VAR, "sk-e2e-secret")
+        .args([
+            "--suggest-metadata",
+            "--no-ai-heuristic",
+            "--ai-provider",
+            "openai-compat",
+            "--ai-base-url",
+            &base_url,
+            "--ai-model",
+            "e2e-model",
+            "--ai-api-key-env",
+            KEY_VAR,
+            "--ai-comm-log",
+            log_path.to_str().unwrap(),
+            "--dry-run",
+            "--format",
+            "json",
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei --no-ai-heuristic");
+    handle.join().unwrap();
+    unsafe {
+        std::env::remove_var(KEY_VAR);
+    }
+    assert!(
+        out_raw.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out_raw.stderr)
+    );
+    let json_raw: serde_json::Value = serde_json::from_slice(&out_raw.stdout).unwrap();
+    assert_eq!(
+        json_raw["metadata"]["suggested_filename"],
+        "平成三十一年_国語試問解答用紙"
+    );
+    assert_eq!(
+        json_raw["metadata"]["summary"],
+        "平成三十一年の国語試験の解答用紙です。"
     );
 }

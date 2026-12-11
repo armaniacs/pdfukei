@@ -154,7 +154,7 @@ pub struct Cli {
     #[arg(long)]
     pub force_ocr: bool,
 
-    /// Suggest AI metadata (filename, category, summary) for the document
+    /// Suggest AI metadata (filename, category, summary) and embed category/summary into output PDF XMP (`dc:subject`/`dc:description`) and `/Info` (`/Keywords`/`/Subject`)
     #[arg(long)]
     pub suggest_metadata: bool,
 
@@ -165,6 +165,10 @@ pub struct Cli {
     /// Metadata backend (`auto`: Apple Intelligence when available, else heuristic)
     #[arg(long, value_enum, default_value_t = CliAiProvider::Auto)]
     pub ai_provider: CliAiProvider,
+
+    /// Disable heuristic post-processing (kanji-era normalization and cover-period complement) on AI provider suggestions
+    #[arg(long)]
+    pub no_ai_heuristic: bool,
 
     /// OpenAI-compatible endpoint base URL (or `PDFUKEI_AI_BASE_URL`)
     #[arg(long, value_name = "URL")]
