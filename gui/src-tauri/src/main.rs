@@ -23,9 +23,8 @@ use pdfukei::cli::{
 };
 use pdfukei::detector::{DirectionMode, PageOverride};
 use pdfukei::metadata::embed_ai_metadata;
-use pdfukei::ocr::{
-    OcrModelVariant, OcrOptions, build_backend, extract_ocr_on_split_document_with_progress,
-};
+use pdfukei::ocr::engine::DEFAULT_ENGINE_ID;
+use pdfukei::ocr::{OcrOptions, build_backend, extract_ocr_on_split_document_with_progress};
 use pdfukei::pdf_text::{
     TextEmbedMode, embed_transparent_text_layer, extract_document_text, page_text_presence,
 };
@@ -99,8 +98,10 @@ fn default_direction_mode() -> String {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GuiOcrOptions {
-    #[serde(default = "default_ocr_model")]
-    model: String,
+    #[serde(default = "default_ocr_engine")]
+    engine: String,
+    #[serde(default)]
+    model: Option<String>,
     #[serde(default = "default_ocr_min_score")]
     min_score: f64,
     #[serde(default)]
@@ -109,8 +110,8 @@ struct GuiOcrOptions {
     force_ocr: bool,
 }
 
-fn default_ocr_model() -> String {
-    OcrModelVariant::default().as_code().to_string()
+fn default_ocr_engine() -> String {
+    DEFAULT_ENGINE_ID.to_string()
 }
 
 fn default_ocr_min_score() -> f64 {
@@ -120,13 +121,35 @@ fn default_ocr_min_score() -> f64 {
 impl GuiOcrOptions {
     fn to_core(&self) -> Result<OcrOptions, String> {
         let opts = OcrOptions {
-            model: Some(self.model.clone()),
+            engine: self.engine.clone(),
+            model: self.model.clone(),
             min_score: self.min_score,
             ..OcrOptions::default()
         };
         opts.validate().map_err(format_gui_error)?;
         Ok(opts)
     }
+}
+
+/// One OCR engine offered to the GUI dropdowns.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OcrEngineInfo {
+    id: String,
+    variants: Vec<String>,
+    default_variant: String,
+}
+
+#[tauri::command]
+fn list_ocr_engines() -> Vec<OcrEngineInfo> {
+    pdfukei::ocr::engine::registry()
+        .iter()
+        .map(|d| OcrEngineInfo {
+            id: d.id.to_string(),
+            variants: d.variants.iter().map(|v| (*v).to_string()).collect(),
+            default_variant: d.default_variant.to_string(),
+        })
+        .collect()
 }
 
 /// AI metadata options for the GUI batch flow (`None` = no suggestions).
@@ -1167,7 +1190,11 @@ fn suggest_metadata_impl(
             app,
             true,
             "ocr_model",
-            format!("OCRモデル（{}）を準備しています…", ocr_opts_gui.model),
+            format!(
+                "OCRモデル（{} / {}）を準備しています…",
+                ocr_opts_gui.engine,
+                ocr_opts_gui.model.as_deref().unwrap_or("既定")
+            ),
             None,
             None,
         );
@@ -1354,6 +1381,7 @@ fn main() {
             inspect_pdf_file,
             render_page_preview,
             process_batch,
+            list_ocr_engines,
             suggest_metadata,
             get_ai_comm_log_dir,
             reveal_in_finder,
@@ -1723,12 +1751,14 @@ mod tests {
     #[test]
     fn gui_ocr_options_convert_and_validate() {
         let opts = GuiOcrOptions {
-            model: "medium".to_string(),
+            engine: "pp-ocrv6".to_string(),
+            model: Some("medium".to_string()),
             min_score: 0.7,
             no_split: true,
             force_ocr: true,
         };
         let core = opts.to_core().expect("valid OCR options");
+        assert_eq!(core.engine, "pp-ocrv6");
         assert_eq!(core.model.as_deref(), Some("medium"));
         assert!((core.min_score - 0.7).abs() < 1e-12);
         assert!((core.dpi - pdfukei::ocr::DEFAULT_OCR_DPI).abs() < f32::EPSILON);
@@ -1738,16 +1768,45 @@ mod tests {
         );
 
         let bad_model = GuiOcrOptions {
-            model: "xl".to_string(),
+            model: Some("xl".to_string()),
             ..opts.clone()
         };
         assert!(bad_model.to_core().is_err());
+
+        let bad_engine = GuiOcrOptions {
+            engine: "nope".to_string(),
+            ..opts.clone()
+        };
+        assert!(bad_engine.to_core().is_err());
 
         let bad_score = GuiOcrOptions {
             min_score: 1.5,
             ..opts.clone()
         };
         assert!(bad_score.to_core().is_err());
+    }
+
+    #[test]
+    fn gui_ocr_options_default_engine_when_ipc_omits_it() {
+        let parsed: GuiOcrOptions =
+            serde_json::from_str(r#"{"model":"small","minScore":0.5}"#).unwrap();
+        assert_eq!(parsed.engine, "pp-ocrv6");
+        assert_eq!(parsed.model.as_deref(), Some("small"));
+
+        let minimal: GuiOcrOptions = serde_json::from_str("{}").unwrap();
+        assert_eq!(minimal.model, None);
+        assert!(minimal.to_core().is_ok());
+    }
+
+    #[test]
+    fn list_ocr_engines_exposes_builtin_engine() {
+        let engines = list_ocr_engines();
+        let pp = engines
+            .iter()
+            .find(|e| e.id == "pp-ocrv6")
+            .expect("pp-ocrv6");
+        assert_eq!(pp.variants, vec!["small", "medium"]);
+        assert_eq!(pp.default_variant, "medium");
     }
 
     #[test]
