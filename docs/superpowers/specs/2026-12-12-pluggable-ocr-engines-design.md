@@ -36,7 +36,7 @@ Box<dyn OcrBackend> -> extract_ocr_on_* -> filter_and_sort_lines
 ### ユニット
 
 - `src/ocr/engine.rs`: `EngineId`、`EngineDescriptor`、`registry()`、`build_backend(&OcrOptions) -> Result<Box<dyn OcrBackend>>`。依存先は `OcrBackend` と各エンジンのモジュールのみ。
-- `src/ocr/engines/pp_ocrv6.rs`: 現 `PureOnnxOcrBackend` と `model_store.rs`（small / medium のアセット、SHA-256 検証付きダウンロード）を移す。挙動は不変。`OcrModelVariant` は PP-OCRv6 専用の型として残す。
+- `src/ocr/engines/pp_ocrv6.rs`: 現 `PureOnnxOcrBackend` を置く。`model_store.rs`（small / medium のアセット、SHA-256 検証付きダウンロード）は `src/ocr/` に残す。`OcrModelVariant` は PP-OCRv6 専用の型として残す。
 - `OcrOptions.model`: `Option<String>`。`None` はエンジンの既定バリアント。`EngineDescriptor` のバリアント集合に対して検証し、不正な組み合わせは `InvalidOcrModel`。
 - feature ゲート: `pp-ocrv6` は既定有効。将来のエンジンは `#[cfg(feature = "...")]` でレジストリに登録する。
 - 呼び出し側: `src/main.rs` と GUI の `main.rs` は `Box<dyn OcrBackend>` を持ち回る。`warmup_count` / `run_count` はテスト用アクセサとして `PureOnnxOcrBackend` に残す。
@@ -44,7 +44,7 @@ Box<dyn OcrBackend> -> extract_ocr_on_* -> filter_and_sort_lines
 ## CLI
 
 - `--ocr-engine <id>`: 既定 `pp-ocrv6`。`PDFUKEI_OCR_ENGINE` でも指定可。
-- `--ocr-engine list`: 組み込み済みエンジン、バリアント、既定バリアントを表示して終了。
+- `--list-ocr-engines`: 組み込み済みエンジン、バリアント、既定バリアントを表示して終了（`INPUT` 不要）。
 - `--ocr-model <variant>`: 文字列で受け、レジストリで検証。エラーには有効な候補を含める（例: `engine pp-ocrv6 supports: small, medium`）。
 - `--ocr-model-dir`: 選択中エンジンのモデル置き場。明示指定が不正なら、バンドルやキャッシュにフォールバックしない。
 - 既存コマンドは変更なしで動作する。README のオプション表を同期する。
@@ -63,8 +63,7 @@ Box<dyn OcrBackend> -> extract_ocr_on_* -> filter_and_sort_lines
 
 ## エラー
 
-- 不明なエンジン ID（利用可能な ID を列挙）。
-- 未組み込みのエンジン（必要な feature 名を表示）。
+- 不明なエンジン ID（利用可能な ID を列挙し、他のエンジンは cargo feature 付きビルドが必要と明記）。
 - エンジンに対して不正なバリアント。
 - 既存の `OcrModel` / `OcrInference` はそのまま使う。
 

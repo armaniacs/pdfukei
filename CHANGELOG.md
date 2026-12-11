@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- OCR エンジンの選択機構（`--ocr-engine <ID>`・環境変数 `PDFUKEI_OCR_ENGINE`・`--list-ocr-engines`）。`--ocr-model` は選択中エンジン内のバリアント名になり、不正な組み合わせは有効な候補つきでエラーにする。`--format json` の `ocr` に `engine` を追加（既存の `model` / `model_source` は不変）
+- GUI の OCR 設定にエンジン選択（組み込みエンジンが複数あるときのみ表示）。IPC に任意の `engine` を追加し、省略時は `pp-ocrv6`
+
+### Changed
+- BREAKING（ライブラリ API）: `OcrOptions.model` を `Option<String>`（エンジン既定は `None`）に変更し `engine: String` を追加。`PureOnnxOcrBackend::from_options` を `ocr::build_backend` に置き換え、`OcrDocumentResult.model` は `String`、`engine` を追加
+
 ## [0.9.4] - 2026-12-11
 
 ### Added

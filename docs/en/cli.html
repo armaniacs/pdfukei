@@ -170,7 +170,7 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <tr>
 <td><code>--ocr-engine &lt;ID&gt;</code></td>
 <td><code>pp-ocrv6</code></td>
-<td>OCR engine id (also settable via PDFUKEI_OCR_ENGINE)</td>
+<td>OCR engine id (also settable via PDFUKEI_OCR_ENGINE; list with --list-ocr-engines)</td>
 </tr>
 <tr>
 <td><code>--list-ocr-engines</code></td>
@@ -185,7 +185,7 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <tr>
 <td><code>--ocr-model-dir &lt;DIR&gt;</code></td>
 <td>-</td>
-<td>Explicit directory with PP-OCRv6 ONNX models (otherwise bundled then OS cache)</td>
+<td>Explicit directory with the selected engine's ONNX models (pp-ocrv6: det/ and rec/; otherwise bundled then OS cache)</td>
 </tr>
 <tr>
 <td><code>--ocr-min-score &lt;FLOAT&gt;</code></td>

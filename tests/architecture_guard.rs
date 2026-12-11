@@ -233,6 +233,46 @@ fn tauri_backend_reuses_core_crate_without_duplicate_logic() {
     );
 }
 
+/// Returns the native inference runtime dependencies in `[dependencies]` that are not optional.
+fn native_runtime_violations(manifest_text: &str) -> Vec<String> {
+    let deps = manifest_text
+        .split("[dependencies]")
+        .nth(1)
+        .and_then(|rest| rest.split("\n[").next())
+        .expect("[dependencies] section");
+    deps.lines()
+        .filter(|line| {
+            let name = line.split('=').next().unwrap_or("").trim();
+            ["ort", "ort-sys", "onnxruntime"].contains(&name) && !line.contains("optional = true")
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// I6: a native inference runtime (ONNX Runtime) may only enter the build behind an optional feature,
+/// so the default build stays pure Rust with a zero-build GUI.
+#[test]
+fn default_dependencies_have_no_native_inference_runtime() {
+    let text = std::fs::read_to_string(manifest_dir().join("Cargo.toml")).expect("read Cargo.toml");
+    let violations = native_runtime_violations(&text);
+    assert!(
+        violations.is_empty(),
+        "native inference runtime must be an optional dependency: {violations:?}"
+    );
+}
+
+#[test]
+fn native_runtime_guard_flags_only_non_optional_dependencies() {
+    let bad =
+        "[package]\nname = \"x\"\n\n[dependencies]\nserde = \"1\"\nort = \"2\"\n\n[features]\n";
+    assert_eq!(
+        native_runtime_violations(bad),
+        vec!["ort = \"2\"".to_string()]
+    );
+    let ok = "[dependencies]\nort = { version = \"2\", optional = true }\n\n[features]\n";
+    assert!(native_runtime_violations(ok).is_empty());
+}
+
 /// Apple Intelligence linkage parity — `cargo:rustc-link-arg` from the root
 /// `build.rs` does NOT propagate to downstream crates, so `gui/src-tauri`
 /// `build.rs` must emit the same two flags. Losing either in the GUI binary
