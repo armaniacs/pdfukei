@@ -18,7 +18,7 @@ fn list_ocr_engines_prints_builtin_engine_without_input() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(
         stdout,
-        "pp-ocrv6: variants small, medium (default: medium)\n"
+        "pp-ocrv6: variants small, medium (default: medium)\norono-tiny: variants tiny (default: tiny)\n"
     );
 }
 

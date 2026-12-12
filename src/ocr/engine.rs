@@ -23,7 +23,10 @@ pub struct EngineDescriptor {
 
 /// Engines compiled into this build. Optional engines are appended behind `#[cfg(feature = ...)]`.
 pub fn registry() -> Vec<EngineDescriptor> {
-    vec![super::engines::pp_ocrv6::DESCRIPTOR]
+    vec![
+        super::engines::pp_ocrv6::DESCRIPTOR,
+        super::engines::orono_tiny::DESCRIPTOR,
+    ]
 }
 
 /// Look up `engine` in `registry` and validate `model` (engine default when `None`).
@@ -137,12 +140,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_build_registers_only_pp_ocrv6() {
+    fn default_build_registers_pp_ocrv6_and_orono_tiny() {
         let reg = registry();
-        assert_eq!(reg.len(), 1);
+        assert_eq!(reg.len(), 2);
         assert_eq!(reg[0].id, DEFAULT_ENGINE_ID);
         assert_eq!(reg[0].variants, &["small", "medium"]);
         assert_eq!(reg[0].default_variant, "medium");
+        assert_eq!(reg[1].id, "orono-tiny");
+        assert_eq!(reg[1].variants, &["tiny"]);
+        assert_eq!(reg[1].default_variant, "tiny");
     }
 
     #[test]
