@@ -431,6 +431,55 @@ fn native_runtime_guard_allows_opt_in_and_dev_only_dependencies() {
     assert!(native_runtime_violations(dev).is_empty());
 }
 
+/// Returns lockfile problems: native runtime packages, or an `orono-tiny` entry depending on
+/// `ureq` (its `download` feature).
+fn lockfile_violations(lock_text: &str) -> Vec<String> {
+    let mut violations = Vec::new();
+    for block in lock_text.split("[[package]]").skip(1) {
+        let name = block
+            .lines()
+            .find_map(|l| l.strip_prefix("name = \""))
+            .and_then(|r| r.strip_suffix('"'))
+            .unwrap_or("");
+        if NATIVE_RUNTIME_CRATES.contains(&name) {
+            violations.push(format!("native runtime package `{name}` in lockfile"));
+        }
+        if name == "orono-tiny"
+            && block
+                .lines()
+                .any(|l| l.trim().trim_start_matches('"').starts_with("ureq"))
+        {
+            violations.push("orono-tiny depends on ureq (download feature)".to_string());
+        }
+    }
+    violations
+}
+
+#[test]
+fn lockfiles_have_no_native_runtime_or_orono_download() {
+    for lock in [
+        manifest_dir().join("Cargo.lock"),
+        manifest_dir().join("gui/src-tauri/Cargo.lock"),
+    ] {
+        if !lock.exists() && lock != manifest_dir().join("Cargo.lock") {
+            continue;
+        }
+        let text =
+            std::fs::read_to_string(&lock).unwrap_or_else(|_| panic!("read {}", lock.display()));
+        let violations = lockfile_violations(&text);
+        assert!(violations.is_empty(), "{}: {violations:?}", lock.display());
+    }
+}
+
+#[test]
+fn lockfile_guard_flags_native_runtime_and_orono_download() {
+    let bad = "[[package]]\nname = \"ort\"\nversion = \"2.0.0\"\n\n[[package]]\nname = \"orono-tiny\"\nversion = \"0.1.1\"\ndependencies = [\n \"image\",\n \"ureq 2.12.1\",\n]\n";
+    let v = lockfile_violations(bad);
+    assert_eq!(v.len(), 2, "{v:?}");
+    let good = "[[package]]\nname = \"orono-tiny\"\nversion = \"0.1.1\"\ndependencies = [\n \"image\",\n]\n\n[[package]]\nname = \"ureq\"\nversion = \"2.12.1\"\n";
+    assert!(lockfile_violations(good).is_empty());
+}
+
 /// Apple Intelligence linkage parity — `cargo:rustc-link-arg` from the root
 /// `build.rs` does NOT propagate to downstream crates, so `gui/src-tauri`
 /// `build.rs` must emit the same two flags. Losing either in the GUI binary
