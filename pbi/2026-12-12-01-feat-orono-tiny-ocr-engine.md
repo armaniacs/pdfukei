@@ -41,11 +41,11 @@ Scenario: 未対応の variant を指定する
 
 ## 受け入れ基準
 
-- [x] `registry()` に `orono-tiny`（variant `tiny`）が登録され、GUI のドロップダウンにも表示される
+- [x] `registry()` に `orono-tiny`（variant `tiny`）が登録され、GUI のドロップダウンにも表示される（list_ocr_engines のテストで確認。GUI 実機は未確認）
 - [x] 既定エンジンは `pp-ocrv6` のまま変わらない
 - [x] `orono-tiny = "0.1.1"` の既定 feature（`tract`）のみに依存し、`ort` / `download` を有効にしていない
 - [x] `tract-onnx`・`image`・`sha2` が `Cargo.lock` 上で重複バージョンにならない
-- [x] `--ocr-model-dir` で指定したディレクトリのモデルを SHA-256 検証のうえ使える
+- [x] `--ocr-model-dir` で指定したディレクトリのモデルを SHA-256 検証のうえ使える（実モデルでの手動実行で確認。CI では PDFUKEI_TEST_ORONO_MODEL_DIR が無いとスキップ）
 - [x] `--list-ocr-engines`、README の `--ocr-model` / `--ocr-model-dir` の行、GUI のエラー文言が両エンジンに対応している
 - [x] `make ci` が通る
 
@@ -57,7 +57,8 @@ Scenario: 未対応の variant を指定する
 
 ### 統合テスト
 - `model_store` が 4 ファイルを取得・検証・キャッシュすること（ローカル HTTP サーバーでのダウンロード、ダイジェスト不一致）。
-- 固定リビジョンとダイジェストが、orono-tiny クレート側の公式マニフェストと一致すること（二重管理のずれを検出する）。
+- 固定ダイジェストのずれは、ダミーファイルを `OronoOcr::from_dir` に読ませて `ChecksumMismatch` の `expected` が検出器のダイジェストと一致することを確認するテストと、`orono-tiny = "=0.1.1"` の厳密固定で検出する。
+- オンデマンド取得はローカルのテストサーバーで検証している。リリース前に、実バイナリで実サーバーから取得する単発のスモーク実行が別途必要。
 
 ### 単体テスト
 - `TextLine` から `OcrRawLine` への変換（`quad`・`polygon`・`confidence`、縮退ポリゴン）。
@@ -80,7 +81,7 @@ Scenario: 未対応の variant を指定する
 - `model_store` は PP-OCRv6 専用の作りになっている（`OcrModelVariant` が small / medium、`ResolvedModelPaths` が `det_dir` / `rec_dir`）。orono-tiny はフラットな 4 ファイルなので、エンジンごとに資産とパスの形を持てるよう一般化が必要。
 - orono-tiny の `from_dir` は読み込み時に自前の公式マニフェストで SHA-256 を検証する。pdfukei 側でも検証すると二重になる。上流のマニフェストや定数を公開 API として使えるか、検証を省略できるか、着手時に確認する。
 - 非機能要件: ピュア Rust・ゼロビルド GUI・CLI/GUI のロジック共有の不変条件（`tests/architecture_guard.rs`）を維持する。
-- ライセンス: モデル重みは MIT。上流の NOTICE（学習データの来歴、日本国著作権法第 30 条の 4 に関する注記）を、配布物の NOTICE に反映するか確認する。
+- ライセンス: モデル重みは MIT。上流の NOTICE（学習データの来歴、日本国著作権法第 30 条の 4 に関する注記）を、配布物の NOTICE に反映するか確認する。このリポジトリに NOTICE ファイルは無く、モデル重みは同梱せず取得するため、現時点で NOTICE の変更は不要。
 
 ## 実装者向け注記
 

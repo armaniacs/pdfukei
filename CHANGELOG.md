@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- OCR エンジン `orono-tiny`（縦書き・横書き混在向けの日本語 OCR、純 Rust・`tract` 推論）。`--ocr-engine orono-tiny` で選択でき、`--list-ocr-engines` と GUI のエンジン選択にも表示される。モデル 4 ファイル（約22MB）は初回に固定リビジョンから取得して SHA-256 を検証し、OS 標準キャッシュに保存する。`--ocr-model-dir` での明示指定、`PDFUKEI_ORONO_MODEL_BASE_URL` でのミラー指定にも対応する。既定エンジンは引き続き `pp-ocrv6`
+- OCR エンジン `orono-tiny`（縦書き・横書き混在向けの日本語 OCR、純 Rust・`tract` 推論）。`--ocr-engine orono-tiny` で選択でき、`--list-ocr-engines` と GUI のエンジン選択にも表示される。モデル 4 ファイル（約22MB）は初回に固定リビジョンから取得して SHA-256 を検証し、OS 標準キャッシュに保存する。`--ocr-model-dir` での明示指定、`PDFUKEI_ORONO_MODEL_BASE_URL` でのミラー指定にも対応する。`PDFUKEI_OCR_MODEL_DIR` はエンジン間で共有されるため、orono-tiny を選ぶときは PP-OCRv6 のレイアウトのディレクトリを別の場所に向けるか、`orono-tiny/` サブディレクトリを用意する。既定エンジンは引き続き `pp-ocrv6`
 
 ## [0.9.5] - 2026-12-12
 
