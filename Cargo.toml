@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "pdfukei"
-version = "0.9.4"
+version = "0.9.5"
 edition = "2024"
 description = "Automatically detect and split two-page spreads in scanned PDFs without quality loss"
 license = "Apache-2.0"
