@@ -165,7 +165,7 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <tr>
 <td><code>--ocr</code></td>
 <td>-</td>
-<td>オンデバイス日本語 OCR（PP-OCRv6）を各出力ページに実行（--dry-run --format json で抽出結果を確認可）</td>
+<td>オンデバイス日本語 OCR を各出力ページに実行（エンジンは --ocr-engine。--dry-run --format json で抽出結果を確認可）</td>
 </tr>
 <tr>
 <td><code>--ocr-engine &lt;ID&gt;</code></td>
@@ -180,12 +180,12 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <tr>
 <td><code>--ocr-model &lt;VARIANT&gt;</code></td>
 <td>エンジン既定</td>
-<td>選択したエンジン内のモデルバリアント（pp-ocrv6: medium 約139MB・既定の高精度 / small 約31MB・軽量）</td>
+<td>選択したエンジン内のモデルバリアント（pp-ocrv6: medium 約139MB・既定の高精度 / small 約31MB・軽量。orono-tiny: tiny のみ 約22MB・縦書き横書き混在向け）</td>
 </tr>
 <tr>
 <td><code>--ocr-model-dir &lt;DIR&gt;</code></td>
 <td>-</td>
-<td>選択中エンジンの ONNX モデル入りディレクトリを明示指定（pp-ocrv6 は det/ と rec/。未指定時は同梱→OS標準キャッシュの順に探索）</td>
+<td>選択中エンジンの ONNX モデル入りディレクトリを明示指定（pp-ocrv6 は det/ と rec/、orono-tiny は 4 ファイルを直接、または orono-tiny/ 配下に配置。未指定時は同梱→OS標準キャッシュの順に探索し、初回はダウンロードして SHA-256 を検証）</td>
 </tr>
 <tr>
 <td><code>--ocr-min-score &lt;FLOAT&gt;</code></td>
