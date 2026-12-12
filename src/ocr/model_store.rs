@@ -302,10 +302,69 @@ pub fn default_os_cache_dir() -> Option<PathBuf> {
     }
 }
 
+/// Progress of one model file download, reported while models are fetched into the cache.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelDownloadProgress {
+    pub file_name: String,
+    /// 0-based position among all pinned assets (already cached files keep their index).
+    pub file_index: usize,
+    /// Number of pinned assets, whether or not they need downloading.
+    pub file_count: usize,
+    pub bytes_done: u64,
+    /// `Content-Length` of the response; `None` when the server did not send one.
+    pub bytes_total: Option<u64>,
+}
+
+/// Receiver of [`ModelDownloadProgress`] notifications.
+pub type ModelProgressFn<'a> = &'a dyn Fn(&ModelDownloadProgress);
+
+/// Minimum number of received bytes between two notifications of the same file.
+pub(crate) const PROGRESS_STEP_BYTES: u64 = 256 * 1024;
+
+/// Download `url` into `target` while reporting [`ModelDownloadProgress`] for the pinned asset
+/// at `file_index` of `file_count`.
+pub(crate) fn download_asset_with_progress(
+    agent: &ureq::Agent,
+    url: &str,
+    target: &Path,
+    expected_sha256: &str,
+    file_index: usize,
+    file_count: usize,
+    progress: Option<ModelProgressFn<'_>>,
+) -> Result<()> {
+    let file_name = target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("model")
+        .to_string();
+    let hook = |bytes_done: u64, bytes_total: Option<u64>| {
+        if let Some(report) = progress {
+            report(&ModelDownloadProgress {
+                file_name: file_name.clone(),
+                file_index,
+                file_count,
+                bytes_done,
+                bytes_total,
+            });
+        }
+    };
+    let hook_ref: Option<&dyn Fn(u64, Option<u64>)> = progress.map(|_| &hook as _);
+    download_and_verify_atomic(agent, url, target, expected_sha256, hook_ref)
+}
+
 /// Resolve PP-OCRv6 `det` and `rec` model directories following the strict 3-tier order.
 pub fn resolve_model_paths(
     variant: OcrModelVariant,
     ctx: &ModelStoreContext,
+) -> Result<ResolvedModelPaths> {
+    resolve_model_paths_with_progress(variant, ctx, None)
+}
+
+/// [`resolve_model_paths`] reporting download progress; cached files produce no notifications.
+pub fn resolve_model_paths_with_progress(
+    variant: OcrModelVariant,
+    ctx: &ModelStoreContext,
+    progress: Option<ModelProgressFn<'_>>,
 ) -> Result<ResolvedModelPaths> {
     // Tier 1a: Explicit `--ocr-model-dir` (strict: never fall back on failure)
     if let Some(ref dir) = ctx.explicit_dir {
@@ -352,7 +411,7 @@ pub fn resolve_model_paths(
         )
     })?;
 
-    ensure_cached_official_model(cache_root, variant, ctx)
+    ensure_cached_official_model(cache_root, variant, ctx, progress)
 }
 
 fn validate_explicit_or_env_dir(
@@ -493,11 +552,13 @@ fn ensure_cached_official_model(
     cache_root: &Path,
     variant: OcrModelVariant,
     ctx: &ModelStoreContext,
+    progress: Option<ModelProgressFn<'_>>,
 ) -> Result<ResolvedModelPaths> {
     let base_url = ctx.download_base_url.trim_end_matches('/');
     let mut agent: Option<ureq::Agent> = None;
+    let assets = variant.official_assets();
 
-    for asset in variant.official_assets() {
+    for (file_index, asset) in assets.iter().enumerate() {
         let key = format!("{}/{}", asset.repo_dir, asset.file_name);
         let expected_sha = ctx
             .expected_hashes_override
@@ -534,7 +595,15 @@ fn ensure_cached_official_model(
             "{base_url}/{}/resolve/main/{}",
             asset.repo_dir, asset.file_name
         );
-        download_and_verify_atomic(http, &url, &target_path, expected_sha)?;
+        download_asset_with_progress(
+            http,
+            &url,
+            &target_path,
+            expected_sha,
+            file_index,
+            assets.len(),
+            progress,
+        )?;
     }
 
     let det_dir = cache_root.join(variant.official_det_dir_name());
@@ -568,6 +637,7 @@ pub(crate) fn download_and_verify_atomic(
     url: &str,
     target_path: &Path,
     expected_sha256: &str,
+    on_progress: Option<&dyn Fn(u64, Option<u64>)>,
 ) -> Result<()> {
     let pid = std::process::id();
     let nanos = std::time::SystemTime::now()
@@ -592,10 +662,15 @@ pub(crate) fn download_and_verify_atomic(
             ))
         })?;
 
+        let content_length = resp.body().content_length();
         let mut hasher = Sha256::new();
         let mut reader = resp.body_mut().as_reader();
         let mut buf = [0u8; 64 * 1024];
         let mut total_bytes = 0u64;
+        let mut last_reported = 0u64;
+        if let Some(report) = on_progress {
+            report(0, content_length);
+        }
         loop {
             let n = reader.read(&mut buf).map_err(|e| {
                 PdfukeiError::OcrModel(format!("Network read error downloading '{url}': {e}"))
@@ -611,6 +686,17 @@ pub(crate) fn download_and_verify_atomic(
                 ))
             })?;
             total_bytes += n as u64;
+            if let Some(report) = on_progress
+                && total_bytes - last_reported >= PROGRESS_STEP_BYTES
+            {
+                report(total_bytes, content_length);
+                last_reported = total_bytes;
+            }
+        }
+        if let Some(report) = on_progress
+            && (total_bytes != last_reported || content_length.is_none())
+        {
+            report(total_bytes, content_length.or(Some(total_bytes)));
         }
         file.flush().map_err(|e| {
             PdfukeiError::OcrModel(format!(
@@ -904,5 +990,145 @@ mod tests {
         assert!(resolved.rec_dir.join("inference.yml").is_file());
 
         let _ = handle.join();
+    }
+
+    fn serve_bodies(
+        files: BTreeMap<String, Vec<u8>>,
+        max_requests: usize,
+    ) -> (std::net::SocketAddr, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            for stream in listener.incoming().take(max_requests) {
+                let Ok(mut stream) = stream else { break };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut req_line = String::new();
+                if reader.read_line(&mut req_line).is_err() {
+                    break;
+                }
+                loop {
+                    let mut h = String::new();
+                    if reader.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
+                        break;
+                    }
+                }
+                let path = req_line.split_whitespace().nth(1).unwrap_or("/");
+                let key = path.trim_start_matches('/');
+                if let Some(body) = files.get(key) {
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(header.as_bytes());
+                    let _ = stream.write_all(body);
+                } else {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                }
+            }
+        });
+        (addr, handle)
+    }
+
+    fn sha_hex(bytes: &[u8]) -> String {
+        bytes_to_lower_hex(&Sha256::digest(bytes))
+    }
+
+    #[test]
+    fn download_reports_throttled_monotonic_progress_ending_at_total() {
+        let body = vec![7u8; 700 * 1024];
+        let mut files = BTreeMap::new();
+        files.insert("big.bin".to_string(), body.clone());
+        let (addr, handle) = serve_bodies(files, 1);
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("big.bin");
+        let agent = build_http_agent(Duration::from_secs(10));
+
+        let events = std::cell::RefCell::new(Vec::new());
+        let hook = |done: u64, total: Option<u64>| events.borrow_mut().push((done, total));
+        download_and_verify_atomic(
+            &agent,
+            &format!("http://{addr}/big.bin"),
+            &target,
+            &sha_hex(&body),
+            Some(&hook),
+        )
+        .unwrap();
+        handle.join().unwrap();
+
+        let events = events.into_inner();
+        let total = body.len() as u64;
+        assert_eq!(events.first(), Some(&(0, Some(total))));
+        assert_eq!(events.last(), Some(&(total, Some(total))));
+        assert!(
+            events.len() >= 3,
+            "expected intermediate events: {events:?}"
+        );
+        assert!(events.windows(2).all(|w| w[0].0 < w[1].0), "{events:?}");
+        assert!(
+            events
+                .windows(2)
+                .all(|w| w[1].0 - w[0].0 >= PROGRESS_STEP_BYTES || w[1].0 == total),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn resolve_with_progress_reports_per_file_and_cache_hit_is_silent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let server_files = tmp.path().join("server");
+        let hashes = populate_official_layout(&server_files, OcrModelVariant::Small, b"srv");
+        let mut bodies = BTreeMap::new();
+        for asset in OcrModelVariant::Small.official_assets() {
+            bodies.insert(
+                format!("{}/resolve/main/{}", asset.repo_dir, asset.file_name),
+                std::fs::read(server_files.join(asset.repo_dir).join(asset.file_name)).unwrap(),
+            );
+        }
+        let (addr, handle) = serve_bodies(bodies, 4);
+
+        let cache = tmp.path().join("cache");
+        let ctx = ModelStoreContext {
+            explicit_dir: None,
+            env_dir: None,
+            bundled_dirs: Vec::new(),
+            cache_dir: Some(cache),
+            download_base_url: format!("http://{addr}"),
+            allow_download: true,
+            expected_hashes_override: Some(hashes),
+        };
+
+        let events = std::cell::RefCell::new(Vec::<ModelDownloadProgress>::new());
+        let cb = |p: &ModelDownloadProgress| events.borrow_mut().push(p.clone());
+        resolve_model_paths_with_progress(OcrModelVariant::Small, &ctx, Some(&cb)).unwrap();
+        handle.join().unwrap();
+
+        let got = events.borrow().clone();
+        assert!(!got.is_empty());
+        for idx in 0..4usize {
+            let per_file: Vec<_> = got.iter().filter(|p| p.file_index == idx).collect();
+            assert!(per_file.len() >= 2, "file {idx}: {per_file:?}");
+            assert!(per_file.iter().all(|p| p.file_count == 4));
+            assert_eq!(per_file.first().unwrap().bytes_done, 0);
+            let last = per_file.last().unwrap();
+            assert_eq!(Some(last.bytes_done), last.bytes_total);
+            assert!(
+                per_file
+                    .windows(2)
+                    .all(|w| w[0].bytes_done <= w[1].bytes_done)
+            );
+        }
+        assert!(got.windows(2).all(|w| w[0].file_index <= w[1].file_index));
+        assert_eq!(got[0].file_name, "inference.onnx");
+
+        // Everything is cached and verified now: no server, no notifications.
+        events.borrow_mut().clear();
+        let offline = ModelStoreContext {
+            download_base_url: "http://127.0.0.1:9".to_string(),
+            ..ctx
+        };
+        resolve_model_paths_with_progress(OcrModelVariant::Small, &offline, Some(&cb)).unwrap();
+        assert!(events.borrow().is_empty());
     }
 }

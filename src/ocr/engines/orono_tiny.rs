@@ -4,8 +4,8 @@ use image::DynamicImage;
 use orono_tiny::{OronoConfig, OronoOcr, TextLine};
 
 use crate::ocr::engine::EngineDescriptor;
-use crate::ocr::model_store::OcrModelSource;
-use crate::ocr::orono_model_store::{OronoStoreContext, resolve_orono_model_dir};
+use crate::ocr::model_store::{ModelProgressFn, OcrModelSource};
+use crate::ocr::orono_model_store::{OronoStoreContext, resolve_orono_model_dir_with_progress};
 use crate::ocr::{OcrBackend, OcrOptions, OcrRawLine};
 use crate::{PdfukeiError, Result};
 
@@ -23,9 +23,13 @@ pub const DESCRIPTOR: EngineDescriptor = EngineDescriptor {
     build: build_backend,
 };
 
-fn build_backend(options: &OcrOptions, _variant: &str) -> Result<Box<dyn OcrBackend>> {
+fn build_backend(
+    options: &OcrOptions,
+    _variant: &str,
+    progress: Option<ModelProgressFn<'_>>,
+) -> Result<Box<dyn OcrBackend>> {
     let ctx = OronoStoreContext::from_process_env(options.model_dir.clone());
-    let resolved = resolve_orono_model_dir(&ctx)?;
+    let resolved = resolve_orono_model_dir_with_progress(&ctx, progress)?;
     Ok(Box::new(OronoBackend::from_dir(
         &resolved.dir,
         resolved.source,

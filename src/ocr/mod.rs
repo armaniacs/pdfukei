@@ -17,11 +17,11 @@ use crate::geometry::PdfRect;
 use crate::splitter::{OutputPageLayout, SplitOptions, split_pdf_bytes};
 use crate::{PdfukeiError, Result};
 
-pub use engine::{DEFAULT_ENGINE_ID, EngineDescriptor, build_backend};
+pub use engine::{DEFAULT_ENGINE_ID, EngineDescriptor, build_backend, build_backend_with_progress};
 pub use engines::pp_ocrv6::PureOnnxOcrBackend;
 pub use model_store::{
-    ModelStoreContext, OcrModelSource, OcrModelVariant, OfficialModelAsset, ResolvedModelPaths,
-    resolve_model_paths,
+    ModelDownloadProgress, ModelStoreContext, OcrModelSource, OcrModelVariant, OfficialModelAsset,
+    ResolvedModelPaths, resolve_model_paths,
 };
 pub use reading_order::{OcrRawLine, OcrTextLine, filter_and_sort_lines};
 pub use render::{DEFAULT_OCR_DPI, RenderedOcrPage, render_split_document_pages};

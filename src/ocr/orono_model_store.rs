@@ -14,9 +14,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[cfg(test)]
+use crate::ocr::model_store::ModelDownloadProgress;
 use crate::ocr::model_store::{
-    ENV_OCR_MODEL_DIR, ModelStoreContext, OcrModelSource, build_http_agent,
-    compute_file_sha256_hex, download_and_verify_atomic, verify_optional_sha256_manifest,
+    ENV_OCR_MODEL_DIR, ModelProgressFn, ModelStoreContext, OcrModelSource, build_http_agent,
+    compute_file_sha256_hex, download_asset_with_progress, verify_optional_sha256_manifest,
 };
 use crate::{PdfukeiError, Result};
 
@@ -161,12 +163,16 @@ fn validate_explicit_or_env_dir(root: &Path, label: &str) -> Result<PathBuf> {
     Ok(dir)
 }
 
-fn ensure_cached(cache_root: &Path, ctx: &OronoStoreContext) -> Result<ResolvedOronoModel> {
+fn ensure_cached(
+    cache_root: &Path,
+    ctx: &OronoStoreContext,
+    progress: Option<ModelProgressFn<'_>>,
+) -> Result<ResolvedOronoModel> {
     let dir = cache_root.join(ORONO_SUBDIR);
     let base_url = ctx.download_base_url.trim_end_matches('/');
     let mut agent: Option<ureq::Agent> = None;
 
-    for asset in &ORONO_ASSETS {
+    for (file_index, asset) in ORONO_ASSETS.iter().enumerate() {
         let expected_sha = ctx
             .expected_hashes_override
             .as_ref()
@@ -196,7 +202,15 @@ fn ensure_cached(cache_root: &Path, ctx: &OronoStoreContext) -> Result<ResolvedO
         })?;
         let http = agent.get_or_insert_with(|| build_http_agent(Duration::from_secs(120)));
         let url = format!("{base_url}/{}", asset.file_name);
-        download_and_verify_atomic(http, &url, &target, expected_sha)?;
+        download_asset_with_progress(
+            http,
+            &url,
+            &target,
+            expected_sha,
+            file_index,
+            ORONO_ASSETS.len(),
+            progress,
+        )?;
     }
 
     validate_files(&dir)?;
@@ -208,6 +222,14 @@ fn ensure_cached(cache_root: &Path, ctx: &OronoStoreContext) -> Result<ResolvedO
 
 /// Resolve the directory to pass to `OronoOcr::from_dir`.
 pub fn resolve_orono_model_dir(ctx: &OronoStoreContext) -> Result<ResolvedOronoModel> {
+    resolve_orono_model_dir_with_progress(ctx, None)
+}
+
+/// [`resolve_orono_model_dir`] reporting download progress; cached files produce no notifications.
+pub fn resolve_orono_model_dir_with_progress(
+    ctx: &OronoStoreContext,
+    progress: Option<ModelProgressFn<'_>>,
+) -> Result<ResolvedOronoModel> {
     if let Some(dir) = &ctx.explicit_dir {
         return Ok(ResolvedOronoModel {
             dir: validate_explicit_or_env_dir(dir, "--ocr-model-dir")?,
@@ -237,7 +259,7 @@ pub fn resolve_orono_model_dir(ctx: &OronoStoreContext) -> Result<ResolvedOronoM
                 .to_string(),
         )
     })?;
-    ensure_cached(cache_root, ctx)
+    ensure_cached(cache_root, ctx, progress)
 }
 
 #[cfg(test)]
@@ -513,5 +535,44 @@ mod tests {
         c.expected_hashes_override = Some(hashes);
         let r = resolve_orono_model_dir(&c).unwrap();
         assert_eq!(r.source, OcrModelSource::Cache);
+    }
+
+    #[test]
+    fn download_reports_progress_per_file_and_cache_hit_is_silent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let server_root = tmp.path().join("server");
+        let valid = populate(&server_root, b"srv");
+        let (addr, handle) = serve(server_root, 4);
+
+        let mut c = ctx(tmp.path());
+        c.download_base_url = format!("http://{addr}");
+        c.allow_download = true;
+        c.expected_hashes_override = Some(valid);
+
+        let events = std::cell::RefCell::new(Vec::<ModelDownloadProgress>::new());
+        let cb = |p: &ModelDownloadProgress| events.borrow_mut().push(p.clone());
+        resolve_orono_model_dir_with_progress(&c, Some(&cb)).unwrap();
+        handle.join().unwrap();
+
+        let got = events.borrow().clone();
+        for (idx, asset) in ORONO_ASSETS.iter().enumerate() {
+            let per_file: Vec<_> = got.iter().filter(|p| p.file_index == idx).collect();
+            assert!(per_file.len() >= 2, "{}: {per_file:?}", asset.file_name);
+            assert!(per_file.iter().all(|p| p.file_count == 4));
+            assert!(per_file.iter().all(|p| p.file_name == asset.file_name));
+            assert_eq!(per_file.first().unwrap().bytes_done, 0);
+            let last = per_file.last().unwrap();
+            assert_eq!(Some(last.bytes_done), last.bytes_total);
+            assert!(
+                per_file
+                    .windows(2)
+                    .all(|w| w[0].bytes_done <= w[1].bytes_done)
+            );
+        }
+
+        events.borrow_mut().clear();
+        c.download_base_url = "http://127.0.0.1:9".to_string();
+        resolve_orono_model_dir_with_progress(&c, Some(&cb)).unwrap();
+        assert!(events.borrow().is_empty());
     }
 }

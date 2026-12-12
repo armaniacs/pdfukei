@@ -5,7 +5,8 @@ use pure_onnx_ocr::{OcrEngine, OcrEngineBuilder, min_area_quad};
 
 use crate::ocr::engine::{DEFAULT_ENGINE_ID, EngineDescriptor};
 use crate::ocr::model_store::{
-    ModelStoreContext, OcrModelSource, OcrModelVariant, ResolvedModelPaths, resolve_model_paths,
+    ModelProgressFn, ModelStoreContext, OcrModelSource, OcrModelVariant, ResolvedModelPaths,
+    resolve_model_paths_with_progress,
 };
 use crate::ocr::{DEFAULT_OCR_DET_LIMIT_SIDE_LEN, OcrBackend, OcrOptions, OcrRawLine};
 use crate::{PdfukeiError, Result};
@@ -18,10 +19,14 @@ pub const DESCRIPTOR: EngineDescriptor = EngineDescriptor {
     build: build_backend,
 };
 
-fn build_backend(options: &OcrOptions, variant: &str) -> Result<Box<dyn OcrBackend>> {
+fn build_backend(
+    options: &OcrOptions,
+    variant: &str,
+    progress: Option<ModelProgressFn<'_>>,
+) -> Result<Box<dyn OcrBackend>> {
     let variant: OcrModelVariant = variant.parse()?;
     let ctx = ModelStoreContext::from_process_env(options.model_dir.clone());
-    let resolved = resolve_model_paths(variant, &ctx)?;
+    let resolved = resolve_model_paths_with_progress(variant, &ctx, progress)?;
     Ok(Box::new(PureOnnxOcrBackend::from_resolved(&resolved)?))
 }
 

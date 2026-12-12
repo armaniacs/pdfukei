@@ -1,5 +1,6 @@
 //! OCR engine registry: engine id -> model variants -> backend factory.
 
+use super::model_store::ModelProgressFn;
 use super::{OcrBackend, OcrOptions};
 use crate::{PdfukeiError, Result};
 
@@ -10,7 +11,10 @@ pub const DEFAULT_ENGINE_ID: &str = "pp-ocrv6";
 pub const ENV_OCR_ENGINE: &str = "PDFUKEI_OCR_ENGINE";
 
 /// Builds a ready-to-run backend for an already-validated `variant`.
-pub type BackendFactory = fn(&OcrOptions, &str) -> Result<Box<dyn OcrBackend>>;
+///
+/// `progress` receives model download notifications; factories that download nothing ignore it.
+pub type BackendFactory =
+    fn(&OcrOptions, &str, Option<ModelProgressFn<'_>>) -> Result<Box<dyn OcrBackend>>;
 
 /// Static description of one OCR engine compiled into this build.
 #[derive(Clone, Copy)]
@@ -64,14 +68,31 @@ pub fn build_backend_in(
     registry: &[EngineDescriptor],
     options: &OcrOptions,
 ) -> Result<Box<dyn OcrBackend>> {
+    build_backend_in_with_progress(registry, options, None)
+}
+
+/// [`build_backend_in`] reporting model download progress to `progress`.
+pub fn build_backend_in_with_progress(
+    registry: &[EngineDescriptor],
+    options: &OcrOptions,
+    progress: Option<ModelProgressFn<'_>>,
+) -> Result<Box<dyn OcrBackend>> {
     options.validate_bounds()?;
     let (desc, variant) = resolve_engine(registry, &options.engine, options.model.as_deref())?;
-    (desc.build)(options, variant)
+    (desc.build)(options, variant, progress)
 }
 
 /// Build the backend selected by `options.engine` / `options.model` from the compiled-in registry.
 pub fn build_backend(options: &OcrOptions) -> Result<Box<dyn OcrBackend>> {
-    build_backend_in(&registry(), options)
+    build_backend_with_progress(options, None)
+}
+
+/// [`build_backend`] reporting model download progress to `progress`.
+pub fn build_backend_with_progress(
+    options: &OcrOptions,
+    progress: Option<ModelProgressFn<'_>>,
+) -> Result<Box<dyn OcrBackend>> {
+    build_backend_in_with_progress(&registry(), options, progress)
 }
 
 /// Human-readable engine list printed by `--list-ocr-engines`.
@@ -95,6 +116,7 @@ pub(crate) mod test_support {
 
     use super::*;
     use crate::ocr::OcrRawLine;
+    use crate::ocr::model_store::ModelDownloadProgress;
 
     pub struct DummyBackend {
         variant: String,
@@ -120,7 +142,20 @@ pub(crate) mod test_support {
         }
     }
 
-    fn build_dummy(_options: &OcrOptions, variant: &str) -> Result<Box<dyn OcrBackend>> {
+    fn build_dummy(
+        _options: &OcrOptions,
+        variant: &str,
+        progress: Option<ModelProgressFn<'_>>,
+    ) -> Result<Box<dyn OcrBackend>> {
+        if let Some(report) = progress {
+            report(&ModelDownloadProgress {
+                file_name: "dummy.bin".to_string(),
+                file_index: 0,
+                file_count: 1,
+                bytes_done: 0,
+                bytes_total: None,
+            });
+        }
         Ok(Box::new(DummyBackend {
             variant: variant.to_string(),
         }))
@@ -193,6 +228,23 @@ mod tests {
         let backend = build_backend_in(&[DUMMY], &opts).unwrap();
         assert_eq!(backend.engine_id(), "dummy");
         assert_eq!(backend.model_variant(), "big");
+    }
+
+    #[test]
+    fn build_backend_in_with_progress_passes_callback_to_factory() {
+        let opts = OcrOptions {
+            engine: "dummy".to_string(),
+            ..OcrOptions::default()
+        };
+        let seen = std::cell::RefCell::new(Vec::new());
+        let cb = |p: &super::super::model_store::ModelDownloadProgress| {
+            seen.borrow_mut().push(p.file_name.clone());
+        };
+        build_backend_in_with_progress(&[DUMMY], &opts, Some(&cb)).unwrap();
+        assert_eq!(*seen.borrow(), vec!["dummy.bin".to_string()]);
+
+        build_backend_in_with_progress(&[DUMMY], &opts, None).unwrap();
+        assert_eq!(seen.borrow().len(), 1);
     }
 
     #[test]
