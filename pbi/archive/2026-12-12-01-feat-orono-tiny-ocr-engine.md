@@ -113,9 +113,9 @@ grep -rni "orono" src/ gui/src-tauri/src/ tests/ Cargo.toml
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] E2E・統合・単体のテストが揃っている
-- [ ] コードレビュー完了
-- [ ] リファクタリング完了（グリーン後）
-- [ ] README と CHANGELOG を更新済み
-- [ ] `make ci` が通る
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] E2E・統合・単体のテストが揃っている
+- [x] コードレビュー完了
+- [x] リファクタリング完了（グリーン後）
+- [x] README と CHANGELOG を更新済み
+- [x] `make ci` が通る
