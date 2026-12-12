@@ -24,7 +24,10 @@ use pdfukei::cli::{
 use pdfukei::detector::{DirectionMode, PageOverride};
 use pdfukei::metadata::embed_ai_metadata;
 use pdfukei::ocr::engine::DEFAULT_ENGINE_ID;
-use pdfukei::ocr::{OcrOptions, build_backend, extract_ocr_on_split_document_with_progress};
+use pdfukei::ocr::{
+    ModelDownloadProgress, OcrOptions, build_backend, build_backend_with_progress,
+    extract_ocr_on_split_document_with_progress,
+};
 use pdfukei::pdf_text::{
     TextEmbedMode, embed_transparent_text_layer, extract_document_text, page_text_presence,
 };
@@ -462,7 +465,7 @@ fn compute_progress_percent(
     }
     let (in_file, cap): (f64, u8) = match stage {
         "done" | "error" => (1.0, 100),
-        "ocr" => {
+        "ocr" | "model" => {
             let frac = match (page_done, page_total) {
                 (Some(done), Some(total)) if total > 0 => (done.min(total) as f64) / (total as f64),
                 _ => 0.0,
@@ -475,6 +478,48 @@ fn compute_progress_percent(
     let ratio = ((idx as f64) + in_file) / (total_files as f64);
     let pct = (ratio * 100.0).round().clamp(0.0, 100.0) as u8;
     pct.min(cap)
+}
+
+/// Denominator of the `page_done`/`page_total` pair that encodes model download progress.
+const MODEL_PROGRESS_UNITS: usize = 1000;
+
+/// Overall model download fraction over all pinned files, as `0..=MODEL_PROGRESS_UNITS`.
+fn model_download_units(p: &ModelDownloadProgress) -> usize {
+    let within_file = match p.bytes_total {
+        Some(total) if total > 0 => (p.bytes_done as f64 / total as f64).clamp(0.0, 1.0),
+        _ => 0.0,
+    };
+    let fraction = if p.file_count == 0 {
+        0.0
+    } else {
+        ((p.file_index as f64 + within_file) / p.file_count as f64).clamp(0.0, 1.0)
+    };
+    (fraction * MODEL_PROGRESS_UNITS as f64).round() as usize
+}
+
+fn format_model_download_message(
+    idx: usize,
+    total_files: usize,
+    p: &ModelDownloadProgress,
+) -> String {
+    const MIB: f64 = 1024.0 * 1024.0;
+    let mut detail = format!("{}/{}ファイル", p.file_index + 1, p.file_count);
+    if let Some(total) = p.bytes_total {
+        detail.push_str(&format!(
+            "・{:.1}/{:.1} MB",
+            p.bytes_done as f64 / MIB,
+            total as f64 / MIB
+        ));
+    }
+    if total_files > 1 {
+        format!(
+            "OCRモデルを取得中 ({}/{total_files}件・{detail}): {}",
+            idx + 1,
+            p.file_name
+        )
+    } else {
+        format!("OCRモデルを取得中 ({detail}): {}", p.file_name)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -901,9 +946,25 @@ fn process_single_file(
     let mut ocr_result = None;
     if let Some(ocr_opts_gui) = ocr {
         let ocr_options = ocr_opts_gui.to_core()?;
-        let mut backend = build_backend(&ocr_options).map_err(format_gui_error)?;
         let app_handle = app.clone();
         let file_label = file_name.to_string();
+        let mut backend = build_backend_with_progress(
+            &ocr_options,
+            Some(&|p: &ModelDownloadProgress| {
+                emit_progress_with_pages(
+                    &app_handle,
+                    idx,
+                    total_files,
+                    Some(model_download_units(p)),
+                    Some(MODEL_PROGRESS_UNITS),
+                    file_str,
+                    &file_label,
+                    "model",
+                    format_model_download_message(idx, total_files, p),
+                );
+            }),
+        )
+        .map_err(format_gui_error)?;
         let extracted = extract_ocr_on_split_document_with_progress(
             &mut doc,
             &report.output_layout,
@@ -1997,6 +2058,59 @@ mod tests {
             99
         );
         assert_eq!(compute_progress_percent(1, 2, "done", None, None), 100);
+    }
+
+    fn sample_download(index: usize, done: u64, total: Option<u64>) -> ModelDownloadProgress {
+        ModelDownloadProgress {
+            file_name: "koume_int8_light.onnx".to_string(),
+            file_index: index,
+            file_count: 4,
+            bytes_done: done,
+            bytes_total: total,
+        }
+    }
+
+    #[test]
+    fn model_stage_progress_is_monotonic_and_capped_at_99() {
+        let mb = 1024 * 1024;
+        let mut last = 0u8;
+        for index in 0..4 {
+            for step in 0..=4u64 {
+                let p = sample_download(index, step * mb, Some(4 * mb));
+                let units = model_download_units(&p);
+                let pct = compute_progress_percent(0, 1, "model", Some(units), Some(1000));
+                assert!(pct >= last, "{index}/{step}: {pct} < {last}");
+                assert!(pct <= 99);
+                last = pct;
+            }
+        }
+        assert_eq!(last, 99);
+        assert_eq!(model_download_units(&sample_download(0, 0, Some(10))), 0);
+        assert_eq!(model_download_units(&sample_download(1, 5, Some(10))), 375);
+        assert_eq!(
+            model_download_units(&sample_download(3, 10, Some(10))),
+            1000
+        );
+        assert_eq!(model_download_units(&sample_download(2, 7, None)), 500);
+        assert_eq!(model_download_units(&sample_download(0, 99, Some(10))), 250);
+    }
+
+    #[test]
+    fn model_download_message_shows_file_position_and_megabytes() {
+        let mb = 1024 * 1024;
+        let p = sample_download(1, 12 * mb + mb / 4, Some(22 * mb));
+        assert_eq!(
+            format_model_download_message(0, 1, &p),
+            "OCRモデルを取得中 (2/4ファイル・12.2/22.0 MB): koume_int8_light.onnx"
+        );
+        assert_eq!(
+            format_model_download_message(1, 3, &p),
+            "OCRモデルを取得中 (2/3件・2/4ファイル・12.2/22.0 MB): koume_int8_light.onnx"
+        );
+        assert_eq!(
+            format_model_download_message(0, 1, &sample_download(0, 5, None)),
+            "OCRモデルを取得中 (1/4ファイル): koume_int8_light.onnx"
+        );
     }
 
     #[test]
