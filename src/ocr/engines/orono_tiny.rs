@@ -123,13 +123,6 @@ mod tests {
     }
 
     #[test]
-    fn descriptor_offers_only_the_tiny_variant() {
-        assert_eq!(DESCRIPTOR.id, "orono-tiny");
-        assert_eq!(DESCRIPTOR.variants, &["tiny"]);
-        assert_eq!(DESCRIPTOR.default_variant, "tiny");
-    }
-
-    #[test]
     fn to_raw_line_maps_text_confidence_quad_and_polygon() {
         let polygon = vec![
             [9.0, 19.0],

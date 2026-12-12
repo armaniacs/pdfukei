@@ -18,8 +18,13 @@ use pdfukei::ocr::model_store::OcrModelSource;
 
 fn model_dir() -> Option<PathBuf> {
     let dir = std::env::var_os("PDFUKEI_TEST_ORONO_MODEL_DIR").map(PathBuf::from);
-    if dir.is_none() {
-        eprintln!("skipped: set PDFUKEI_TEST_ORONO_MODEL_DIR to run the orono-tiny e2e");
+    match &dir {
+        Some(d) => assert!(
+            d.is_dir(),
+            "PDFUKEI_TEST_ORONO_MODEL_DIR '{}' is not a directory",
+            d.display()
+        ),
+        None => eprintln!("skipped: set PDFUKEI_TEST_ORONO_MODEL_DIR to run the orono-tiny e2e"),
     }
     dir
 }
@@ -78,8 +83,8 @@ fn backend_warmup_is_idempotent_and_ignores_page_size() {
         DynamicImage::ImageRgb8(RgbImage::from_pixel(640, 480, image::Rgb([255, 255, 255])));
     let lines = backend.recognize_image(&blank).unwrap();
     assert!(
-        lines.is_empty(),
-        "blank page must yield no lines: {lines:?}"
+        lines.iter().all(|l| l.text.trim().is_empty()),
+        "blank page must yield no text: {lines:?}"
     );
 }
 

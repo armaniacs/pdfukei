@@ -146,10 +146,15 @@ fn validate_explicit_or_env_dir(root: &Path, label: &str) -> Result<PathBuf> {
     }
     verify_optional_sha256_manifest(root)?;
     let dir = find_layout(root).ok_or_else(|| {
+        let missing: Vec<&str> = ORONO_ASSETS
+            .iter()
+            .map(|a| a.file_name)
+            .filter(|name| !root.join(name).is_file())
+            .collect();
         PdfukeiError::OcrModel(format!(
-            "{label} '{}' does not contain the orono-tiny model files ({}), directly or under '{ORONO_SUBDIR}/'",
+            "{label} '{}' does not contain the orono-tiny model files (missing: {}), directly or under '{ORONO_SUBDIR}/'",
             root.display(),
-            ORONO_ASSETS.map(|a| a.file_name).join(", "),
+            missing.join(", "),
         ))
     })?;
     validate_files(&dir)?;
@@ -479,7 +484,7 @@ mod tests {
         for asset in &ORONO_ASSETS {
             assert!(r.dir.join(asset.file_name).is_file(), "{}", asset.file_name);
         }
-        let _ = handle.join();
+        handle.join().expect("test HTTP server thread panicked");
     }
 
     /// Guards against the digests above drifting from those the pinned crate verifies.
