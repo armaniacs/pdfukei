@@ -35,6 +35,8 @@ clap = { version = "4", features = ["derive"] }
 hayro = "0.9"
 image = { version = "0.25", default-features = false, features = ["png"] }
 lopdf = "0.47"
+# Exact pin: model digests are duplicated in src/ocr/orono_model_store.rs and must be re-pinned together with this version.
+orono-tiny = "=0.1.1"
 pure-onnx-ocr = "0.3.2"
 rayon = "1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
@@ -45,3 +47,8 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 
 [dev-dependencies]
 tempfile = "3"
+
+# Keep dev artifacts small: full DWARF debuginfo was the main target/ bloat.
+# Backtraces keep file:line; lldb variable inspection is reduced while this is on.
+[profile.dev]
+debug = "line-tables-only"

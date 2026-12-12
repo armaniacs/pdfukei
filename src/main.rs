@@ -17,7 +17,8 @@ use pdfukei::cli::{
 };
 use pdfukei::metadata::embed_ai_metadata;
 use pdfukei::ocr::{
-    OcrBackend, OcrDocumentResult, OcrOptions, build_backend, extract_ocr_on_split_document,
+    ModelDownloadProgress, OcrBackend, OcrDocumentResult, OcrOptions, build_backend_with_progress,
+    extract_ocr_on_split_document,
 };
 use pdfukei::pdf_text::{
     TextEmbedMode, TextLayerPage, embed_transparent_text_layer, extract_document_text,
@@ -28,6 +29,46 @@ use pdfukei::splitter::{SplitOptions, SplitReport, save_split_document, split_pd
 
 /// Reusable OCR backend borrowed across pages and batch files.
 type OcrBackendSlot<'a> = Option<&'a mut (dyn OcrBackend + 'static)>;
+
+const MIB: f64 = 1024.0 * 1024.0;
+
+/// Progress step (10% of the file, or 8 MiB when the size is unknown) used to throttle stderr lines.
+fn download_progress_step(p: &ModelDownloadProgress) -> u64 {
+    match p.bytes_total {
+        Some(total) if total > 0 => p.bytes_done * 10 / total,
+        _ => p.bytes_done / (8 * 1024 * 1024),
+    }
+}
+
+fn format_download_progress(p: &ModelDownloadProgress) -> String {
+    let amount = match p.bytes_total {
+        Some(total) => format!(
+            "{:.1}/{:.1} MB",
+            p.bytes_done as f64 / MIB,
+            total as f64 / MIB
+        ),
+        None => format!("{:.1} MB", p.bytes_done as f64 / MIB),
+    };
+    format!(
+        "Downloading OCR model: {} ({}/{}) {amount}",
+        p.file_name,
+        p.file_index + 1,
+        p.file_count
+    )
+}
+
+/// Build the OCR backend, printing model download progress to stderr (stdout carries the results).
+fn build_backend_reporting_downloads(ocr_options: &OcrOptions) -> Result<Box<dyn OcrBackend>> {
+    let last_printed = std::cell::Cell::new(None::<(usize, u64)>);
+    let report = |p: &ModelDownloadProgress| {
+        let key = (p.file_index, download_progress_step(p));
+        if last_printed.get() != Some(key) {
+            last_printed.set(Some(key));
+            eprintln!("{}", format_download_progress(p));
+        }
+    };
+    Ok(build_backend_with_progress(ocr_options, Some(&report))?)
+}
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -46,7 +87,7 @@ fn main() -> Result<()> {
     }
 
     let mut ocr_backend = if cli.ocr {
-        Some(build_backend(&ocr_options)?)
+        Some(build_backend_reporting_downloads(&ocr_options)?)
     } else {
         None
     };
@@ -727,4 +768,43 @@ fn split_summary_json(
         "effective_rtl": report.effective_rtl,
         "direction_reason": report.direction_reason,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn progress(done: u64, total: Option<u64>) -> ModelDownloadProgress {
+        ModelDownloadProgress {
+            file_name: "koume_int8_light.onnx".to_string(),
+            file_index: 1,
+            file_count: 4,
+            bytes_done: done,
+            bytes_total: total,
+        }
+    }
+
+    #[test]
+    fn download_line_shows_file_position_and_megabytes() {
+        let total = 22 * 1024 * 1024;
+        assert_eq!(
+            format_download_progress(&progress(total / 2, Some(total))),
+            "Downloading OCR model: koume_int8_light.onnx (2/4) 11.0/22.0 MB"
+        );
+        assert_eq!(
+            format_download_progress(&progress(1024 * 1024, None)),
+            "Downloading OCR model: koume_int8_light.onnx (2/4) 1.0 MB"
+        );
+    }
+
+    #[test]
+    fn download_step_throttles_to_ten_percent_steps() {
+        let total = 100;
+        assert_eq!(download_progress_step(&progress(0, Some(total))), 0);
+        assert_eq!(download_progress_step(&progress(9, Some(total))), 0);
+        assert_eq!(download_progress_step(&progress(10, Some(total))), 1);
+        assert_eq!(download_progress_step(&progress(100, Some(total))), 10);
+        assert_eq!(download_progress_step(&progress(5 << 20, None)), 0);
+        assert_eq!(download_progress_step(&progress(9 << 20, None)), 1);
+    }
 }

@@ -165,7 +165,7 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <tr>
 <td><code>--ocr</code></td>
 <td>-</td>
-<td>Run on-device Japanese OCR (PP-OCRv6) on each output page (inspect with --dry-run --format json)</td>
+<td>Run on-device Japanese OCR on each output page (engine: --ocr-engine; inspect with --dry-run --format json)</td>
 </tr>
 <tr>
 <td><code>--ocr-engine &lt;ID&gt;</code></td>
@@ -180,12 +180,12 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <tr>
 <td><code>--ocr-model &lt;VARIANT&gt;</code></td>
 <td>engine default</td>
-<td>Model variant within the selected engine (pp-ocrv6: medium ~139MB, default higher accuracy / small ~31MB, lightweight)</td>
+<td>Model variant within the selected engine (pp-ocrv6: medium ~139MB, default higher accuracy / small ~31MB, lightweight; orono-tiny: tiny only, ~22MB, for mixed vertical and horizontal text)</td>
 </tr>
 <tr>
 <td><code>--ocr-model-dir &lt;DIR&gt;</code></td>
 <td>-</td>
-<td>Explicit directory with the selected engine's ONNX models (pp-ocrv6: det/ and rec/; otherwise bundled then OS cache)</td>
+<td>Explicit directory with the selected engine's ONNX models (pp-ocrv6: det/ and rec/; orono-tiny: the four model files (koume_int8_light.onnx, kibinago_v_int8.onnx, kibinago_h_int8.onnx, vocab.json), directly or under orono-tiny/; otherwise bundled then OS cache, downloading and verifying SHA-256 on first use)</td>
 </tr>
 <tr>
 <td><code>--ocr-min-score &lt;FLOAT&gt;</code></td>

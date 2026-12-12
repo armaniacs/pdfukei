@@ -115,7 +115,7 @@ pub struct Cli {
     #[arg(long, value_delimiter = ',')]
     pub drop_pages: Vec<usize>,
 
-    /// Run on-device Japanese OCR (PP-OCRv6) on each output page
+    /// Run on-device Japanese OCR on each output page (engine: --ocr-engine)
     #[arg(long)]
     pub ocr: bool,
 
@@ -131,7 +131,7 @@ pub struct Cli {
     #[arg(long)]
     pub list_ocr_engines: bool,
 
-    /// Explicit directory containing the selected engine's ONNX models (PP-OCRv6: `det/` and `rec/`)
+    /// Explicit directory containing the selected engine's ONNX models (PP-OCRv6: `det/` and `rec/`; orono-tiny: the four model files)
     #[arg(long, value_name = "DIR")]
     pub ocr_model_dir: Option<PathBuf>,
 

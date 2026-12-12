@@ -1,0 +1,158 @@
+//! Orono Tiny engine backed by the `orono-tiny` crate (`tract` runtime, pure Rust).
+
+use image::DynamicImage;
+use orono_tiny::{OronoConfig, OronoOcr, TextLine};
+
+use crate::ocr::engine::EngineDescriptor;
+use crate::ocr::model_store::{ModelProgressFn, OcrModelSource};
+use crate::ocr::orono_model_store::{OronoStoreContext, resolve_orono_model_dir_with_progress};
+use crate::ocr::{OcrBackend, OcrOptions, OcrRawLine};
+use crate::{PdfukeiError, Result};
+
+/// Registry id of this engine.
+pub const ENGINE_ID: &str = "orono-tiny";
+
+/// The only model variant upstream publishes.
+pub const VARIANT: &str = "tiny";
+
+/// Registry entry for Orono Tiny.
+pub const DESCRIPTOR: EngineDescriptor = EngineDescriptor {
+    id: ENGINE_ID,
+    variants: &[VARIANT],
+    default_variant: VARIANT,
+    build: build_backend,
+};
+
+fn build_backend(
+    options: &OcrOptions,
+    _variant: &str,
+    progress: Option<ModelProgressFn<'_>>,
+) -> Result<Box<dyn OcrBackend>> {
+    let ctx = OronoStoreContext::from_process_env(options.model_dir.clone());
+    let resolved = resolve_orono_model_dir_with_progress(&ctx, progress)?;
+    Ok(Box::new(OronoBackend::from_dir(
+        &resolved.dir,
+        resolved.source,
+    )?))
+}
+
+/// `OcrBackend` over one [`OronoOcr`] instance reused across pages.
+pub struct OronoBackend {
+    ocr: OronoOcr,
+    source: OcrModelSource,
+    warmed_up: bool,
+}
+
+impl OronoBackend {
+    /// Load the four model files from `dir` (digests are verified by `orono-tiny`).
+    pub fn from_dir(dir: &std::path::Path, source: OcrModelSource) -> Result<Self> {
+        let ocr = OronoOcr::from_dir(dir, OronoConfig::default())
+            .map_err(|e| PdfukeiError::OcrModel(format!("Failed to initialize orono-tiny: {e}")))?;
+        Ok(Self {
+            ocr,
+            source,
+            warmed_up: false,
+        })
+    }
+}
+
+/// Convert one upstream line into the engine-neutral raw line.
+pub fn to_raw_line(line: TextLine) -> OcrRawLine {
+    let quad = line.quad.map(|[x, y]| [f64::from(x), f64::from(y)]);
+    let mut polygon: Vec<[f64; 2]> = line
+        .polygon
+        .iter()
+        .map(|&[x, y]| [f64::from(x), f64::from(y)])
+        .collect();
+    // A contour below 4 points cannot outline a line; the rotated quad always can.
+    if polygon.len() < 4 {
+        polygon = quad.to_vec();
+    }
+    OcrRawLine {
+        text: line.text,
+        confidence: f64::from(line.recognition_confidence),
+        quad,
+        polygon,
+    }
+}
+
+impl OcrBackend for OronoBackend {
+    fn model_source(&self) -> OcrModelSource {
+        self.source
+    }
+
+    fn engine_id(&self) -> &str {
+        ENGINE_ID
+    }
+
+    fn model_variant(&self) -> &str {
+        VARIANT
+    }
+
+    fn warmup_once(&mut self, _width: u32, _height: u32) -> Result<()> {
+        // The detector always letterboxes onto a fixed 1024x1024 canvas, so the page size is irrelevant.
+        if !self.warmed_up {
+            self.ocr.warmup().map_err(|e| {
+                PdfukeiError::OcrInference(format!("OCR engine warmup failed: {e}"))
+            })?;
+            self.warmed_up = true;
+        }
+        Ok(())
+    }
+
+    fn recognize_image(&mut self, image: &DynamicImage) -> Result<Vec<OcrRawLine>> {
+        let lines = self
+            .ocr
+            .recognize(image)
+            .map_err(|e| PdfukeiError::OcrInference(e.to_string()))?;
+        Ok(lines.into_iter().map(to_raw_line).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use orono_tiny::Orientation;
+
+    use super::*;
+
+    fn sample_line(polygon: Vec<[f32; 2]>) -> TextLine {
+        TextLine {
+            text: "縦書き".to_string(),
+            orientation: Orientation::Vertical,
+            quad: [[10.0, 20.0], [30.0, 20.0], [30.0, 120.0], [10.0, 120.0]],
+            polygon,
+            detection_score: 0.9,
+            recognition_confidence: 0.75,
+        }
+    }
+
+    #[test]
+    fn to_raw_line_maps_text_confidence_quad_and_polygon() {
+        let polygon = vec![
+            [9.0, 19.0],
+            [31.0, 19.0],
+            [31.0, 121.0],
+            [9.0, 121.0],
+            [9.0, 70.0],
+        ];
+        let raw = to_raw_line(sample_line(polygon.clone()));
+        assert_eq!(raw.text, "縦書き");
+        assert_eq!(raw.confidence, f64::from(0.75_f32));
+        assert_eq!(
+            raw.quad,
+            [[10.0, 20.0], [30.0, 20.0], [30.0, 120.0], [10.0, 120.0]]
+        );
+        let expected: Vec<[f64; 2]> = polygon
+            .iter()
+            .map(|&[x, y]| [f64::from(x), f64::from(y)])
+            .collect();
+        assert_eq!(raw.polygon, expected);
+    }
+
+    #[test]
+    fn to_raw_line_falls_back_to_quad_when_polygon_is_degenerate() {
+        let raw = to_raw_line(sample_line(vec![[1.0, 2.0], [3.0, 4.0]]));
+        assert_eq!(raw.polygon.len(), 4);
+        assert_eq!(raw.polygon, raw.quad.to_vec());
+    }
+}
