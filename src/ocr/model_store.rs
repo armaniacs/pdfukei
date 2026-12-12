@@ -445,7 +445,7 @@ fn validate_stage_files(det_dir: &Path, rec_dir: &Path) -> Result<()> {
 }
 
 /// If `SHA256SUMS` or `SHA256SUMS.txt` exists in `root`, verify every listed relative file.
-fn verify_optional_sha256_manifest(root: &Path) -> Result<()> {
+pub(crate) fn verify_optional_sha256_manifest(root: &Path) -> Result<()> {
     for manifest_name in ["SHA256SUMS", "SHA256SUMS.txt"] {
         let manifest_path = root.join(manifest_name);
         if !manifest_path.is_file() {
@@ -563,7 +563,7 @@ pub(crate) fn build_http_agent(timeout: Duration) -> ureq::Agent {
     ureq::Agent::new_with_config(config)
 }
 
-fn download_and_verify_atomic(
+pub(crate) fn download_and_verify_atomic(
     agent: &ureq::Agent,
     url: &str,
     target_path: &Path,

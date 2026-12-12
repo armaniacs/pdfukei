@@ -3,6 +3,7 @@
 pub mod engine;
 pub mod engines;
 pub mod model_store;
+pub mod orono_model_store;
 pub mod reading_order;
 pub mod render;
 pub mod text_normalize;
