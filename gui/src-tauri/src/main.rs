@@ -1810,6 +1810,24 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_variant_message_lists_the_engines_own_variants() {
+        let msg = format_gui_error(PdfukeiError::UnsupportedOcrModel {
+            engine: "orono-tiny".to_string(),
+            variant: "large".to_string(),
+            supported: "tiny".to_string(),
+        });
+        assert!(msg.contains("orono-tiny"), "{msg}");
+        assert!(msg.contains("supported: tiny"), "{msg}");
+        assert!(!msg.contains("small / medium"), "{msg}");
+    }
+
+    #[test]
+    fn gui_lists_orono_tiny_alongside_pp_ocrv6() {
+        let ids: Vec<String> = list_ocr_engines().into_iter().map(|e| e.id).collect();
+        assert_eq!(ids, ["pp-ocrv6", "orono-tiny"]);
+    }
+
+    #[test]
     fn gui_ai_provider_parses_four_backends() {
         assert_eq!(parse_gui_ai_provider("auto").unwrap(), AiProvider::Auto);
         assert_eq!(parse_gui_ai_provider("apple").unwrap(), AiProvider::Apple);
