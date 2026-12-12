@@ -43,7 +43,7 @@ Scenario: 未対応の variant を指定する
 
 - [x] `registry()` に `orono-tiny`（variant `tiny`）が登録され、GUI のドロップダウンにも表示される（list_ocr_engines のテストで確認。GUI 実機は未確認）
 - [x] 既定エンジンは `pp-ocrv6` のまま変わらない
-- [x] `orono-tiny = "0.1.1"` の既定 feature（`tract`）のみに依存し、`ort` / `download` を有効にしていない
+- [x] `orono-tiny = "=0.1.1"` の既定 feature（`tract`）のみに依存し、`ort` / `download` を有効にしていない
 - [x] `tract-onnx`・`image`・`sha2` が `Cargo.lock` 上で重複バージョンにならない
 - [x] `--ocr-model-dir` で指定したディレクトリのモデルを SHA-256 検証のうえ使える（実モデルでの手動実行で確認。CI では PDFUKEI_TEST_ORONO_MODEL_DIR が無いとスキップ）
 - [x] `--list-ocr-engines`、README の `--ocr-model` / `--ocr-model-dir` の行、GUI のエラー文言が両エンジンに対応している
@@ -100,7 +100,7 @@ grep -rni "orono" src/ gui/src-tauri/src/ tests/ Cargo.toml
 1. `tests/e2e_ocr_engine.rs` に orono-tiny 指定の e2e を書き、失敗を確認する。あわせて、エンジンが 1 つ前提の既存アサーション（`--list-ocr-engines` の出力、`available: pp-ocrv6`）と `src/ocr/engine.rs` の `default_build_registers_only_pp_ocrv6` を、2 エンジン前提に直す。
 2. `model_store` のテストを書く（4 ファイルの取得、ダイジェスト不一致、`--ocr-model-dir`）。その後 `model_store` をエンジンごとの資産定義に一般化して通す。
 3. 変換とウォームアップの単体テストを書く。その後 `src/ocr/engines/orono_tiny.rs` を実装し、`registry()` に登録する。
-4. `Cargo.toml` に `orono-tiny = "0.1.1"` を追加する。`architecture_guard` と `Cargo.lock` の重複バージョンを確認する。
+4. `Cargo.toml` に `orono-tiny = "=0.1.1"` を追加する。`architecture_guard` と `Cargo.lock` の重複バージョンを確認する。
 5. GUI の variant エラーが `UnsupportedOcrModel`（エンジンが返す対応 variant 一覧つき）で報告され、`InvalidOcrModel` の文言（small / medium）に到達しないことを、`gui/src-tauri/src/main.rs` のテストで固定する。
 6. README のオプション表と CHANGELOG を更新する（`tests/cli_help_parity.rs`）。
 
