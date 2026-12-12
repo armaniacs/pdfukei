@@ -482,6 +482,24 @@ mod tests {
         let _ = handle.join();
     }
 
+    /// Guards against the digests above drifting from those the pinned crate verifies.
+    #[test]
+    fn pinned_crate_rejects_files_with_unexpected_digest_using_our_detector_digest() {
+        let tmp = tempfile::tempdir().unwrap();
+        populate(tmp.path(), b"dummy");
+        let err =
+            match orono_tiny::OronoOcr::from_dir(tmp.path(), orono_tiny::OronoConfig::default()) {
+                Ok(_) => panic!("dummy files must not load"),
+                Err(e) => e,
+            };
+        match err {
+            orono_tiny::OronoError::ChecksumMismatch { expected, .. } => {
+                assert_eq!(expected, ORONO_ASSETS[0].sha256_hex);
+            }
+            other => panic!("expected ChecksumMismatch, got {other:?}"),
+        }
+    }
+
     #[test]
     fn verified_cache_is_reused_without_network() {
         let tmp = tempfile::tempdir().unwrap();
