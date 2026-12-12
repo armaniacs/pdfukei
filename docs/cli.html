@@ -175,7 +175,7 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <tr>
 <td><code>--list-ocr-engines</code></td>
 <td>-</td>
-<td>このビルドに組み込まれた OCR エンジンをとそのバリアント・既定バリアントを一覧表示して終了（INPUT 不要）</td>
+<td>このビルドに組み込まれた OCR エンジンとそのバリアント・既定バリアントを一覧表示して終了（INPUT 不要）</td>
 </tr>
 <tr>
 <td><code>--ocr-model &lt;VARIANT&gt;</code></td>
@@ -185,7 +185,7 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <tr>
 <td><code>--ocr-model-dir &lt;DIR&gt;</code></td>
 <td>-</td>
-<td>選択中エンジンの ONNX モデル入りディレクトリを明示指定（pp-ocrv6 は det/ と rec/、orono-tiny は 4 ファイルを直接、または orono-tiny/ 配下に配置。未指定時は同梱→OS標準キャッシュの順に探索し、初回はダウンロードして SHA-256 を検証）</td>
+<td>選択中エンジンの ONNX モデル入りディレクトリを明示指定（pp-ocrv6 は det/ と rec/、orono-tiny は 4 ファイル（koume_int8_light.onnx / kibinago_v_int8.onnx / kibinago_h_int8.onnx / vocab.json）を直接、または orono-tiny/ 配下に配置。未指定時は同梱→OS標準キャッシュの順に探索し、初回はダウンロードして SHA-256 を検証）</td>
 </tr>
 <tr>
 <td><code>--ocr-min-score &lt;FLOAT&gt;</code></td>
