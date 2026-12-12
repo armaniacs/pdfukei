@@ -1,5 +1,7 @@
-//! On-device Japanese OCR pipeline (`pure-onnx-ocr` + `hayro` post-split rasterization).
+//! On-device Japanese OCR pipeline (pluggable engines + `hayro` post-split rasterization).
 
+pub mod engine;
+pub mod engines;
 pub mod model_store;
 pub mod reading_order;
 pub mod render;
@@ -9,12 +11,13 @@ use std::path::{Path, PathBuf};
 
 use image::DynamicImage;
 use lopdf::Document;
-use pure_onnx_ocr::{OcrEngine, OcrEngineBuilder, min_area_quad};
 
 use crate::geometry::PdfRect;
 use crate::splitter::{OutputPageLayout, SplitOptions, split_pdf_bytes};
 use crate::{PdfukeiError, Result};
 
+pub use engine::{DEFAULT_ENGINE_ID, EngineDescriptor, build_backend};
+pub use engines::pp_ocrv6::PureOnnxOcrBackend;
 pub use model_store::{
     ModelStoreContext, OcrModelSource, OcrModelVariant, OfficialModelAsset, ResolvedModelPaths,
     resolve_model_paths,
@@ -35,7 +38,10 @@ pub const DEFAULT_OCR_DET_LIMIT_SIDE_LEN: u32 = 1536;
 /// User-configurable options for on-device OCR extraction.
 #[derive(Debug, Clone)]
 pub struct OcrOptions {
-    pub model: OcrModelVariant,
+    /// Engine id from [`engine::registry`] (see [`DEFAULT_ENGINE_ID`]).
+    pub engine: String,
+    /// Model variant within `engine`; the engine default when `None`.
+    pub model: Option<String>,
     pub model_dir: Option<PathBuf>,
     pub min_score: f64,
     pub dpi: f32,
@@ -44,7 +50,8 @@ pub struct OcrOptions {
 impl Default for OcrOptions {
     fn default() -> Self {
         Self {
-            model: OcrModelVariant::default(),
+            engine: DEFAULT_ENGINE_ID.to_string(),
+            model: None,
             model_dir: None,
             min_score: DEFAULT_OCR_MIN_SCORE,
             dpi: DEFAULT_OCR_DPI,
@@ -53,8 +60,15 @@ impl Default for OcrOptions {
 }
 
 impl OcrOptions {
-    /// Validate confidence bounds (`0.0..=1.0`) and positive finite DPI.
+    /// Validate engine/variant against the compiled-in registry, then numeric bounds.
     pub fn validate(&self) -> Result<()> {
+        self.validate_bounds()?;
+        engine::resolve_engine(&engine::registry(), &self.engine, self.model.as_deref())?;
+        Ok(())
+    }
+
+    /// Validate confidence bounds (`0.0..=1.0`) and positive finite DPI only.
+    pub(crate) fn validate_bounds(&self) -> Result<()> {
         if !self.min_score.is_finite() || !(0.0..=1.0).contains(&self.min_score) {
             return Err(PdfukeiError::InvalidOcrMinScore(self.min_score));
         }
@@ -103,7 +117,8 @@ impl OcrPageResult {
 /// Document-level OCR extraction report across all post-split output pages.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OcrDocumentResult {
-    pub model: OcrModelVariant,
+    pub engine: String,
+    pub model: String,
     pub model_source: OcrModelSource,
     pub min_score: f64,
     pub total_lines: usize,
@@ -114,7 +129,8 @@ impl OcrDocumentResult {
     /// Serialize into the stable CLI/agent JSON schema under `"ocr"`.
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::json!({
-            "model": self.model.as_code(),
+            "engine": self.engine,
+            "model": self.model,
             "model_source": self.model_source.as_code(),
             "min_score": self.min_score,
             "total_lines": self.total_lines,
@@ -147,6 +163,16 @@ pub trait OcrBackend {
         OcrModelSource::CustomBackend
     }
 
+    /// Registry id of the engine behind this backend (`"custom"` for injected test doubles).
+    fn engine_id(&self) -> &str {
+        "custom"
+    }
+
+    /// Model variant label reported in results (`"custom"` for injected test doubles).
+    fn model_variant(&self) -> &str {
+        "custom"
+    }
+
     /// Warm up inference plans once for the first page's dimensions.
     fn warmup_once(&mut self, _width: u32, _height: u32) -> Result<()> {
         Ok(())
@@ -154,136 +180,6 @@ pub trait OcrBackend {
 
     /// Run detection + recognition on an upright RGB page image.
     fn recognize_image(&mut self, image: &DynamicImage) -> Result<Vec<OcrRawLine>>;
-}
-
-/// Production `pure-onnx-ocr` (`tract-onnx`) backend that initializes `OcrEngine` once,
-/// runs `warmup` once on the first page size, and reuses compiled plans across pages.
-pub struct PureOnnxOcrBackend {
-    engine: OcrEngine,
-    source: OcrModelSource,
-    warmed_up: bool,
-    warmup_count: usize,
-    run_count: usize,
-}
-
-impl PureOnnxOcrBackend {
-    /// Resolve model directories using [`ModelStoreContext::from_process_env`] and build [`OcrEngine`].
-    pub fn from_options(options: &OcrOptions) -> Result<Self> {
-        options.validate()?;
-        let ctx = ModelStoreContext::from_process_env(options.model_dir.clone());
-        let resolved = resolve_model_paths(options.model, &ctx)?;
-        Self::from_resolved(&resolved)
-    }
-
-    /// Build [`OcrEngine`] directly from already-resolved `det` and `rec` model directories.
-    pub fn from_resolved(resolved: &ResolvedModelPaths) -> Result<Self> {
-        let engine = OcrEngineBuilder::new()
-            .det_model_dir(&resolved.det_dir)
-            .rec_model_dir(&resolved.rec_dir)
-            .det_postprocess_from_model_config(true)
-            .det_limit_side_len(DEFAULT_OCR_DET_LIMIT_SIDE_LEN)
-            .build()
-            .map_err(|e| {
-                PdfukeiError::OcrModel(format!("Failed to initialize pure-onnx-ocr: {e}"))
-            })?;
-
-        Ok(Self {
-            engine,
-            source: resolved.source,
-            warmed_up: false,
-            warmup_count: 0,
-            run_count: 0,
-        })
-    }
-
-    /// Number of times `OcrEngine::warmup` was executed on this backend instance.
-    pub fn warmup_count(&self) -> usize {
-        self.warmup_count
-    }
-
-    /// Number of page images processed by this single `OcrEngine` instance.
-    pub fn run_count(&self) -> usize {
-        self.run_count
-    }
-}
-
-impl OcrBackend for PureOnnxOcrBackend {
-    fn model_source(&self) -> OcrModelSource {
-        self.source
-    }
-
-    fn warmup_once(&mut self, width: u32, height: u32) -> Result<()> {
-        if !self.warmed_up {
-            self.engine.warmup(width, height).map_err(|e| {
-                PdfukeiError::OcrInference(format!("OCR engine warmup failed: {e}"))
-            })?;
-            self.warmed_up = true;
-            self.warmup_count += 1;
-        }
-        Ok(())
-    }
-
-    fn recognize_image(&mut self, image: &DynamicImage) -> Result<Vec<OcrRawLine>> {
-        self.run_count += 1;
-        let results = self
-            .engine
-            .run_from_image(image)
-            .map_err(|e| PdfukeiError::OcrInference(e.to_string()))?;
-
-        let mut lines = Vec::with_capacity(results.len());
-        for r in results {
-            let mut polygon: Vec<[f64; 2]> = r
-                .bounding_box
-                .exterior()
-                .points()
-                .map(|p| [p.x(), p.y()])
-                .collect();
-            // `geo_types::Polygon` closes its exterior ring (last == first); strip duplicate tail if >= 5 pts.
-            if polygon.len() >= 5 && polygon.first() == polygon.last() {
-                polygon.pop();
-            }
-            if polygon.len() < 4 {
-                continue;
-            }
-
-            let quad = match min_area_quad(&r.bounding_box) {
-                Some(q) => [
-                    [q[0].0, q[0].1],
-                    [q[1].0, q[1].1],
-                    [q[2].0, q[2].1],
-                    [q[3].0, q[3].1],
-                ],
-                None => fallback_aabb_quad(&polygon),
-            };
-
-            lines.push(OcrRawLine {
-                text: r.text,
-                confidence: f64::from(r.confidence),
-                quad,
-                polygon,
-            });
-        }
-        Ok(lines)
-    }
-}
-
-fn fallback_aabb_quad(polygon: &[[f64; 2]]) -> [[f64; 2]; 4] {
-    let mut min_x = f64::INFINITY;
-    let mut min_y = f64::INFINITY;
-    let mut max_x = f64::NEG_INFINITY;
-    let mut max_y = f64::NEG_INFINITY;
-    for &[x, y] in polygon {
-        min_x = min_x.min(x);
-        min_y = min_y.min(y);
-        max_x = max_x.max(x);
-        max_y = max_y.max(y);
-    }
-    [
-        [min_x, min_y],
-        [max_x, min_y],
-        [max_x, max_y],
-        [min_x, max_y],
-    ]
 }
 
 /// Run spread splitting in memory and extract OCR across all resulting output pages from a PDF file.
@@ -298,13 +194,13 @@ pub fn extract_ocr_from_pdf_file(
         path: input.to_path_buf(),
         source,
     })?;
-    let mut backend = PureOnnxOcrBackend::from_options(ocr_options)?;
+    let mut backend = build_backend(ocr_options)?;
     let (mut split_doc, report) = split_pdf_bytes(raw_bytes, split_options)?;
     extract_ocr_on_split_document(
         &mut split_doc,
         &report.output_layout,
         ocr_options,
-        &mut backend,
+        &mut *backend,
     )
 }
 
@@ -377,7 +273,8 @@ pub fn extract_ocr_on_rendered_pages<B: OcrBackend + ?Sized>(
     }
 
     Ok(OcrDocumentResult {
-        model: ocr_options.model,
+        engine: backend.engine_id().to_string(),
+        model: backend.model_variant().to_string(),
         model_source: backend.model_source(),
         min_score: ocr_options.min_score,
         total_lines,
@@ -422,6 +319,61 @@ mod tests {
                 },
             ])
         }
+    }
+
+    #[test]
+    fn dummy_engine_flows_through_pipeline_and_json() {
+        use crate::ocr::engine::{build_backend_in, test_support::DUMMY};
+
+        let dummy_img = DynamicImage::ImageRgb8(RgbImage::new(200, 300));
+        let rendered = vec![RenderedOcrPage {
+            layout: OutputPageLayout {
+                output_page_number: 1,
+                source_input_page: 1,
+                crop_box: PdfRect::new(0.0, 0.0, 400.0, 600.0),
+                rotation: Rotation::Deg0,
+            },
+            image: dummy_img,
+            width_px: 200,
+            height_px: 300,
+        }];
+        let opts = OcrOptions {
+            engine: "dummy".to_string(),
+            ..OcrOptions::default()
+        };
+        let mut backend = build_backend_in(&[DUMMY], &opts).unwrap();
+        // Pipeline validation runs against the compiled-in registry, so it uses default options.
+        let res =
+            extract_ocr_on_rendered_pages(&rendered, &OcrOptions::default(), &mut *backend, None)
+                .unwrap();
+
+        assert_eq!(res.engine, "dummy");
+        assert_eq!(res.model, "tiny");
+        assert_eq!(res.total_lines, 1);
+        let json = res.to_json();
+        assert_eq!(json["engine"], "dummy");
+        assert_eq!(json["model"], "tiny");
+        assert_eq!(json["pages"][0]["text"], "dummy");
+    }
+
+    #[test]
+    fn options_validate_rejects_unknown_engine_and_variant() {
+        let bad_engine = OcrOptions {
+            engine: "nope".to_string(),
+            ..OcrOptions::default()
+        };
+        assert!(matches!(
+            bad_engine.validate(),
+            Err(PdfukeiError::UnknownOcrEngine { .. })
+        ));
+        let bad_variant = OcrOptions {
+            model: Some("xl".to_string()),
+            ..OcrOptions::default()
+        };
+        assert!(matches!(
+            bad_variant.validate(),
+            Err(PdfukeiError::UnsupportedOcrModel { .. })
+        ));
     }
 
     #[test]

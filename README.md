@@ -89,8 +89,10 @@ pdfukei [OPTIONS] <INPUT>...
 | `--drop-pages <PAGES>` | (なし) | カンマ区切り 1 始まりのページ番号を出力から強制削除（例: `1,10`） |
 | `--no-split` | `false` | 見開きの自動分割を行わず単ページ維持（単ページスキャンの OCR 用） |
 | `--ocr` | `false` | オンデバイス日本語 OCR（PP-OCRv6）を各出力ページに実行（`--dry-run --format json` で抽出結果を確認可） |
-| `--ocr-model <VARIANT>` | `medium` | OCR モデル（`medium`: 約139MB・既定の高精度 / `small`: 約31MB・軽量） |
-| `--ocr-model-dir <DIR>` | (なし) | PP-OCRv6 の ONNX モデル入りディレクトリを明示指定（未指定時は同梱→OS標準キャッシュの順に探索） |
+| `--ocr-engine <ID>` | `pp-ocrv6` | OCR エンジン ID（環境変数 `PDFUKEI_OCR_ENGINE` でも指定可。一覧は `--list-ocr-engines`） |
+| `--list-ocr-engines` | (なし) | このビルドに組み込まれた OCR エンジンをとそのバリアント・既定バリアントを一覧表示して終了（INPUT 不要） |
+| `--ocr-model <VARIANT>` | エンジン既定 | 選択したエンジン内のモデルバリアント（`pp-ocrv6` は `medium`: 約139MB・既定の高精度 / `small`: 約31MB・軽量） |
+| `--ocr-model-dir <DIR>` | (なし) | 選択中エンジンの ONNX モデル入りディレクトリを明示指定（`pp-ocrv6` は `det/` と `rec/`。未指定時は同梱→OS標準キャッシュの順に探索） |
 | `--ocr-min-score <FLOAT>` | `0.5` | OCR テキスト行を採用する信頼度のしきい値（範囲 `0.0..=1.0`、未満は除外） |
 | `--force-ocr` | `false` | 既存テキスト層を除去して OCR 透明テキストに置き換える（未指定時は既存テキスト層を保持） |
 | `--suggest-metadata` | `false` | AIメタデータ提案（ファイル名案・カテゴリ・要約）を出力し、実出力 PDF の XMP（`dc:subject` / `dc:description` / `pdf:Keywords`）と `/Info`（`/Keywords` / `/Subject`）にも埋め込む（`--dry-run --format json` の `metadata` オブジェクトでも確認可） |

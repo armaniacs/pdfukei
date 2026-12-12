@@ -19,6 +19,7 @@ import {
   extractOutputFilename,
   getSessionApiKey,
   loadAiSettings,
+  reconcileOcrSettings,
   sanitizeAiSettings,
   sanitizeSuggestion,
   saveAiSettings,
@@ -46,7 +47,7 @@ function createMemoryStorage(initial = {}) {
 test("roundtrips OCR/AI settings without secrets", () => {
   const storage = createMemoryStorage();
   const custom = {
-    ocr: { enabled: true, model: "medium", minScore: 0.7, forceOcr: true },
+    ocr: { enabled: true, engine: "pp-ocrv6", model: "medium", minScore: 0.7, forceOcr: true },
     ai: {
       suggest: true,
       provider: "openai-compat",
@@ -93,7 +94,7 @@ test("falls back to defaults on corrupted JSON and sanitizes bad values", () => 
     assert.deepEqual(loadAiSettings(storage), DEFAULT_AI_METADATA_SETTINGS);
   }
   const sanitized = sanitizeAiSettings({
-    ocr: { enabled: "yes", model: "xl", minScore: 9, forceOcr: 1 },
+    ocr: { enabled: "yes", model: 42, minScore: 9, forceOcr: 1 },
     ai: {
       suggest: 1,
       provider: "gpt",
@@ -223,6 +224,7 @@ test("builders keep IPC shapes stable and secrets out of settings", () => {
     sessionKey: "sk-live",
   });
   assert.equal(params.suggest.aiKeySession, "sk-live");
+  assert.equal(params.suggest.ocr.engine, "pp-ocrv6");
   assert.equal(params.suggest.ocr.model, "small");
   assert.equal(
     buildSuggestParams({
@@ -238,6 +240,7 @@ test("builders keep IPC shapes stable and secrets out of settings", () => {
 
   assert.equal(buildBatchOcrParams({ enabled: false }), null);
   assert.deepEqual(buildBatchOcrParams({ enabled: true, model: "small", minScore: 0.5 }), {
+    engine: "pp-ocrv6",
     model: "small",
     minScore: 0.5,
     noSplit: false,
@@ -284,4 +287,61 @@ test("extractOutputFilename returns converted basename for POSIX and Windows pat
   assert.equal(extractOutputFilename(null), null);
   assert.equal(extractOutputFilename("   "), null);
   assert.equal(extractOutputFilename("/"), null);
+});
+
+test("reconcileOcrSettings snaps unknown engine/model to registry defaults", () => {
+  const engines = [
+    { id: "pp-ocrv6", variants: ["small", "medium"], defaultVariant: "medium" },
+    { id: "extra", variants: ["tiny"], defaultVariant: "tiny" },
+  ];
+  const base = { enabled: true, engine: "pp-ocrv6", model: "small", minScore: 0.5, forceOcr: false };
+
+  assert.deepEqual(reconcileOcrSettings(base, engines), base);
+  assert.equal(reconcileOcrSettings({ ...base, model: "xl" }, engines).model, "medium");
+  const switched = reconcileOcrSettings({ ...base, engine: "extra" }, engines);
+  assert.equal(switched.engine, "extra");
+  assert.equal(switched.model, "tiny");
+  const gone = reconcileOcrSettings({ ...base, engine: "removed" }, engines);
+  assert.equal(gone.engine, "pp-ocrv6");
+  assert.equal(gone.model, "small");
+  assert.deepEqual(reconcileOcrSettings(base, []), base);
+});
+
+test("sanitize keeps well-formed engine ids and drops malformed ones", () => {
+  const ok = sanitizeAiSettings({ ocr: { engine: "extra-1", model: "tiny" } });
+  assert.equal(ok.ocr.engine, "extra-1");
+  assert.equal(ok.ocr.model, "tiny");
+  const bad = sanitizeAiSettings({ ocr: { engine: "../x", model: "a b" } });
+  assert.equal(bad.ocr.engine, "pp-ocrv6");
+  assert.equal(bad.ocr.model, "medium");
+});
+
+test("reconcileOcrSettings falls back to the default variant for an empty model", () => {
+  const engines = [
+    { id: "pp-ocrv6", variants: ["small", "medium"], defaultVariant: "medium" },
+    { id: "extra", variants: ["tiny", "big"], defaultVariant: "big" },
+  ];
+  const base = { enabled: true, engine: "extra", model: "", minScore: 0.5, forceOcr: false };
+  assert.equal(reconcileOcrSettings(base, engines).model, "big");
+  assert.equal(reconcileOcrSettings({ ...base, engine: "pp-ocrv6" }, engines).model, "medium");
+});
+
+test("legacy settings without engine and malformed engine values sanitize to defaults", () => {
+  const legacy = sanitizeAiSettings({ ocr: { model: "small" } });
+  assert.equal(legacy.ocr.engine, "pp-ocrv6");
+  assert.equal(legacy.ocr.model, "small");
+  const nonString = sanitizeAiSettings({ ocr: { engine: 42 } });
+  assert.equal(nonString.ocr.engine, DEFAULT_AI_METADATA_SETTINGS.ocr.engine);
+});
+
+test("buildSuggestParams defaults the OCR engine when settings lack it", () => {
+  const params = buildSuggestParams({
+    filePath: "/a.pdf",
+    options: {},
+    pageOverrides: null,
+    ocr: { enabled: true, model: "small", minScore: 0.5, forceOcr: false },
+    ai: { provider: "auto" },
+    sessionKey: "",
+  });
+  assert.equal(params.suggest.ocr.engine, "pp-ocrv6");
 });

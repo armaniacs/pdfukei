@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use clap::{Parser, ValueEnum};
 
 use crate::detector::{DirectionMode, PageOverride};
-use crate::ocr::{DEFAULT_OCR_DPI, DEFAULT_OCR_MIN_SCORE, OcrModelVariant, OcrOptions};
+use crate::ocr::{DEFAULT_ENGINE_ID, DEFAULT_OCR_DPI, DEFAULT_OCR_MIN_SCORE, OcrOptions};
 use crate::splitter::SplitOptions;
 use crate::{PdfukeiError, Result};
 
@@ -32,25 +32,6 @@ impl From<CliDirection> for DirectionMode {
     }
 }
 
-/// CLI PP-OCRv6 model size variant (`small` or `medium`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
-pub enum CliOcrModel {
-    /// PP-OCRv6 small (~31 MB; faster lightweight model)
-    Small,
-    /// PP-OCRv6 medium (~139 MB; default higher Japanese accuracy)
-    #[default]
-    Medium,
-}
-
-impl From<CliOcrModel> for OcrModelVariant {
-    fn from(value: CliOcrModel) -> Self {
-        match value {
-            CliOcrModel::Small => Self::Small,
-            CliOcrModel::Medium => Self::Medium,
-        }
-    }
-}
-
 /// Machine-readable output format for inspection reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
 pub enum OutputFormat {
@@ -70,7 +51,7 @@ pub enum OutputFormat {
 )]
 pub struct Cli {
     /// Input PDF file path(s); more than one runs a batch (use --output-dir)
-    #[arg(value_name = "INPUT", required = true, num_args = 1..)]
+    #[arg(value_name = "INPUT", required_unless_present = "list_ocr_engines", num_args = 1..)]
     pub inputs: Vec<PathBuf>,
 
     /// Output PDF file path for a single input (defaults to <input>_single.pdf).
@@ -138,11 +119,19 @@ pub struct Cli {
     #[arg(long)]
     pub ocr: bool,
 
-    /// PP-OCRv6 model size variant for on-device OCR (`small` or `medium`)
-    #[arg(long, value_enum, default_value_t = CliOcrModel::Medium)]
-    pub ocr_model: CliOcrModel,
+    /// OCR engine id (default `pp-ocrv6`; also settable via PDFUKEI_OCR_ENGINE)
+    #[arg(long, value_name = "ID")]
+    pub ocr_engine: Option<String>,
 
-    /// Explicit directory containing PP-OCRv6 ONNX models (`det/` and `rec/`)
+    /// Model variant within the selected OCR engine (engine default when omitted)
+    #[arg(long, value_name = "VARIANT")]
+    pub ocr_model: Option<String>,
+
+    /// List OCR engines compiled into this build and exit
+    #[arg(long)]
+    pub list_ocr_engines: bool,
+
+    /// Explicit directory containing the selected engine's ONNX models (PP-OCRv6: `det/` and `rec/`)
     #[arg(long, value_name = "DIR")]
     pub ocr_model_dir: Option<PathBuf>,
 
@@ -347,8 +336,19 @@ impl Cli {
 
     /// Build and validate [`OcrOptions`] from parsed CLI arguments.
     pub fn to_ocr_options(&self) -> Result<OcrOptions> {
+        // A stale exported value must not break runs that never use OCR.
+        let env_engine = if self.ocr {
+            std::env::var(crate::ocr::engine::ENV_OCR_ENGINE).ok()
+        } else {
+            None
+        };
+        self.to_ocr_options_with_env(env_engine.as_deref())
+    }
+
+    fn to_ocr_options_with_env(&self, env_engine: Option<&str>) -> Result<OcrOptions> {
         let opts = OcrOptions {
-            model: self.ocr_model.into(),
+            engine: effective_ocr_engine(self.ocr_engine.as_deref(), env_engine),
+            model: self.ocr_model.clone(),
             model_dir: self.ocr_model_dir.clone(),
             min_score: self.ocr_min_score,
             dpi: DEFAULT_OCR_DPI,
@@ -382,6 +382,15 @@ impl Cli {
             Ok(Some(AiRequest::Suggest(self.ai_provider)))
         }
     }
+}
+
+/// Engine id from `--ocr-engine`, else `PDFUKEI_OCR_ENGINE`, else the default engine.
+pub fn effective_ocr_engine(flag: Option<&str>, env: Option<&str>) -> String {
+    flag.or(env)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_ENGINE_ID)
+        .to_string()
 }
 
 /// Build validated core [`SplitOptions`] from resolved parameters.
@@ -619,9 +628,62 @@ mod tests {
         let ocr_opts = cli.to_ocr_options().unwrap();
         assert!(cli.ocr);
         assert!(cli.force_ocr);
-        assert_eq!(ocr_opts.model, OcrModelVariant::Medium);
+        assert_eq!(ocr_opts.model.as_deref(), Some("medium"));
         assert_eq!(ocr_opts.model_dir, Some(PathBuf::from("/tmp/models")));
         assert_eq!(ocr_opts.min_score, 0.75);
+    }
+
+    #[test]
+    fn effective_ocr_engine_prefers_flag_then_env_then_default() {
+        assert_eq!(effective_ocr_engine(Some("a"), Some("b")), "a");
+        assert_eq!(effective_ocr_engine(None, Some(" b ")), "b");
+        assert_eq!(effective_ocr_engine(None, None), "pp-ocrv6");
+        assert_eq!(effective_ocr_engine(Some(""), None), "pp-ocrv6");
+    }
+
+    #[test]
+    fn cli_parses_ocr_engine_and_model_strings() {
+        let cli = Cli::parse_from([
+            "pdfukei",
+            "--ocr-engine",
+            "pp-ocrv6",
+            "--ocr-model",
+            "small",
+            "scan.pdf",
+        ]);
+        let opts = cli.to_ocr_options().unwrap();
+        assert_eq!(opts.engine, "pp-ocrv6");
+        assert_eq!(opts.model.as_deref(), Some("small"));
+
+        let default_cli = Cli::parse_from(["pdfukei", "scan.pdf"]);
+        let opts = default_cli.to_ocr_options().unwrap();
+        assert_eq!(
+            opts.model, None,
+            "engine default variant applies when omitted"
+        );
+    }
+
+    #[test]
+    fn env_engine_feeds_options_and_flag_wins() {
+        let cli = Cli::parse_from(["pdfukei", "--ocr", "scan.pdf"]);
+        assert!(matches!(
+            cli.to_ocr_options_with_env(Some("from-env")),
+            Err(PdfukeiError::UnknownOcrEngine { .. })
+        ));
+        assert_eq!(
+            cli.to_ocr_options_with_env(None).unwrap().engine,
+            "pp-ocrv6"
+        );
+        let cli = Cli::parse_from(["pdfukei", "--ocr", "--ocr-engine", "pp-ocrv6", "scan.pdf"]);
+        let opts = cli.to_ocr_options_with_env(Some("from-env")).unwrap();
+        assert_eq!(opts.engine, "pp-ocrv6");
+    }
+
+    #[test]
+    fn cli_allows_list_flag_without_inputs() {
+        let cli = Cli::parse_from(["pdfukei", "--list-ocr-engines"]);
+        assert!(cli.list_ocr_engines);
+        assert!(cli.inputs.is_empty());
     }
 
     #[test]

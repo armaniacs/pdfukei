@@ -27,6 +27,7 @@ fn e2e_cli_ocr_dry_run_json_splits_spread_and_extracts_japanese_lines() {
     write_synthetic_ppocrv6_dir(&model_dir);
 
     let out = Command::new(pdfukei_bin())
+        .env_remove("PDFUKEI_OCR_ENGINE")
         .args([
             "--ocr",
             "--ocr-model",
@@ -60,6 +61,7 @@ fn e2e_cli_ocr_dry_run_json_splits_spread_and_extracts_japanese_lines() {
         .expect("ocr field must exist when --ocr is set");
     assert_eq!(ocr["model"], "small");
     assert_eq!(ocr["model_source"], "explicit_dir");
+    assert_eq!(ocr["engine"], "pp-ocrv6");
 
     let ocr_pages = ocr["pages"].as_array().expect("ocr.pages array");
     assert_eq!(
@@ -100,6 +102,7 @@ fn e2e_cli_ocr_dry_run_json_splits_spread_and_extracts_japanese_lines() {
     // Lowering `--ocr-min-score 0.2` must allow the faint smudge on page 2 through (2 lines on page 2),
     // proving the filter is actually excluding a real low-score detection rather than DBNet missing it!
     let low_thresh_out = Command::new(pdfukei_bin())
+        .env_remove("PDFUKEI_OCR_ENGINE")
         .args([
             "--ocr",
             "--ocr-model-dir",
@@ -128,6 +131,7 @@ fn e2e_cli_ocr_dry_run_json_splits_spread_and_extracts_japanese_lines() {
 
     // Also verify `--no-split` keeps the page unsplit (1 output page) and runs OCR on it.
     let no_split_out = Command::new(pdfukei_bin())
+        .env_remove("PDFUKEI_OCR_ENGINE")
         .args([
             "--no-split",
             "--ocr",
@@ -163,6 +167,7 @@ fn e2e_cli_ocr_rejects_invalid_model_dir_or_score_without_modifying_input() {
     // Missing model directory
     let missing_dir = dir.path().join("does_not_exist");
     let out = Command::new(pdfukei_bin())
+        .env_remove("PDFUKEI_OCR_ENGINE")
         .args([
             "--ocr",
             "--ocr-model-dir",
@@ -193,6 +198,7 @@ fn e2e_cli_ocr_rejects_invalid_model_dir_or_score_without_modifying_input() {
     // Out-of-range --ocr-min-score (> 1.0 and < 0.0)
     for bad_val in ["1.5", "-0.2"] {
         let bad_score = Command::new(pdfukei_bin())
+            .env_remove("PDFUKEI_OCR_ENGINE")
             .args([
                 "--ocr",
                 "--ocr-min-score",
