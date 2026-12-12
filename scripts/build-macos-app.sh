@@ -33,7 +33,10 @@ fi
 echo "==> Building pdfukei-gui (release)..."
 cargo build --release -p pdfukei-gui --manifest-path "$ROOT_DIR/Cargo.toml"
 
-BIN_PATH="$ROOT_DIR/target/release/pdfukei-gui"
+# Resolve the target dir via cargo so CARGO_TARGET_DIR / build.target-dir is honored.
+TARGET_DIR="$(cargo metadata --format-version 1 --no-deps --manifest-path "$ROOT_DIR/Cargo.toml" \
+  | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
+BIN_PATH="$TARGET_DIR/release/pdfukei-gui"
 if [[ ! -f "$BIN_PATH" ]]; then
   echo "Error: release binary not found at $BIN_PATH" >&2
   exit 1

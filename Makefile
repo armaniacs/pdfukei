@@ -5,6 +5,10 @@ BIN_DIR ?= $(HOME)/.local/bin
 APP_DIR ?= /Applications
 APP_NAME := pdfukei.app
 
+# Honor CARGO_TARGET_DIR / build.target-dir (e.g. shared ~/.cache/cargo-target); fall back to ./target
+TARGET_DIR := $(shell $(CARGO) metadata --format-version 1 --no-deps 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' 2>/dev/null)
+TARGET_DIR := $(if $(TARGET_DIR),$(TARGET_DIR),target)
+
 .PHONY: help build build-cli build-gui release release-cli release-gui \
 	app run-gui icon fmt check test e2e e2e-cli e2e-gui ci \
 	install install-cli install-app uninstall clean
@@ -77,7 +81,7 @@ install: install-cli install-app ## Install CLI to BIN_DIR and .app to APP_DIR
 
 install-cli: release-cli ## Install release CLI binary to $(BIN_DIR)/pdfukei
 	mkdir -p "$(BIN_DIR)"
-	install -m 755 target/release/pdfukei "$(BIN_DIR)/pdfukei"
+	install -m 755 $(TARGET_DIR)/release/pdfukei "$(BIN_DIR)/pdfukei"
 	@echo "Installed CLI -> $(BIN_DIR)/pdfukei"
 
 install-app: app ## Install dist/pdfukei.app to $(APP_DIR)/pdfukei.app
