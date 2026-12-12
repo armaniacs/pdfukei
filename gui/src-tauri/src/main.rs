@@ -25,7 +25,7 @@ use pdfukei::detector::{DirectionMode, PageOverride};
 use pdfukei::metadata::embed_ai_metadata;
 use pdfukei::ocr::engine::DEFAULT_ENGINE_ID;
 use pdfukei::ocr::{
-    ModelDownloadProgress, OcrOptions, build_backend, build_backend_with_progress,
+    ModelDownloadProgress, OcrOptions, build_backend_with_progress,
     extract_ocr_on_split_document_with_progress,
 };
 use pdfukei::pdf_text::{
@@ -1259,7 +1259,20 @@ fn suggest_metadata_impl(
             None,
             None,
         );
-        let mut backend = build_backend(&ocr_options).map_err(format_gui_error)?;
+        let mut backend = build_backend_with_progress(
+            &ocr_options,
+            Some(&|p: &ModelDownloadProgress| {
+                emit_suggest_progress(
+                    app,
+                    true,
+                    "ocr_model",
+                    format_model_download_message(0, 1, p),
+                    Some(model_download_units(p)),
+                    Some(MODEL_PROGRESS_UNITS),
+                );
+            }),
+        )
+        .map_err(format_gui_error)?;
         let extracted = extract_ocr_on_split_document_with_progress(
             &mut doc,
             &report.output_layout,
