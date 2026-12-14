@@ -18,7 +18,7 @@ fn list_ocr_engines_prints_builtin_engine_without_input() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(
         stdout,
-        "pp-ocrv6: variants small, medium (default: medium)\norono-tiny: variants tiny (default: tiny)\n"
+        "orono-tiny: variants tiny (default: tiny) [recommended, default engine]\npp-ocrv6: variants small, medium (default: medium)\n"
     );
 }
 
@@ -32,7 +32,10 @@ fn unknown_engine_is_rejected_with_available_list() {
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("Unknown OCR engine 'nope'"), "{stderr}");
-    assert!(stderr.contains("available: pp-ocrv6"), "{stderr}");
+    assert!(
+        stderr.contains("available: orono-tiny, pp-ocrv6"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -48,7 +51,49 @@ fn unsupported_variant_is_rejected_with_supported_list() {
         stderr.contains("does not support model variant 'xl'"),
         "{stderr}"
     );
-    assert!(stderr.contains("supported: small, medium"), "{stderr}");
+    assert!(stderr.contains("supported: tiny"), "{stderr}");
+}
+
+#[test]
+fn ocr_without_engine_selects_orono_tiny() {
+    // `medium` exists only for pp-ocrv6, so the rejection names the engine that was chosen by default.
+    let out = Command::new(pdfukei_bin())
+        .env_remove("PDFUKEI_OCR_ENGINE")
+        .args(["--ocr", "--ocr-model", "medium", "missing.pdf"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("OCR engine 'orono-tiny'"), "{stderr}");
+}
+
+#[test]
+fn explicit_engine_flag_beats_env_engine() {
+    let out = Command::new(pdfukei_bin())
+        .env("PDFUKEI_OCR_ENGINE", "pp-ocrv6")
+        .args([
+            "--ocr",
+            "--ocr-engine",
+            "orono-tiny",
+            "--ocr-model",
+            "medium",
+            "missing.pdf",
+        ])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("OCR engine 'orono-tiny'"), "{stderr}");
+}
+
+#[test]
+fn env_engine_beats_default_when_ocr_is_enabled() {
+    let out = Command::new(pdfukei_bin())
+        .env("PDFUKEI_OCR_ENGINE", "pp-ocrv6")
+        .args(["--ocr", "--ocr-model", "xl", "missing.pdf"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("OCR engine 'pp-ocrv6'"), "{stderr}");
 }
 
 #[test]

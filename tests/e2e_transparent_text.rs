@@ -127,6 +127,8 @@ fn e2e_cli_ocr_embeds_searchable_text_without_touching_source_art() {
     let out = Command::new(pdfukei_bin())
         .args([
             "--ocr",
+            "--ocr-engine",
+            "pp-ocrv6",
             "--ocr-model-dir",
             model_dir.to_str().unwrap(),
             "--direction",
@@ -428,6 +430,8 @@ fn e2e_cli_ocr_skips_text_pages_unless_force_ocr() {
         ));
         let mut args = vec![
             "--ocr",
+            "--ocr-engine",
+            "pp-ocrv6",
             "--ocr-model-dir",
             model_dir.to_str().unwrap(),
             "--no-split",

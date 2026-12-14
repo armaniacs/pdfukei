@@ -30,6 +30,8 @@ fn e2e_cli_ocr_dry_run_json_splits_spread_and_extracts_japanese_lines() {
         .env_remove("PDFUKEI_OCR_ENGINE")
         .args([
             "--ocr",
+            "--ocr-engine",
+            "pp-ocrv6",
             "--ocr-model",
             "small",
             "--ocr-model-dir",
@@ -105,6 +107,8 @@ fn e2e_cli_ocr_dry_run_json_splits_spread_and_extracts_japanese_lines() {
         .env_remove("PDFUKEI_OCR_ENGINE")
         .args([
             "--ocr",
+            "--ocr-engine",
+            "pp-ocrv6",
             "--ocr-model-dir",
             model_dir.to_str().unwrap(),
             "--ocr-min-score",
@@ -135,6 +139,8 @@ fn e2e_cli_ocr_dry_run_json_splits_spread_and_extracts_japanese_lines() {
         .args([
             "--no-split",
             "--ocr",
+            "--ocr-engine",
+            "pp-ocrv6",
             "--ocr-model-dir",
             model_dir.to_str().unwrap(),
             "--dry-run",
@@ -170,6 +176,8 @@ fn e2e_cli_ocr_rejects_invalid_model_dir_or_score_without_modifying_input() {
         .env_remove("PDFUKEI_OCR_ENGINE")
         .args([
             "--ocr",
+            "--ocr-engine",
+            "pp-ocrv6",
             "--ocr-model-dir",
             missing_dir.to_str().unwrap(),
             pdf_path.to_str().unwrap(),
@@ -201,6 +209,8 @@ fn e2e_cli_ocr_rejects_invalid_model_dir_or_score_without_modifying_input() {
             .env_remove("PDFUKEI_OCR_ENGINE")
             .args([
                 "--ocr",
+                "--ocr-engine",
+                "pp-ocrv6",
                 "--ocr-min-score",
                 bad_val,
                 "--dry-run",

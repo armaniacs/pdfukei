@@ -5,7 +5,7 @@ use super::{OcrBackend, OcrOptions};
 use crate::{PdfukeiError, Result};
 
 /// Engine used when none is requested.
-pub const DEFAULT_ENGINE_ID: &str = "pp-ocrv6";
+pub const DEFAULT_ENGINE_ID: &str = "orono-tiny";
 
 /// Environment variable selecting the engine when `--ocr-engine` is omitted.
 pub const ENV_OCR_ENGINE: &str = "PDFUKEI_OCR_ENGINE";
@@ -27,9 +27,10 @@ pub struct EngineDescriptor {
 
 /// Engines compiled into this build. Optional engines are appended behind `#[cfg(feature = ...)]`.
 pub fn registry() -> Vec<EngineDescriptor> {
+    // The default engine comes first: the GUI renders engines in registry order.
     vec![
-        super::engines::pp_ocrv6::DESCRIPTOR,
         super::engines::orono_tiny::DESCRIPTOR,
+        super::engines::pp_ocrv6::DESCRIPTOR,
     ]
 }
 
@@ -100,11 +101,17 @@ pub fn format_engine_list(registry: &[EngineDescriptor]) -> String {
     registry
         .iter()
         .map(|d| {
+            let note = if d.id == DEFAULT_ENGINE_ID {
+                " [recommended, default engine]"
+            } else {
+                ""
+            };
             format!(
-                "{}: variants {} (default: {})\n",
+                "{}: variants {} (default: {}){}\n",
                 d.id,
                 d.variants.join(", "),
-                d.default_variant
+                d.default_variant,
+                note
             )
         })
         .collect()
@@ -175,15 +182,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_build_registers_pp_ocrv6_and_orono_tiny() {
+    fn default_build_registers_orono_tiny_first_then_pp_ocrv6() {
         let reg = registry();
         assert_eq!(reg.len(), 2);
+        assert_eq!(DEFAULT_ENGINE_ID, "orono-tiny");
         assert_eq!(reg[0].id, DEFAULT_ENGINE_ID);
-        assert_eq!(reg[0].variants, &["small", "medium"]);
-        assert_eq!(reg[0].default_variant, "medium");
-        assert_eq!(reg[1].id, "orono-tiny");
-        assert_eq!(reg[1].variants, &["tiny"]);
-        assert_eq!(reg[1].default_variant, "tiny");
+        assert_eq!(reg[0].variants, &["tiny"]);
+        assert_eq!(reg[0].default_variant, "tiny");
+        assert_eq!(reg[1].id, "pp-ocrv6");
+        assert_eq!(reg[1].variants, &["small", "medium"]);
+        assert_eq!(reg[1].default_variant, "medium");
+    }
+
+    #[test]
+    fn format_engine_list_marks_default_engine_as_recommended() {
+        let text = format_engine_list(&registry());
+        assert_eq!(
+            text,
+            "orono-tiny: variants tiny (default: tiny) [recommended, default engine]\n\
+             pp-ocrv6: variants small, medium (default: medium)\n"
+        );
     }
 
     #[test]
