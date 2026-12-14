@@ -18,7 +18,9 @@ import {
   createSuggestProgressState,
   extractOutputFilename,
   getSessionApiKey,
+  applyEngineChoice,
   loadAiSettings,
+  needsEngineChoice,
   reconcileOcrSettings,
   sanitizeAiSettings,
   sanitizeSuggestion,
@@ -47,7 +49,14 @@ function createMemoryStorage(initial = {}) {
 test("roundtrips OCR/AI settings without secrets", () => {
   const storage = createMemoryStorage();
   const custom = {
-    ocr: { enabled: true, engine: "pp-ocrv6", model: "medium", minScore: 0.7, forceOcr: true },
+    ocr: {
+      enabled: true,
+      engine: "pp-ocrv6",
+      model: "medium",
+      engineChosen: true,
+      minScore: 0.7,
+      forceOcr: true,
+    },
     ai: {
       suggest: true,
       provider: "openai-compat",
@@ -224,7 +233,7 @@ test("builders keep IPC shapes stable and secrets out of settings", () => {
     sessionKey: "sk-live",
   });
   assert.equal(params.suggest.aiKeySession, "sk-live");
-  assert.equal(params.suggest.ocr.engine, "pp-ocrv6");
+  assert.equal(params.suggest.ocr.engine, "orono-tiny");
   assert.equal(params.suggest.ocr.model, "small");
   assert.equal(
     buildSuggestParams({
@@ -240,7 +249,7 @@ test("builders keep IPC shapes stable and secrets out of settings", () => {
 
   assert.equal(buildBatchOcrParams({ enabled: false }), null);
   assert.deepEqual(buildBatchOcrParams({ enabled: true, model: "small", minScore: 0.5 }), {
-    engine: "pp-ocrv6",
+    engine: "orono-tiny",
     model: "small",
     minScore: 0.5,
     noSplit: false,
@@ -308,12 +317,12 @@ test("reconcileOcrSettings snaps unknown engine/model to registry defaults", () 
 });
 
 test("sanitize keeps well-formed engine ids and drops malformed ones", () => {
-  const ok = sanitizeAiSettings({ ocr: { engine: "extra-1", model: "tiny" } });
+  const ok = sanitizeAiSettings({ ocr: { enabled: true, engine: "extra-1", model: "tiny" } });
   assert.equal(ok.ocr.engine, "extra-1");
   assert.equal(ok.ocr.model, "tiny");
   const bad = sanitizeAiSettings({ ocr: { engine: "../x", model: "a b" } });
-  assert.equal(bad.ocr.engine, "pp-ocrv6");
-  assert.equal(bad.ocr.model, "medium");
+  assert.equal(bad.ocr.engine, "orono-tiny");
+  assert.equal(bad.ocr.model, "tiny");
 });
 
 test("reconcileOcrSettings falls back to the default variant for an empty model", () => {
@@ -328,8 +337,8 @@ test("reconcileOcrSettings falls back to the default variant for an empty model"
 
 test("legacy settings without engine and malformed engine values sanitize to defaults", () => {
   const legacy = sanitizeAiSettings({ ocr: { model: "small" } });
-  assert.equal(legacy.ocr.engine, "pp-ocrv6");
-  assert.equal(legacy.ocr.model, "small");
+  assert.equal(legacy.ocr.engine, "orono-tiny");
+  assert.equal(legacy.ocr.model, "tiny");
   const nonString = sanitizeAiSettings({ ocr: { engine: 42 } });
   assert.equal(nonString.ocr.engine, DEFAULT_AI_METADATA_SETTINGS.ocr.engine);
 });
@@ -343,5 +352,82 @@ test("buildSuggestParams defaults the OCR engine when settings lack it", () => {
     ai: { provider: "auto" },
     sessionKey: "",
   });
-  assert.equal(params.suggest.ocr.engine, "pp-ocrv6");
+  assert.equal(params.suggest.ocr.engine, "orono-tiny");
+});
+
+// --- First-run engine choice (`ocr.engineChosen`) ---
+
+const ENGINES = [
+  { id: "orono-tiny", variants: ["tiny"], defaultVariant: "tiny" },
+  { id: "pp-ocrv6", variants: ["small", "medium"], defaultVariant: "medium" },
+];
+
+function storageWith(ocr) {
+  const storage = createMemoryStorage();
+  storage.setItem(AI_SETTINGS_STORAGE_KEY, JSON.stringify({ version: 1, ocr }));
+  return storage;
+}
+
+test("defaults recommend orono-tiny and ask for a choice", () => {
+  const ocr = DEFAULT_AI_METADATA_SETTINGS.ocr;
+  assert.equal(ocr.engine, "orono-tiny");
+  assert.equal(ocr.model, "tiny");
+  assert.equal(ocr.engineChosen, false);
+  assert.equal(needsEngineChoice(ocr), true);
+});
+
+test("nothing saved asks for a choice", () => {
+  const loaded = loadAiSettings(createMemoryStorage());
+  assert.equal(needsEngineChoice(loaded.ocr), true);
+});
+
+test("a saved choice is kept and never asked again", () => {
+  const storage = createMemoryStorage();
+  const picked = applyEngineChoice(
+    { ...DEFAULT_AI_METADATA_SETTINGS.ocr, enabled: true },
+    "pp-ocrv6",
+    ENGINES
+  );
+  saveAiSettings({ ...DEFAULT_AI_METADATA_SETTINGS, ocr: picked }, storage);
+  const loaded = loadAiSettings(storage);
+  assert.equal(needsEngineChoice(loaded.ocr), false);
+  assert.equal(loaded.ocr.engine, "pp-ocrv6");
+  assert.equal(loaded.ocr.model, "medium");
+});
+
+test("legacy settings with OCR enabled count as chosen and keep their engine", () => {
+  const loaded = loadAiSettings(
+    storageWith({ enabled: true, engine: "pp-ocrv6", model: "small", minScore: 0.5 })
+  );
+  assert.equal(needsEngineChoice(loaded.ocr), false);
+  assert.equal(loaded.ocr.engine, "pp-ocrv6");
+  assert.equal(loaded.ocr.model, "small");
+});
+
+test("legacy settings that never enabled OCR ask for a choice and drop the stored engine", () => {
+  const loaded = loadAiSettings(
+    storageWith({ enabled: false, engine: "pp-ocrv6", model: "medium", minScore: 0.5 })
+  );
+  assert.equal(needsEngineChoice(loaded.ocr), true);
+  assert.equal(loaded.ocr.engine, "orono-tiny");
+  assert.equal(loaded.ocr.model, "tiny");
+});
+
+test("an explicit engineChosen flag wins over the enabled heuristic", () => {
+  const unchosen = loadAiSettings(
+    storageWith({ enabled: true, engine: "pp-ocrv6", model: "small", engineChosen: false })
+  );
+  assert.equal(needsEngineChoice(unchosen.ocr), true);
+  assert.equal(unchosen.ocr.engine, "orono-tiny");
+});
+
+test("choosing orono-tiny snaps the model so pp-ocrv6's medium never lingers", () => {
+  const picked = applyEngineChoice(
+    { enabled: true, engine: "pp-ocrv6", model: "medium", engineChosen: false, minScore: 0.5, forceOcr: false },
+    "orono-tiny",
+    ENGINES
+  );
+  assert.equal(picked.engine, "orono-tiny");
+  assert.equal(picked.model, "tiny");
+  assert.equal(picked.engineChosen, true);
 });
