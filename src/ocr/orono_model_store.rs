@@ -154,7 +154,7 @@ fn validate_explicit_or_env_dir(root: &Path, label: &str) -> Result<PathBuf> {
             .filter(|name| !root.join(name).is_file())
             .collect();
         PdfukeiError::OcrModel(format!(
-            "{label} '{}' does not contain the orono-tiny model files (missing: {}), directly or under '{ORONO_SUBDIR}/'",
+            "{label} '{}' does not contain the orono-tiny model files (missing: {}), directly or under '{ORONO_SUBDIR}/'. For PP-OCRv6 models, pass --ocr-engine pp-ocrv6",
             root.display(),
             missing.join(", "),
         ))
@@ -351,6 +351,7 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("--ocr-model-dir"), "{msg}");
         assert!(msg.contains("koume_int8_light.onnx"), "{msg}");
+        assert!(msg.contains("--ocr-engine pp-ocrv6"), "{msg}");
     }
 
     #[test]

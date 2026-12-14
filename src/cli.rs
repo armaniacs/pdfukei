@@ -119,7 +119,7 @@ pub struct Cli {
     #[arg(long)]
     pub ocr: bool,
 
-    /// OCR engine id (default `pp-ocrv6`; also settable via PDFUKEI_OCR_ENGINE)
+    /// OCR engine id (default and recommended: `orono-tiny`, suited to mixed vertical and horizontal text; also settable via PDFUKEI_OCR_ENGINE)
     #[arg(long, value_name = "ID")]
     pub ocr_engine: Option<String>,
 
@@ -614,6 +614,8 @@ mod tests {
             "pdfukei",
             "--no-split",
             "--ocr",
+            "--ocr-engine",
+            "pp-ocrv6",
             "--ocr-model",
             "medium",
             "--ocr-model-dir",
@@ -637,8 +639,8 @@ mod tests {
     fn effective_ocr_engine_prefers_flag_then_env_then_default() {
         assert_eq!(effective_ocr_engine(Some("a"), Some("b")), "a");
         assert_eq!(effective_ocr_engine(None, Some(" b ")), "b");
-        assert_eq!(effective_ocr_engine(None, None), "pp-ocrv6");
-        assert_eq!(effective_ocr_engine(Some(""), None), "pp-ocrv6");
+        assert_eq!(effective_ocr_engine(None, None), "orono-tiny");
+        assert_eq!(effective_ocr_engine(Some(""), None), "orono-tiny");
     }
 
     #[test]
@@ -672,7 +674,7 @@ mod tests {
         ));
         assert_eq!(
             cli.to_ocr_options_with_env(None).unwrap().engine,
-            "pp-ocrv6"
+            "orono-tiny"
         );
         let cli = Cli::parse_from(["pdfukei", "--ocr", "--ocr-engine", "pp-ocrv6", "scan.pdf"]);
         let opts = cli.to_ocr_options_with_env(Some("from-env")).unwrap();

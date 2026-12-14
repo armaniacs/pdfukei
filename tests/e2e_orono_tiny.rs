@@ -70,6 +70,38 @@ fn cli_runs_orono_tiny_with_explicit_model_dir() {
 }
 
 #[test]
+fn cli_uses_orono_tiny_when_only_ocr_is_given() {
+    let Some(model_dir) = model_dir() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let pdf = tmp.path().join("spread.pdf");
+    std::fs::write(&pdf, build_spread_scan_pdf()).unwrap();
+
+    let out = Command::new(pdfukei_bin())
+        .env_remove("PDFUKEI_OCR_ENGINE")
+        .args([
+            "--ocr",
+            "--ocr-model-dir",
+            model_dir.to_str().unwrap(),
+            "--direction",
+            "ltr",
+            "--dry-run",
+            "--format",
+            "json",
+            pdf.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei");
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON on stdout");
+    assert_eq!(json["ocr"]["engine"], "orono-tiny");
+    assert_eq!(json["ocr"]["model"], "tiny");
+}
+
+#[test]
 fn backend_warmup_is_idempotent_and_ignores_page_size() {
     let Some(model_dir) = model_dir() else { return };
     let mut backend = pdfukei::ocr::engines::orono_tiny::OronoBackend::from_dir(

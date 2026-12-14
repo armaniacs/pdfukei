@@ -324,6 +324,8 @@ fn e2e_ocr_text_feeds_japanese_suggestion() {
     let out = Command::new(pdfukei_bin())
         .args([
             "--ocr",
+            "--ocr-engine",
+            "pp-ocrv6",
             "--ocr-model-dir",
             model_dir.to_str().unwrap(),
             "--direction",

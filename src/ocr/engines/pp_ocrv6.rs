@@ -3,7 +3,7 @@
 use image::DynamicImage;
 use pure_onnx_ocr::{OcrEngine, OcrEngineBuilder, min_area_quad};
 
-use crate::ocr::engine::{DEFAULT_ENGINE_ID, EngineDescriptor};
+use crate::ocr::engine::EngineDescriptor;
 use crate::ocr::model_store::{
     ModelProgressFn, ModelStoreContext, OcrModelSource, OcrModelVariant, ResolvedModelPaths,
     resolve_model_paths_with_progress,
@@ -11,9 +11,12 @@ use crate::ocr::model_store::{
 use crate::ocr::{DEFAULT_OCR_DET_LIMIT_SIDE_LEN, OcrBackend, OcrOptions, OcrRawLine};
 use crate::{PdfukeiError, Result};
 
+/// Registry id of this engine.
+pub const ENGINE_ID: &str = "pp-ocrv6";
+
 /// Registry entry for PP-OCRv6 (`small` / `medium`).
 pub const DESCRIPTOR: EngineDescriptor = EngineDescriptor {
-    id: DEFAULT_ENGINE_ID,
+    id: ENGINE_ID,
     variants: &["small", "medium"],
     default_variant: "medium",
     build: build_backend,
@@ -81,7 +84,7 @@ impl OcrBackend for PureOnnxOcrBackend {
     }
 
     fn engine_id(&self) -> &str {
-        DEFAULT_ENGINE_ID
+        ENGINE_ID
     }
 
     fn model_variant(&self) -> &str {

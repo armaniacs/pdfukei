@@ -1863,9 +1863,9 @@ mod tests {
     #[test]
     fn gui_ocr_options_default_engine_when_ipc_omits_it() {
         let parsed: GuiOcrOptions =
-            serde_json::from_str(r#"{"model":"small","minScore":0.5}"#).unwrap();
-        assert_eq!(parsed.engine, "pp-ocrv6");
-        assert_eq!(parsed.model.as_deref(), Some("small"));
+            serde_json::from_str(r#"{"model":"tiny","minScore":0.5}"#).unwrap();
+        assert_eq!(parsed.engine, "orono-tiny");
+        assert_eq!(parsed.model.as_deref(), Some("tiny"));
 
         let minimal: GuiOcrOptions = serde_json::from_str("{}").unwrap();
         assert_eq!(minimal.model, None);
@@ -1896,9 +1896,9 @@ mod tests {
     }
 
     #[test]
-    fn gui_lists_orono_tiny_alongside_pp_ocrv6() {
+    fn gui_lists_orono_tiny_first_then_pp_ocrv6() {
         let ids: Vec<String> = list_ocr_engines().into_iter().map(|e| e.id).collect();
-        assert_eq!(ids, ["pp-ocrv6", "orono-tiny"]);
+        assert_eq!(ids, ["orono-tiny", "pp-ocrv6"]);
     }
 
     #[test]
