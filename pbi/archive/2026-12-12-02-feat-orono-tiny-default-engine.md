@@ -2,6 +2,13 @@
 
 設計: `docs/superpowers/specs/2026-12-12-orono-tiny-engine-design.md`
 
+ステータス: 分割済み（未実装のまま置き換え）。orono-tiny 0.2.0 の公開を受けて、次の 4 本に再設計した。
+
+- `pbi/2026-12-14-01-chore-orono-tiny-0-2-0-upgrade.md`
+- `pbi/2026-12-14-02-feat-orono-tiny-default-engine-core.md`
+- `pbi/2026-12-14-03-feat-gui-orono-tiny-first-run-dialog.md`
+- `pbi/2026-12-14-04-feat-gui-bundle-orono-tiny-model.md`
+
 ## ユーザーストーリー
 
 OCR を初めて使うユーザーとして、推奨のエンジンを案内されたうえで自分で選びたい。なぜなら、どのエンジンが自分の文書に向くのか事前に分からないから。
