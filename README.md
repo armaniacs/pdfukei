@@ -90,6 +90,7 @@ pdfukei [OPTIONS] <INPUT>...
 | `--no-split` | `false` | 見開きの自動分割を行わず単ページ維持（単ページスキャンの OCR 用） |
 | `--ocr` | `false` | オンデバイス日本語 OCR を各出力ページに実行（エンジンは `--ocr-engine`。`--dry-run --format json` で抽出結果を確認可） |
 | `--ocr-engine <ID>` | `orono-tiny`（推奨） | OCR エンジン ID。`orono-tiny` は縦書き・横書き混在向けの既定エンジン（環境変数 `PDFUKEI_OCR_ENGINE` でも指定可。一覧は `--list-ocr-engines`） |
+| `--ocr-report` | `false` | `--ocr` と併用。処理後に匿名の計測記録（エンジン、ページ数、行数、平均信頼度、1 ページあたりの秒数、ピーク RSS）を stderr に Markdown で出力する。認識テキスト・ファイル名・パスは含まず、何も送信しない。issue への貼り付け用 |
 | `--list-ocr-engines` | (なし) | このビルドに組み込まれた OCR エンジンとそのバリアント・既定バリアントを一覧表示して終了（INPUT 不要） |
 | `--ocr-model <VARIANT>` | エンジン既定 | 選択したエンジン内のモデルバリアント（`pp-ocrv6` は `medium`: 約139MB・既定の高精度 / `small`: 約31MB・軽量。`orono-tiny` は `tiny` のみ: 約22MB・縦書き横書き混在向け） |
 | `--ocr-model-dir <DIR>` | (なし) | 選択中エンジンの ONNX モデル入りディレクトリを明示指定（`pp-ocrv6` は `det/` と `rec/`、`orono-tiny` は 4 ファイル（`koume_int8_light.onnx` `kibinago_v_int8.onnx` `kibinago_h_int8.onnx` `vocab.json`）を直接、または `orono-tiny/` 配下に配置。未指定時は同梱→OS標準キャッシュの順に探索し、初回はダウンロードして SHA-256 を検証） |

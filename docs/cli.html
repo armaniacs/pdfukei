@@ -173,6 +173,11 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <td>OCR エンジン ID（環境変数 PDFUKEI_OCR_ENGINE でも指定可。一覧は --list-ocr-engines）</td>
 </tr>
 <tr>
+<td><code>--ocr-report</code></td>
+<td><code>false</code></td>
+<td>--ocr と併用。処理後に匿名の計測記録（エンジン、ページ数、行数、平均信頼度、1 ページあたりの秒数、ピーク RSS）を stderr に Markdown で出力します。認識テキスト・ファイル名・パスは含まず、何も送信しません。issue への貼り付け用</td>
+</tr>
+<tr>
 <td><code>--list-ocr-engines</code></td>
 <td>-</td>
 <td>このビルドに組み込まれた OCR エンジンとそのバリアント・既定バリアントを一覧表示して終了（INPUT 不要）</td>

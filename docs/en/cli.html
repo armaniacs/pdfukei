@@ -173,6 +173,11 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <td>OCR engine id (also settable via PDFUKEI_OCR_ENGINE; list with --list-ocr-engines)</td>
 </tr>
 <tr>
+<td><code>--ocr-report</code></td>
+<td><code>false</code></td>
+<td>Use with --ocr. After processing, prints an anonymous measurement report (engine, page and line counts, mean confidence, seconds per page, peak RSS) to stderr as Markdown. It never includes recognized text, file names or paths, and sends nothing; paste it into an issue yourself</td>
+</tr>
+<tr>
 <td><code>--list-ocr-engines</code></td>
 <td>-</td>
 <td>List OCR engines compiled into this build, with their variants and default variant, and exit (INPUT not required)</td>

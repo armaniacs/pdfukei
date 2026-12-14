@@ -230,3 +230,57 @@ fn e2e_cli_ocr_rejects_invalid_model_dir_or_score_without_modifying_input() {
         assert_eq!(std::fs::read(&pdf_path).unwrap(), original_bytes);
     }
 }
+
+#[test]
+fn e2e_cli_ocr_report_goes_to_stderr_and_omits_text_and_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let pdf_path = dir.path().join("private-name.pdf");
+    std::fs::write(&pdf_path, build_spread_scan_pdf()).unwrap();
+    let model_dir = dir.path().join("ppocrv6_small");
+    write_synthetic_ppocrv6_dir(&model_dir);
+
+    let out = Command::new(pdfukei_bin())
+        .env_remove("PDFUKEI_OCR_ENGINE")
+        .args([
+            "--ocr",
+            "--ocr-engine",
+            "pp-ocrv6",
+            "--ocr-model",
+            "small",
+            "--ocr-model-dir",
+            model_dir.to_str().unwrap(),
+            "--ocr-report",
+            "--direction",
+            "ltr",
+            "--dry-run",
+            "--format",
+            "json",
+            pdf_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    serde_json::from_slice::<serde_json::Value>(&out.stdout)
+        .expect("stdout stays machine-readable JSON");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("## OCR measurement"), "{stderr}");
+    assert!(stderr.contains("- engine: pp-ocrv6 / small"), "{stderr}");
+    assert!(stderr.contains("- pages: 2"), "{stderr}");
+    assert!(!stderr.contains("private-name"), "{stderr}");
+    assert!(!stderr.contains(dir.path().to_str().unwrap()), "{stderr}");
+}
+
+#[test]
+fn e2e_cli_ocr_report_requires_ocr() {
+    let out = Command::new(pdfukei_bin())
+        .args(["--ocr-report", "--dry-run", "missing.pdf"])
+        .output()
+        .expect("run pdfukei");
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--ocr"));
+}
