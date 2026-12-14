@@ -307,7 +307,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
               width="2360"
               height="1560"
             />
-            <figcaption>左サイドバーで OCR モデル・AI プロバイダ・ヒューリスティック補正・提案カード（編集／承認／却下）を操作できます。テキスト層のあるページには右上に「テキスト層あり」バッジが表示されます</figcaption>
+            <figcaption>左サイドバーで OCR エンジン・モデル・AI プロバイダ・ヒューリスティック補正・提案カード（編集／承認／却下）を操作できます。テキスト層のあるページには右上に「テキスト層あり」バッジが表示されます</figcaption>
           </figure>
 
           <h3 id="ocr-layer">透明テキスト OCR の埋め込み（日本語・オフライン）</h3>
@@ -317,7 +317,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
             <table class="spec-table">
               <thead>
                 <tr>
-                  <th>OCR モデル</th>
+                  <th>OCR エンジンとモデル</th>
                   <th>特徴と入手方法</th>
                 </tr>
               </thead>
@@ -337,6 +337,16 @@ scoop install pdfukei/pdfukei-gui</code></pre>
               </tbody>
             </table>
           </div>
+
+                    <h4>OCR エンジンの選び方</h4>
+          <ul>
+            <li>初めて「透明テキストOCRを埋め込む」をオンにしたとき、エンジンの選択ダイアログが一度だけ表示されます。縦書き・横書きが混在する文書向けの <code>orono-tiny</code> が推奨で、<code>pp-ocrv6</code> も選べます。「あとで」を選ぶか Esc で閉じると <code>orono-tiny</code> を使い、次に OCR をオンにしたときに再び表示されます。</li>
+            <li>選んだエンジンは保存され、以降は「OCRエンジン」のドロップダウンからいつでも変更できます。以前から OCR を使っていた場合は、使っていたエンジンがそのまま維持されます。</li>
+            <li>CLI は <code>--ocr</code> だけで <code>orono-tiny</code> を使います。以前の <code>pp-ocrv6</code> を使うには <code>--ocr-engine pp-ocrv6</code> を指定します（<code>--ocr-model medium</code> / <code>small</code> は <code>pp-ocrv6</code> 専用です）。</li>
+          </ul>
+
+          <h4>OCR の計測記録を送る（任意）</h4>
+          <p>OCR の設定にある「OCRの計測記録を送る…」を押すと、直近の処理の計測記録（エンジン、ページ数、行数、平均信頼度、1 ページあたりの秒数、ピーク RSS）が報告ダイアログの内容欄に入ります。認識テキスト・ファイル名・パスは含まれません。内容を確認・編集して「GitHubを開く」を押すまで、何も送信されません。CLI では <code>--ocr --ocr-report</code> で同じ内容を標準エラー出力に表示できます。</p>
 
           <h4>既存テキスト層の確認と置き換え</h4>
           <ul>
@@ -441,7 +451,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 </tr>
 <tr>
 <td>PP-OCRv6 のモデルが取得できない（オフライン環境）</td>
-<td>OCR エンジンを同梱済みの <code>orono-tiny</code> に切り替えると、初回から完全オフラインで利用できます。</td>
+<td>OCR エンジンをアプリに同梱済みの <code>orono-tiny</code> に切り替えると、初回から完全オフラインで利用できます（同梱は GUI 版です。CLI では初回にダウンロードするか <code>--ocr-model-dir</code> を指定します）。</td>
 </tr>
 <tr>
 <td>AI 提案が <code>via heuristic</code> にフォールバックする</td>
