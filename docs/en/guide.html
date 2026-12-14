@@ -307,7 +307,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
               width="2360"
               height="1560"
             />
-            <figcaption>Configure OCR models, AI provider, heuristic refinement, and the editable proposal card in the sidebar. Pages with an existing text layer show a 「テキスト層あり」 badge above the preview.</figcaption>
+            <figcaption>Configure the OCR engine and model, AI provider, heuristic refinement, and the editable proposal card in the sidebar. Pages with an existing text layer show a 「テキスト層あり」 badge above the preview.</figcaption>
           </figure>
 
           <h3 id="ocr-layer">Transparent-text Japanese OCR (offline)</h3>
@@ -317,7 +317,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
             <table class="spec-table">
               <thead>
                 <tr>
-                  <th>OCR model</th>
+                  <th>OCR engine and model</th>
                   <th>Details and availability</th>
                 </tr>
               </thead>
@@ -337,6 +337,16 @@ scoop install pdfukei/pdfukei-gui</code></pre>
               </tbody>
             </table>
           </div>
+
+                    <h4>Choosing an OCR engine</h4>
+          <ul>
+            <li>The first time you turn on 「透明テキストOCRを埋め込む」, a dialog asks you to pick an engine once. <code>orono-tiny</code> is recommended for documents that mix vertical and horizontal text; <code>pp-ocrv6</code> is also available. Dismiss it with 「あとで」 or Esc to use <code>orono-tiny</code>; the dialog appears again the next time you turn OCR on.</li>
+            <li>Your choice is saved, and you can change it any time from the 「OCRエンジン」 dropdown. If you were already using OCR, your existing engine is kept.</li>
+            <li>In the CLI, <code>--ocr</code> alone uses <code>orono-tiny</code>. Pass <code>--ocr-engine pp-ocrv6</code> to keep the previous engine (<code>--ocr-model medium</code> / <code>small</code> belong to <code>pp-ocrv6</code> only).</li>
+          </ul>
+
+          <h4>Sending an OCR measurement report (optional)</h4>
+          <p>Pressing 「OCRの計測記録を送る…」 in the OCR settings fills the report dialog with a measurement of the latest run: engine, page and line counts, mean confidence, seconds per page, and peak RSS. It never includes recognized text, file names, or paths. Nothing is sent until you review it, optionally edit it, and press 「GitHubを開く」. In the CLI, <code>--ocr --ocr-report</code> prints the same report to stderr.</p>
 
           <h4>Detecting and replacing existing text layers</h4>
           <ul>
@@ -441,7 +451,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 </tr>
 <tr>
 <td>Cannot download the PP-OCRv6 models offline</td>
-<td>Switch the OCR engine to the bundled <code>orono-tiny</code> to run completely offline from the first launch.</td>
+<td>Switch the OCR engine to <code>orono-tiny</code>, which the app bundles, to run completely offline from the first launch (the bundle is in the GUI app; the CLI downloads on first use or takes <code>--ocr-model-dir</code>).</td>
 </tr>
 <tr>
 <td>AI suggestions fall back to <code>via heuristic</code></td>
