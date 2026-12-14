@@ -473,10 +473,10 @@ fn lockfiles_have_no_native_runtime_or_orono_download() {
 
 #[test]
 fn lockfile_guard_flags_native_runtime_and_orono_download() {
-    let bad = "[[package]]\nname = \"ort\"\nversion = \"2.0.0\"\n\n[[package]]\nname = \"orono-tiny\"\nversion = \"0.1.1\"\ndependencies = [\n \"image\",\n \"ureq 2.12.1\",\n]\n";
+    let bad = "[[package]]\nname = \"ort\"\nversion = \"2.0.0\"\n\n[[package]]\nname = \"orono-tiny\"\nversion = \"0.2.0\"\ndependencies = [\n \"image\",\n \"ureq 2.12.1\",\n]\n";
     let v = lockfile_violations(bad);
     assert_eq!(v.len(), 2, "{v:?}");
-    let good = "[[package]]\nname = \"orono-tiny\"\nversion = \"0.1.1\"\ndependencies = [\n \"image\",\n]\n\n[[package]]\nname = \"ureq\"\nversion = \"2.12.1\"\n";
+    let good = "[[package]]\nname = \"orono-tiny\"\nversion = \"0.2.0\"\ndependencies = [\n \"image\",\n]\n\n[[package]]\nname = \"ureq\"\nversion = \"2.12.1\"\n";
     assert!(lockfile_violations(good).is_empty());
 }
 
