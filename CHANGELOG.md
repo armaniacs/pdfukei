@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - orono-tiny を 0.2.0 に更新（モデルの固定リビジョンと SHA-256 は変更なし）
 
 ### Added
+- `--ocr-report`: OCR 後に匿名の計測記録（エンジン、ページ数、行数、平均信頼度、1 ページあたりの秒数、ピーク RSS）を stderr に Markdown で出力する。認識テキスト・ファイル名・パスは含まず、何も送信しない。品質や性能の報告を issue に貼るためのもの
 - OCR エンジン `orono-tiny`（縦書き・横書き混在向けの日本語 OCR、純 Rust・`tract` 推論）。`--ocr-engine orono-tiny` で選択でき、`--list-ocr-engines` と GUI のエンジン選択にも表示される。モデル 4 ファイル（約22MB）は初回に固定リビジョンから取得して SHA-256 を検証し、OS 標準キャッシュに保存する。`--ocr-model-dir` での明示指定、`PDFUKEI_ORONO_MODEL_BASE_URL` でのミラー指定にも対応する。`PDFUKEI_OCR_MODEL_DIR` はエンジン間で共有されるため、orono-tiny を選ぶときは PP-OCRv6 のレイアウトのディレクトリを別の場所に向けるか、`orono-tiny/` サブディレクトリを用意する。
 - 初回のモデル取得中も進捗（ファイル番号・受信量）を GUI のプログレスバーと CLI の stderr に表示する。キャッシュ済みのモデルでは何も表示しない
 

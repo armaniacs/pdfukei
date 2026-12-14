@@ -92,11 +92,26 @@ fn main() -> Result<()> {
         None
     };
 
-    if cli.inputs.len() == 1 {
-        return run_single(&cli, &options, &ocr_options, ocr_backend.as_deref_mut());
+    let outcome = if cli.inputs.len() == 1 {
+        run_single(&cli, &options, &ocr_options, ocr_backend.as_deref_mut())
+    } else {
+        run_batch(&cli, &options, &ocr_options, ocr_backend.as_deref_mut())
+    };
+    if cli.ocr_report {
+        print_ocr_report();
     }
+    outcome
+}
 
-    run_batch(&cli, &options, &ocr_options, ocr_backend.as_deref_mut())
+/// Printed to stderr so `--format json` on stdout stays machine-readable.
+fn print_ocr_report() {
+    match pdfukei::ocr::measurement::take_recorded() {
+        Some(measurement) => eprintln!(
+            "\n{}",
+            measurement.to_markdown(pdfukei::ocr::measurement::peak_rss_bytes())
+        ),
+        None => eprintln!("\nOCR measurement: nothing was OCR'd"),
+    }
 }
 
 fn run_single(
@@ -539,12 +554,11 @@ fn split_and_extract_ocr(
     })?;
     let (mut doc, report) = split_pdf_bytes(raw_bytes, options)?;
     let ocr_result = if let Some(backend) = ocr_backend {
-        Some(extract_ocr_on_split_document(
-            &mut doc,
-            &report.output_layout,
-            ocr_options,
-            backend,
-        )?)
+        let started = std::time::Instant::now();
+        let result =
+            extract_ocr_on_split_document(&mut doc, &report.output_layout, ocr_options, backend)?;
+        pdfukei::ocr::measurement::record(&result, started.elapsed());
+        Some(result)
     } else {
         None
     };

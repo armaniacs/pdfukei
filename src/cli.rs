@@ -127,6 +127,10 @@ pub struct Cli {
     #[arg(long, value_name = "VARIANT")]
     pub ocr_model: Option<String>,
 
+    /// After OCR, print an anonymous measurement report (timings, memory, line counts; never text or paths) to stderr for pasting into an issue
+    #[arg(long, requires = "ocr")]
+    pub ocr_report: bool,
+
     /// List OCR engines compiled into this build and exit
     #[arg(long)]
     pub list_ocr_engines: bool,
