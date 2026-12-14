@@ -345,8 +345,30 @@ scoop install pdfukei/pdfukei-gui</code></pre>
             <li>CLI は <code>--ocr</code> だけで <code>orono-tiny</code> を使います。以前の <code>pp-ocrv6</code> を使うには <code>--ocr-engine pp-ocrv6</code> を指定します（<code>--ocr-model medium</code> / <code>small</code> は <code>pp-ocrv6</code> 専用です）。</li>
           </ul>
 
+          <figure class="guide-shot">
+            <img
+              src="assets/shot-ocr-engine-dialog.png"
+              alt="初回に OCR をオンにしたときに表示される OCR エンジン選択ダイアログ。orono-tiny（推奨）が選択済みで pp-ocrv6 も選べる"
+              loading="lazy"
+              width="2360"
+              height="1560"
+            />
+            <figcaption>初めて OCR をオンにするとエンジン選択ダイアログが表示されます。推奨の <code>orono-tiny</code> と <code>pp-ocrv6</code> から選べます</figcaption>
+          </figure>
+
           <h4>OCR の計測記録を送る（任意）</h4>
           <p>OCR の設定にある「OCRの計測記録を送る…」を押すと、直近の処理の計測記録（エンジン、ページ数、行数、平均信頼度、1 ページあたりの秒数、ピーク RSS）が報告ダイアログの内容欄に入ります。認識テキスト・ファイル名・パスは含まれません。内容を確認・編集して「GitHubを開く」を押すまで、何も送信されません。CLI では <code>--ocr --ocr-report</code> で同じ内容を標準エラー出力に表示できます。</p>
+
+          <figure class="guide-shot">
+            <img
+              src="assets/shot-ocr-report.png"
+              alt="「OCRの計測記録を送る…」を押した後に開く報告ダイアログ。内容欄に ## OCR measurement の Markdown が入っている"
+              loading="lazy"
+              width="2360"
+              height="1560"
+            />
+            <figcaption>「OCRの計測記録を送る…」を押すと、許可リスト項目だけの計測記録 Markdown が報告ダイアログの内容欄に入ります</figcaption>
+          </figure>
 
           <h4>既存テキスト層の確認と置き換え</h4>
           <ul>
