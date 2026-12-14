@@ -54,16 +54,16 @@ file "$EXEC_BIN" | grep -q "Mach-O"
 
 echo "==> [GUI E2E 4.5/4] Verifying bundled OCR model..."
 for model_file in \
-  "ocr-models/PP-OCRv6_small_det_onnx/inference.onnx" \
-  "ocr-models/PP-OCRv6_small_det_onnx/inference.yml" \
-  "ocr-models/PP-OCRv6_small_rec_onnx/inference.onnx" \
-  "ocr-models/PP-OCRv6_small_rec_onnx/inference.yml"; do
+  "ocr-models/orono-tiny/koume_int8_light.onnx" \
+  "ocr-models/orono-tiny/kibinago_v_int8.onnx" \
+  "ocr-models/orono-tiny/kibinago_h_int8.onnx" \
+  "ocr-models/orono-tiny/vocab.json"; do
   if [[ ! -s "$APP_BUNDLE/Contents/Resources/$model_file" ]]; then
     echo "FAIL: missing bundled model file: $model_file" >&2
     exit 1
   fi
 done
-echo "    Bundled PP-OCRv6 small model present."
+echo "    Bundled orono-tiny model present."
 
 if [[ ! -s "$ICON_FILE" ]]; then
   echo "FAIL: icon.icns missing: $ICON_FILE" >&2

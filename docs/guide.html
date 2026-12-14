@@ -323,12 +323,16 @@ scoop install pdfukei/pdfukei-gui</code></pre>
               </thead>
               <tbody>
                 <tr>
-                  <td><code>medium</code>（約139MB・高精度・推奨）</td>
-                  <td>既定モデル。初回実行時に自動ダウンロードし、SHA-256 を検証して OS キャッシュへ保存します。2 回目以降は完全オフラインで動作します。</td>
+                  <td><code>orono-tiny</code> の <code>tiny</code>（約22MB・既定・推奨）</td>
+                  <td>縦書き・横書きが混在する文書向けの既定エンジンです。アプリ本体に同梱されているため、初回からネットワーク接続なしで即座に利用できます。</td>
                 </tr>
                 <tr>
-                  <td><code>small</code>（約31MB・軽量・同梱）</td>
-                  <td>アプリ本体に同梱されているため、初回からネットワーク接続なしで即座に利用できます。</td>
+                  <td><code>pp-ocrv6</code> の <code>medium</code>（約139MB・高精度）</td>
+                  <td>初回実行時に自動ダウンロードし、SHA-256 を検証して OS キャッシュへ保存します。2 回目以降は完全オフラインで動作します。</td>
+                </tr>
+                <tr>
+                  <td><code>pp-ocrv6</code> の <code>small</code>（約31MB・軽量）</td>
+                  <td>同じく初回実行時に自動ダウンロードします。</td>
                 </tr>
               </tbody>
             </table>
@@ -436,8 +440,8 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 <td>下のリンクから初回起動の手順を確認します。</td>
 </tr>
 <tr>
-<td>OCR モデル <code>medium</code> が取得できない（オフライン環境）</td>
-<td>OCR モデルを同梱済みの <code>small</code> に切り替えると、初回から完全オフラインで利用できます。</td>
+<td>PP-OCRv6 のモデルが取得できない（オフライン環境）</td>
+<td>OCR エンジンを同梱済みの <code>orono-tiny</code> に切り替えると、初回から完全オフラインで利用できます。</td>
 </tr>
 <tr>
 <td>AI 提案が <code>via heuristic</code> にフォールバックする</td>

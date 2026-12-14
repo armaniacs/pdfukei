@@ -1,0 +1,24 @@
+{
+  "_comment": "orono-tiny bundle manifest for GUI packages. The pinned values are duplicated in src/ocr/orono_model_store.rs (ORONO_ASSETS, DEFAULT_ORONO_DOWNLOAD_BASE_URL, ORONO_HF_REVISION); tests/model_manifest_parity.rs fails if this file drifts.",
+  "base_url": "https://huggingface.co/Mori-kamiyama/orono-tiny/resolve/c099dc2d03286baaf9605e90c12b2843df8b488c",
+  "revision": "c099dc2d03286baaf9605e90c12b2843df8b488c",
+  "target_subdir": "orono-tiny",
+  "assets": [
+    {
+      "file_name": "koume_int8_light.onnx",
+      "sha256_hex": "a4ff316e1589d714961e9cab3c95c884ecc2a5765f5fad72c517ceaf92b6750e"
+    },
+    {
+      "file_name": "kibinago_v_int8.onnx",
+      "sha256_hex": "fbfe4b4e2830350772d9c169083cddb530f8343672651c5fde6d7fea45d0ef94"
+    },
+    {
+      "file_name": "kibinago_h_int8.onnx",
+      "sha256_hex": "f64c19aed6794bbdde06f903adea7f34d7ea82177d957d68275e6237f7ae7cb6"
+    },
+    {
+      "file_name": "vocab.json",
+      "sha256_hex": "14e1a00790f8665b46f05ed118340a22baa266490b63f48f75a1d9f311c4815e"
+    }
+  ]
+}
