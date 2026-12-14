@@ -1,5 +1,7 @@
 # PBI: orono-tiny を CLI とコアの既定かつ推奨エンジンにする
 
+ステータス: 完了（PR #43）。
+
 設計: `docs/superpowers/specs/2026-12-12-orono-tiny-engine-design.md`
 
 ## ユーザーストーリー

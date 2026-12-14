@@ -1,5 +1,7 @@
 # PBI: GUI 配布物の同梱モデルを orono-tiny に切り替える
 
+ステータス: 完了（PR #45）。未実施: Windows 配布物のステージ（release ワークフローでのみ実行されるため、初回リリースで確認する）。オフライン環境での初回 OCR の実機確認。
+
 設計: `docs/superpowers/specs/2026-12-12-orono-tiny-engine-design.md`
 
 ## ユーザーストーリー
