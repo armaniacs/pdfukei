@@ -345,8 +345,30 @@ scoop install pdfukei/pdfukei-gui</code></pre>
             <li>In the CLI, <code>--ocr</code> alone uses <code>orono-tiny</code>. Pass <code>--ocr-engine pp-ocrv6</code> to keep the previous engine (<code>--ocr-model medium</code> / <code>small</code> belong to <code>pp-ocrv6</code> only).</li>
           </ul>
 
+          <figure class="guide-shot">
+            <img
+              src="../assets/shot-ocr-engine-dialog.png"
+              alt="First-run OCR engine selection dialog with orono-tiny (recommended) selected and pp-ocrv6 also available"
+              loading="lazy"
+              width="2360"
+              height="1560"
+            />
+            <figcaption>Turning on OCR for the first time opens the engine selection dialog with <code>orono-tiny</code> preselected and <code>pp-ocrv6</code> as an alternative.</figcaption>
+          </figure>
+
           <h4>Sending an OCR measurement report (optional)</h4>
           <p>Pressing 「OCRの計測記録を送る…」 in the OCR settings fills the report dialog with a measurement of the latest run: engine, page and line counts, mean confidence, seconds per page, and peak RSS. It never includes recognized text, file names, or paths. Nothing is sent until you review it, optionally edit it, and press 「GitHubを開く」. In the CLI, <code>--ocr --ocr-report</code> prints the same report to stderr.</p>
+
+          <figure class="guide-shot">
+            <img
+              src="../assets/shot-ocr-report.png"
+              alt="Issue report dialog opened after clicking the OCR measurement report button, prefilled with ## OCR measurement Markdown"
+              loading="lazy"
+              width="2360"
+              height="1560"
+            />
+            <figcaption>Pressing 「OCRの計測記録を送る…」 prefills the report dialog with allowlisted measurement Markdown ready for review before opening GitHub.</figcaption>
+          </figure>
 
           <h4>Detecting and replacing existing text layers</h4>
           <ul>

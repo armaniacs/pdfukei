@@ -23,3 +23,4 @@ Thumbs.db
 __pycache__/
 *.pyc
 *.pyo
+.agents/skills/pdfukei-doc-screenshots/
