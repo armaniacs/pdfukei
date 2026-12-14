@@ -30,6 +30,7 @@ import {
 } from "./ai_metadata.js";
 import {
   buildIssueBody,
+  buildMeasurementContent,
   detectOsInfo,
 } from "./report.js";
 
@@ -176,6 +177,9 @@ const el = {
   btnReport: document.getElementById("btn-report"),
   reportDialog: document.getElementById("report-dialog"),
   ocrEngineDialog: document.getElementById("ocr-engine-dialog"),
+  ocrReportRow: document.getElementById("ocr-report-row"),
+  btnOcrReport: document.getElementById("btn-ocr-report"),
+  ocrReportNote: document.getElementById("ocr-report-note"),
   reportDiagnostics: document.getElementById("report-diagnostics"),
   reportUserText: document.getElementById("report-user-text"),
   reportBodyText: document.getElementById("report-body-text"),
@@ -918,6 +922,7 @@ function syncAiVisibility() {
   if (el.ocrEngineRow) el.ocrEngineRow.hidden = !ocrOn || state.ocrEngines.length <= 1;
   if (el.ocrModelRow) el.ocrModelRow.hidden = !ocrOn;
   if (el.forceOcrRow) el.forceOcrRow.hidden = !ocrOn;
+  if (el.ocrReportRow) el.ocrReportRow.hidden = !ocrOn;
   if (el.aiSettingsBlock) el.aiSettingsBlock.hidden = !aiOn;
   const openai = aiOn && state.aiSettings.ai.provider === "openai-compat";
   if (el.aiOpenaiFields) el.aiOpenaiFields.hidden = !openai;
@@ -1426,6 +1431,7 @@ function wireEvents() {
   });
 
   el.btnReport.addEventListener("click", () => openReportDialog());
+  el.btnOcrReport?.addEventListener("click", () => openOcrMeasurementReport());
   el.reportUserText.addEventListener("input", () => {
     if (reportBodyManuallyEdited) return;
     el.reportBodyText.value = buildReportBody(el.reportUserText.value);
@@ -1570,13 +1576,31 @@ function askOcrEngine() {
   });
 }
 
-function openReportDialog() {
+async function openOcrMeasurementReport() {
+  let markdown = null;
+  try {
+    markdown = invoke ? await invoke("get_ocr_measurement_report") : null;
+  } catch {
+    markdown = null;
+  }
+  const content = buildMeasurementContent(markdown);
+  if (content.length === 0) {
+    el.ocrReportNote.textContent =
+      "計測記録がありません。OCRを実行してから、もう一度お試しください。";
+    el.ocrReportNote.hidden = false;
+    return;
+  }
+  el.ocrReportNote.hidden = true;
+  openReportDialog(content);
+}
+
+function openReportDialog(prefill = "") {
   reportBodyManuallyEdited = false;
   el.reportFallback.hidden = true;
   el.reportFallback.textContent = "";
-  el.reportUserText.value = "";
+  el.reportUserText.value = prefill;
   applyDialogScheme(el.reportDialog);
-  const body = buildReportBody("");
+  const body = buildReportBody(prefill);
   el.reportDiagnostics.textContent = body.split("## 内容")[0].trimEnd();
   el.reportBodyText.value = body;
   if (typeof el.reportDialog.showModal === "function") {

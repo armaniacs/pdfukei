@@ -140,6 +140,14 @@ export function buildIssueBody({
   return lines.join("\n");
 }
 
+// Pre-filled "内容" for an OCR measurement issue. The Markdown comes from the backend allowlist
+// (counts, rounded timings, engine ids); the user still previews and edits it before anything opens.
+export function buildMeasurementContent(markdown) {
+  const text = typeof markdown === "string" ? markdown.trim() : "";
+  if (text.length === 0) return "";
+  return `OCR の計測記録です（自動生成）。\n\n${text}\n\n気づいた点があれば、ここに追記してください。`;
+}
+
 export function buildIssueUrl(body) {
   return `${ISSUE_NEW_URL}?body=${encodeURIComponent(String(body ?? ""))}`;
 }
