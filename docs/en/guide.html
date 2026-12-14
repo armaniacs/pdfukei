@@ -323,12 +323,16 @@ scoop install pdfukei/pdfukei-gui</code></pre>
               </thead>
               <tbody>
                 <tr>
-                  <td><code>medium</code> (~139 MB, higher accuracy, default)</td>
-                  <td>Recommended default. Downloaded automatically on first run with SHA-256 verification and cached locally for offline reuse thereafter.</td>
+                  <td><code>orono-tiny</code> / <code>tiny</code> (~22 MB, default, recommended)</td>
+                  <td>The default engine, for documents that mix vertical and horizontal text. Bundled inside the app so it runs completely offline from the very first launch.</td>
                 </tr>
                 <tr>
-                  <td><code>small</code> (~31 MB, lightweight, bundled)</td>
-                  <td>Bundled inside the app so it runs completely offline from the very first launch.</td>
+                  <td><code>pp-ocrv6</code> / <code>medium</code> (~139 MB, higher accuracy)</td>
+                  <td>Downloaded automatically on first run with SHA-256 verification and cached locally for offline reuse thereafter.</td>
+                </tr>
+                <tr>
+                  <td><code>pp-ocrv6</code> / <code>small</code> (~31 MB, lightweight)</td>
+                  <td>Also downloaded automatically on first run.</td>
                 </tr>
               </tbody>
             </table>
@@ -436,8 +440,8 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 <td>Follow the first-launch steps linked below.</td>
 </tr>
 <tr>
-<td>Cannot download the <code>medium</code> OCR model offline</td>
-<td>Switch the OCR model to the bundled <code>small</code> variant to run completely offline from the first launch.</td>
+<td>Cannot download the PP-OCRv6 models offline</td>
+<td>Switch the OCR engine to the bundled <code>orono-tiny</code> to run completely offline from the first launch.</td>
 </tr>
 <tr>
 <td>AI suggestions fall back to <code>via heuristic</code></td>

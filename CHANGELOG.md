@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - 既定の OCR エンジンを `pp-ocrv6` から `orono-tiny` に変更。`--ocr` のみの実行は orono-tiny を使う。従来の動作に戻すには `--ocr-engine pp-ocrv6` か環境変数 `PDFUKEI_OCR_ENGINE=pp-ocrv6` を指定する。`--ocr-model medium` / `small` は pp-ocrv6 専用のため、`--ocr-engine pp-ocrv6` を併記する。`--help` と `--list-ocr-engines` で orono-tiny を推奨と表示する
 - GUI の OCR 既定を orono-tiny にし、初めて OCR を有効にしたときにエンジン選択ダイアログ（orono-tiny を推奨表示）を出す。選択は GUI 設定（`ocr.engineChosen`）に保存され、次回以降は出ない。OCR を有効にした履歴のある既存設定は選択済みとして扱い、従来のエンジンを維持する
+- GUI 配布物の同梱モデルを PP-OCRv6 `small`（約31MB）から orono-tiny（約22MB）に変更。既定エンジンが初回起動から完全オフラインで動く。PP-OCRv6 の `small` / `medium` は選択時に初回ダウンロードで取得する（同梱から外れるため、オフライン環境で PP-OCRv6 を使い続けるには事前にキャッシュするか `--ocr-model-dir` を指定する）。Windows の配布物も同じステージスクリプトで組み立てる
 - orono-tiny を 0.2.0 に更新（モデルの固定リビジョンと SHA-256 は変更なし）
 
 ### Added

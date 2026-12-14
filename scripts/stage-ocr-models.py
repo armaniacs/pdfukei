@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Stage the bundled PP-OCRv6 `small` model into a GUI package directory.
+"""Stage the bundled orono-tiny model into a GUI package directory.
 
-Reads scripts/ocr-models-small.json (pinned URLs + SHA-256), downloads each
-asset to <dest>/ocr-models/<repo_dir>/<file_name>, and verifies the digest.
+Reads scripts/ocr-models-orono-tiny.json (pinned base URL + SHA-256), downloads
+`<base_url>/<file_name>` to <dest>/ocr-models/<target_subdir>/<file_name>, and
+verifies the digest.
 Files that already exist with a matching digest are skipped, so repeated runs
 are cheap and offline-friendly. Layout matches the core `Bundled` resolution
 (`ocr-models` beside the executable / in `.app/Contents/Resources`).
@@ -70,14 +71,14 @@ def main(argv):
             return 2
         i += 1
     if manifest is None:
-        manifest = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ocr-models-small.json")
+        manifest = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ocr-models-orono-tiny.json")
     with open(manifest, "r", encoding="utf-8") as handle:
         spec = json.load(handle)
     base_url = spec["base_url"].rstrip("/")
     staged = 0
     for asset in spec["assets"]:
-        url = f"{base_url}/{asset['repo_dir']}/resolve/main/{asset['file_name']}"
-        target_dir = os.path.join(dest, "ocr-models", asset["repo_dir"])
+        url = f"{base_url}/{asset['file_name']}"
+        target_dir = os.path.join(dest, "ocr-models", spec["target_subdir"])
         target_path = os.path.join(target_dir, asset["file_name"])
         os.makedirs(target_dir, exist_ok=True)
         if os.path.isfile(target_path):
