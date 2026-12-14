@@ -151,8 +151,8 @@
           <div class="field-row" id="ocr-model-row" hidden>
             <label for="opt-ocr-model">OCRモデル</label>
             <select id="opt-ocr-model" class="text-input">
-              <option value="medium" selected>medium（約139MB・高精度・推奨）</option>
-              <option value="small">small（約31MB・軽量・同梱）</option>
+              <option value="medium" selected>medium（約139MB・高精度）</option>
+              <option value="small">small（約31MB・軽量）</option>
             </select>
           </div>
 
@@ -408,6 +408,36 @@
         <button type="button" id="btn-report-open" class="btn-primary">GitHubを開く</button>
         <button type="button" id="btn-report-cancel" class="text-action">キャンセル</button>
       </div>
+    </dialog>
+
+    <dialog id="ocr-engine-dialog" aria-labelledby="ocr-engine-dialog-title">
+      <form method="dialog">
+        <h2 id="ocr-engine-dialog-title">OCRエンジンを選んでください</h2>
+        <p class="report-note">
+          どのエンジンが文書に向くかは事前に分からないため、最初に一度だけ選びます。あとから「OCRエンジン」でいつでも変更できます。
+        </p>
+        <fieldset class="engine-choice">
+          <legend>OCRエンジン</legend>
+          <label class="engine-choice-item">
+            <input type="radio" name="ocr-engine-choice" value="orono-tiny" checked />
+            <span>
+              <strong>orono-tiny（推奨）</strong>
+              <small>縦書き・横書きが混在する日本語に向いています。モデルは約22MBです。</small>
+            </span>
+          </label>
+          <label class="engine-choice-item">
+            <input type="radio" name="ocr-engine-choice" value="pp-ocrv6" />
+            <span>
+              <strong>pp-ocrv6</strong>
+              <small>横書き中心の文書向けです。モデルは初回に取得します（約31MBまたは約139MB）。</small>
+            </span>
+          </label>
+        </fieldset>
+        <div class="report-actions">
+          <button type="submit" value="confirm" class="btn-primary">決定</button>
+          <button type="submit" value="cancel" formnovalidate class="text-action">あとで（推奨を使う）</button>
+        </div>
+      </form>
     </dialog>
 
     <script type="module" src="app.js"></script>

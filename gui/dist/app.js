@@ -3,6 +3,9 @@
 import { DEFAULT_OPTIONS, loadSettings, saveSettings } from "./settings.js";
 import {
   DEFAULT_AI_METADATA_SETTINGS,
+  DEFAULT_OCR_SETTINGS,
+  applyEngineChoice,
+  needsEngineChoice,
   buildBatchAiParams,
   buildBatchOcrParams,
   buildRenameOverrides,
@@ -172,6 +175,7 @@ const el = {
 
   btnReport: document.getElementById("btn-report"),
   reportDialog: document.getElementById("report-dialog"),
+  ocrEngineDialog: document.getElementById("ocr-engine-dialog"),
   reportDiagnostics: document.getElementById("report-diagnostics"),
   reportUserText: document.getElementById("report-user-text"),
   reportBodyText: document.getElementById("report-body-text"),
@@ -849,7 +853,13 @@ function optionLabel(text) {
 function renderOcrEngineOptions() {
   if (state.ocrEngines.length === 0) return;
   if (el.optOcrEngine) {
-    el.optOcrEngine.replaceChildren(...state.ocrEngines.map((e) => optionLabel(e.id)));
+    el.optOcrEngine.replaceChildren(
+      ...state.ocrEngines.map((e) => {
+        const opt = optionLabel(e.id);
+        if (e.id === DEFAULT_OCR_SETTINGS.engine) opt.textContent = `${e.id}（推奨）`;
+        return opt;
+      })
+    );
     el.optOcrEngine.value = state.aiSettings.ocr.engine;
   }
   const current = state.ocrEngines.find((e) => e.id === state.aiSettings.ocr.engine);
@@ -1182,6 +1192,7 @@ function wireEvents() {
           enabled: el.optOcr?.checked === true,
           engine: el.optOcrEngine?.value || state.aiSettings.ocr.engine,
           model: el.optOcrModel?.value || state.aiSettings.ocr.model,
+          engineChosen: state.aiSettings.ocr.engineChosen === true,
           minScore: state.aiSettings.ocr.minScore,
           forceOcr: el.optForceOcr?.checked === true,
         },
@@ -1200,14 +1211,25 @@ function wireEvents() {
     };
   };
 
-  el.optOcr.addEventListener("change", () => {
+  el.optOcr.addEventListener("change", async () => {
     readAiSettingsFromDom();
+    if (state.aiSettings.ocr.enabled && needsEngineChoice(state.aiSettings.ocr)) {
+      const picked = await askOcrEngine();
+      if (picked) {
+        state.aiSettings = {
+          ...state.aiSettings,
+          ocr: applyEngineChoice(state.aiSettings.ocr, picked, state.ocrEngines),
+        };
+      }
+      applyAiSettingsToDom();
+    }
     persistAiSettings();
     syncAiVisibility();
   });
 
   el.optOcrEngine.addEventListener("change", () => {
     state.aiSettings.ocr.engine = el.optOcrEngine.value;
+    state.aiSettings.ocr.engineChosen = true;
     state.aiSettings.ocr.model = "";
     el.optOcrModel.value = "";
     readAiSettingsFromDom();
@@ -1513,21 +1535,47 @@ function buildReportBody(userContent) {
   });
 }
 
+// Top-layer dialogs pin color resolution to light; pick the theme from the body's background.
+function applyDialogScheme(dialog) {
+  try {
+    const bg = getComputedStyle(document.body).backgroundColor;
+    const rgb = bg.match(/[\d.]+/g)?.map(Number) ?? [255, 255, 255];
+    const lum = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+    dialog.dataset.scheme = lum < 0.5 ? "dark" : "light";
+  } catch {
+    dialog.dataset.scheme = "light";
+  }
+}
+
+// Resolves to the picked engine id, or null when dismissed (Esc or "あとで").
+function askOcrEngine() {
+  const dialog = el.ocrEngineDialog;
+  if (!dialog || typeof dialog.showModal !== "function") return Promise.resolve(null);
+  return new Promise((resolve) => {
+    dialog.addEventListener(
+      "close",
+      () => {
+        const chosen = dialog.querySelector('input[name="ocr-engine-choice"]:checked');
+        resolve(dialog.returnValue === "confirm" && chosen ? chosen.value : null);
+      },
+      { once: true }
+    );
+    dialog.returnValue = "";
+    const recommended = dialog.querySelector(
+      `input[name="ocr-engine-choice"][value="${DEFAULT_OCR_SETTINGS.engine}"]`
+    );
+    if (recommended) recommended.checked = true;
+    applyDialogScheme(dialog);
+    dialog.showModal();
+  });
+}
+
 function openReportDialog() {
   reportBodyManuallyEdited = false;
   el.reportFallback.hidden = true;
   el.reportFallback.textContent = "";
   el.reportUserText.value = "";
-  // The dialog renders in the top layer where color-scheme resolution is
-  // pinned to light; pick its theme from the body's computed background.
-  try {
-    const bg = getComputedStyle(document.body).backgroundColor;
-    const rgb = bg.match(/[\d.]+/g)?.map(Number) ?? [255, 255, 255];
-    const lum = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
-    el.reportDialog.dataset.scheme = lum < 0.5 ? "dark" : "light";
-  } catch {
-    el.reportDialog.dataset.scheme = "light";
-  }
+  applyDialogScheme(el.reportDialog);
   const body = buildReportBody("");
   el.reportDiagnostics.textContent = body.split("## 内容")[0].trimEnd();
   el.reportBodyText.value = body;

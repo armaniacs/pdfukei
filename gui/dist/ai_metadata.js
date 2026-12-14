@@ -9,8 +9,9 @@ export const AI_SETTINGS_STORAGE_KEY = "pdfukei.ai.settings.v1";
 
 export const DEFAULT_OCR_SETTINGS = Object.freeze({
   enabled: false,
-  engine: "pp-ocrv6",
-  model: "medium",
+  engine: "orono-tiny",
+  model: "tiny",
+  engineChosen: false,
   minScore: 0.5,
   forceOcr: false,
 });
@@ -45,10 +46,19 @@ function sanitizeOcrId(value, fallback) {
 
 function sanitizeOcr(raw) {
   const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  // Settings saved before the first-run dialog have no flag; OCR having been enabled is the only
+  // proof the user used an engine. `engine` itself proves nothing: it was always written out.
+  const engineChosen =
+    typeof src.engineChosen === "boolean" ? src.engineChosen : src.enabled === true;
   return {
     enabled: src.enabled === true,
-    engine: sanitizeOcrId(src.engine, DEFAULT_OCR_SETTINGS.engine),
-    model: sanitizeOcrId(src.model, DEFAULT_OCR_SETTINGS.model),
+    engine: engineChosen
+      ? sanitizeOcrId(src.engine, DEFAULT_OCR_SETTINGS.engine)
+      : DEFAULT_OCR_SETTINGS.engine,
+    model: engineChosen
+      ? sanitizeOcrId(src.model, DEFAULT_OCR_SETTINGS.model)
+      : DEFAULT_OCR_SETTINGS.model,
+    engineChosen,
     minScore: isFiniteInRange(src.minScore, 0.0, 1.0)
       ? src.minScore
       : DEFAULT_OCR_SETTINGS.minScore,
@@ -359,6 +369,19 @@ export function reconcileOcrSettings(ocr, engines) {
   if (!engine) return ocr;
   const model = engine.variants.includes(ocr.model) ? ocr.model : engine.defaultVariant;
   return { ...ocr, engine: engine.id, model };
+}
+
+/** True while the user has not yet picked an OCR engine (the first-run dialog is due). */
+export function needsEngineChoice(ocr) {
+  return ocr?.engineChosen !== true;
+}
+
+/** Record an explicit engine pick; the model snaps to that engine's default variant. */
+export function applyEngineChoice(ocr, engineId, engines) {
+  return reconcileOcrSettings(
+    { ...ocr, engine: engineId, model: "", engineChosen: true },
+    engines
+  );
 }
 
 export function buildBatchOcrParams(ocr) {
