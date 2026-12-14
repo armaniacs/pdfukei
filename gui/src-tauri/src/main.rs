@@ -684,6 +684,7 @@ async fn process_batch(
         let _ = parse_gui_ai_provider(&ai_opts.provider)?;
     }
     let force = force.unwrap_or(false);
+    pdfukei::ocr::measurement::reset_recorded();
     let out_dir_path = output_dir
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from);
@@ -965,6 +966,7 @@ fn process_single_file(
             }),
         )
         .map_err(format_gui_error)?;
+        let ocr_started = std::time::Instant::now();
         let extracted = extract_ocr_on_split_document_with_progress(
             &mut doc,
             &report.output_layout,
@@ -993,6 +995,7 @@ fn process_single_file(
             }),
         )
         .map_err(|e| format!("{:#}", format_gui_error(e)))?;
+        pdfukei::ocr::measurement::record(&extracted, ocr_started.elapsed());
         embed_transparent_text_layer(
             &mut doc,
             &report.output_layout,
@@ -1273,6 +1276,7 @@ fn suggest_metadata_impl(
             }),
         )
         .map_err(format_gui_error)?;
+        let ocr_started = std::time::Instant::now();
         let extracted = extract_ocr_on_split_document_with_progress(
             &mut doc,
             &report.output_layout,
@@ -1290,6 +1294,7 @@ fn suggest_metadata_impl(
             }),
         )
         .map_err(|e| format!("{:#}", format_gui_error(e)))?;
+        pdfukei::ocr::measurement::record(&extracted, ocr_started.elapsed());
         extracted.pages.iter().map(|p| p.full_text()).collect()
     } else {
         emit_suggest_progress(
@@ -1400,6 +1405,12 @@ async fn open_issue_report(app: AppHandle, body: String) -> Result<OpenIssueResu
     }
 }
 
+/// Anonymous OCR measurement of the latest batch as Markdown (`None` before any OCR ran).
+#[tauri::command]
+fn get_ocr_measurement_report() -> Option<String> {
+    pdfukei::ocr::measurement::current_report()
+}
+
 #[tauri::command]
 fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
@@ -1460,6 +1471,7 @@ fn main() {
             get_ai_comm_log_dir,
             reveal_in_finder,
             open_issue_report,
+            get_ocr_measurement_report,
         ])
         .run(tauri::generate_context!())
         .expect("error while running pdfukei GUI application");

@@ -83,6 +83,17 @@ pub fn record(result: &OcrDocumentResult, elapsed: Duration) {
         .add(result, elapsed);
 }
 
+/// Report for what has been recorded so far, without consuming it (`None` when nothing was OCR'd).
+pub fn current_report() -> Option<String> {
+    let guard = RUN_TOTALS.lock().unwrap_or_else(|e| e.into_inner());
+    guard.as_ref().map(|m| m.to_markdown(peak_rss_bytes()))
+}
+
+/// Forget everything recorded so far (the GUI starts each batch from zero).
+pub fn reset_recorded() {
+    RUN_TOTALS.lock().unwrap_or_else(|e| e.into_inner()).take();
+}
+
 /// Take the totals recorded so far (`None` when nothing was OCR'd).
 pub fn take_recorded() -> Option<OcrMeasurement> {
     RUN_TOTALS.lock().unwrap_or_else(|e| e.into_inner()).take()
@@ -205,6 +216,18 @@ mod tests {
         assert!(body.contains("- mean confidence: 0.70\n"), "{body}");
         assert!(body.contains("- seconds per page: 2.5\n"), "{body}");
         assert!(body.contains("rounded to 10): 540\n"), "{body}");
+    }
+
+    #[test]
+    fn recorded_totals_can_be_read_repeatedly_then_reset() {
+        reset_recorded();
+        assert_eq!(current_report(), None);
+        record(&result(vec![line("a", 0.9)]), Duration::from_secs(2));
+        let first = current_report().expect("report after record");
+        assert!(first.contains("- pages: 1\n"), "{first}");
+        assert_eq!(current_report().as_deref(), Some(first.as_str()));
+        reset_recorded();
+        assert_eq!(current_report(), None);
     }
 
     #[test]

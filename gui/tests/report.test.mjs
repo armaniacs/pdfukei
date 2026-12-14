@@ -6,6 +6,7 @@ import {
   MAX_ENCODED_BODY_LENGTH,
   buildIssueBody,
   buildIssueUrl,
+  buildMeasurementContent,
   detectOsInfo,
   needsClipboardFallback,
   redactText,
@@ -139,4 +140,46 @@ test("detectOsInfo parses macOS and Windows user agents", () => {
   });
   assert.equal(win.os, "Windows");
   assert.ok(typeof win.arch === "string" && win.arch.length > 0);
+});
+
+const MEASUREMENT = [
+  "## OCR measurement",
+  "",
+  "- pdfukei: 0.9.5",
+  "- platform: macos aarch64",
+  "- engine: orono-tiny / tiny",
+  "- pages: 2",
+  "- seconds per page: 2.6",
+].join("\n");
+
+test("buildMeasurementContent wraps the backend report and leaves it intact", () => {
+  const content = buildMeasurementContent(`\n${MEASUREMENT}\n`);
+  assert.ok(content.includes(MEASUREMENT));
+  assert.ok(content.startsWith("OCR の計測記録です"));
+});
+
+test("buildMeasurementContent is empty when there is nothing to report", () => {
+  assert.equal(buildMeasurementContent(null), "");
+  assert.equal(buildMeasurementContent(undefined), "");
+  assert.equal(buildMeasurementContent("   \n"), "");
+});
+
+test("a measurement report survives issue body redaction without losing its numbers", () => {
+  const body = buildIssueBody({
+    userContent: buildMeasurementContent(MEASUREMENT),
+    knownPaths: ["/Users/yamada/docs/secret.pdf"],
+  });
+  for (const line of ["- engine: orono-tiny / tiny", "- pages: 2", "- seconds per page: 2.6"]) {
+    assert.ok(body.includes(line), line);
+  }
+  assert.ok(!body.includes("secret"));
+});
+
+test("a path that slips into the content is still redacted", () => {
+  const body = buildIssueBody({
+    userContent: buildMeasurementContent(`${MEASUREMENT}\n- note: /Users/yamada/docs/secret.pdf`),
+    knownPaths: [],
+  });
+  assert.ok(!body.includes("yamada"));
+  assert.ok(!body.includes("secret"));
 });
