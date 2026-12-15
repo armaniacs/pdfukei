@@ -77,11 +77,15 @@ pdfukei --no-visual --ratio 1.3 scan.pdf
 pdfukei -q input.pdf -o output.pdf
 
 # 1 と 9 ページは分割せず、白紙は削除
-pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
+pdfukei --keep-pages 1,9 --drop-blank exam.pdf
+
+# 削除対象のページを出力PDFから物理的に削除
+pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></pre>
 </section>
 <section id="options" class="guide-section">
 <h2>オプション</h2>
 <p>書式は pdfukei [OPTIONS] &lt;INPUT&gt;... です。INPUT を複数指定すると一括処理になります（-o との併用は不可。--output-dir を指定）。</p>
+<p><code>--drop-pages</code> / <code>--drop-blank</code> 等でページ単位で削除したページは既定ではページツリーから外すだけで、画像などのデータは PDF ファイル内に残ります。<code>--prune-dropped-pages</code> を付けると、削除したページのオブジェクトと未参照オブジェクトを出力 PDF から除去します（<code>--left-pages</code> / <code>--right-pages</code> や白紙片面の自動削除による非表示側は CropBox の書き換えのみで対象外）。</p>
 <div class="spec-table-wrap"><table class="spec-table"><thead><tr>
 <th>オプション</th>
 <th>初期値</th>
@@ -156,6 +160,11 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <td><code>--drop-pages &lt;PAGES&gt;</code></td>
 <td>-</td>
 <td>出力から外すページ（例: 1,10）</td>
+</tr>
+<tr>
+<td><code>--prune-dropped-pages</code></td>
+<td>-</td>
+<td>削除対象ページ（--drop-pages / --drop-blank など）のオブジェクトと未参照オブジェクトを出力PDFから除去（未指定時はページツリーから外すだけ）</td>
 </tr>
 <tr>
 <td><code>--no-split</code></td>

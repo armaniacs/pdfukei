@@ -182,6 +182,18 @@ pub trait OcrBackend {
 
     /// Run detection + recognition on an upright RGB page image.
     fn recognize_image(&mut self, image: &DynamicImage) -> Result<Vec<OcrRawLine>>;
+
+    /// Optionally recognize multiple pages in one call, returning raw lines per page in input order.
+    ///
+    /// `on_page_done` receives the cumulative number of completed pages (completion order).
+    /// Returning `None` falls back to repeated [`OcrBackend::recognize_image`] calls.
+    fn recognize_images(
+        &mut self,
+        _images: &[&DynamicImage],
+        _on_page_done: &mut dyn FnMut(usize),
+    ) -> Option<Result<Vec<Vec<OcrRawLine>>>> {
+        None
+    }
 }
 
 /// Run spread splitting in memory and extract OCR across all resulting output pages from a PDF file.
@@ -238,6 +250,27 @@ pub fn extract_ocr_on_split_document_with_progress<B: OcrBackend + ?Sized>(
     extract_ocr_on_rendered_pages(&rendered_pages, ocr_options, backend, progress)
 }
 
+fn push_ocr_page_result(
+    pages: &mut Vec<OcrPageResult>,
+    total_lines: &mut usize,
+    page: &RenderedOcrPage,
+    raw_lines: Vec<OcrRawLine>,
+    min_score: f64,
+) {
+    let (lines, vertical_layout) = filter_and_sort_lines(raw_lines, min_score);
+    *total_lines += lines.len();
+    pages.push(OcrPageResult {
+        output_page_number: page.layout.output_page_number,
+        source_input_page: page.layout.source_input_page,
+        image_width_px: page.width_px,
+        image_height_px: page.height_px,
+        crop_box: page.layout.crop_box,
+        rotation_degrees: page.layout.rotation.degrees(),
+        vertical_layout,
+        lines,
+    });
+}
+
 /// Run OCR across pre-rendered output pages, warming up once and filtering/sorting lines per page.
 pub fn extract_ocr_on_rendered_pages<B: OcrBackend + ?Sized>(
     rendered_pages: &[RenderedOcrPage],
@@ -255,22 +288,42 @@ pub fn extract_ocr_on_rendered_pages<B: OcrBackend + ?Sized>(
     let mut pages = Vec::with_capacity(total);
     let mut total_lines = 0usize;
 
-    for (idx, page) in rendered_pages.iter().enumerate() {
-        let raw_lines = backend.recognize_image(&page.image)?;
-        let (lines, vertical_layout) = filter_and_sort_lines(raw_lines, ocr_options.min_score);
-        total_lines += lines.len();
-        pages.push(OcrPageResult {
-            output_page_number: page.layout.output_page_number,
-            source_input_page: page.layout.source_input_page,
-            image_width_px: page.width_px,
-            image_height_px: page.height_px,
-            crop_box: page.layout.crop_box,
-            rotation_degrees: page.layout.rotation.degrees(),
-            vertical_layout,
-            lines,
-        });
+    let images: Vec<&DynamicImage> = rendered_pages.iter().map(|p| &p.image).collect();
+    let batch = backend.recognize_images(&images, &mut |done| {
         if let Some(report) = progress {
-            report(idx + 1, total);
+            report(done, total);
+        }
+    });
+    if let Some(batch) = batch {
+        let raw_pages = batch?;
+        if raw_pages.len() != total {
+            return Err(PdfukeiError::OcrInference(format!(
+                "OCR backend returned {} page results for {total} input pages",
+                raw_pages.len()
+            )));
+        }
+        for (page, raw_lines) in rendered_pages.iter().zip(raw_pages) {
+            push_ocr_page_result(
+                &mut pages,
+                &mut total_lines,
+                page,
+                raw_lines,
+                ocr_options.min_score,
+            );
+        }
+    } else {
+        for (idx, page) in rendered_pages.iter().enumerate() {
+            let raw_lines = backend.recognize_image(&page.image)?;
+            push_ocr_page_result(
+                &mut pages,
+                &mut total_lines,
+                page,
+                raw_lines,
+                ocr_options.min_score,
+            );
+            if let Some(report) = progress {
+                report(idx + 1, total);
+            }
         }
     }
 
@@ -462,5 +515,76 @@ mod tests {
         assert_eq!(doc_res.total_lines, 3);
         assert_eq!(doc_res.pages[0].lines[0].text, "p1_keep");
         assert_eq!(doc_res.pages[2].lines[0].text, "p3_keep");
+    }
+
+    struct BatchMockBackend {
+        sequential_calls: usize,
+    }
+
+    impl OcrBackend for BatchMockBackend {
+        fn recognize_image(&mut self, _image: &DynamicImage) -> Result<Vec<OcrRawLine>> {
+            self.sequential_calls += 1;
+            Ok(Vec::new())
+        }
+
+        fn recognize_images(
+            &mut self,
+            images: &[&DynamicImage],
+            on_page_done: &mut dyn FnMut(usize),
+        ) -> Option<Result<Vec<Vec<OcrRawLine>>>> {
+            let total = images.len();
+            let mut out = Vec::with_capacity(total);
+            for idx in 0..total {
+                let line = |text: String, confidence: f64| OcrRawLine {
+                    text,
+                    confidence,
+                    quad: [[10.0, 20.0], [120.0, 20.0], [120.0, 45.0], [10.0, 45.0]],
+                    polygon: vec![[10.0, 20.0], [120.0, 20.0], [120.0, 45.0], [10.0, 45.0]],
+                };
+                out.push(vec![
+                    line(format!("batch_p{}_keep", idx + 1), 0.85),
+                    line(format!("batch_p{}_noise", idx + 1), 0.30),
+                ]);
+                on_page_done(idx + 1);
+            }
+            Some(Ok(out))
+        }
+    }
+
+    #[test]
+    fn batch_backend_path_preserves_order_filtering_and_progress() {
+        let dummy_img = DynamicImage::ImageRgb8(RgbImage::new(200, 300));
+        let rendered: Vec<RenderedOcrPage> = (1..=3)
+            .map(|n| RenderedOcrPage {
+                layout: OutputPageLayout {
+                    output_page_number: n,
+                    source_input_page: n.div_ceil(2),
+                    crop_box: PdfRect::new(0.0, 0.0, 400.0, 600.0),
+                    rotation: Rotation::Deg0,
+                },
+                image: dummy_img.clone(),
+                width_px: 200,
+                height_px: 300,
+            })
+            .collect();
+        let mut backend = BatchMockBackend {
+            sequential_calls: 0,
+        };
+        let seen = std::cell::RefCell::new(Vec::new());
+        let res = extract_ocr_on_rendered_pages(
+            &rendered,
+            &OcrOptions::default(),
+            &mut backend,
+            Some(&|done, total| seen.borrow_mut().push((done, total))),
+        )
+        .unwrap();
+        assert_eq!(backend.sequential_calls, 0, "batch path must be used");
+        assert_eq!(*seen.borrow(), vec![(1, 3), (2, 3), (3, 3)]);
+        assert_eq!(res.total_lines, 3);
+        for (idx, page) in res.pages.iter().enumerate() {
+            assert_eq!(page.output_page_number, idx + 1);
+            assert_eq!(page.lines.len(), 1);
+            assert_eq!(page.lines[0].text, format!("batch_p{}_keep", idx + 1));
+        }
     }
 }
