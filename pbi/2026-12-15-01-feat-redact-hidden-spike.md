@@ -1,6 +1,6 @@
 # PBI: 非表示側の画像データ除去の実現性を調べる（スパイク）
 
-状態: 調査完了（2026-12-15）。結果は [調査メモ](2026-12-15-01-redact-hidden-spike-results.md) に記録。実在サンプルでの形式比率は未確認。
+状態: 調査完了（2026-12-15）。結果は [調査メモ](2026-12-15-01-redact-hidden-spike-results.md) に記録。提供された実在サンプル 2 件の最終ページも確認済み（一般の実データでの形式比率は未確認）。
 
 ## ユーザーストーリー
 
@@ -109,4 +109,5 @@ grep -n "CropBox" src/splitter.rs
 [2026-12-15-01-redact-hidden-spike-results.md](2026-12-15-01-redact-hidden-spike-results.md)
 
 - 実測で確認できたこと: Flate raw/PNG predictor と CCITT G4 はピクセル一致で除去可能、JPEG baseline は係数操作で除去可能だが境界のずれで最大 7px（右/下端の復元）または最大 15px（左/上端の出力残留）が残る、JPEG progressive は係数操作不可、JPEG 2000 は外部ツールの可逆再エンコードでピクセル一致。
-- 未確認: 実データの形式比率、JBIG2 の再エンコード、JPEG 2000 の純 Rust エンコーダ、CMYK JPEG、インライン・部分描画・回転などの実書き換え。
+- 実在サンプル 2 件（各 9 ページ）の最終ページ: base は grayscale baseline JPEG（2866x2023 / 3508x4961）、サンプル B は `/Rotate 90` と CCITT G4 ステンシル 35 個付き。現行 `--left-pages 9` の出力画像は入力と SHA-256 が一致し、非表示側が残ることを確認。回転により左右の切れ目が画像の行方向になることと、実画像での境界残存（最大 7px 復元 / 1px 残留）も実測した。
+- 未確認: 一般の実データでの形式比率、提供 2 件での実際の redaction 実装の検証、JBIG2 の再エンコード、JPEG 2000 の純 Rust エンコーダ、CMYK JPEG、インライン・鏡像などの実書き換え。
