@@ -145,12 +145,12 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <tr>
 <td><code>--left-pages &lt;PAGES&gt;</code></td>
 <td>-</td>
-<td>Pages to keep the left half of (e.g. 2,5)</td>
+<td>Pages to keep the left half of (e.g. 2,5). Only the CropBox is changed; the right-half image data remains in the PDF (it is not shown or normally printed, but may be extracted with image extraction tools). Do not use this to distribute content whose visible area is confidential</td>
 </tr>
 <tr>
 <td><code>--right-pages &lt;PAGES&gt;</code></td>
 <td>-</td>
-<td>Pages to keep the right half of (e.g. 2,5)</td>
+<td>Pages to keep the right half of (e.g. 2,5). Only the CropBox is changed; the left-half image data remains in the PDF (it is not shown or normally printed, but may be extracted with image extraction tools). Do not use this to distribute content whose visible area is confidential</td>
 </tr>
 <tr>
 <td><code>--drop-pages &lt;PAGES&gt;</code></td>

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- README とドキュメント（日英）に、`--left-pages` / `--right-pages` と白紙側を落とす自動判定（左のみ／右のみ）は `CropBox` を書き換えるだけで、表示されない側の画像データが PDF に残る旨の注意書きを追加
+
 ## [0.9.6] - 2026-12-14
 
 ### Changed
