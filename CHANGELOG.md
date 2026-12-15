@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- README と CLI ドキュメント（日英）に、ページ削除オプション（`--drop-pages` / `--drop-blank`）の違い、ページ番号の基準、`--dry-run --format json` での確認方法、`--left-pages` / `--right-pages` は削除用途ではない旨を追記
+
 ## [0.9.6] - 2026-12-14
 
 ### Changed

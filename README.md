@@ -124,7 +124,21 @@ pdfukei --no-visual --ratio 1.3 scan.pdf
 
 # ログ出力を抑制してバッチ処理
 pdfukei -q input.pdf -o output.pdf
+
+# 1 と 10 ページを出力から強制削除
+pdfukei --drop-pages 1,10 input.pdf -o output.pdf
 ```
+
+### ページの削除
+
+無駄なページを削除するオプションは 2 つあります。
+
+- `--drop-pages <PAGES>`: 指定したページ番号を出力から強制削除します（カンマ区切り 1 始まり。例: `--drop-pages 1,10`）
+- `--drop-blank`: ほぼ白紙のページと、見開きのほぼ白紙な片面を自動削除します。画像認識で判定するため `--no-visual` では働きません
+
+ページ番号は元の入力 PDF のページ番号です。`--dry-run --format json` を使うと、削除対象のページ（`action` / `dropped_count` など）を出力前に確認できます。
+
+`--left-pages` / `--right-pages` は表示範囲の切り替え（`CropBox` の変更）であり、非表示側の画像データは PDF に残るため、ページの削除用途には向きません。
 
 ## 対応環境・GitHub Releases 配布物
 
