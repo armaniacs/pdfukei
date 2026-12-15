@@ -17,6 +17,7 @@ import {
   createCommState,
   createSuggestProgressState,
   extractOutputFilename,
+  formatElapsedProgressMessage,
   getSessionApiKey,
   applyEngineChoice,
   loadAiSettings,
@@ -203,6 +204,14 @@ test("suggest progress state tracks stages, OCR page progress, and reset", () =>
   );
   assert.deepEqual(updateSuggestProgress({ active: false, stage: "done" }), createSuggestProgressState());
   assert.deepEqual(updateSuggestProgress(null), createSuggestProgressState());
+});
+
+test("elapsed progress message formats seconds without losing the base label", () => {
+  assert.equal(formatElapsedProgressMessage("AI提案を生成中", 0), "AI提案を生成中");
+  assert.equal(formatElapsedProgressMessage("AI提案を生成中", 12.9), "AI提案を生成中（12秒）");
+  assert.equal(formatElapsedProgressMessage("  保存中  ", -3), "保存中");
+  assert.equal(formatElapsedProgressMessage("", 5), "5秒");
+  assert.equal(formatElapsedProgressMessage("  ", 0), "");
 });
 
 test("sanitizes suggestion DTOs and rejects empty filenames", () => {

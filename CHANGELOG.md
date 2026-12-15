@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- GUI の一括処理で AI 提案段階が常に 95% 固定となり、終わっていないように見える問題を修正。AI 提案中と保存中は 99% を維持して段階メッセージを更新し、AI 応答待ちと保存中は経過秒数を表示する
+
 ## [0.9.6] - 2026-12-14
 
 ### Changed

@@ -472,7 +472,7 @@ fn compute_progress_percent(
             };
             (frac, 99)
         }
-        "ai" => (0.95, 99),
+        "ai" | "save" => (1.0, 99),
         _ => (0.0, 99),
     };
     let ratio = ((idx as f64) + in_file) / (total_files as f64);
@@ -1051,6 +1051,15 @@ fn process_single_file(
             other => suggest_for_provider_with_options(other, &context, ai_opts.heuristic_refine)
                 .map_err(|e| format!("{e:#}"))?,
         };
+        emit_progress(
+            app,
+            idx,
+            total_files,
+            file_str,
+            file_name,
+            "save",
+            format!("AIメタデータを書き込んでいます: {file_name}"),
+        );
         embed_ai_metadata(&mut doc, &suggestion);
         let dto = MetadataDto::from(&suggestion);
         let rename_override = ai_opts
@@ -1084,6 +1093,15 @@ fn process_single_file(
     };
     ensure_writable_output(input_path, &final_output, force)
         .map_err(|e| format!("{:#}", format_gui_error(e)))?;
+    emit_progress(
+        app,
+        idx,
+        total_files,
+        file_str,
+        file_name,
+        "save",
+        format!("出力PDFを保存しています: {file_name}"),
+    );
     save_split_document(input_path, &final_output, &mut doc)
         .map_err(|e| format!("{:#}", format_gui_error(e)))?;
 
@@ -2066,7 +2084,8 @@ mod tests {
             compute_progress_percent(0, 1, "ocr", Some(16), Some(16)),
             99
         );
-        assert_eq!(compute_progress_percent(0, 1, "ai", None, None), 95);
+        assert_eq!(compute_progress_percent(0, 1, "ai", None, None), 99);
+        assert_eq!(compute_progress_percent(0, 1, "save", None, None), 99);
         assert_eq!(compute_progress_percent(0, 1, "done", None, None), 100);
 
         // Two-file batch: file 1 spans 0..50%, file 2 spans 50..100%.
