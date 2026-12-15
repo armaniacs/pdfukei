@@ -118,11 +118,15 @@ fn cli_and_gui_split_options_construction_agree() {
         cli.no_visual,
         cli.gutter_threshold,
         cli.drop_blank,
+        cli.prune_dropped_pages,
         BTreeMap::new(),
     )
     .unwrap();
     assert_eq!(from_cli.rtl, from_core.rtl);
     assert_eq!(from_cli.direction_mode, from_core.direction_mode);
+
+    let prune_cli = Cli::parse_from(["pdfukei", "--prune-dropped-pages", "in.pdf"]);
+    assert!(prune_cli.to_split_options().unwrap().prune_dropped_pages);
 
     // `--rtl` shorthand resolves to Rtl through the shared constructor.
     let rtl_cli = Cli::parse_from(["pdfukei", "--rtl", "in.pdf"]);
@@ -140,6 +144,7 @@ fn cli_and_gui_split_options_construction_agree() {
             false,
             18.0,
             false,
+            false,
             BTreeMap::new()
         )
         .is_err()
@@ -151,6 +156,7 @@ fn cli_and_gui_split_options_construction_agree() {
             0.02,
             false,
             18.0,
+            false,
             false,
             [(0, pdfukei::detector::PageOverride::ForceKeep)]
                 .into_iter()

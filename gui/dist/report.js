@@ -65,13 +65,14 @@ function formatOptions(options) {
     o.directionMode === "rtl" ? "右開き" : o.directionMode === "ltr" ? "左開き" : "自動";
   const visual = o.noVisual ? "オフ" : "オン";
   const dropBlank = o.dropBlankPages ? "オン" : "オフ";
+  const pruneDropped = o.pruneDroppedPages ? "オン" : "オフ";
   const ratio = typeof o.ratio === "number" ? o.ratio : "?";
   const overlap =
     typeof o.overlap === "number" ? `${(o.overlap * 100).toFixed(1)}%` : "?";
   const gutter = typeof o.gutterThreshold === "number" ? o.gutterThreshold : "?";
   return (
     `出力順 ${direction}、画像認識 ${visual}、白紙削除 ${dropBlank}、` +
-    `比率 ${ratio}、重なり ${overlap}、ノドしきい値 ${gutter}`
+    `削除ページ完全除去 ${pruneDropped}、比率 ${ratio}、重なり ${overlap}、ノドしきい値 ${gutter}`
   );
 }
 

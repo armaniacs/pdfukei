@@ -19,6 +19,7 @@ const SAMPLE_OPTIONS = {
   noVisual: false,
   gutterThreshold: 18.0,
   dropBlankPages: true,
+  pruneDroppedPages: false,
 };
 
 const SAMPLE_VERDICT = {

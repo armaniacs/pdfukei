@@ -126,6 +126,7 @@ const el = {
   directionStatus: document.getElementById("direction-status"),
   optVisual: document.getElementById("opt-visual"),
   optDropBlank: document.getElementById("opt-drop-blank"),
+  optPruneDroppedPages: document.getElementById("opt-prune-dropped-pages"),
   optRatio: document.getElementById("opt-ratio"),
   optOverlap: document.getElementById("opt-overlap"),
   optGutter: document.getElementById("opt-gutter"),
@@ -253,6 +254,7 @@ function applyOptionsToDom() {
   if (dirRadio) dirRadio.checked = true;
   el.optVisual.checked = !state.options.noVisual;
   el.optDropBlank.checked = Boolean(state.options.dropBlankPages);
+  el.optPruneDroppedPages.checked = Boolean(state.options.pruneDroppedPages);
   el.optRatio.value = String(state.options.ratio);
   el.optOverlap.value = String(state.options.overlap);
   el.optGutter.value = String(state.options.gutterThreshold);
@@ -1306,6 +1308,11 @@ function wireEvents() {
     state.options.dropBlankPages = el.optDropBlank.checked;
     persistSettings();
     scheduleReinspect();
+  });
+
+  el.optPruneDroppedPages.addEventListener("change", () => {
+    state.options.pruneDroppedPages = el.optPruneDroppedPages.checked;
+    persistSettings();
   });
 
   // Session-only: never persisted (see `state.allowOverwrite`).
