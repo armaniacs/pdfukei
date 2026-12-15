@@ -149,12 +149,12 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <tr>
 <td><code>--left-pages &lt;PAGES&gt;</code></td>
 <td>-</td>
-<td>左半分だけ残すページ（例: 2,5）</td>
+<td>左半分だけ残すページ（例: 2,5）。CropBox を書き換えるだけで、右半分の画像データは PDF に残る（表示・通常の印刷には出ないが、画像抽出などで取り出せる場合がある）。見える範囲を機密として配布する用途には使わないこと</td>
 </tr>
 <tr>
 <td><code>--right-pages &lt;PAGES&gt;</code></td>
 <td>-</td>
-<td>右半分だけ残すページ（例: 2,5）</td>
+<td>右半分だけ残すページ（例: 2,5）。CropBox を書き換えるだけで、左半分の画像データは PDF に残る（表示・通常の印刷には出ないが、画像抽出などで取り出せる場合がある）。見える範囲を機密として配布する用途には使わないこと</td>
 </tr>
 <tr>
 <td><code>--drop-pages &lt;PAGES&gt;</code></td>

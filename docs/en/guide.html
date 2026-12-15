@@ -239,11 +239,11 @@ scoop install pdfukei/pdfukei-gui</code></pre>
                 </tr>
                 <tr>
                   <td>Left only</td>
-                  <td>Outputs only the left half and drops the right half</td>
+                  <td>Outputs only the left half and hides the right half</td>
                 </tr>
                 <tr>
                   <td>Right only</td>
-                  <td>Outputs only the right half and drops the left half</td>
+                  <td>Outputs only the right half and hides the left half</td>
                 </tr>
                 <tr>
                   <td>Drop</td>
@@ -252,6 +252,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
               </tbody>
             </table>
           </div>
+          <p>Left only and Right only only change the page dictionary's <code>CropBox</code>, so the image data on the hidden side remains in the PDF. It is not shown or normally printed, but may be extracted with image extraction tools. Do not use this to distribute content whose visible area is confidential.</p>
 
           <h4>Adjusting center gutter overlap</h4>
           <p>When text sits close to the center fold, raise the Center Overlap slider (for example to 2% or 3%) to keep a shared margin on both sides.</p>
