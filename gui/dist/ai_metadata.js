@@ -282,6 +282,16 @@ export function updateSuggestProgress(payload) {
   };
 }
 
+export function formatElapsedProgressMessage(message, elapsedSeconds) {
+  const base = typeof message === "string" ? message.trim() : "";
+  const seconds =
+    typeof elapsedSeconds === "number" && Number.isFinite(elapsedSeconds)
+      ? Math.max(0, Math.floor(elapsedSeconds))
+      : 0;
+  if (seconds <= 0) return base;
+  return base ? `${base}（${seconds}秒）` : `${seconds}秒`;
+}
+
 // --- Queue output filename formatting ---
 
 export function extractOutputFilename(outputPath) {

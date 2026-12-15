@@ -18,6 +18,7 @@ import {
   createCommState,
   createSuggestProgressState,
   extractOutputFilename,
+  formatElapsedProgressMessage,
   getSessionApiKey,
   loadAiSettings,
   reconcileOcrSettings,
@@ -1060,9 +1061,32 @@ async function openCommLog() {
   }
 }
 
+let progressTickerId = null;
+let progressTickerBase = "";
+let progressTickerStartedAt = 0;
+
+function stopProgressTicker() {
+  if (progressTickerId !== null) {
+    clearInterval(progressTickerId);
+    progressTickerId = null;
+  }
+}
+
+function startProgressTicker(message) {
+  stopProgressTicker();
+  progressTickerBase = message;
+  progressTickerStartedAt = Date.now();
+  progressTickerId = setInterval(() => {
+    if (!el.progressLabel) return;
+    const elapsed = Math.floor((Date.now() - progressTickerStartedAt) / 1000);
+    el.progressLabel.textContent = formatElapsedProgressMessage(progressTickerBase, elapsed);
+  }, 1000);
+}
+
 async function runBatchSplit() {
   if (state.busy || state.queue.length === 0 || !invoke) return;
   state.busy = true;
+  stopProgressTicker();
   renderQueue();
 
   el.progressBox.hidden = false;
@@ -1117,13 +1141,16 @@ async function runBatchSplit() {
       }
     }
 
+    stopProgressTicker();
     el.progressBar.value = 100;
     el.progressPercent.textContent = "100%";
     el.progressLabel.textContent = `完了: 成功 ${res.succeeded} / 失敗 ${res.failed}`;
   } catch (err) {
+    stopProgressTicker();
     el.progressLabel.textContent = "エラーが発生しました";
     appendLog(`実行エラー: ${err}`, "error");
   } finally {
+    stopProgressTicker();
     state.busy = false;
     renderQueue();
   }
@@ -1470,6 +1497,7 @@ function wireEvents() {
     listen("pdfukei://progress", (event) => {
       const p = event.payload;
       if (!p) return;
+      stopProgressTicker();
       const pct =
         typeof p.percent === "number" && Number.isFinite(p.percent)
           ? Math.max(0, Math.min(100, Math.round(p.percent)))
@@ -1484,6 +1512,9 @@ function wireEvents() {
       el.progressBar.value = pct;
       el.progressPercent.textContent = `${pct}%`;
       el.progressLabel.textContent = p.message;
+      if (p.stage === "ai" || p.stage === "save") {
+        startProgressTicker(p.message);
+      }
     });
     listen("pdfukei://ai-network-status", (event) => {
       const p = event.payload;
