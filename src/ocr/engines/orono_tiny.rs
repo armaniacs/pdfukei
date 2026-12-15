@@ -1,7 +1,9 @@
 //! Orono Tiny engine backed by the `orono-tiny` crate (`tract` runtime, pure Rust).
 
+use std::ops::ControlFlow;
+
 use image::DynamicImage;
-use orono_tiny::{OronoConfig, OronoOcr, TextLine};
+use orono_tiny::{OronoConfig, OronoOcr, PagesOptions, TextLine};
 
 use crate::ocr::engine::EngineDescriptor;
 use crate::ocr::model_store::{ModelProgressFn, OcrModelSource};
@@ -106,6 +108,43 @@ impl OcrBackend for OronoBackend {
             .recognize(image)
             .map_err(|e| PdfukeiError::OcrInference(e.to_string()))?;
         Ok(lines.into_iter().map(to_raw_line).collect())
+    }
+
+    fn recognize_images(
+        &mut self,
+        images: &[&DynamicImage],
+        on_page_done: &mut dyn FnMut(usize),
+    ) -> Option<Result<Vec<Vec<OcrRawLine>>>> {
+        let total = images.len();
+        let mut slots: Vec<Option<Result<Vec<OcrRawLine>>>> = (0..total).map(|_| None).collect();
+        let mut done = 0usize;
+        self.ocr.recognize_pages_with(
+            images.iter().copied(),
+            &PagesOptions::default(),
+            |index, result| {
+                slots[index] = Some(
+                    result
+                        .map(|lines| lines.into_iter().map(to_raw_line).collect())
+                        .map_err(|e| PdfukeiError::OcrInference(e.to_string())),
+                );
+                done += 1;
+                on_page_done(done);
+                ControlFlow::Continue(())
+            },
+        );
+        let mut pages = Vec::with_capacity(total);
+        for slot in slots {
+            match slot {
+                Some(Ok(lines)) => pages.push(lines),
+                Some(Err(err)) => return Some(Err(err)),
+                None => {
+                    return Some(Err(PdfukeiError::OcrInference(
+                        "orono-tiny did not return a result for every page".to_string(),
+                    )));
+                }
+            }
+        }
+        Some(Ok(pages))
     }
 }
 
