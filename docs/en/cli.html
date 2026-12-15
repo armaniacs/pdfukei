@@ -80,11 +80,15 @@ pdfukei -q input.pdf -o output.pdf
 pdfukei --keep-pages 1,9 --drop-blank exam.pdf
 
 # Force-remove pages 1 and 10 from the output
-pdfukei --drop-pages 1,10 input.pdf -o output.pdf</code></pre>
+pdfukei --drop-pages 1,10 input.pdf -o output.pdf
+
+# Physically remove dropped pages from the output PDF
+pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></pre>
 </section>
 <section id="options" class="guide-section">
 <h2>Options</h2>
 <p>Usage: pdfukei [OPTIONS] &lt;INPUT&gt;... Multiple INPUTs run a batch (-o cannot be combined; use --output-dir).</p>
+<p>By default, pages dropped as whole pages by --drop-pages / --drop-blank are only removed from the page tree, and their images and other data remain inside the PDF file. Add --prune-dropped-pages to physically remove dropped page objects and unreferenced objects from the output PDF (the hidden side of --left-pages / --right-pages and automatic blank-half removal is only CropBox-trimmed and is not affected).</p>
 <div class="spec-table-wrap"><table class="spec-table"><thead><tr>
 <th>Option</th>
 <th>Default</th>
@@ -148,17 +152,22 @@ pdfukei --drop-pages 1,10 input.pdf -o output.pdf</code></pre>
 <tr>
 <td><code>--left-pages &lt;PAGES&gt;</code></td>
 <td>-</td>
-<td>Pages to keep the left half of (e.g. 2,5)</td>
+<td>Pages to keep the left half of (e.g. 2,5). Only the CropBox is changed; the right-half image data remains in the PDF (it is not shown or normally printed, but may be extracted with image extraction tools). Do not use this to distribute content whose visible area is confidential</td>
 </tr>
 <tr>
 <td><code>--right-pages &lt;PAGES&gt;</code></td>
 <td>-</td>
-<td>Pages to keep the right half of (e.g. 2,5)</td>
+<td>Pages to keep the right half of (e.g. 2,5). Only the CropBox is changed; the left-half image data remains in the PDF (it is not shown or normally printed, but may be extracted with image extraction tools). Do not use this to distribute content whose visible area is confidential</td>
 </tr>
 <tr>
 <td><code>--drop-pages &lt;PAGES&gt;</code></td>
 <td>-</td>
 <td>Pages to remove (e.g. 1,10)</td>
+</tr>
+<tr>
+<td><code>--prune-dropped-pages</code></td>
+<td>-</td>
+<td>Physically remove dropped pages (--drop-pages / --drop-blank, etc.) and unreferenced objects from the output PDF (default: only removed from the page tree)</td>
 </tr>
 <tr>
 <td><code>--no-split</code></td>
