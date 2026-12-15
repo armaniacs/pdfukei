@@ -703,3 +703,151 @@ fn split_and_inspect_reject_invalid_options_and_all_pages_dropped() {
         Err(PdfukeiError::AllPagesDropped)
     ));
 }
+
+fn doc_contains_stream_bytes(doc: &Document, needle: &[u8]) -> bool {
+    doc.objects.values().any(|obj| {
+        obj.as_stream().ok().is_some_and(|stream| {
+            stream.content.len() >= needle.len()
+                && stream
+                    .content
+                    .windows(needle.len())
+                    .any(|window| window == needle)
+        })
+    })
+}
+
+fn build_drop_prune_sample_pdf() -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+
+    let shared_id = doc.add_object(Stream::new(
+        dictionary! {},
+        b"SHARED_RESOURCE_MARKER".to_vec(),
+    ));
+    let unique_id = doc.add_object(Stream::new(
+        dictionary! {},
+        b"UNIQUE_PAGE1_RESOURCE_MARKER".to_vec(),
+    ));
+    let content1_id = doc.add_object(Stream::new(
+        dictionary! {},
+        b"P1_UNIQUE_STREAM_MARKER".to_vec(),
+    ));
+    let content2_id = doc.add_object(Stream::new(
+        dictionary! {},
+        b"P2_KEEP_STREAM_MARKER".to_vec(),
+    ));
+
+    let page1_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 400.into(), 600.into()],
+        "Contents" => content1_id,
+        "Resources" => dictionary! {
+            "XObject" => dictionary! {
+                "Shared" => shared_id,
+                "Unique" => unique_id,
+            },
+        },
+    });
+    let page2_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 400.into(), 600.into()],
+        "Contents" => content2_id,
+        "Resources" => dictionary! {
+            "XObject" => dictionary! {
+                "Shared" => shared_id,
+            },
+        },
+    });
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(page1_id), Object::Reference(page2_id)],
+            "Count" => 2,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+
+    // An outline entry referencing the dropped page must not keep it alive after pruning.
+    let outline_item_id = doc.add_object(dictionary! {
+        "Title" => Object::string_literal("Page 1 bookmark"),
+        "Parent" => pages_id,
+        "Dest" => vec![Object::Reference(page1_id), Object::Name(b"Fit".to_vec())],
+    });
+    let outlines_id = doc.add_object(dictionary! {
+        "Type" => "Outlines",
+        "First" => outline_item_id,
+        "Last" => outline_item_id,
+        "Count" => 1,
+    });
+    doc.objects.insert(
+        catalog_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+            "Outlines" => outlines_id,
+        }),
+    );
+
+    let mut buf = Vec::new();
+    doc.save_to(&mut buf).unwrap();
+    buf
+}
+
+#[test]
+fn prune_dropped_pages_removes_page_and_unreferenced_objects() {
+    let pdf_bytes = build_drop_prune_sample_pdf();
+
+    let mut prune_options = SplitOptions {
+        prune_dropped_pages: true,
+        ..Default::default()
+    };
+    prune_options
+        .page_overrides
+        .insert(1, PageOverride::ForceDrop);
+    let (mut out_doc, report) = split_pdf_bytes(pdf_bytes.clone(), &prune_options).unwrap();
+
+    assert_eq!(report.output_pages, 1);
+    assert_eq!(out_doc.get_pages().len(), 1);
+    assert!(
+        doc_contains_stream_bytes(&out_doc, b"P2_KEEP_STREAM_MARKER"),
+        "kept page content must remain"
+    );
+    assert!(
+        doc_contains_stream_bytes(&out_doc, b"SHARED_RESOURCE_MARKER"),
+        "resource shared with a kept page must remain"
+    );
+    assert!(
+        !doc_contains_stream_bytes(&out_doc, b"P1_UNIQUE_STREAM_MARKER"),
+        "dropped page content must be removed"
+    );
+    assert!(
+        !doc_contains_stream_bytes(&out_doc, b"UNIQUE_PAGE1_RESOURCE_MARKER"),
+        "dropped page-only resource must be removed"
+    );
+    // Serialized bytes must not contain the dropped page data either.
+    let mut saved = Vec::new();
+    out_doc.save_to(&mut saved).unwrap();
+    assert!(
+        !saved
+            .windows(b"P1_UNIQUE_STREAM_MARKER".len())
+            .any(|w| w == b"P1_UNIQUE_STREAM_MARKER")
+    );
+
+    // Without the option, the default output still keeps dropped page objects (backward compatible).
+    let mut default_options = SplitOptions::default();
+    default_options
+        .page_overrides
+        .insert(1, PageOverride::ForceDrop);
+    let (default_doc, _) = split_pdf_bytes(pdf_bytes, &default_options).unwrap();
+    assert!(doc_contains_stream_bytes(
+        &default_doc,
+        b"P1_UNIQUE_STREAM_MARKER"
+    ));
+}

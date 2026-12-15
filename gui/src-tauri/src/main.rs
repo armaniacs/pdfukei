@@ -91,6 +91,8 @@ struct GuiSplitOptions {
     gutter_threshold: f64,
     #[serde(default)]
     drop_blank_pages: bool,
+    #[serde(default)]
+    prune_dropped_pages: bool,
 }
 
 fn default_direction_mode() -> String {
@@ -365,6 +367,7 @@ impl GuiSplitOptions {
             self.no_visual,
             self.gutter_threshold,
             self.drop_blank_pages,
+            self.prune_dropped_pages,
             page_overrides,
         )
         .map_err(format_gui_error)
@@ -1490,12 +1493,14 @@ mod tests {
             no_visual: false,
             gutter_threshold: 18.0,
             drop_blank_pages: true,
+            prune_dropped_pages: false,
         };
         let core = valid
             .to_core(BTreeMap::new())
             .expect("valid options should convert");
         assert_eq!(core.direction_mode, DirectionMode::Auto);
         assert!((core.overlap - 0.02).abs() < 1e-9);
+        assert!(!core.prune_dropped_pages);
 
         let bad_dir = GuiSplitOptions {
             direction_mode: "invalid".to_string(),
@@ -1554,6 +1559,7 @@ mod tests {
             no_visual: false,
             gutter_threshold: 18.0,
             drop_blank_pages: true,
+            prune_dropped_pages: true,
         };
         let via_gui = gui.to_core(BTreeMap::new()).expect("valid options");
         let via_core = build_split_options(
@@ -1562,6 +1568,7 @@ mod tests {
             0.02,
             false,
             18.0,
+            true,
             true,
             BTreeMap::new(),
         )
@@ -1573,6 +1580,7 @@ mod tests {
         assert_eq!(via_gui.no_visual, via_core.no_visual);
         assert!((via_gui.gutter_threshold - via_core.gutter_threshold).abs() < 1e-12);
         assert_eq!(via_gui.drop_blank_pages, via_core.drop_blank_pages);
+        assert_eq!(via_gui.prune_dropped_pages, via_core.prune_dropped_pages);
     }
 
     #[test]
@@ -1740,6 +1748,7 @@ mod tests {
             no_visual: true,
             gutter_threshold: 18.0,
             drop_blank_pages: true,
+            prune_dropped_pages: false,
         }
     }
 

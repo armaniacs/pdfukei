@@ -666,3 +666,68 @@ fn e2e_cli_drop_pages_removes_specified_page() {
     let doc = Document::load(&output).unwrap();
     assert_eq!(doc.get_pages().len(), 3);
 }
+
+fn build_two_page_marker_pdf() -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let mut kids = Vec::new();
+    for marker in ["P1_DROPPED_MARKER", "P2_KEPT_MARKER"] {
+        let content_id = doc.add_object(Stream::new(dictionary! {}, marker.as_bytes().to_vec()));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 400.into(), 600.into()],
+            "Contents" => content_id,
+            "Resources" => dictionary! {},
+        });
+        kids.push(Object::Reference(page_id));
+    }
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => kids.clone(),
+            "Count" => kids.len() as i64,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    let mut buf = Vec::new();
+    doc.save_to(&mut buf).unwrap();
+    buf
+}
+
+#[test]
+fn e2e_cli_prune_dropped_pages_removes_dropped_page_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("markers.pdf");
+    std::fs::write(&input, build_two_page_marker_pdf()).unwrap();
+    let output = dir.path().join("pruned.pdf");
+
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--drop-pages",
+            "1",
+            "--prune-dropped-pages",
+            "-o",
+            output.to_str().unwrap(),
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei binary");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let saved = std::fs::read(&output).unwrap();
+    let has = |needle: &[u8]| saved.windows(needle.len()).any(|w| w == needle);
+    assert!(!has(b"P1_DROPPED_MARKER"), "dropped page data must be gone");
+    assert!(has(b"P2_KEPT_MARKER"), "kept page data must remain");
+    let doc = Document::load(&output).unwrap();
+    assert_eq!(doc.get_pages().len(), 1);
+}

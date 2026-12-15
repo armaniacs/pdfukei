@@ -30,6 +30,8 @@ pub struct SplitOptions {
     pub gutter_threshold: f64,
     /// Automatically drop nearly-blank pages and nearly-blank halves of spreads.
     pub drop_blank_pages: bool,
+    /// Physically remove dropped pages and unreferenced objects from the output PDF.
+    pub prune_dropped_pages: bool,
     /// Per-page manual Split/Keep/LeftOnly/RightOnly/Drop overrides (1-based page number).
     pub page_overrides: BTreeMap<usize, PageOverride>,
 }
@@ -45,6 +47,7 @@ impl Default for SplitOptions {
             no_split: false,
             gutter_threshold: 18.0,
             drop_blank_pages: false,
+            prune_dropped_pages: false,
             page_overrides: BTreeMap::new(),
         }
     }
@@ -284,10 +287,12 @@ pub fn split_pdf_bytes(
     let mut output_layout: Vec<OutputPageLayout> = Vec::with_capacity(page_infos.len() * 2);
     let mut split_count = 0usize;
     let mut dropped_count = 0usize;
+    let mut dropped_page_ids: Vec<ObjectId> = Vec::new();
 
     for (info, detection) in page_infos.iter().zip(analysis.detections.iter()) {
         if matches!(detection.decision, SplitDecision::DropPage(_)) {
             dropped_count += 1;
+            dropped_page_ids.push(info.page_id);
             continue;
         }
 
@@ -419,6 +424,16 @@ pub fn split_pdf_bytes(
     }
 
     stamp_pdfukei_producer(&mut doc);
+
+    if options.prune_dropped_pages && !dropped_page_ids.is_empty() {
+        // Remove references (e.g. outlines) to dropped pages, then prune every
+        // object that is no longer reachable from the trailer. Resources shared
+        // with kept pages stay because they remain reachable.
+        for page_id in &dropped_page_ids {
+            let _ = doc.delete_object(*page_id);
+        }
+        doc.prune_objects();
+    }
 
     let report = SplitReport {
         input_pages: page_infos.len(),
