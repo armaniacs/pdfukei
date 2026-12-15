@@ -127,9 +127,23 @@ pdfukei --no-visual --ratio 1.3 scan.pdf
 # ログ出力を抑制してバッチ処理
 pdfukei -q input.pdf -o output.pdf
 
+# 1 と 10 ページを出力から強制削除
+pdfukei --drop-pages 1,10 input.pdf -o output.pdf
+
 # 削除対象のページを出力PDFから物理的に削除
 pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf
 ```
+
+### ページの削除
+
+無駄なページを削除するオプションは 2 つあります。
+
+- `--drop-pages <PAGES>`: 指定したページ番号を出力から強制削除します（カンマ区切り 1 始まり。例: `--drop-pages 1,10`）
+- `--drop-blank`: ほぼ白紙のページと、見開きのほぼ白紙な片面を自動削除します。画像認識で判定するため `--no-visual` では働きません
+
+ページ番号は元の入力 PDF のページ番号です。`--dry-run --format json` を使うと、削除対象のページ（`action` / `dropped_count` など）を出力前に確認できます。
+
+`--left-pages` / `--right-pages` は表示範囲の切り替え（`CropBox` の変更）であり、非表示側の画像データは PDF に残るため、ページの削除用途には向きません。
 
 `--drop-pages` / `--drop-blank` 等でページ単位で削除したページは、既定ではページツリーから外すだけでページ本体や画像データが PDF ファイル内に残ります。`--prune-dropped-pages` を付けると、削除したページのオブジェクトと未参照オブジェクトを出力 PDF から除去します。`--left-pages` / `--right-pages` や、白紙側を落とす自動判定による非表示側は CropBox の書き換えのみで、このオプションの対象外です。
 

@@ -79,6 +79,9 @@ pdfukei -q input.pdf -o output.pdf
 # Keep pages 1 and 9 whole and drop blanks
 pdfukei --keep-pages 1,9 --drop-blank exam.pdf
 
+# Force-remove pages 1 and 10 from the output
+pdfukei --drop-pages 1,10 input.pdf -o output.pdf
+
 # Physically remove dropped pages from the output PDF
 pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></pre>
 </section>
@@ -277,6 +280,14 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <td>Output format for --dry-run (text: human-readable / json: machine-readable)</td>
 </tr>
 </tbody></table></div>
+<h3 id="drop-pages">Removing pages</h3>
+<p>There are two options for removing unwanted pages.</p>
+<ul>
+<li><code>--drop-pages &lt;PAGES&gt;</code>: Forcefully removes the specified page numbers from the output (comma-separated, 1-based; e.g. <code>--drop-pages 1,10</code>)</li>
+<li><code>--drop-blank</code>: Automatically removes nearly blank pages and nearly blank halves of spreads. Detection uses visual recognition, so it does not work with <code>--no-visual</code></li>
+</ul>
+<p>Page numbers refer to the original input PDF. With <code>--dry-run --format json</code>, you can check which pages will be removed (<code>action</code> / <code>dropped_count</code>, etc.) before writing output.</p>
+<p><code>--left-pages</code> / <code>--right-pages</code> change the visible range (CropBox) only; the hidden-side image data remains in the PDF, so do not use them to remove pages.</p>
 </section>
 <section id="json-output" class="guide-section">
 <h2>JSON output keys</h2>
