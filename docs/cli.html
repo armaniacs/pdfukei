@@ -77,11 +77,18 @@ pdfukei --no-visual --ratio 1.3 scan.pdf
 pdfukei -q input.pdf -o output.pdf
 
 # 1 と 9 ページは分割せず、白紙は削除
-pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
+pdfukei --keep-pages 1,9 --drop-blank exam.pdf
+
+# 1 と 10 ページを出力から強制削除
+pdfukei --drop-pages 1,10 input.pdf -o output.pdf
+
+# 削除対象のページを出力PDFから物理的に削除
+pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></pre>
 </section>
 <section id="options" class="guide-section">
 <h2>オプション</h2>
 <p>書式は pdfukei [OPTIONS] &lt;INPUT&gt;... です。INPUT を複数指定すると一括処理になります（-o との併用は不可。--output-dir を指定）。</p>
+<p><code>--drop-pages</code> / <code>--drop-blank</code> 等でページ単位で削除したページは既定ではページツリーから外すだけで、画像などのデータは PDF ファイル内に残ります。<code>--prune-dropped-pages</code> を付けると、削除したページのオブジェクトと未参照オブジェクトを出力 PDF から除去します（<code>--left-pages</code> / <code>--right-pages</code> や白紙片面の自動削除による非表示側は CropBox の書き換えのみで対象外）。</p>
 <div class="spec-table-wrap"><table class="spec-table"><thead><tr>
 <th>オプション</th>
 <th>初期値</th>
@@ -145,17 +152,22 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <tr>
 <td><code>--left-pages &lt;PAGES&gt;</code></td>
 <td>-</td>
-<td>左半分だけ残すページ（例: 2,5）</td>
+<td>左半分だけ残すページ（例: 2,5）。CropBox を書き換えるだけで、右半分の画像データは PDF に残る（表示・通常の印刷には出ないが、画像抽出などで取り出せる場合がある）。見える範囲を機密として配布する用途には使わないこと</td>
 </tr>
 <tr>
 <td><code>--right-pages &lt;PAGES&gt;</code></td>
 <td>-</td>
-<td>右半分だけ残すページ（例: 2,5）</td>
+<td>右半分だけ残すページ（例: 2,5）。CropBox を書き換えるだけで、左半分の画像データは PDF に残る（表示・通常の印刷には出ないが、画像抽出などで取り出せる場合がある）。見える範囲を機密として配布する用途には使わないこと</td>
 </tr>
 <tr>
 <td><code>--drop-pages &lt;PAGES&gt;</code></td>
 <td>-</td>
 <td>出力から外すページ（例: 1,10）</td>
+</tr>
+<tr>
+<td><code>--prune-dropped-pages</code></td>
+<td>-</td>
+<td>削除対象ページ（--drop-pages / --drop-blank など）のオブジェクトと未参照オブジェクトを出力PDFから除去（未指定時はページツリーから外すだけ）</td>
 </tr>
 <tr>
 <td><code>--no-split</code></td>
@@ -268,6 +280,14 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf</code></pre>
 <td>--dry-run の出力形式（text: 人間可読 / json: 機械可読）</td>
 </tr>
 </tbody></table></div>
+<h3 id="drop-pages">ページの削除</h3>
+<p>無駄なページを削除するオプションは 2 つあります。</p>
+<ul>
+<li><code>--drop-pages &lt;PAGES&gt;</code>: 指定したページ番号を出力から強制削除します（カンマ区切り 1 始まり。例: <code>--drop-pages 1,10</code>）</li>
+<li><code>--drop-blank</code>: ほぼ白紙のページと、見開きのほぼ白紙な片面を自動削除します。画像認識で判定するため <code>--no-visual</code> では働きません</li>
+</ul>
+<p>ページ番号は元の入力 PDF のページ番号です。<code>--dry-run --format json</code> を使うと、削除対象のページ（<code>action</code> / <code>dropped_count</code> など）を出力前に確認できます。</p>
+<p><code>--left-pages</code> / <code>--right-pages</code> は表示範囲の切り替え（<code>CropBox</code> の変更）であり、非表示側の画像データは PDF に残るため、ページの削除用途には向きません。</p>
 </section>
 <section id="json-output" class="guide-section">
 <h2>JSON出力のキー構成</h2>

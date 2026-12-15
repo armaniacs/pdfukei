@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Contract test: the "physically remove dropped pages" option must stay wired
+// across index.html <-> app.js <-> settings.js <-> Tauri backend, and default off.
+
+const distDir = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
+const tauriDir = join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri", "src");
+const html = readFileSync(join(distDir, "index.html"), "utf8");
+const appJs = readFileSync(join(distDir, "app.js"), "utf8");
+const settingsJs = readFileSync(join(distDir, "settings.js"), "utf8");
+const backendRs = readFileSync(join(tauriDir, "main.rs"), "utf8");
+
+test("prune checkbox exists with Japanese label and is off by default", () => {
+  assert.match(html, /id="opt-prune-dropped-pages"/);
+  assert.match(html, /削除対象のページを出力PDFから完全に削除/);
+  assert.match(html, /<input type="checkbox" id="opt-prune-dropped-pages" \/>/);
+  assert.match(settingsJs, /pruneDroppedPages: false,/);
+});
+
+test("app.js binds the prune checkbox and persists it with split options", () => {
+  assert.match(
+    appJs,
+    /optPruneDroppedPages: document\.getElementById\("opt-prune-dropped-pages"\)/
+  );
+  assert.match(
+    appJs,
+    /el\.optPruneDroppedPages\.checked = Boolean\(state\.options\.pruneDroppedPages\)/
+  );
+  assert.match(
+    appJs,
+    /el\.optPruneDroppedPages\.addEventListener\("change", \(\) => \{[\s\S]*?state\.options\.pruneDroppedPages = el\.optPruneDroppedPages\.checked;[\s\S]*?persistSettings\(\);/
+  );
+  assert.match(appJs, /invoke\("process_batch", \{[\s\S]*?options: state\.options/);
+});
+
+test("settings.js sanitizes pruneDroppedPages as a boolean", () => {
+  assert.match(settingsJs, /typeof src\.pruneDroppedPages === "boolean"/);
+});
+
+test("Tauri backend accepts prune_dropped_pages and forwards it to core options", () => {
+  assert.match(backendRs, /#\[serde\(default\)\]\s+prune_dropped_pages: bool,/);
+  assert.match(backendRs, /self\.prune_dropped_pages,/);
+});

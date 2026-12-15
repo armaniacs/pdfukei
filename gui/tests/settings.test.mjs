@@ -35,6 +35,7 @@ test("roundtrips custom options and outputDir", () => {
       noVisual: true,
       gutterThreshold: 24,
       dropBlankPages: false,
+      pruneDroppedPages: true,
     },
     outputDir: "/Users/example/output",
   };
@@ -65,6 +66,7 @@ test("sanitizes out-of-range numbers, unknown directionMode, wrong types, and bl
       noVisual: "yes",
       gutterThreshold: 99,
       dropBlankPages: 0,
+      pruneDroppedPages: "yes",
     },
     outputDir: "   ",
   });
@@ -83,6 +85,9 @@ test("sanitizes out-of-range numbers, unknown directionMode, wrong types, and bl
   assert.equal(sanitizeOptions({ overlap: 0.15 }).overlap, 0.15);
   assert.equal(sanitizeOptions({ gutterThreshold: 4 }).gutterThreshold, DEFAULT_OPTIONS.gutterThreshold);
   assert.equal(sanitizeOptions({ gutterThreshold: 40 }).gutterThreshold, 40);
+  assert.equal(sanitizeOptions({}).pruneDroppedPages, false);
+  assert.equal(sanitizeOptions({ pruneDroppedPages: true }).pruneDroppedPages, true);
+  assert.equal(sanitizeOptions({ pruneDroppedPages: "yes" }).pruneDroppedPages, false);
 });
 
 test("handles storage exceptions gracefully without throwing", () => {
@@ -113,6 +118,7 @@ test("resetting options and outputDir overwrites persisted values cleanly", () =
         noVisual: true,
         gutterThreshold: 12,
         dropBlankPages: false,
+        pruneDroppedPages: true,
       },
       outputDir: "/tmp/custom",
     },

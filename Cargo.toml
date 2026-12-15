@@ -36,7 +36,7 @@ hayro = "0.9"
 image = { version = "0.25", default-features = false, features = ["png"] }
 lopdf = "0.47"
 # Exact pin: model digests are duplicated in src/ocr/orono_model_store.rs and must be re-pinned together with this version.
-orono-tiny = "=0.2.0"
+orono-tiny = "=0.2.3"
 pure-onnx-ocr = "0.3.2"
 rayon = "1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

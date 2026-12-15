@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `orono-tiny` を 0.2.3 に更新し、検出・認識の高速化を取り込んだ。複数ページの OCR は `orono-tiny` の並列ページ API（`PagesOptions` 既定 concurrency 2）で処理する
+- README とドキュメント（日英）に、`--left-pages` / `--right-pages` と白紙側を落とす自動判定（左のみ／右のみ）は `CropBox` を書き換えるだけで、表示されない側の画像データが PDF に残る旨の注意書きを追加
+- README と CLI ドキュメント（日英）に、ページ削除オプション（`--drop-pages` / `--drop-blank`）の違い、ページ番号の基準、`--dry-run --format json` での確認方法、`--left-pages` / `--right-pages` は削除用途ではない旨を追記
+
+### Added
+- CLI `--prune-dropped-pages` と GUI の「削除対象のページを出力PDFから完全に削除」を追加。`--drop-pages` / `--drop-blank` 等で削除したページのオブジェクトと未参照オブジェクトを出力 PDF から物理的に除去する（既定は従来どおりページツリーから外すのみで、データはファイルに残る）
+
 ### Fixed
 - GUI の一括処理で AI 提案段階が常に 95% 固定となり、終わっていないように見える問題を修正。AI 提案中と保存中は 99% を維持して段階メッセージを更新し、AI 応答待ちと保存中は経過秒数を表示する
 

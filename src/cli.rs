@@ -115,6 +115,10 @@ pub struct Cli {
     #[arg(long, value_delimiter = ',')]
     pub drop_pages: Vec<usize>,
 
+    /// Physically remove dropped pages (--drop-pages / --drop-blank) and unreferenced objects from the output PDF
+    #[arg(long)]
+    pub prune_dropped_pages: bool,
+
     /// Run on-device Japanese OCR on each output page (engine: --ocr-engine)
     #[arg(long)]
     pub ocr: bool,
@@ -332,6 +336,7 @@ impl Cli {
             self.no_visual,
             self.gutter_threshold,
             self.drop_blank,
+            self.prune_dropped_pages,
             self.page_overrides()?,
         )?;
         opts.no_split = self.no_split;
@@ -405,6 +410,7 @@ pub fn effective_ocr_engine(flag: Option<&str>, env: Option<&str>) -> String {
 /// produce identical options from identical logical settings. The resolved
 /// direction is unchanged relative to the previous CLI behavior (`--rtl`
 /// forces `Rtl`), therefore existing outputs are byte-identical.
+#[allow(clippy::too_many_arguments)]
 pub fn build_split_options(
     direction_mode: DirectionMode,
     ratio: f64,
@@ -412,6 +418,7 @@ pub fn build_split_options(
     no_visual: bool,
     gutter_threshold: f64,
     drop_blank_pages: bool,
+    prune_dropped_pages: bool,
     page_overrides: BTreeMap<usize, PageOverride>,
 ) -> Result<SplitOptions> {
     let options = SplitOptions {
@@ -423,6 +430,7 @@ pub fn build_split_options(
         no_split: false,
         gutter_threshold,
         drop_blank_pages,
+        prune_dropped_pages,
         page_overrides,
     };
     options.validate()?;
