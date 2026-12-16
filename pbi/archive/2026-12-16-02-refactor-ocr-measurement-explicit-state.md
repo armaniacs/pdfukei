@@ -35,12 +35,12 @@ Scenario: 計測記録の状態が呼び出し間で共有されない
 
 ## 受け入れ基準
 
-- [ ] `src/ocr/measurement.rs` からプロセスグローバルの `static` と `record` / `reset_recorded` / `take_recorded` / `current_report` を廃止し、`OcrMeasurement` を値として呼び出し側が集計する API にする
-- [ ] CLI は実行ごとの集計値をローカルで持ち、`--ocr-report` はその値だけを出力する（既存の Markdown 形式・許可リストは不変）
-- [ ] GUI の `process_batch` はバッチ分だけを集計し、終了時に最新バッチの計測値として保存する。`get_ocr_measurement_report` はその保存値を読む
-- [ ] `suggest_metadata_impl` は計測記録を書き換えない（プレビューはレポートに含まれない）
-- [ ] 計測の純粋関数テスト（許可リスト・丸め・空実行）が残り、状態汚染の回帰テストを追加する
-- [ ] `make ci` が通る
+- [x] `src/ocr/measurement.rs` からプロセスグローバルの `static` と `record` / `reset_recorded` / `take_recorded` / `current_report` を廃止し、`OcrMeasurement` を値として呼び出し側が集計する API にする
+- [x] CLI は実行ごとの集計値をローカルで持ち、`--ocr-report` はその値だけを出力する（既存の Markdown 形式・許可リストは不変）
+- [x] GUI の `process_batch` はバッチ分だけを集計し、終了時に最新バッチの計測値として保存する。`get_ocr_measurement_report` はその保存値を読む
+- [x] `suggest_metadata_impl` は計測記録を書き換えない（プレビューはレポートに含まれない）
+- [x] 計測の純粋関数テスト（許可リスト・丸め・空実行）が残り、状態汚染の回帰テストを追加する
+- [x] `make ci` が通る
 
 ## テスト戦略
 
@@ -59,7 +59,7 @@ Scenario: 計測記録の状態が呼び出し間で共有されない
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準の全項目を満たす
-- [ ] コードレビュー完了
-- [ ] `make ci` が通る
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準の全項目を満たす
+- [x] コードレビュー完了
+- [x] `make ci` が通る
