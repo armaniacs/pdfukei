@@ -1,6 +1,6 @@
 # PBI: 本番未使用の `Cli::validate` と混線したドキュメントコメントを整理する
 
-ステータス: READY
+ステータス: DONE
 
 優先度: 順位11 / RICE 3.0（Reach 3 × Impact 1 × Conf 1.0 / Effort 1）
 依存: なし（他と並列可）
@@ -32,10 +32,10 @@ Scenario: ドキュメントコメントが関数の仕様として正しい位�
 
 ## 受け入れ基準
 
-- [ ] `Cli::validate` を削除するか、本番の `main.rs` から呼ばれるようにしてテスト専用状態を解消する（削除する場合は既存テストを個別メソッド検証へ更新する）
-- [ ] `src/cli.rs:491-514` の混線した doc コメントを各関数の直前に整理する（関数のシグネチャ・挙動は変えない）
-- [ ] 既存の CLI 単体テストと `cli_help_parity` が通る
-- [ ] `cargo clippy --all-targets --all-features` / `cargo fmt --check` / `make ci` が通る
+- [x] `Cli::validate` を削除するか、本番の `main.rs` から呼ばれるようにしてテスト専用状態を解消する（削除する場合は既存テストを個別メソッド検証へ更新する）
+- [x] `src/cli.rs:491-514` の混線した doc コメントを各関数の直前に整理する（関数のシグネチャ・挙動は変えない）
+- [x] 既存の CLI 単体テストと `cli_help_parity` が通る
+- [x] `cargo clippy --all-targets --all-features` / `cargo fmt --check` / `make ci` が通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -93,9 +93,17 @@ sed -n '488,516p' src/cli.rs
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `make ci` が通る
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `make ci` が通る
 - [ ] コードレビュー完了
-- [ ] リファクタリング完了
-- [ ] ドキュメント更新済み（必要な場合）
+- [x] リファクタリング完了
+- [x] ドキュメント更新済み（必要な場合）
+
+## 実装メモ
+
+- `Cli::validate` は本番未使用（テストのみ）だったため削除した。`src/main.rs` は従来どおり `to_split_options` / `to_ocr_options` / `ai_request` を個別に呼び、検証順序・エラー挙動は変えていない。
+- `src/cli.rs` の CLI 単体テストは `validate()` を直接使わず、対象に応じて `to_split_options()` / `to_ocr_options()` / `ai_request()` を呼ぶよう更新した（`cli_validation_rejects_invalid_values` は split 系を `to_split_options`、OCR 系を `to_ocr_options` で検証）。
+- `find_duplicate_input` の直前には重複検出の説明だけを残し、`resolved_identity` の `canonicalize` / `absolute` 仕様コメントを同関数の直前に移動した。
+- 公開 API の削除にあたるが、`Cli::validate` の参照はリポジトリ内に単体テスト以外存在せず、README・CHANGELOG・GUI には影響なし。
+- 検証: `CARGO_TARGET_DIR="$PWD/target" make ci` 成功（fmt / clippy / unit・integration / CLI E2E / GUI E2E 含む）。BDD シナリオ2（doc コメント配置）はテスト戦略どおりコード差分の確認で検証した。

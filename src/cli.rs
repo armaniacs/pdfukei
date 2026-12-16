@@ -365,14 +365,6 @@ impl Cli {
         Ok(opts)
     }
 
-    /// Validate CLI numeric arguments, OCR options, and page override flags.
-    pub fn validate(&self) -> Result<()> {
-        let _ = self.to_split_options()?;
-        let _ = self.to_ocr_options()?;
-        let _ = self.ai_request()?;
-        Ok(())
-    }
-
     /// What AI metadata work was requested, if any.
     ///
     /// `--apply-rename` without `--suggest-metadata` is rejected: renaming
@@ -488,9 +480,6 @@ pub fn resolve_batch_output_path(input: &Path, output_dir: Option<&Path>) -> Pat
     }
 }
 
-/// Resolve the file identity used for same-file and duplicate detection.
-///
-/// `canonicalize` (symlink-aware) when the path exists, otherwise the
 /// Find the first path whose resolved identity repeats an earlier entry.
 ///
 /// Shared by the CLI batch and the GUI batch so both reject the same
@@ -505,6 +494,9 @@ pub fn find_duplicate_input(inputs: &[PathBuf]) -> Option<PathBuf> {
     None
 }
 
+/// Resolve the file identity used for same-file and duplicate detection.
+///
+/// `canonicalize` (symlink-aware) when the path exists, otherwise the
 /// lexical `absolute` path. Both sides of every comparison in this module
 /// go through this function, so mixed existing/missing paths stay comparable.
 /// Pure check: reads nothing except resolving the path itself.
@@ -597,40 +589,44 @@ mod tests {
     #[test]
     fn cli_validation_rejects_invalid_values() {
         let mut cli = Cli::parse_from(["pdfukei", "in.pdf"]);
-        assert!(cli.validate().is_ok());
+        assert!(cli.to_split_options().is_ok());
+        assert!(cli.to_ocr_options().is_ok());
 
         cli.overlap = 0.5;
         assert!(matches!(
-            cli.validate(),
+            cli.to_split_options(),
             Err(PdfukeiError::InvalidOverlap(_))
         ));
 
         cli.overlap = -0.01;
         assert!(matches!(
-            cli.validate(),
+            cli.to_split_options(),
             Err(PdfukeiError::InvalidOverlap(_))
         ));
 
         cli.overlap = 0.02;
         cli.ratio = 0.0;
-        assert!(matches!(cli.validate(), Err(PdfukeiError::InvalidRatio(_))));
+        assert!(matches!(
+            cli.to_split_options(),
+            Err(PdfukeiError::InvalidRatio(_))
+        ));
 
         cli.ratio = 1.2;
         cli.gutter_threshold = -1.0;
         assert!(matches!(
-            cli.validate(),
+            cli.to_split_options(),
             Err(PdfukeiError::InvalidGutterThreshold(_))
         ));
 
         cli.gutter_threshold = 18.0;
         cli.ocr_min_score = -0.1;
         assert!(matches!(
-            cli.validate(),
+            cli.to_ocr_options(),
             Err(PdfukeiError::InvalidOcrMinScore(_))
         ));
         cli.ocr_min_score = 1.1;
         assert!(matches!(
-            cli.validate(),
+            cli.to_ocr_options(),
             Err(PdfukeiError::InvalidOcrMinScore(_))
         ));
     }
@@ -727,7 +723,7 @@ mod tests {
             "3",
             "exam.pdf",
         ]);
-        assert!(cli.validate().is_ok());
+        assert!(cli.to_split_options().is_ok());
         assert_eq!(cli.resolved_direction_mode(), DirectionMode::Rtl);
         let overrides = cli.page_overrides().expect("valid overrides should parse");
         assert_eq!(overrides.get(&1), Some(&PageOverride::ForceKeep));
@@ -743,13 +739,13 @@ mod tests {
             "a.pdf",
         ]);
         assert!(matches!(
-            conflicting.validate(),
+            conflicting.to_split_options(),
             Err(PdfukeiError::ConflictingPageOverride(2))
         ));
 
         let zero_page = Cli::parse_from(["pdfukei", "--drop-pages", "0", "a.pdf"]);
         assert!(matches!(
-            zero_page.validate(),
+            zero_page.to_split_options(),
             Err(PdfukeiError::ZeroPageNumber {
                 flag: "--drop-pages"
             })
@@ -766,7 +762,7 @@ mod tests {
             "3",
             "exam.pdf",
         ]);
-        assert!(cli.validate().is_ok());
+        assert!(cli.to_split_options().is_ok());
         let overrides = cli.page_overrides().expect("valid overrides should parse");
         assert_eq!(overrides.get(&2), Some(&PageOverride::ForceLeftOnly));
         assert_eq!(overrides.get(&3), Some(&PageOverride::ForceRightOnly));
@@ -774,13 +770,13 @@ mod tests {
         let conflicting =
             Cli::parse_from(["pdfukei", "--keep-pages", "2", "--left-pages", "2", "a.pdf"]);
         assert!(matches!(
-            conflicting.validate(),
+            conflicting.to_split_options(),
             Err(PdfukeiError::ConflictingPageOverride(2))
         ));
 
         let zero = Cli::parse_from(["pdfukei", "--right-pages", "0", "a.pdf"]);
         assert!(matches!(
-            zero.validate(),
+            zero.to_split_options(),
             Err(PdfukeiError::ZeroPageNumber {
                 flag: "--right-pages"
             })
@@ -868,7 +864,6 @@ mod tests {
             invalid.ai_request(),
             Err(PdfukeiError::ApplyRenameWithoutSuggest)
         ));
-        assert!(invalid.validate().is_err());
     }
 
     #[test]
@@ -980,7 +975,7 @@ mod tests {
         let json_cli = Cli::parse_from(["pdfukei", "--dry-run", "--format", "json", "in.pdf"]);
         assert!(json_cli.dry_run);
         assert_eq!(json_cli.format, OutputFormat::Json);
-        assert!(json_cli.validate().is_ok());
+        assert!(json_cli.to_split_options().is_ok());
 
         let bad_format = Cli::try_parse_from(["pdfukei", "--format", "yaml", "in.pdf"]);
         assert!(bad_format.is_err());
