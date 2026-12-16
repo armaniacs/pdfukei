@@ -131,11 +131,11 @@ pub fn suggest_for_request(
             let advisor =
                 OpenAiCompatAdvisor::new(config, req.file_name.clone(), req.reporter.clone());
             let suggestion = advisor.suggest(context)?;
-            Ok(if request.heuristic_refine {
-                refine_with_heuristic(suggestion, context)
-            } else {
-                suggestion
-            })
+            Ok(apply_heuristic_refine(
+                suggestion,
+                context,
+                request.heuristic_refine,
+            ))
         }
         other => suggest_for_provider_with_options(other, context, request.heuristic_refine),
     }
@@ -196,10 +196,26 @@ pub fn suggest_for_provider_with_options(
             suggest_with_fallback(context, apple_ref, &HeuristicAdvisor)
         }
     };
+    Ok(apply_heuristic_refine(
+        suggestion,
+        context,
+        heuristic_refine,
+    ))
+}
+
+/// Apply heuristic refinement to non-heuristic provider output when enabled.
+///
+/// Heuristic output is already canonical, so it is returned unchanged even
+/// when `heuristic_refine` is `true`.
+fn apply_heuristic_refine(
+    suggestion: MetadataSuggestion,
+    context: &str,
+    heuristic_refine: bool,
+) -> MetadataSuggestion {
     if heuristic_refine && suggestion.provider_used != heuristic::PROVIDER_NAME {
-        Ok(refine_with_heuristic(suggestion, context))
+        refine_with_heuristic(suggestion, context)
     } else {
-        Ok(suggestion)
+        suggestion
     }
 }
 
@@ -301,27 +317,32 @@ pub fn suggest_with_fallback(
                 suggestion.fallback_reason = None;
                 suggestion
             }
-            Err(err) => {
-                let mut suggestion = heuristic
-                    .suggest(context)
-                    .expect("heuristic advisor is infallible");
-                suggestion.provider_used = heuristic.provider_name().to_string();
-                suggestion.fallback_reason = Some(format!("apple_failed: {err:#}"));
-                suggestion
-            }
+            Err(err) => heuristic_fallback(context, heuristic, format!("apple_failed: {err:#}")),
         },
-        None => {
-            let mut suggestion = heuristic
-                .suggest(context)
-                .expect("heuristic advisor is infallible");
-            suggestion.provider_used = heuristic.provider_name().to_string();
-            suggestion.fallback_reason = Some(
-                "apple_unavailable: Apple Intelligence backend not available on this system"
-                    .to_string(),
-            );
-            suggestion
-        }
+        None => heuristic_fallback(
+            context,
+            heuristic,
+            "apple_unavailable: Apple Intelligence backend not available on this system"
+                .to_string(),
+        ),
     }
+}
+
+/// Run the heuristic backend and stamp shared fallback metadata.
+///
+/// `HeuristicAdvisor` is infallible by contract; the `expect` documents that
+/// invariant for any advisor passed into [`suggest_with_fallback`].
+fn heuristic_fallback(
+    context: &str,
+    heuristic: &dyn MetadataAdvisor,
+    reason: String,
+) -> MetadataSuggestion {
+    let mut suggestion = heuristic
+        .suggest(context)
+        .expect("heuristic advisor is infallible");
+    suggestion.provider_used = heuristic.provider_name().to_string();
+    suggestion.fallback_reason = Some(reason);
+    suggestion
 }
 
 #[cfg(test)]
@@ -390,6 +411,44 @@ mod tests {
                 .unwrap_or_default()
                 .contains("apple_unavailable")
         );
+    }
+
+    #[test]
+    fn heuristic_refine_applies_to_non_heuristic_output_only() {
+        let context = "[ページ 1/1]\n請求書\n株式会社テスト御中\n2026年12月9日";
+        let raw = MetadataSuggestion {
+            suggested_filename: "株式会社テスト_請求書".to_string(),
+            category: "会計・経理".to_string(),
+            summary: "請求書です。".to_string(),
+            provider_used: "apple".to_string(),
+            fallback_reason: None,
+        };
+        let unrefined = apply_heuristic_refine(raw.clone(), context, false);
+        assert_eq!(unrefined.suggested_filename, "株式会社テスト_請求書");
+        let refined = apply_heuristic_refine(raw, context, true);
+        assert_eq!(
+            refined.suggested_filename,
+            "2026-12-09_株式会社テスト_請求書"
+        );
+
+        let heuristic_output = MetadataSuggestion {
+            suggested_filename: "document_01".to_string(),
+            provider_used: "heuristic".to_string(),
+            ..refined
+        };
+        let untouched = apply_heuristic_refine(heuristic_output.clone(), context, true);
+        assert_eq!(untouched, heuristic_output);
+    }
+
+    #[test]
+    fn suggest_for_provider_with_options_honors_heuristic_refine_flag() {
+        let context = "請求書 2026年1月5日";
+        let refined =
+            suggest_for_provider_with_options(AiProvider::Heuristic, context, true).unwrap();
+        let unrefined =
+            suggest_for_provider_with_options(AiProvider::Heuristic, context, false).unwrap();
+        assert_eq!(refined, unrefined);
+        assert_eq!(refined.provider_used, "heuristic");
     }
 
     #[test]
