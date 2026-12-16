@@ -245,13 +245,7 @@ impl Cli {
     /// so a symlink to an already-listed input counts as a duplicate.
     /// Pure check: writes nothing.
     pub fn find_duplicate_input(&self) -> Option<PathBuf> {
-        let mut seen = std::collections::HashSet::new();
-        for input in &self.inputs {
-            if !seen.insert(resolved_identity(input)) {
-                return Some(input.clone());
-            }
-        }
-        None
+        find_duplicate_input(&self.inputs)
     }
 
     /// Resolve the output PDF path for a single input.
@@ -490,6 +484,20 @@ pub fn resolve_batch_output_path(input: &Path, output_dir: Option<&Path>) -> Pat
 /// Resolve the file identity used for same-file and duplicate detection.
 ///
 /// `canonicalize` (symlink-aware) when the path exists, otherwise the
+/// Find the first path whose resolved identity repeats an earlier entry.
+///
+/// Shared by the CLI batch and the GUI batch so both reject the same
+/// (including symlink-resolved) duplicate inputs.
+pub fn find_duplicate_input(inputs: &[PathBuf]) -> Option<PathBuf> {
+    let mut seen = std::collections::HashSet::new();
+    for input in inputs {
+        if !seen.insert(resolved_identity(input)) {
+            return Some(input.clone());
+        }
+    }
+    None
+}
+
 /// lexical `absolute` path. Both sides of every comparison in this module
 /// go through this function, so mixed existing/missing paths stay comparable.
 /// Pure check: reads nothing except resolving the path itself.

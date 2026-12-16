@@ -3,30 +3,25 @@ use std::path::Path;
 use anyhow::Result;
 use clap::Parser;
 
-use pdfukei::ai::heuristic::sample_context;
-use pdfukei::ai::openai_compat::{
-    AiNetworkEvent, NetworkReporter, OpenAiCompatAdvisor, OpenAiCompatConfig,
-};
+use pdfukei::ai::openai_compat::{AiNetworkEvent, NetworkReporter};
 use pdfukei::ai::{
-    AiProvider, MetadataAdvisor, MetadataSuggestion, refine_with_heuristic,
-    suggest_for_provider_with_options,
+    AiProvider, MetadataSuggestion, OpenAiCompatRequest, SuggestionRequest, metadata_context,
+    suggest_for_request,
 };
 use pdfukei::cli::{
     AiRequest, Cli, OutputFormat, ensure_writable_output, file_name_of, resolve_batch_output_path,
     resolve_renamed_output,
 };
-use pdfukei::metadata::embed_ai_metadata;
 use pdfukei::ocr::measurement::OcrMeasurement;
 use pdfukei::ocr::{
     ModelDownloadProgress, OcrBackend, OcrDocumentResult, OcrOptions, build_backend_with_progress,
-    extract_ocr_on_split_document,
 };
-use pdfukei::pdf_text::{
-    TextEmbedMode, TextLayerPage, embed_transparent_text_layer, extract_document_text,
-    page_text_presence,
+use pdfukei::pdf_text::{TextEmbedMode, TextLayerPage, extract_document_text, page_text_presence};
+use pdfukei::pipeline::{
+    apply_ai_metadata, embed_ocr_text_layer, extract_ocr_after_split, metadata_pages, save_document,
 };
 use pdfukei::preview::inspect_pdf_file;
-use pdfukei::splitter::{SplitOptions, SplitReport, save_split_document, split_pdf_bytes};
+use pdfukei::splitter::{SplitOptions, SplitReport, split_pdf_bytes};
 
 /// Reusable OCR backend borrowed across pages and batch files.
 type OcrBackendSlot<'a> = Option<&'a mut (dyn OcrBackend + 'static)>;
@@ -137,38 +132,18 @@ fn run_single(
 ) -> Result<()> {
     let input = cli.single_input()?;
     let ai_request = cli.ai_request()?;
+    let mut ocr_backend = ocr_backend;
 
     if cli.dry_run {
-        let inspection = inspect_pdf_file(input, options)?;
-        let (split_doc, ocr_result, text_layer) = if ocr_backend.is_some() {
-            let (split_doc, report, ocr_result) =
-                split_and_extract_ocr(input, options, ocr_options, ocr_backend, ocr_measurement)?;
-            let text_layer = page_text_presence(&split_doc, &report.output_layout).ok();
-            (Some(split_doc), ocr_result, text_layer)
-        } else {
-            // Presence display splits in-memory; never fails the inspection.
-            let text_layer = best_effort_text_layer(input, options);
-            (None, None, text_layer)
-        };
-        let metadata = match (ai_request, ocr_result.as_ref()) {
-            (Some(AiRequest::Suggest(provider)), _) => {
-                let pages = match (ocr_result.as_ref(), split_doc.as_ref()) {
-                    (Some(ocr), _) => ocr.pages.iter().map(|p| p.full_text()).collect::<Vec<_>>(),
-                    (None, Some(doc)) => extract_document_text(doc),
-                    (None, None) => embedded_text_of_input(input)?,
-                };
-                Some(resolve_suggestion(cli, provider.into(), input, &pages)?)
-            }
-            (Some(AiRequest::SuggestAndRename(_)), _) => {
-                if cli.format == OutputFormat::Text && !cli.quiet {
-                    eprintln!(
-                        "note: --apply-rename applies to real runs only (ignored with --dry-run)"
-                    );
-                }
-                None
-            }
-            (None, _) => None,
-        };
+        let (inspection, ocr_result, metadata, text_layer) = inspect_dry_run(
+            cli,
+            input,
+            options,
+            ocr_options,
+            ai_request,
+            &mut ocr_backend,
+            ocr_measurement,
+        )?;
         print_inspection(
             &inspection,
             ocr_result.as_ref(),
@@ -269,33 +244,22 @@ fn resolve_suggestion(
     input: &Path,
     pages: &[String],
 ) -> Result<MetadataSuggestion> {
-    let refs: Vec<&str> = pages.iter().map(String::as_str).collect();
-    let context = sample_context(&refs);
-    let heuristic_refine = !cli.no_ai_heuristic;
-    match provider {
-        AiProvider::OpenAiCompat => {
-            let config = OpenAiCompatConfig::resolve(
-                cli.ai_base_url.clone(),
-                cli.ai_model.clone(),
-                &cli.ai_api_key_env,
-                cli.ai_timeout_secs,
-                cli.ai_comm_log.clone(),
-            )?;
-            let advisor =
-                OpenAiCompatAdvisor::new(config, Some(file_name_of(input)), stderr_reporter());
-            let suggestion = advisor.suggest(&context)?;
-            Ok(if heuristic_refine {
-                refine_with_heuristic(suggestion, &context)
-            } else {
-                suggestion
-            })
-        }
-        other => Ok(suggest_for_provider_with_options(
-            other,
-            &context,
-            heuristic_refine,
-        )?),
-    }
+    let context = metadata_context(pages);
+    let request = SuggestionRequest {
+        provider,
+        heuristic_refine: !cli.no_ai_heuristic,
+        openai: matches!(provider, AiProvider::OpenAiCompat).then(|| OpenAiCompatRequest {
+            base_url: cli.ai_base_url.clone(),
+            model: cli.ai_model.clone(),
+            api_key_env: cli.ai_api_key_env.clone(),
+            api_key_session: None,
+            timeout_secs: cli.ai_timeout_secs,
+            comm_log: cli.ai_comm_log.clone(),
+            file_name: Some(file_name_of(input)),
+            reporter: stderr_reporter(),
+        }),
+    };
+    Ok(suggest_for_request(&context, &request)?)
 }
 
 /// Load the input file and extract its embedded text layer (best effort).
@@ -326,19 +290,13 @@ fn resolve_real_output(
             Ok((None, base_output.to_path_buf()))
         }
         Some(AiRequest::Suggest(provider)) => {
-            let pages: Vec<String> = match ocr_result {
-                Some(ocr) => ocr.pages.iter().map(|p| p.full_text()).collect(),
-                None => extract_document_text(split_doc),
-            };
+            let pages = metadata_pages(ocr_result, split_doc);
             let suggestion = resolve_suggestion(cli, provider.into(), input, &pages)?;
             ensure_writable_output(input, base_output, cli.force)?;
             Ok((Some(suggestion), base_output.to_path_buf()))
         }
         Some(AiRequest::SuggestAndRename(provider)) => {
-            let pages: Vec<String> = match ocr_result {
-                Some(ocr) => ocr.pages.iter().map(|p| p.full_text()).collect(),
-                None => extract_document_text(split_doc),
-            };
+            let pages = metadata_pages(ocr_result, split_doc);
             let suggestion = resolve_suggestion(cli, provider.into(), input, &pages)?;
             let renamed = resolve_renamed_output(
                 input,
@@ -361,6 +319,54 @@ type BatchDryRunOutcome = (
     Option<Vec<TextLayerPage>>,
 );
 
+/// Shared dry-run inspection path for single and batch runs.
+fn inspect_dry_run(
+    cli: &Cli,
+    input: &Path,
+    options: &SplitOptions,
+    ocr_options: &OcrOptions,
+    ai_request: Option<AiRequest>,
+    ocr_backend: &mut OcrBackendSlot<'_>,
+    ocr_measurement: &mut Option<OcrMeasurement>,
+) -> Result<BatchDryRunOutcome> {
+    let inspection = inspect_pdf_file(input, options)?;
+    let (split_doc, ocr_res, text_layer) = if ocr_backend.is_some() {
+        let (split_doc, report, ocr_res) = split_and_extract_ocr(
+            input,
+            options,
+            ocr_options,
+            ocr_backend.as_deref_mut(),
+            ocr_measurement,
+        )?;
+        let text_layer = page_text_presence(&split_doc, &report.output_layout).ok();
+        (Some(split_doc), ocr_res, text_layer)
+    } else {
+        // Presence display splits in-memory; never fails the inspection.
+        let text_layer = best_effort_text_layer(input, options);
+        (None, None, text_layer)
+    };
+    let metadata = match (ai_request, ocr_res.as_ref()) {
+        (Some(AiRequest::Suggest(provider)), _) => {
+            let pages = match (ocr_res.as_ref(), split_doc.as_ref()) {
+                (Some(ocr), _) => ocr.pages.iter().map(|p| p.full_text()).collect::<Vec<_>>(),
+                (None, Some(doc)) => extract_document_text(doc),
+                (None, None) => embedded_text_of_input(input)?,
+            };
+            Some(resolve_suggestion(cli, provider.into(), input, &pages)?)
+        }
+        (Some(AiRequest::SuggestAndRename(_)), _) => {
+            if cli.format == OutputFormat::Text && !cli.quiet {
+                eprintln!(
+                    "note: --apply-rename applies to real runs only (ignored with --dry-run)"
+                );
+            }
+            None
+        }
+        (None, _) => None,
+    };
+    Ok((inspection, ocr_res, metadata, text_layer))
+}
+
 fn run_batch(
     cli: &Cli,
     options: &SplitOptions,
@@ -380,38 +386,15 @@ fn run_batch(
 
     for input in &cli.inputs {
         if cli.dry_run {
-            let dry_outcome: anyhow::Result<BatchDryRunOutcome> = (|| {
-                let inspection = inspect_pdf_file(input, options)?;
-                let (split_doc, ocr_res, text_layer) = if ocr_backend.is_some() {
-                    let (split_doc, report, ocr_res) = split_and_extract_ocr(
-                        input,
-                        options,
-                        ocr_options,
-                        ocr_backend.as_deref_mut(),
-                        ocr_measurement,
-                    )?;
-                    let text_layer = page_text_presence(&split_doc, &report.output_layout).ok();
-                    (Some(split_doc), ocr_res, text_layer)
-                } else {
-                    // Presence display splits in-memory; never fails the inspection.
-                    let text_layer = best_effort_text_layer(input, options);
-                    (None, None, text_layer)
-                };
-                let metadata = match (ai_request, ocr_res.as_ref()) {
-                    (Some(AiRequest::Suggest(provider)), _) => {
-                        let pages = match (ocr_res.as_ref(), split_doc.as_ref()) {
-                            (Some(ocr), _) => {
-                                ocr.pages.iter().map(|p| p.full_text()).collect::<Vec<_>>()
-                            }
-                            (None, Some(doc)) => extract_document_text(doc),
-                            (None, None) => embedded_text_of_input(input)?,
-                        };
-                        Some(resolve_suggestion(cli, provider.into(), input, &pages)?)
-                    }
-                    _ => None,
-                };
-                Ok((inspection, ocr_res, metadata, text_layer))
-            })();
+            let dry_outcome = inspect_dry_run(
+                cli,
+                input,
+                options,
+                ocr_options,
+                ai_request,
+                &mut ocr_backend,
+                ocr_measurement,
+            );
 
             match dry_outcome {
                 Ok((inspection, ocr_res, metadata, text_layer)) => {
@@ -430,11 +413,6 @@ fn run_batch(
                         }
                         if let Some(ref meta) = metadata {
                             print_metadata_summary(meta);
-                        }
-                        if matches!(ai_request, Some(AiRequest::SuggestAndRename(_))) {
-                            eprintln!(
-                                "note: --apply-rename applies to real runs only (ignored with --dry-run)"
-                            );
                         }
                     }
                     let mut insp_json = pdfukei::preview::inspection_to_json(&inspection);
@@ -578,11 +556,14 @@ fn split_and_extract_ocr(
     })?;
     let (mut doc, report) = split_pdf_bytes(raw_bytes, options)?;
     let ocr_result = if let Some(backend) = ocr_backend {
-        let started = std::time::Instant::now();
-        let result =
-            extract_ocr_on_split_document(&mut doc, &report.output_layout, ocr_options, backend)?;
-        OcrMeasurement::accumulate(ocr_measurement, &result, started.elapsed());
-        Some(result)
+        Some(extract_ocr_after_split(
+            &mut doc,
+            &report.output_layout,
+            ocr_options,
+            backend,
+            None,
+            ocr_measurement,
+        )?)
     } else {
         None
     };
@@ -601,7 +582,7 @@ fn embed_and_save(
     force_ocr: bool,
 ) -> Result<()> {
     if let Some(ocr) = ocr_result {
-        embed_transparent_text_layer(
+        embed_ocr_text_layer(
             doc,
             &report.output_layout,
             &ocr.pages,
@@ -609,10 +590,8 @@ fn embed_and_save(
         )
         .map_err(|e| pdfukei::PdfukeiError::TransparentText(format!("{e:#}")))?;
     }
-    if let Some(meta) = metadata {
-        embed_ai_metadata(doc, meta);
-    }
-    save_split_document(input, output_path, doc)?;
+    apply_ai_metadata(doc, metadata);
+    save_document(input, output_path, doc)?;
     Ok(())
 }
 
