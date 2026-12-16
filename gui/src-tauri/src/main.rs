@@ -284,6 +284,8 @@ fn suggest_infer_stage_message(provider: AiProvider) -> &'static str {
 }
 
 fn format_gui_error(err: PdfukeiError) -> String {
+    // Exhaustive on purpose: adding a new PdfukeiError variant must fail to
+    // compile here so no GUI error can silently fall through in English.
     match err {
         PdfukeiError::InvalidDirectionMode(raw) => format!("不正な出力順モードです: {raw}"),
         PdfukeiError::InvalidRatio(v) => {
@@ -296,6 +298,9 @@ fn format_gui_error(err: PdfukeiError) -> String {
             format!("ノド判定しきい値は 0 以上の数値にしてください ({v})")
         }
         PdfukeiError::ZeroPageNumber { .. } => "ページ番号は 1 以上で指定してください".to_string(),
+        PdfukeiError::ConflictingPageOverride(page) => {
+            format!("ページ {page} に複数のページ指定が重複しています")
+        }
         PdfukeiError::InvalidPageOverride { page, value } => {
             format!("不正なページ上書き指定です (P.{page}): {value}")
         }
@@ -307,12 +312,51 @@ fn format_gui_error(err: PdfukeiError) -> String {
             "入力ファイル '{}' と同じ場所には出力できません（原本を保護するため処理を中止しました）",
             path.display()
         ),
+        PdfukeiError::DuplicateInput { path } => format!(
+            "同じ入力ファイルが複数指定されています: '{}'（各ファイルは1回だけ指定してください）",
+            path.display()
+        ),
+        PdfukeiError::Io { path, source } => {
+            format!("PDF '{}' を読み込めませんでした: {source}", path.display())
+        }
+        PdfukeiError::PdfParse(source) => {
+            format!("入力PDFを解析できませんでした: {source}")
+        }
+        PdfukeiError::PdfSave { path, source } => {
+            format!("出力PDF '{}' を保存できませんでした: {source}", path.display())
+        }
+        PdfukeiError::PdfStructure(msg) => format!("PDFの構造が不正です: {msg}"),
+        PdfukeiError::EmptyPdf => "入力PDFにはページがありません".to_string(),
+        PdfukeiError::AllPagesDropped => {
+            "すべてのページが削除され、出力するページがありません".to_string()
+        }
+        PdfukeiError::MultipleInputsWithSingleOutput => {
+            "複数の入力ファイルには単一の出力先を指定できません（出力フォルダーを指定してください）"
+                .to_string()
+        }
+        PdfukeiError::ApplyRenameWithoutSuggest => {
+            "ファイル名の自動変更を使うには、メタデータ提案を有効にしてください".to_string()
+        }
+        PdfukeiError::PageOutOfRange { page, total } => {
+            format!("ページ {page} は存在しません（全 {total} ページ）")
+        }
+        PdfukeiError::VisualRender(msg) => format!("プレビューの描画に失敗しました: {msg}"),
         PdfukeiError::InvalidOcrModel(v) => {
             format!("OCRモデル名が不正です: {v}（small / medium を指定してください）")
         }
         PdfukeiError::InvalidOcrMinScore(v) => {
             format!("OCR信頼度のしきい値は 0.0〜1.0 の範囲で指定してください（{v}）")
         }
+        PdfukeiError::UnknownOcrEngine { id, available } => format!(
+            "このビルドではOCRエンジン「{id}」を利用できません（利用可能: {available}）"
+        ),
+        PdfukeiError::UnsupportedOcrModel {
+            engine,
+            variant,
+            supported,
+        } => format!(
+            "OCRエンジン「{engine}」はモデル「{variant}」に対応していません（対応モデル: {supported}）"
+        ),
         PdfukeiError::OcrModel(msg) => format!(
             "OCRモデルの準備に失敗しました: {}",
             msg.replace("--ocr-model-dir", "モデルフォルダーの指定")
@@ -326,7 +370,6 @@ fn format_gui_error(err: PdfukeiError) -> String {
         PdfukeiError::AiMetadata(msg) => {
             format!("AIメタデータの生成に失敗しました: {msg}")
         }
-        other => other.to_string(),
     }
 }
 
@@ -1995,6 +2038,141 @@ mod tests {
             resolve_batch_name(Some("../etc"), Some("請求書"), true),
             Rename("___etc".to_string())
         );
+    }
+
+    #[test]
+    fn format_gui_error_covers_every_variant_with_japanese() {
+        let sample = PathBuf::from("/tmp/sample.pdf");
+        let cases: Vec<(PdfukeiError, &str)> = vec![
+            (PdfukeiError::InvalidRatio(0.0), "アスペクト比"),
+            (PdfukeiError::InvalidOverlap(0.5), "重なり割合"),
+            (PdfukeiError::InvalidGutterThreshold(-1.0), "ノド判定"),
+            (PdfukeiError::InvalidOcrMinScore(2.0), "OCR信頼度"),
+            (
+                PdfukeiError::InvalidOcrModel("xl".to_string()),
+                "OCRモデル名",
+            ),
+            (
+                PdfukeiError::UnknownOcrEngine {
+                    id: "missing".to_string(),
+                    available: "orono-tiny, pp-ocrv6".to_string(),
+                },
+                "OCRエンジン",
+            ),
+            (
+                PdfukeiError::UnsupportedOcrModel {
+                    engine: "pp-ocrv6".to_string(),
+                    variant: "tiny".to_string(),
+                    supported: "small, medium".to_string(),
+                },
+                "対応していません",
+            ),
+            (
+                PdfukeiError::ZeroPageNumber { flag: "page" },
+                "ページ番号",
+            ),
+            (PdfukeiError::ConflictingPageOverride(2), "重複"),
+            (
+                PdfukeiError::InvalidDirectionMode("x".to_string()),
+                "出力順モード",
+            ),
+            (
+                PdfukeiError::InvalidPageOverride {
+                    page: 3,
+                    value: "bad".to_string(),
+                },
+                "ページ上書き",
+            ),
+            (
+                PdfukeiError::Io {
+                    path: sample.clone(),
+                    source: std::io::Error::new(std::io::ErrorKind::NotFound, "missing"),
+                },
+                "読み込めませんでした",
+            ),
+            (
+                PdfukeiError::PdfParse(lopdf::Error::AlreadyEncrypted),
+                "解析できませんでした",
+            ),
+            (
+                PdfukeiError::PdfSave {
+                    path: sample.clone(),
+                    source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied"),
+                },
+                "保存できませんでした",
+            ),
+            (
+                PdfukeiError::PdfStructure("bad tree".to_string()),
+                "PDFの構造",
+            ),
+            (PdfukeiError::EmptyPdf, "ページがありません"),
+            (PdfukeiError::AllPagesDropped, "出力するページがありません"),
+            (
+                PdfukeiError::OutputSameAsInput {
+                    path: sample.clone(),
+                },
+                "同じ場所には出力できません",
+            ),
+            (
+                PdfukeiError::OutputExists {
+                    path: sample.clone(),
+                },
+                "既にあります",
+            ),
+            (
+                PdfukeiError::MultipleInputsWithSingleOutput,
+                "出力フォルダー",
+            ),
+            (
+                PdfukeiError::ApplyRenameWithoutSuggest,
+                "メタデータ提案",
+            ),
+            (
+                PdfukeiError::DuplicateInput {
+                    path: sample.clone(),
+                },
+                "複数指定",
+            ),
+            (
+                PdfukeiError::PageOutOfRange { page: 9, total: 2 },
+                "存在しません",
+            ),
+            (
+                PdfukeiError::VisualRender("boom".to_string()),
+                "プレビューの描画",
+            ),
+            (
+                PdfukeiError::OcrModel("missing --ocr-model-dir test".to_string()),
+                "OCRモデルの準備",
+            ),
+            (
+                PdfukeiError::OcrInference("boom".to_string()),
+                "OCR処理",
+            ),
+            (
+                PdfukeiError::AiMetadata("boom".to_string()),
+                "AIメタデータ",
+            ),
+            (
+                PdfukeiError::TransparentText("boom".to_string()),
+                "透明テキスト",
+            ),
+        ];
+        for (err, expected) in cases {
+            let msg = format_gui_error(err);
+            assert!(
+                msg.contains(expected),
+                "expected `{expected}` in GUI error message, got: {msg}"
+            );
+            assert!(
+                msg.chars().any(|c| ('\u{3040}'..='\u{309F}').contains(&c)),
+                "GUI message must be Japanese: {msg}"
+            );
+            assert!(
+                !msg.contains("--") && !msg.contains("-o "),
+                "GUI message must not leak CLI terms: {msg}"
+            );
+        }
     }
 
     #[test]
