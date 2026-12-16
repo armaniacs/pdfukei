@@ -31,11 +31,11 @@ Scenario: 共通 PDF ヘルパー経由で参照を解決する
 
 ## 受け入れ基準
 
-- [ ] `src/redact.rs` を `src/redact/` 配下の責務別モジュール（例: `mod.rs`, `resources.rs`, `raster.rs`, `ccitt.rs`, `jpeg.rs`, `tree.rs`, `cleanup.rs`）に分割する
-- [ ] `mod.rs` は公開エントリ `redact_pages` と全体オーケストレーションだけを持つ
-- [ ] `redact` 内の PDF 参照解決を PBI 16 の共通ヘルパーへ移行し、`unwrap_or(obj)` の暗黙フォールバックをなくす
-- [ ] 既存の redaction 統合テスト・CLI/GUI テスト・エラー文言がすべて不変で通る
-- [ ] `make ci` が通る
+- [x] `src/redact.rs` を `src/redact/` 配下の責務別モジュール（例: `mod.rs`, `resources.rs`, `raster.rs`, `ccitt.rs`, `jpeg.rs`, `tree.rs`, `cleanup.rs`）に分割する
+- [x] `mod.rs` は公開エントリ `redact_pages` と全体オーケストレーションだけを持つ
+- [x] `redact` 内の PDF 参照解決を PBI 16 の共通ヘルパーへ移行し、`unwrap_or(obj)` の暗黙フォールバックをなくす
+- [x] 既存の redaction 統合テスト・CLI/GUI テスト・エラー文言がすべて不変で通る
+- [x] `make ci` が通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -89,7 +89,7 @@ grep -rn "pdf_obj" src/ || true
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準の全項目を満たす
-- [ ] `make ci` が通る
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準の全項目を満たす
+- [x] `make ci` が通る
 - [ ] コードレビュー完了
