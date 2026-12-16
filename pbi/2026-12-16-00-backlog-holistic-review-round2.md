@@ -18,7 +18,7 @@
 ## 実行結果
 
 - Wave 1（並列 worktree）: PBI 16（PR #61, merge `98c4475`）と PBI 17（PR #60, merge `c50845b`）を CI green 確認後に main へマージ。
-- PBI 18: PBI 16 完了後に着手（Wave 2）。
+- Wave 2: PBI 18（PR #63, merge `c79c3e2`）を CI green 確認後に main へマージ。`src/redact.rs` を `src/redact/` 配下の責務別サブモジュール（`mod.rs` / `resources.rs` / `raster.rs` / `ccitt.rs` / `jpeg.rs` / `tree.rs` / `cleanup.rs`）へ分割し、`deref_object` を共通ヘルパーへ移行。ラウンド全3件完了。
 
 ## 依存マップとファイル所有権
 
