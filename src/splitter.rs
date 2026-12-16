@@ -13,6 +13,7 @@ use crate::detector::{
 use crate::geometry::{PdfRect, Rotation};
 pub use crate::metadata::pdfukei_producer_tag;
 use crate::metadata::{preserve_file_metadata, stamp_pdfukei_producer};
+use crate::pdf_obj::{as_i64, deref_object, parse_pdf_rect};
 use crate::{PdfukeiError, Result};
 
 /// Options controlling PDF spread detection and splitting.
@@ -491,15 +492,11 @@ pub fn read_page_effective_box(doc: &Document, page_id: ObjectId) -> Result<PdfR
 pub fn read_page_rotation(doc: &Document, page_id: ObjectId) -> Result<Rotation> {
     if let Some(obj) = get_inheritable_attr(doc, page_id, b"Rotate") {
         let resolved = deref_object(doc, obj)?;
-        let deg = match resolved {
-            Object::Integer(i) => *i,
-            Object::Real(f) => *f as i64,
-            other => {
-                return Err(PdfukeiError::PdfStructure(format!(
-                    "Invalid /Rotate value on page {page_id:?}: {other:?}"
-                )));
-            }
-        };
+        let deg = as_i64(resolved).ok_or_else(|| {
+            PdfukeiError::PdfStructure(format!(
+                "Invalid /Rotate value on page {page_id:?}: {resolved:?}"
+            ))
+        })?;
         return Ok(Rotation::from_degrees(deg));
     }
     Ok(Rotation::Deg0)
@@ -581,42 +578,6 @@ fn get_inheritable_attr<'a>(
         current_id = dict.get(b"Parent").ok().and_then(|o| o.as_reference().ok());
     }
     None
-}
-
-fn deref_object<'a>(doc: &'a Document, obj: &'a Object) -> Result<&'a Object> {
-    match obj {
-        Object::Reference(id) => doc
-            .get_object(*id)
-            .map_err(|e| PdfukeiError::PdfStructure(format!("Failed to dereference {id:?}: {e}"))),
-        other => Ok(other),
-    }
-}
-
-fn parse_pdf_rect(doc: &Document, obj: &Object) -> Result<PdfRect> {
-    let resolved = deref_object(doc, obj)?;
-    let arr = resolved
-        .as_array()
-        .map_err(|_| PdfukeiError::PdfStructure("PDF box is not an array".to_string()))?;
-    if arr.len() != 4 {
-        return Err(PdfukeiError::PdfStructure(format!(
-            "PDF box array must have 4 elements, got {}",
-            arr.len()
-        )));
-    }
-    let mut coords = [0.0f64; 4];
-    for (dst, item) in coords.iter_mut().zip(arr.iter()) {
-        let v = deref_object(doc, item)?;
-        *dst = match v {
-            Object::Integer(i) => *i as f64,
-            Object::Real(f) => *f,
-            other => {
-                return Err(PdfukeiError::PdfStructure(format!(
-                    "Non-numeric coordinate in PDF box: {other:?}"
-                )));
-            }
-        };
-    }
-    Ok(PdfRect::new(coords[0], coords[1], coords[2], coords[3]))
 }
 
 fn rect_to_pdf_array(r: PdfRect) -> Object {

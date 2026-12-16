@@ -19,6 +19,7 @@ use lopdf::{Document, Object, ObjectId, Stream, StringFormat, dictionary};
 
 use crate::geometry::Rotation;
 use crate::ocr::OcrPageResult;
+use crate::pdf_obj::deref_dict;
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
 
@@ -168,22 +169,6 @@ fn fmt_num(v: f64) -> String {
         } else {
             trimmed.to_string()
         }
-    }
-}
-
-/// Resolve a possibly-indirect dictionary object to an owned copy.
-fn deref_dict(doc: &Document, obj: &Object) -> Result<lopdf::Dictionary> {
-    match obj {
-        Object::Reference(id) => doc
-            .get_object(*id)
-            .map_err(|_| PdfukeiError::PdfStructure(format!("Failed to dereference {id:?}")))?
-            .as_dict()
-            .cloned()
-            .map_err(|_| PdfukeiError::PdfStructure(format!("Object {id:?} is not a dictionary"))),
-        Object::Dictionary(d) => Ok(d.clone()),
-        other => Err(PdfukeiError::PdfStructure(format!(
-            "Expected dictionary or reference, got {other:?}"
-        ))),
     }
 }
 

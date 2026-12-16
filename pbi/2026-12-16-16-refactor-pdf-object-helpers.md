@@ -30,11 +30,11 @@ Scenario: 既存の抽出・分割挙動を変えない
 
 ## 受け入れ基準
 
-- [ ] `src/pdf_obj.rs`（または同等の共通モジュール）に参照解決・辞書解決・数値/矩形取得・PDF テキスト文字列の encode/decode ヘルパーを集約する
-- [ ] `src/splitter.rs`・`src/metadata.rs`・`src/pdf_text/mod.rs` の重複ヘルパーを共通ヘルパーへ置き換える
-- [ ] `deref_object` の strict 版と best-effort 版の意図が型または名前で区別され、呼び出し側が暗黙にフォールバックしない
-- [ ] 壊れた参照・欠損辞書・PDF 文字列 round-trip のテストを追加する
-- [ ] `make ci` が通る
+- [x] `src/pdf_obj.rs`（または同等の共通モジュール）に参照解決・辞書解決・数値/矩形取得・PDF テキスト文字列の encode/decode ヘルパーを集約する
+- [x] `src/splitter.rs`・`src/metadata.rs`・`src/pdf_text/mod.rs` の重複ヘルパーを共通ヘルパーへ置き換える
+- [x] `deref_object` の strict 版と best-effort 版の意図が型または名前で区別され、呼び出し側が暗黙にフォールバックしない
+- [x] 壊れた参照・欠損辞書・PDF 文字列 round-trip のテストを追加する
+- [x] `make ci` が通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -88,8 +88,8 @@ grep -rn "fn parse_pdf_rect\\|decode_pdf_text_string\\|encode_pdf_text_string" s
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準の全項目を満たす
-- [ ] `make ci` が通る
-- [ ] ドキュメント（必要な場合）を更新済み
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準の全項目を満たす
+- [x] `make ci` が通る
+- [x] ドキュメント（必要な場合）を更新済み
 - [ ] コードレビュー完了
