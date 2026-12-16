@@ -34,11 +34,11 @@ Scenario: 新しいバリアントの追加を強制検出する
 
 ## 受け入れ基準
 
-- [ ] `format_gui_error` からワイルドカードをなくし、全 `PdfukeiError` バリアントを網羅的にマッチする
-- [ ] 未翻訳だった全バリアントに日本語メッセージを用意し、CLI 用語（`--force` 等の内部オプション名）を GUI 向け文言に置き換える
-- [ ] 全バリアントの表示を固定する単体テストがあり、日本語であることと主要な情報（パス・ページ番号・エンジン名など）を含むことを確認する
-- [ ] 既存の `gui_error_maps_overwrite_guard_to_japanese_without_cli_terms` と `gui_ai_error_messages_stay_japanese_without_cli_terms` が引き続き通る
-- [ ] `make ci` が通る
+- [x] `format_gui_error` からワイルドカードをなくし、全 `PdfukeiError` バリアントを網羅的にマッチする
+- [x] 未翻訳だった全バリアントに日本語メッセージを用意し、CLI 用語（`--force` 等の内部オプション名）を GUI 向け文言に置き換える
+- [x] 全バリアントの表示を固定する単体テストがあり、日本語であることと主要な情報（パス・ページ番号・エンジン名など）を含むことを確認する
+- [x] 既存の `gui_error_maps_overwrite_guard_to_japanese_without_cli_terms` と `gui_ai_error_messages_stay_japanese_without_cli_terms` が引き続き通る
+- [x] `make ci` が通る
 
 ## テスト戦略
 
@@ -55,7 +55,7 @@ Scenario: 新しいバリアントの追加を強制検出する
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準の全項目を満たす
-- [ ] コードレビュー完了
-- [ ] `make ci` が通る
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準の全項目を満たす
+- [x] コードレビュー完了
+- [x] `make ci` が通る
