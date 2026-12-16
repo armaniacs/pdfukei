@@ -60,6 +60,7 @@
 - [x] トップレベル README / `docs/cli.html` / `docs/en/cli.html` / GUI ガイド / CHANGELOG 同期
 - 残り（Slice 2）: 部分描画の配置対応、インライン画像、複数画像・タイル分割、CCITT ステンシル（実在サンプル B の `/Rotate 90` + 35 ステンシル）、鏡像
 - 残り（Slice 3）: JPEG progressive / JPEG 2000 / JBIG2、CCITT G3、CMYK/16bit/Indexed の追加検証、OCR 透明テキストの非表示側除去、`/Metadata` の扱い、MSRV と純 Rust エンコーダの技術検証
+- 2026-12-16 コードレビュー指摘 10 件（PBI 06〜15）を修正済み: Pattern/ExtGState/追加 XObject の fail-closed、旧リソース配下の未参照オブジェクト削除、展開上限、JPEG 寸法検証・メタデータ除去、CCITT DecodeParms 検証と BlackIs1 保持、オブジェクト走査の深さ上限、配置行列テスト、フィクスチャ生成手順、エラー二重ラップ解消
 
 ### 決定事項（2026-12-16）
 
