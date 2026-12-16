@@ -508,6 +508,7 @@ fn anonymous_measurement_report_has_no_network_sender() {
     let mut files = Vec::new();
     collect_rs_files(&src, &mut files);
     let allowed_network_files = [
+        "src/net.rs",
         "src/ocr/model_store.rs",
         "src/ocr/orono_model_store.rs",
         "src/ai/openai_compat.rs",

@@ -20,6 +20,7 @@ use super::{
     MetadataAdvisor, MetadataSuggestion, build_metadata_instructions, normalize_category,
     parse_model_json,
 };
+use crate::net::build_http_agent;
 use crate::{PdfukeiError, Result};
 
 /// Backend id for [`OpenAiCompatAdvisor`].
@@ -652,6 +653,10 @@ impl OpenAiCompatAdvisor {
         }
     }
 
+    fn http_agent(&self) -> ureq::Agent {
+        build_http_agent(self.config.timeout, false)
+    }
+
     fn system_prompt() -> String {
         format!(
             "{}\n\n\
@@ -673,12 +678,7 @@ impl OpenAiCompatAdvisor {
             ],
         });
         let auth = format!("Bearer {}", self.config.api_key);
-        let agent = ureq::Agent::new_with_config(
-            ureq::Agent::config_builder()
-                .timeout_global(Some(self.config.timeout))
-                .http_status_as_error(false)
-                .build(),
-        );
+        let agent = self.http_agent();
         let response = agent
             .post(&self.config.endpoint_url)
             .header("Authorization", &auth)
@@ -1152,6 +1152,60 @@ mod tests {
         assert!(log.contains("[REDACTED]"));
         assert!(log.contains("\"response_status\":200"));
         assert!(log.contains("scan.pdf"));
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn https_endpoint_connects_with_ring_provider_and_returns_error_instead_of_panicking() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                // Close immediately after the TLS ClientHello so the handshake fails.
+                let _ = stream.write_all(b"not tls");
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let log_path = dir.path().join("comm.jsonl");
+        let mut config = test_config(CommLogTarget::SingleFile(log_path));
+        config.base_url = format!("https://{addr}");
+        config.host = addr.to_string();
+        config.endpoint_url = format!("https://{addr}/v1/chat/completions");
+        config.timeout = Duration::from_secs(2);
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let events_cb = Arc::clone(&events);
+        let advisor = OpenAiCompatAdvisor::new(
+            config,
+            None,
+            Arc::new(move |e| events_cb.lock().unwrap().push(e)),
+        );
+        let agent = advisor.http_agent();
+        let agent_config = agent.config();
+        assert_eq!(
+            agent_config.timeouts().global,
+            Some(Duration::from_secs(2)),
+            "config.timeout must be carried into the shared agent"
+        );
+        assert!(!agent_config.http_status_as_error());
+        assert!(
+            agent_config
+                .tls_config()
+                .unversioned_rustls_crypto_provider()
+                .is_some(),
+            "ring CryptoProvider must be configured"
+        );
+        let err = advisor.suggest("本文").unwrap_err();
+        handle.join().unwrap();
+        assert!(format!("{err:#}").contains("model request failed"));
+        let evts = events.lock().unwrap();
+        assert_eq!(evts.len(), 2);
+        assert!(matches!(
+            evts[1],
+            AiNetworkEvent::Finished {
+                status_code: None,
+                ..
+            }
+        ));
     }
 
     #[test]
