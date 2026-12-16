@@ -1,6 +1,6 @@
 # PBI: `src/redact.rs` を責務別サブモジュールへ分割し共通 PDF ヘルパーへ移行する
 
-ステータス: READY
+ステータス: DONE
 
 優先度: 順位3 / RICE 2.5（Reach 5 × Impact 1 × Conf 1.0 / Effort 2）
 依存: PBI 16（`src/pdf_obj.rs` の共通ヘルパー）の完了後
@@ -92,4 +92,4 @@ grep -rn "pdf_obj" src/ || true
 - [x] 全 BDD シナリオが自動テストとして実装されパスする
 - [x] 受け入れ基準の全項目を満たす
 - [x] `make ci` が通る
-- [ ] コードレビュー完了
+- [x] コードレビュー完了
