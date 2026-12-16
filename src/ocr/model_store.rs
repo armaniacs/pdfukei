@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -594,19 +594,85 @@ pub(crate) fn verify_optional_sha256_manifest(root: &Path) -> Result<()> {
                 )));
             };
             let rel_clean = rel_raw.trim_start_matches('*');
-            let target = root.join(rel_clean);
+            let target =
+                resolve_manifest_relative_path(root, &manifest_path, line_idx + 1, rel_clean)?;
             let actual_hex = compute_file_sha256_hex(&target)?;
             if !actual_hex.eq_ignore_ascii_case(expected_hex) {
                 return Err(PdfukeiError::OcrModel(format!(
-                    "SHA-256 mismatch for '{}' (expected {}, got {})",
+                    "SHA-256 mismatch for '{}' (expected {})",
                     target.display(),
-                    expected_hex.to_ascii_lowercase(),
-                    actual_hex
+                    expected_hex.to_ascii_lowercase()
                 )));
             }
         }
     }
     Ok(())
+}
+
+/// Resolve a manifest entry, rejecting absolute paths, parent traversal, Windows prefixes and
+/// symlinks that escape `root`. The returned path is canonicalized and guaranteed to be a file
+/// inside `root`.
+fn resolve_manifest_relative_path(
+    root: &Path,
+    manifest_path: &Path,
+    line_number: usize,
+    rel: &str,
+) -> Result<PathBuf> {
+    let invalid = || {
+        PdfukeiError::OcrModel(format!(
+            "Invalid path '{rel}' on line {line_number} in '{}': manifest paths must be relative and stay within the model directory",
+            manifest_path.display()
+        ))
+    };
+    if rel.is_empty()
+        || rel.contains('\\')
+        || has_windows_drive_prefix(rel)
+        || Path::new(rel).components().any(|component| {
+            matches!(
+                component,
+                Component::ParentDir
+                    | Component::RootDir
+                    | Component::Prefix(_)
+                    | Component::CurDir
+            )
+        })
+    {
+        return Err(invalid());
+    }
+
+    let canonical_root = std::fs::canonicalize(root).map_err(|e| {
+        PdfukeiError::OcrModel(format!(
+            "Failed to resolve model directory '{}': {e}",
+            root.display()
+        ))
+    })?;
+    let candidate = canonical_root.join(rel);
+    let canonical_target = std::fs::canonicalize(&candidate).map_err(|e| {
+        PdfukeiError::OcrModel(format!(
+            "Failed to resolve model file '{}' listed in '{}': {e}",
+            candidate.display(),
+            manifest_path.display()
+        ))
+    })?;
+    if canonical_target == canonical_root || !canonical_target.starts_with(&canonical_root) {
+        return Err(invalid());
+    }
+    let metadata = std::fs::metadata(&canonical_target).map_err(|e| {
+        PdfukeiError::OcrModel(format!(
+            "Failed to inspect model file '{}' listed in '{}': {e}",
+            canonical_target.display(),
+            manifest_path.display()
+        ))
+    })?;
+    if !metadata.is_file() {
+        return Err(invalid());
+    }
+    Ok(canonical_target)
+}
+
+fn has_windows_drive_prefix(rel: &str) -> bool {
+    let bytes = rel.as_bytes();
+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
 }
 
 fn ensure_cached_official_model(
@@ -912,6 +978,193 @@ mod tests {
         };
         let err = resolve_model_paths(OcrModelVariant::Small, &ctx).unwrap_err();
         assert!(err.to_string().contains("SHA-256 mismatch"));
+    }
+
+    #[test]
+    fn mismatch_error_does_not_leak_computed_file_hash() {
+        let tmp = tempfile::tempdir().unwrap();
+        let explicit = tmp.path().join("explicit_hash_leak");
+        populate_official_layout(&explicit, OcrModelVariant::Small, b"secret-payload");
+        let target = explicit.join("PP-OCRv6_small_det_onnx/inference.onnx");
+        let actual_hex = compute_file_sha256_hex(&target).unwrap();
+        std::fs::write(
+            explicit.join("SHA256SUMS"),
+            format!(
+                "{}  PP-OCRv6_small_det_onnx/inference.onnx\n",
+                "0".repeat(64)
+            ),
+        )
+        .unwrap();
+
+        let ctx = ModelStoreContext {
+            explicit_dir: Some(explicit),
+            env_dir: None,
+            bundled_dirs: Vec::new(),
+            cache_dir: None,
+            download_base_url: "http://127.0.0.1:9".to_string(),
+            allow_download: false,
+            expected_hashes_override: None,
+        };
+        let err = resolve_model_paths(OcrModelVariant::Small, &ctx).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("SHA-256 mismatch"), "{msg}");
+        assert!(
+            !msg.to_ascii_lowercase().contains(&actual_hex),
+            "actual hash leaked in error: {msg}"
+        );
+    }
+
+    #[test]
+    fn manifest_rejects_parent_dir_and_never_hashes_outside_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tmp.path().join("outside.txt");
+        std::fs::write(&outside, b"outside-secret").unwrap();
+        let outside_hex = compute_file_sha256_hex(&outside).unwrap();
+
+        for manifest_name in ["SHA256SUMS", "SHA256SUMS.txt"] {
+            let explicit = tmp.path().join(format!("explicit_{manifest_name}"));
+            populate_official_layout(&explicit, OcrModelVariant::Small, b"payload");
+            // Listing the real outside hash must not become a hash oracle, and a
+            // missing outside path must not reach the hashing code path either.
+            std::fs::write(
+                explicit.join(manifest_name),
+                format!("{outside_hex}  ../outside.txt\n"),
+            )
+            .unwrap();
+
+            let ctx = ModelStoreContext {
+                explicit_dir: Some(explicit.clone()),
+                env_dir: None,
+                bundled_dirs: Vec::new(),
+                cache_dir: None,
+                download_base_url: "http://127.0.0.1:9".to_string(),
+                allow_download: false,
+                expected_hashes_override: None,
+            };
+            let err = resolve_model_paths(OcrModelVariant::Small, &ctx).unwrap_err();
+            let msg = err.to_string();
+            assert!(msg.contains("Invalid path"), "{msg}");
+            assert!(
+                !msg.to_ascii_lowercase().contains(&outside_hex),
+                "outside hash leaked: {msg}"
+            );
+
+            std::fs::write(
+                explicit.join(manifest_name),
+                format!("{}  ../does_not_exist.txt\n", "0".repeat(64)),
+            )
+            .unwrap();
+            let err = resolve_model_paths(OcrModelVariant::Small, &ctx).unwrap_err();
+            let msg = err.to_string();
+            assert!(msg.contains("Invalid path"), "{msg}");
+            assert!(!msg.contains("Failed to open"), "{msg}");
+        }
+    }
+
+    #[test]
+    fn manifest_rejects_absolute_paths_and_windows_forms() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tmp.path().join("absolute_outside.txt");
+        std::fs::write(&outside, b"absolute-secret").unwrap();
+        let outside_hex = compute_file_sha256_hex(&outside).unwrap();
+
+        let absolute = outside.display().to_string();
+        let traversal_forms = [
+            absolute.clone(),
+            "/etc/passwd".to_string(),
+            r"C:\Windows\System32\drivers\etc\hosts".to_string(),
+            "C:/Windows/System32/drivers/etc/hosts".to_string(),
+            r"..\outside.txt".to_string(),
+            "*../outside.txt".to_string(),
+        ];
+        for (idx, listed) in traversal_forms.iter().enumerate() {
+            let explicit = tmp.path().join(format!("explicit_abs_{idx}"));
+            populate_official_layout(&explicit, OcrModelVariant::Small, b"payload");
+            std::fs::write(
+                explicit.join("SHA256SUMS"),
+                format!("{}  {listed}\n", "0".repeat(64)),
+            )
+            .unwrap();
+            let ctx = ModelStoreContext {
+                explicit_dir: Some(explicit),
+                env_dir: None,
+                bundled_dirs: Vec::new(),
+                cache_dir: None,
+                download_base_url: "http://127.0.0.1:9".to_string(),
+                allow_download: false,
+                expected_hashes_override: None,
+            };
+            let err = resolve_model_paths(OcrModelVariant::Small, &ctx).unwrap_err();
+            let msg = err.to_string();
+            assert!(msg.contains("Invalid path"), "{listed}: {msg}");
+            assert!(
+                !msg.to_ascii_lowercase().contains(&outside_hex),
+                "{listed}: outside hash leaked: {msg}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn manifest_rejects_symlink_escaping_model_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tmp.path().join("symlink_outside.txt");
+        std::fs::write(&outside, b"symlink-secret").unwrap();
+        let outside_hex = compute_file_sha256_hex(&outside).unwrap();
+
+        let explicit = tmp.path().join("explicit_symlink");
+        populate_official_layout(&explicit, OcrModelVariant::Small, b"payload");
+        let link = explicit.join("escape.txt");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        std::fs::write(
+            explicit.join("SHA256SUMS"),
+            format!("{outside_hex}  escape.txt\n"),
+        )
+        .unwrap();
+
+        let ctx = ModelStoreContext {
+            explicit_dir: Some(explicit),
+            env_dir: None,
+            bundled_dirs: Vec::new(),
+            cache_dir: None,
+            download_base_url: "http://127.0.0.1:9".to_string(),
+            allow_download: false,
+            expected_hashes_override: None,
+        };
+        let err = resolve_model_paths(OcrModelVariant::Small, &ctx).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("Invalid path"), "{msg}");
+        assert!(
+            !msg.to_ascii_lowercase().contains(&outside_hex),
+            "outside hash leaked: {msg}"
+        );
+    }
+
+    #[test]
+    fn manifest_accepts_valid_relative_paths_for_both_manifest_names() {
+        for manifest_name in ["SHA256SUMS", "SHA256SUMS.txt"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let explicit = tmp.path().join("explicit_valid");
+            let hashes = populate_official_layout(&explicit, OcrModelVariant::Small, b"payload");
+            let mut manifest = String::new();
+            for (rel, hex) in &hashes {
+                manifest.push_str(&format!("{hex}  {rel}\n"));
+            }
+            std::fs::write(explicit.join(manifest_name), manifest).unwrap();
+
+            let ctx = ModelStoreContext {
+                explicit_dir: Some(explicit.clone()),
+                env_dir: None,
+                bundled_dirs: Vec::new(),
+                cache_dir: None,
+                download_base_url: "http://127.0.0.1:9".to_string(),
+                allow_download: false,
+                expected_hashes_override: None,
+            };
+            let resolved = resolve_model_paths(OcrModelVariant::Small, &ctx).unwrap();
+            assert_eq!(resolved.source, OcrModelSource::ExplicitDir);
+            assert!(resolved.det_dir.starts_with(&explicit));
+        }
     }
 
     #[test]
