@@ -1,6 +1,6 @@
 # PBI: 非表示側の画像データを PDF から除去するオプション（--redact-hidden）
 
-状態: スパイク（`2026-12-15-01-feat-redact-hidden-spike.md`）完了。結果は [調査メモ](2026-12-15-01-redact-hidden-spike-results.md)。2026-12-16 に利用者方針を決定済み（下記「決定事項」）。実装は未着手で、垂直分割と再見積もりは次ラウンドで行う。
+状態: スパイク（`2026-12-15-01-feat-redact-hidden-spike.md`）完了。結果は [調査メモ](2026-12-15-01-redact-hidden-spike-results.md)。2026-12-16 に利用者方針を決定済み（下記「決定事項」）。同日、Slice 1（コア + CLI/GUI 共通オプション）を実装済み。Slice 2（配置・共有・インライン・複数画像・ステンシル）と Slice 3（追加形式・残留経路の完全対応）は未着手。
 
 ## ユーザーストーリー
 
@@ -46,6 +46,20 @@
 合計 18 SP 目安（決定前の試算）。決定 3 により全既知形式・配置・残留経路と GUI 露出を初回に含むため、実装前に技術検証と再見積もりを行い、8 SP を超える垂直分割を確定する。
 
 提供された実在サンプル 2 件の最終ページはどちらも grayscale baseline JPEG のページ全体画像で、サンプル B は `/Rotate 90` と CCITT G4 ステンシル 35 個（中央またぎ 4 個）を持つ。この 2 件では Flate、progressive JPEG、JPEG 2000、JBIG2 は使われていなかった。したがって、実データで確認できた範囲ではコア（JPEG baseline）と 2 の回転・ステンシル対応が重要になる。一般の実データでの形式比率は引き続き未確認。
+
+### 実装進捗（Slice 1・2026-12-16）
+
+- [x] `--redact-hidden`（CLI）と GUI の同項目チェックボックス（既定オフ、警告表示、core 共通オプション）を追加
+- [x] 単一ページ全体画像（軸平行配置・`/Rotate` 0/90/180/270 の CropBox 対応）と `/SMask` `/Mask` ストリームの除去
+- [x] Flate（raw / PNG predictor / LZW / RunLength / ASCII85 / ASCIIHex / 非圧縮）の可逆クロップ
+- [x] CCITT G4 の可逆クロップ（`fax`）
+- [x] JPEG baseline の hidden ブロック零化と境界ブロック再エンコード（`dct-io`、グレースケール・4:4:4/4:2:2/4:2:0）
+- [x] 共有 XObject のページ別複製と参照が残る旧画像の保持、未参照の旧画像・旧 SMask・旧リソース・旧コンテンツの削除
+- [x] `/Thumb` の除去、既存テキスト層・インライン画像・複数画像・部分描画・回転配置・注釈・未対応フィルタの明示エラー
+- [x] `--redact-hidden` なしでは元の画像ストリームがバイト単位で不変である回帰テスト
+- [x] トップレベル README / `docs/cli.html` / `docs/en/cli.html` / GUI ガイド / CHANGELOG 同期
+- 残り（Slice 2）: 部分描画の配置対応、インライン画像、複数画像・タイル分割、CCITT ステンシル（実在サンプル B の `/Rotate 90` + 35 ステンシル）、鏡像
+- 残り（Slice 3）: JPEG progressive / JPEG 2000 / JBIG2、CCITT G3、CMYK/16bit/Indexed の追加検証、OCR 透明テキストの非表示側除去、`/Metadata` の扱い、MSRV と純 Rust エンコーダの技術検証
 
 ### 決定事項（2026-12-16）
 
