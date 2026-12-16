@@ -35,12 +35,12 @@ Scenario: dry-run の判定結果が単体実行とバッチ実行で一致す�
 
 ## 受け入れ基準
 
-- [ ] AI 提案解決（OpenAI 互換設定構築・advisor 生成・ヒューリスティック補正）を core の単一関数に集約し、CLI と GUI の 3 箇所がそれを使う
-- [ ] 分割→OCR（進捗コールバック対応）→透明テキスト埋め込み→メタデータ埋め込み→保存の共通手順を core のヘルパーに集約し、CLI の単体/バッチと GUI の `process_single_file` / `suggest_metadata_impl` が同じヘルパーを使う
-- [ ] CLI の `run_single` / `run_batch` の dry-run 検査ブロックを共通関数に統合し、挙動を変えない
-- [ ] 重複入力検証を core の共有関数にし、CLI と GUI のバッチがどちらも使う。symlink 同一入力の回帰テストを GUI 側にも追加する
-- [ ] 既存の CLI JSON・テキスト出力・GUI イベント・エラー文言が変わらない
-- [ ] `make ci` が通る
+- [x] AI 提案解決（OpenAI 互換設定構築・advisor 生成・ヒューリスティック補正）を core の単一関数に集約し、CLI と GUI の 3 箇所がそれを使う
+- [x] 分割→OCR（進捗コールバック対応）→透明テキスト埋め込み→メタデータ埋め込み→保存の共通手順を core のヘルパーに集約し、CLI の単体/バッチと GUI の `process_single_file` / `suggest_metadata_impl` が同じヘルパーを使う
+- [x] CLI の `run_single` / `run_batch` の dry-run 検査ブロックを共通関数に統合し、挙動を変えない
+- [x] 重複入力検証を core の共有関数にし、CLI と GUI のバッチがどちらも使う。symlink 同一入力の回帰テストを GUI 側にも追加する
+- [x] 既存の CLI JSON・テキスト出力・GUI イベント・エラー文言が変わらない
+- [x] `make ci` が通る
 
 ## テスト戦略
 
@@ -60,7 +60,7 @@ Scenario: dry-run の判定結果が単体実行とバッチ実行で一致す�
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準の全項目を満たす
-- [ ] コードレビュー完了
-- [ ] `make ci` が通る
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準の全項目を満たす
+- [x] コードレビュー完了
+- [x] `make ci` が通る
