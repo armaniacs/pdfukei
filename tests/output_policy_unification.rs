@@ -119,6 +119,7 @@ fn cli_and_gui_split_options_construction_agree() {
         cli.gutter_threshold,
         cli.drop_blank,
         cli.prune_dropped_pages,
+        cli.redact_hidden,
         BTreeMap::new(),
     )
     .unwrap();
@@ -127,6 +128,14 @@ fn cli_and_gui_split_options_construction_agree() {
 
     let prune_cli = Cli::parse_from(["pdfukei", "--prune-dropped-pages", "in.pdf"]);
     assert!(prune_cli.to_split_options().unwrap().prune_dropped_pages);
+
+    let redact_cli = Cli::parse_from(["pdfukei", "--redact-hidden", "--left-pages", "1", "in.pdf"]);
+    let redact_opts = redact_cli.to_split_options().unwrap();
+    assert!(redact_opts.redact_hidden);
+    assert_eq!(
+        redact_opts.page_overrides.get(&1),
+        Some(&pdfukei::detector::PageOverride::ForceLeftOnly)
+    );
 
     // `--rtl` shorthand resolves to Rtl through the shared constructor.
     let rtl_cli = Cli::parse_from(["pdfukei", "--rtl", "in.pdf"]);
@@ -145,6 +154,7 @@ fn cli_and_gui_split_options_construction_agree() {
             18.0,
             false,
             false,
+            false,
             BTreeMap::new()
         )
         .is_err()
@@ -156,6 +166,7 @@ fn cli_and_gui_split_options_construction_agree() {
             0.02,
             false,
             18.0,
+            false,
             false,
             false,
             [(0, pdfukei::detector::PageOverride::ForceKeep)]

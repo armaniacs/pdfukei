@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `--redact-hidden` と GUI の「左のみ／右のみで外した側の画像データを除去」を追加。`--left-pages` / `--right-pages` や白紙片面の自動削除で外した側の画像データを出力 PDF から除去する（既定オフ）。Flate / CCITT G4 / JPEG baseline（ページ全体の単一画像と SMask/Mask）に対応し、未対応の形式・配置・既存テキスト層・注釈は成功扱いにせず理由つきエラーにする
+
 ### Fixed
 - GUI のエラー表示のうち英語のままだったもの（I/O・PDF 解析・保存・OCR エンジン/モデル・重複入力など）を日本語化した
 - GUI の OCR 計測記録が、バッチ後の AI 提案プレビューで OCR を実行すると件数が混ざる問題を修正し、直近のバッチ分だけを集計するようにした

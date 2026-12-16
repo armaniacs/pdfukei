@@ -89,7 +89,7 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <section id="options" class="guide-section">
 <h2>Options</h2>
 <p>Usage: pdfukei [OPTIONS] &lt;INPUT&gt;... Multiple INPUTs run a batch (-o cannot be combined; use --output-dir).</p>
-<p>By default, pages dropped as whole pages by --drop-pages / --drop-blank are only removed from the page tree, and their images and other data remain inside the PDF file. Add --prune-dropped-pages to physically remove dropped page objects and unreferenced objects from the output PDF (the hidden side of --left-pages / --right-pages and automatic blank-half removal is only CropBox-trimmed and is not affected).</p>
+<p>By default, pages dropped as whole pages by --drop-pages / --drop-blank are only removed from the page tree, and their images and other data remain inside the PDF file. Add --prune-dropped-pages to physically remove dropped page objects and unreferenced objects from the output PDF (the hidden side of --left-pages / --right-pages and automatic blank-half removal is only CropBox-trimmed and is not affected; add --redact-hidden to remove its image data).</p>
 <div class="spec-table-wrap"><table class="spec-table"><thead><tr>
 <th>Option</th>
 <th>Default</th>
@@ -169,6 +169,11 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <td><code>--prune-dropped-pages</code></td>
 <td>-</td>
 <td>Physically remove dropped pages (--drop-pages / --drop-blank, etc.) and unreferenced objects from the output PDF (default: only removed from the page tree)</td>
+</tr>
+<tr>
+<td><code>--redact-hidden</code></td>
+<td><code>false</code></td>
+<td>Remove hidden-side image data from pages kept as left-only/right-only. Uses lossless re-encoding (JPEG boundary blocks are re-encoded lossily); unsupported image formats/placement/existing text layers/annotations fail with a reason</td>
 </tr>
 <tr>
 <td><code>--no-split</code></td>
@@ -288,7 +293,7 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <li><code>--drop-blank</code>: Automatically removes nearly blank pages and nearly blank halves of spreads. Detection uses visual recognition, so it does not work with <code>--no-visual</code></li>
 </ul>
 <p>Page numbers refer to the original input PDF. With <code>--dry-run --format json</code>, you can check which pages will be removed (<code>action</code> / <code>dropped_count</code>, etc.) before writing output.</p>
-<p><code>--left-pages</code> / <code>--right-pages</code> change the visible range (CropBox) only; the hidden-side image data remains in the PDF, so do not use them to remove pages.</p>
+<p><code>--left-pages</code> / <code>--right-pages</code> change the visible range (CropBox) only; the hidden-side image data remains in the PDF, so do not use them to remove pages. Add <code>--redact-hidden</code> to remove the hidden-side image data from the output PDF (unsupported formats/placement fail with an error instead of succeeding).</p>
 </section>
 <section id="json-output" class="guide-section">
 <h2>JSON output keys</h2>

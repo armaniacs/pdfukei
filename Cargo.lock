@@ -1098,6 +1098,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "dct-io"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5aa783e53cf5500edb663764e888a4755665fdb0a320aff05ef7fec7508aa409"
+
+[[package]]
 name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3707,6 +3713,9 @@ version = "0.9.7"
 dependencies = [
  "anyhow",
  "clap",
+ "dct-io",
+ "fax",
+ "flate2",
  "hayro",
  "image",
  "libc",

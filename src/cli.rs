@@ -119,6 +119,10 @@ pub struct Cli {
     #[arg(long)]
     pub prune_dropped_pages: bool,
 
+    /// Remove hidden-side image data from left-only/right-only pages (re-encodes images; unsupported images fail)
+    #[arg(long)]
+    pub redact_hidden: bool,
+
     /// Run on-device Japanese OCR on each output page (engine: --ocr-engine)
     #[arg(long)]
     pub ocr: bool,
@@ -331,6 +335,7 @@ impl Cli {
             self.gutter_threshold,
             self.drop_blank,
             self.prune_dropped_pages,
+            self.redact_hidden,
             self.page_overrides()?,
         )?;
         opts.no_split = self.no_split;
@@ -413,6 +418,7 @@ pub fn build_split_options(
     gutter_threshold: f64,
     drop_blank_pages: bool,
     prune_dropped_pages: bool,
+    redact_hidden: bool,
     page_overrides: BTreeMap<usize, PageOverride>,
 ) -> Result<SplitOptions> {
     let options = SplitOptions {
@@ -425,6 +431,7 @@ pub fn build_split_options(
         gutter_threshold,
         drop_blank_pages,
         prune_dropped_pages,
+        redact_hidden,
         page_overrides,
     };
     options.validate()?;

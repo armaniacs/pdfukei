@@ -103,6 +103,8 @@ struct GuiSplitOptions {
     drop_blank_pages: bool,
     #[serde(default)]
     prune_dropped_pages: bool,
+    #[serde(default)]
+    redact_hidden: bool,
 }
 
 fn default_direction_mode() -> String {
@@ -356,6 +358,7 @@ fn format_gui_error(err: PdfukeiError) -> String {
         PdfukeiError::AiMetadata(msg) => {
             format!("AIメタデータの生成に失敗しました: {msg}")
         }
+        PdfukeiError::Redact(msg) => format!("非表示側のデータを除去できません: {msg}"),
     }
 }
 
@@ -401,6 +404,7 @@ impl GuiSplitOptions {
             self.gutter_threshold,
             self.drop_blank_pages,
             self.prune_dropped_pages,
+            self.redact_hidden,
             page_overrides,
         )
         .map_err(format_gui_error)
@@ -1461,6 +1465,7 @@ mod tests {
             gutter_threshold: 18.0,
             drop_blank_pages: true,
             prune_dropped_pages: false,
+            redact_hidden: false,
         };
         let core = valid
             .to_core(BTreeMap::new())
@@ -1527,6 +1532,7 @@ mod tests {
             gutter_threshold: 18.0,
             drop_blank_pages: true,
             prune_dropped_pages: true,
+            redact_hidden: true,
         };
         let via_gui = gui.to_core(BTreeMap::new()).expect("valid options");
         let via_core = build_split_options(
@@ -1535,6 +1541,7 @@ mod tests {
             0.02,
             false,
             18.0,
+            true,
             true,
             true,
             BTreeMap::new(),
@@ -1548,6 +1555,7 @@ mod tests {
         assert!((via_gui.gutter_threshold - via_core.gutter_threshold).abs() < 1e-12);
         assert_eq!(via_gui.drop_blank_pages, via_core.drop_blank_pages);
         assert_eq!(via_gui.prune_dropped_pages, via_core.prune_dropped_pages);
+        assert_eq!(via_gui.redact_hidden, via_core.redact_hidden);
     }
 
     #[test]
@@ -1716,6 +1724,7 @@ mod tests {
             gutter_threshold: 18.0,
             drop_blank_pages: true,
             prune_dropped_pages: false,
+            redact_hidden: false,
         }
     }
 
@@ -2038,6 +2047,10 @@ mod tests {
             (
                 PdfukeiError::TransparentText("boom".to_string()),
                 "透明テキスト",
+            ),
+            (
+                PdfukeiError::Redact("page 1: unsupported image".to_string()),
+                "非表示側",
             ),
         ];
         for (err, expected) in cases {

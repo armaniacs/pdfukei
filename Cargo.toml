@@ -32,6 +32,8 @@ exclude = [
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+dct-io = "0.1"
+fax = "0.2"
 hayro = "0.10"
 image = { version = "0.25", default-features = false, features = ["png"] }
 lopdf = "0.48"
@@ -50,6 +52,7 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 libc = "0.2"
 
 [dev-dependencies]
+flate2 = "1"
 tempfile = "3"
 
 # Keep dev artifacts small: full DWARF debuginfo was the main target/ bloat.

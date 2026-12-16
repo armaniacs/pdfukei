@@ -39,6 +39,7 @@ pub mod ocr;
 pub mod pdf_text;
 pub mod pipeline;
 pub mod preview;
+mod redact;
 pub mod splitter;
 
 pub use error::{PdfukeiError, Result};
