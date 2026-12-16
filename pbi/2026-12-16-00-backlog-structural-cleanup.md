@@ -7,7 +7,7 @@
 
 - DoD反映漏れ（`pbi/2026-12-14-05-feat-ocr-measurement-anonymous-report.md`）: 実装は PR #47・GUI コミット `d67fe11` で完了、README・CHANGELOG 更新済み、`--ocr-report` の単体・E2E テストあり。未チェックだった「自動送信がない（アーキテクチャガード）」を検証してガードテストを追加し、残りの DoD を確認してアーカイブした。
 - 完了済み未アーカイブ（`pbi/2026-12-15-01-feat-redact-hidden-spike.md`）: 全チェックボックス完了のためアーカイブした。調査メモ `pbi/2026-12-15-01-redact-hidden-spike-results.md` は実装 PBI から参照されるため `pbi/` に残す。
-- `pbi/2026-12-15-02-feat-redact-hidden-half.md` は利用者の判断待ち（再圧縮許容・JPEG 境界・対象形式・GUI 露出）が付いているため、着手禁止ゲート付きとして今回の採点対象外。
+- `pbi/2026-12-15-02-feat-redact-hidden-half.md` は 2026-12-16 に利用者方針を決定済み（1A 可逆再符号化のみ、2b JPEG 境界ブロック再エンコード＋CropBox 調整を基本、3 全既知対象を含める、4 GUI も最初から共通オプションで出す）。未実装のため次ラウンドで技術検証・再見積もり・RICE 採点対象。
 - 前回ラウンド送りの PageOverride 三重実装: `PageOverride::from_str` 共用と `cli_flags_cover_every_page_override_action` ガードで主要重複は解消済みと再評価。今回の候補から外す。
 
 ## RICE表（全候補・同一基準）
@@ -32,7 +32,7 @@
 ## 台帳送りと再検討トリガー
 
 - macOS署名（`pbi/2026-12-04-01-backlog-macos-codesign-notarization.md`）・Windows署名（`pbi/2026-12-04-02-backlog-windows-code-signing.md`）: `ON HOLD` 継続。再検討トリガー = オーナーの発動指示（有償契約・審査完了）。
-- `pbi/2026-12-15-02-feat-redact-hidden-half.md`: 利用者判断待ち。再検討トリガー = 再圧縮許容・JPEG 境界・対象形式・GUI 露出の方針決定。
+- `pbi/2026-12-15-02-feat-redact-hidden-half.md`: 2026-12-16 に方針決定済み（1A / 2b / 3 全対象 / 4 GUI 共通）。再検討トリガー = 次ラウンドの技術検証・再見積もり・実装。
 - 前回ラウンドの「PageOverride 三重実装」: 再評価の結果、規約ガードと `FromStr` 共有で解消済みのため台帳送り終了。
 
 ## 積み残しセクション
