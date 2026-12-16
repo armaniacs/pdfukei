@@ -1095,9 +1095,9 @@ mod tests {
         ] {
             let err = normalize_base_url(raw).unwrap_err();
             let msg = format!("{err:#}");
-            assert!(!msg.contains("pass@"), "error leaked credentials: {msg}");
-            assert!(!msg.contains("secret"), "error leaked query: {msg}");
-            assert!(!msg.contains("sk-test"), "error leaked query key: {msg}");
+            assert!(!msg.contains("pass@"), "error leaked credentials");
+            assert!(!msg.contains("secret"), "error leaked query");
+            assert!(!msg.contains("sk-test"), "error leaked query key");
         }
         // `@` in the path is not userinfo and stays valid.
         let (base, endpoint, _) = normalize_base_url("https://api.example.com/v1/@team").unwrap();
@@ -1120,7 +1120,7 @@ mod tests {
             let msg = format!("{err:#}");
             assert!(
                 msg.to_ascii_lowercase().contains("https"),
-                "expected https guidance for {raw}: {msg}"
+                "expected https guidance"
             );
         }
         for (raw, expected_host) in [
@@ -1147,14 +1147,8 @@ mod tests {
     fn debug_output_redacts_api_key() {
         let config = test_config(CommLogTarget::SingleFile(PathBuf::from("/tmp/comm.jsonl")));
         let debug = format!("{config:?}");
-        assert!(
-            !debug.contains("sk-test-secret"),
-            "Debug leaked key: {debug}"
-        );
-        assert!(
-            debug.contains("[REDACTED]"),
-            "Debug missing redaction: {debug}"
-        );
+        assert!(!debug.contains("sk-test-secret"), "Debug leaked key");
+        assert!(debug.contains("[REDACTED]"), "Debug missing redaction");
         assert!(debug.contains("test-model"));
     }
 
@@ -1171,7 +1165,7 @@ mod tests {
         )
         .unwrap_err();
         let msg = format!("{err:#}");
-        assert!(!msg.contains("pass"), "error leaked credentials: {msg}");
+        assert!(!msg.contains("pass"), "error leaked credentials");
         assert!(!log_path.exists(), "rejected URL must not create logs");
 
         let err = OpenAiCompatConfig::resolve_with_key(
@@ -1183,7 +1177,7 @@ mod tests {
         )
         .unwrap_err();
         let msg = format!("{err:#}");
-        assert!(!msg.contains("sk-test-secret"), "error leaked query: {msg}");
+        assert!(!msg.contains("sk-test-secret"), "error leaked query");
         assert!(!log_path.exists());
 
         let err = OpenAiCompatConfig::resolve_with_key(
@@ -1244,10 +1238,10 @@ mod tests {
         let masked = advisor.mask_config_secrets(
             "failed https://alice:pass123@api.example.com/v1 key=sk+test/secret enc=sk%2Btest%2Fsecret",
         );
-        assert!(!masked.contains("pass123"), "{masked}");
-        assert!(!masked.contains("alice:pass"), "{masked}");
-        assert!(!masked.contains("sk+test/secret"), "{masked}");
-        assert!(!masked.contains("sk%2Btest%2Fsecret"), "{masked}");
+        assert!(!masked.contains("pass123"));
+        assert!(!masked.contains("alice:pass"));
+        assert!(!masked.contains("sk+test/secret"));
+        assert!(!masked.contains("sk%2Btest%2Fsecret"));
         assert!(masked.contains("[REDACTED]"));
     }
 
