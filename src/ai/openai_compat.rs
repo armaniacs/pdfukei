@@ -66,7 +66,7 @@ pub enum CommLogTarget {
 
 /// Resolved connection settings (the API key itself never leaves this struct
 /// except inside the `Authorization` header and masked log records).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct OpenAiCompatConfig {
     /// Display/origin base URL as configured (no trailing slash).
     pub base_url: String,
@@ -81,6 +81,21 @@ pub struct OpenAiCompatConfig {
     pub timeout: Duration,
     pub comm_log: CommLogTarget,
     clock: fn() -> SystemTime,
+}
+
+impl std::fmt::Debug for OpenAiCompatConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenAiCompatConfig")
+            .field("base_url", &sanitize_url_for_log(&self.base_url))
+            .field("host", &self.host)
+            .field("endpoint_url", &sanitize_url_for_log(&self.endpoint_url))
+            .field("model", &self.model)
+            .field("api_key_env", &self.api_key_env)
+            .field("api_key", &"[REDACTED]")
+            .field("timeout", &self.timeout)
+            .field("comm_log", &self.comm_log)
+            .finish()
+    }
 }
 
 impl OpenAiCompatConfig {
@@ -195,47 +210,110 @@ impl OpenAiCompatConfig {
     }
 }
 
-/// Validate the scheme (`http`/`https` only), trim trailing slashes, and join
+/// Strip URL userinfo, query, and fragment before a URL is shown in logs or
+/// error messages. Valid endpoints never contain them, so this is a
+/// defense-in-depth helper for manually constructed configs.
+fn sanitize_url_for_log(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url
+            .split(['?', '#'])
+            .next()
+            .unwrap_or("")
+            .trim_end_matches('/')
+            .to_string();
+    };
+    let authority_end = rest.find('/').unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    let host = authority
+        .rsplit_once('@')
+        .map(|(_, host)| host)
+        .unwrap_or(authority);
+    let tail = &rest[authority_end..];
+    let path = tail.split(['?', '#']).next().unwrap_or("");
+    format!("{scheme}://{host}{path}")
+}
+
+/// Host portion of a `scheme://host[:port]/...` string without port or IPv6
+/// brackets, normalized to lowercase.
+fn authority_hostname(rest: &str) -> Option<String> {
+    let authority = rest.split('/').next().unwrap_or(rest);
+    if authority.is_empty() {
+        return None;
+    }
+    let host = if let Some(stripped) = authority.strip_prefix('[') {
+        let end = stripped.find(']')?;
+        let remainder = &stripped[end + 1..];
+        if !remainder.is_empty() && !remainder.starts_with(':') {
+            return None;
+        }
+        &stripped[..end]
+    } else {
+        authority.split(':').next().unwrap_or(authority)
+    };
+    if host.is_empty() {
+        return None;
+    }
+    Some(host.to_ascii_lowercase())
+}
+
+fn is_loopback_host(hostname: &str) -> bool {
+    matches!(hostname, "localhost" | "127.0.0.1" | "::1")
+}
+
+/// Validate the scheme (`http`/`https` only), reject userinfo/query/fragment,
+/// require `https` for non-loopback hosts, trim trailing slashes, and join
 /// `/chat/completions` unless already present. Returns
 /// `(base_url, endpoint_url, host)`.
+///
+/// Error messages intentionally never echo `raw` so rejected credentials or
+/// query parameters cannot leak into logs or stderr.
 pub fn normalize_base_url(raw: &str) -> Result<(String, String, String)> {
     let trimmed = raw.trim();
     let (scheme, rest) = trimmed.split_once("://").ok_or_else(|| {
-        PdfukeiError::AiMetadata(format!(
-            "endpoint URL must start with http:// or https://: {raw:?}"
-        ))
+        PdfukeiError::AiMetadata("endpoint URL must start with http:// or https://".to_string())
     })?;
-    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
-        return Err(PdfukeiError::AiMetadata(format!(
-            "endpoint URL scheme must be http:// or https://: {raw:?}"
-        )));
+    let scheme_lower = scheme.to_ascii_lowercase();
+    if scheme_lower != "http" && scheme_lower != "https" {
+        return Err(PdfukeiError::AiMetadata(
+            "endpoint URL scheme must be http:// or https://".to_string(),
+        ));
     }
     if rest.is_empty() || rest.contains(char::is_whitespace) {
-        return Err(PdfukeiError::AiMetadata(format!(
-            "endpoint URL has no host: {raw:?}"
-        )));
+        return Err(PdfukeiError::AiMetadata(
+            "endpoint URL has no host".to_string(),
+        ));
     }
-    let base = format!(
-        "{}://{}",
-        scheme.to_ascii_lowercase(),
-        rest.trim_end_matches('/')
-    );
+    if trimmed.contains('?') || trimmed.contains('#') {
+        return Err(PdfukeiError::AiMetadata(
+            "endpoint URL must not include a query or fragment".to_string(),
+        ));
+    }
+    let authority = rest.split('/').next().unwrap_or(rest);
+    if authority.contains('@') {
+        return Err(PdfukeiError::AiMetadata(
+            "endpoint URL must not include userinfo (credentials) in the authority".to_string(),
+        ));
+    }
+    let hostname = authority_hostname(rest)
+        .ok_or_else(|| PdfukeiError::AiMetadata("endpoint URL has no host".to_string()))?;
+    let host = authority.trim_end_matches(':').to_string();
+    if host.is_empty() {
+        return Err(PdfukeiError::AiMetadata(
+            "endpoint URL has no host".to_string(),
+        ));
+    }
+    if scheme_lower == "http" && !is_loopback_host(&hostname) {
+        return Err(PdfukeiError::AiMetadata(
+            "endpoint URL must use https:// (plain http:// is only allowed for loopback hosts)"
+                .to_string(),
+        ));
+    }
+    let base = format!("{scheme_lower}://{}", rest.trim_end_matches('/'));
     let endpoint = if base.ends_with("/chat/completions") {
         base.clone()
     } else {
         format!("{base}/chat/completions")
     };
-    let host = rest
-        .split('/')
-        .next()
-        .unwrap_or(rest)
-        .trim_end_matches(':')
-        .to_string();
-    if host.is_empty() {
-        return Err(PdfukeiError::AiMetadata(format!(
-            "endpoint URL has no host: {raw:?}"
-        )));
-    }
     Ok((base, endpoint, host))
 }
 
@@ -261,6 +339,19 @@ pub fn default_comm_log_dir() -> Option<PathBuf> {
                 .map(|home| PathBuf::from(home).join(".local/share/pdfukei/logs"))
         }
     }
+}
+
+fn url_encode_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }
 
 /// Replace every occurrence of each secret with `[REDACTED]`.
@@ -657,6 +748,33 @@ impl OpenAiCompatAdvisor {
         build_http_agent(self.config.timeout, false)
     }
 
+    /// Mask the API key (raw and URL-encoded), configured URLs, and any
+    /// userinfo embedded in them from text destined for logs or errors.
+    fn mask_config_secrets(&self, text: &str) -> String {
+        let mut terms: Vec<String> = Vec::new();
+        let push_unique = |terms: &mut Vec<String>, value: &str| {
+            if !value.is_empty() && !terms.iter().any(|t| t == value) {
+                terms.push(value.to_string());
+            }
+        };
+        push_unique(&mut terms, &self.config.api_key);
+        let encoded_key = url_encode_component(&self.config.api_key);
+        if encoded_key != self.config.api_key {
+            push_unique(&mut terms, &encoded_key);
+        }
+        for url in [&self.config.base_url, &self.config.endpoint_url] {
+            push_unique(&mut terms, url);
+            if let Some((_, rest)) = url.split_once("://") {
+                let authority = rest.split('/').next().unwrap_or(rest);
+                if let Some((userinfo, _)) = authority.rsplit_once('@') {
+                    push_unique(&mut terms, userinfo);
+                }
+            }
+        }
+        let refs: Vec<&str> = terms.iter().map(String::as_str).collect();
+        mask_secrets(text, &refs)
+    }
+
     fn system_prompt() -> String {
         format!(
             "{}\n\n\
@@ -696,9 +814,8 @@ impl OpenAiCompatAdvisor {
                     Err(e) => {
                         return (
                             Some(status),
-                            Err(PdfukeiError::AiMetadata(mask_secrets(
+                            Err(PdfukeiError::AiMetadata(self.mask_config_secrets(
                                 &format!("cannot read model response: {e}"),
-                                &[&self.config.api_key],
                             ))),
                         );
                     }
@@ -706,17 +823,13 @@ impl OpenAiCompatAdvisor {
                 if !(200..300).contains(&status) {
                     return (
                         Some(status),
-                        Err(PdfukeiError::AiMetadata(mask_secrets(
+                        Err(PdfukeiError::AiMetadata(self.mask_config_secrets(
                             &format!("model endpoint returned HTTP {status}: {text}"),
-                            &[&self.config.api_key],
                         ))),
                     );
                 }
                 match extract_suggestion(&text).map_err(|e| {
-                    PdfukeiError::AiMetadata(mask_secrets(
-                        &format!("{e:#}"),
-                        &[&self.config.api_key],
-                    ))
+                    PdfukeiError::AiMetadata(self.mask_config_secrets(&format!("{e:#}")))
                 }) {
                     Ok((filename, category, summary)) => (
                         Some(status),
@@ -736,10 +849,9 @@ impl OpenAiCompatAdvisor {
             }
             Err(e) => (
                 None,
-                Err(PdfukeiError::AiMetadata(mask_secrets(
-                    &format!("model request failed: {e}"),
-                    &[&self.config.api_key],
-                ))),
+                Err(PdfukeiError::AiMetadata(
+                    self.mask_config_secrets(&format!("model request failed: {e}")),
+                )),
             ),
         }
     }
@@ -758,7 +870,7 @@ impl MetadataAdvisor for OpenAiCompatAdvisor {
         }
         let logger = AiCommLogger::new(self.config.comm_log.clone(), self.config.clock);
         (self.reporter)(AiNetworkEvent::Started {
-            base_url: self.config.base_url.clone(),
+            base_url: sanitize_url_for_log(&self.config.base_url),
             host: self.config.host.clone(),
             model: self.config.model.clone(),
         });
@@ -766,15 +878,8 @@ impl MetadataAdvisor for OpenAiCompatAdvisor {
         let (status, outcome) = self.call_once(context);
         let elapsed_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
         let (response_body, error) = match &outcome {
-            Ok((_, text)) => (
-                text.clone()
-                    .map(|t| mask_secrets(&t, &[&self.config.api_key])),
-                None,
-            ),
-            Err(e) => (
-                None,
-                Some(mask_secrets(&format!("{e:#}"), &[&self.config.api_key])),
-            ),
+            Ok((_, text)) => (text.clone().map(|t| self.mask_config_secrets(&t)), None),
+            Err(e) => (None, Some(self.mask_config_secrets(&format!("{e:#}")))),
         };
         (self.reporter)(AiNetworkEvent::Finished {
             status_code: status,
@@ -790,7 +895,7 @@ impl MetadataAdvisor for OpenAiCompatAdvisor {
         let record = CommRecord {
             timestamp: logger.now_rfc3339(),
             request_id: logger.next_request_id(),
-            endpoint_url: self.config.endpoint_url.clone(),
+            endpoint_url: sanitize_url_for_log(&self.config.endpoint_url),
             model: self.config.model.clone(),
             input_filename: self.input_filename.clone(),
             request_headers_masked: masked_headers(
@@ -980,6 +1085,181 @@ mod tests {
     }
 
     #[test]
+    fn normalize_base_url_rejects_userinfo_query_and_fragment() {
+        for raw in [
+            "https://user:pass@api.example.com/v1",
+            "http://user@localhost:8080/v1",
+            "https://api.example.com/v1?token=secret",
+            "https://api.example.com/v1#fragment",
+            "http://127.0.0.1:8080/v1?api_key=sk-test",
+        ] {
+            let err = normalize_base_url(raw).unwrap_err();
+            let msg = format!("{err:#}");
+            assert!(!msg.contains("pass@"), "error leaked credentials");
+            assert!(!msg.contains("secret"), "error leaked query");
+            assert!(!msg.contains("sk-test"), "error leaked query key");
+        }
+        // `@` in the path is not userinfo and stays valid.
+        let (base, endpoint, _) = normalize_base_url("https://api.example.com/v1/@team").unwrap();
+        assert_eq!(base, "https://api.example.com/v1/@team");
+        assert_eq!(
+            endpoint,
+            "https://api.example.com/v1/@team/chat/completions"
+        );
+    }
+
+    #[test]
+    fn normalize_base_url_allows_loopback_http_and_requires_https_otherwise() {
+        for raw in [
+            "http://api.example.com/v1",
+            "http://example.com/v1",
+            "http://10.0.0.1/v1",
+            "http://[2001:db8::1]/v1",
+        ] {
+            let err = normalize_base_url(raw).unwrap_err();
+            let msg = format!("{err:#}");
+            assert!(
+                msg.to_ascii_lowercase().contains("https"),
+                "expected https guidance"
+            );
+        }
+        for (raw, expected_host) in [
+            ("http://127.0.0.1:8080/v1", "127.0.0.1:8080"),
+            ("http://localhost:8080/v1", "localhost:8080"),
+            ("http://localhost/v1", "localhost"),
+            ("http://[::1]:8080/v1", "[::1]:8080"),
+            ("http://[::1]/v1", "[::1]"),
+        ] {
+            let (base, endpoint, host) = normalize_base_url(raw).unwrap();
+            assert_eq!(base, raw.trim_end_matches('/'));
+            assert_eq!(endpoint, format!("{base}/chat/completions"));
+            assert_eq!(host, expected_host);
+        }
+        // Malformed bracketed IPv6 authorities with trailing junk are rejected.
+        assert!(normalize_base_url("http://[::1].evil.example/v1").is_err());
+        // HTTPS remains valid for arbitrary hosts and loopback.
+        assert!(normalize_base_url("https://api.example.com/v1").is_ok());
+        assert!(normalize_base_url("https://127.0.0.1:8443/v1").is_ok());
+        assert!(normalize_base_url("https://[::1]:8443/v1").is_ok());
+    }
+
+    #[test]
+    fn debug_output_redacts_api_key() {
+        let config = test_config(CommLogTarget::SingleFile(PathBuf::from("/tmp/comm.jsonl")));
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("sk-test-secret"), "Debug leaked key");
+        assert!(debug.contains("[REDACTED]"), "Debug missing redaction");
+        assert!(debug.contains("test-model"));
+    }
+
+    #[test]
+    fn resolve_rejects_unsafe_urls_without_echoing_secrets_or_logging() {
+        let dir = tempfile::tempdir().unwrap();
+        let log_path = dir.path().join("comm.jsonl");
+        let err = OpenAiCompatConfig::resolve_with_key(
+            Some("https://user:pass@api.example.com/v1".to_string()),
+            Some("m1".to_string()),
+            "sk-test-secret",
+            5,
+            Some(log_path.clone()),
+        )
+        .unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(!msg.contains("pass"), "error leaked credentials");
+        assert!(!log_path.exists(), "rejected URL must not create logs");
+
+        let err = OpenAiCompatConfig::resolve_with_key(
+            Some("https://api.example.com/v1?api_key=sk-test-secret".to_string()),
+            Some("m1".to_string()),
+            "sk-test-secret",
+            5,
+            Some(log_path.clone()),
+        )
+        .unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(!msg.contains("sk-test-secret"), "error leaked query");
+        assert!(!log_path.exists());
+
+        let err = OpenAiCompatConfig::resolve_with_key(
+            Some("http://api.example.com/v1".to_string()),
+            Some("m1".to_string()),
+            "sk-test-secret",
+            5,
+            Some(log_path.clone()),
+        )
+        .unwrap_err();
+        assert!(format!("{err:#}").to_ascii_lowercase().contains("https"));
+        assert!(!log_path.exists());
+    }
+
+    #[test]
+    fn resolve_with_key_over_loopback_logs_clean_endpoint_url() {
+        let (base_url, _, handle) = serve_canned(1, |_, _| {
+            (
+                200,
+                r#"{"choices": [{"message": {"content": "{\"suggested_filename\": \"a\", \"category\": \"その他\", \"summary\": \"s\"}"}}]}"#.to_string(),
+            )
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let log_path = dir.path().join("comm.jsonl");
+        let config = OpenAiCompatConfig::resolve_with_key(
+            Some(format!("{base_url}/v1")),
+            Some("m1".to_string()),
+            "sk-test-secret",
+            5,
+            Some(log_path.clone()),
+        )
+        .unwrap();
+        assert_eq!(
+            config.endpoint_url,
+            format!("{base_url}/v1/chat/completions")
+        );
+        let advisor = OpenAiCompatAdvisor::new(config, None, Arc::new(|_: AiNetworkEvent| {}));
+        advisor.suggest("本文").unwrap();
+        handle.join().unwrap();
+        let log = std::fs::read_to_string(&log_path).unwrap();
+        assert!(!log.contains("sk-test-secret"));
+        let line: serde_json::Value = serde_json::from_str(log.lines().next().unwrap()).unwrap();
+        let endpoint = line["endpoint_url"].as_str().unwrap();
+        assert_eq!(endpoint, format!("{base_url}/v1/chat/completions"));
+        assert!(!endpoint.contains('@'));
+        assert!(!endpoint.contains('?'));
+        assert!(!endpoint.contains('#'));
+    }
+
+    #[test]
+    fn mask_config_secrets_hides_api_key_encodings_and_url_credentials() {
+        let mut config = test_config(CommLogTarget::SingleFile(PathBuf::from("/tmp/comm.jsonl")));
+        config.api_key = "sk+test/secret".to_string();
+        config.base_url = "https://alice:pass123@api.example.com/v1".to_string();
+        config.endpoint_url =
+            "https://alice:pass123@api.example.com/v1/chat/completions".to_string();
+        let advisor = OpenAiCompatAdvisor::new(config, None, Arc::new(|_: AiNetworkEvent| {}));
+        let masked = advisor.mask_config_secrets(
+            "failed https://alice:pass123@api.example.com/v1 key=sk+test/secret enc=sk%2Btest%2Fsecret",
+        );
+        assert!(!masked.contains("pass123"));
+        assert!(!masked.contains("alice:pass"));
+        assert!(!masked.contains("sk+test/secret"));
+        assert!(!masked.contains("sk%2Btest%2Fsecret"));
+        assert!(masked.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn sanitize_url_for_log_strips_userinfo_query_and_fragment() {
+        assert_eq!(
+            sanitize_url_for_log(
+                "https://user:pass@api.example.com/v1/chat/completions?key=sk#frag"
+            ),
+            "https://api.example.com/v1/chat/completions"
+        );
+        assert_eq!(
+            sanitize_url_for_log("http://127.0.0.1:8080/v1/chat/completions"),
+            "http://127.0.0.1:8080/v1/chat/completions"
+        );
+    }
+
+    #[test]
     fn masks_secrets_everywhere() {
         assert_eq!(
             mask_secrets("Bearer sk-test-secret here", &["sk-test-secret"]),
@@ -1071,32 +1351,27 @@ mod tests {
 
     #[test]
     fn config_resolution_prefers_flags_and_requires_key_from_env() {
-        static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = ENV_LOCK.lock().unwrap();
-        unsafe { std::env::set_var("PDFUKEI_TEST_P11_KEY", "k123") };
+        let log_dir = tempfile::tempdir().unwrap();
+        let log_path = log_dir.path().join("comm.jsonl");
         let cfg = OpenAiCompatConfig::resolve_with_env(
-            Some("http://h/v1/".to_string()),
+            Some("http://127.0.0.1:9/v1/".to_string()),
             Some("m1".to_string()),
             "PDFUKEI_TEST_P11_KEY",
             None,
             10,
-            None,
-            &|_| None,
-        );
-        // DailyDir needs a HOME; if unresolvable this errors — accept either,
-        // the flag/env precedence is what matters here.
-        if let Ok(cfg) = cfg {
-            assert_eq!(cfg.endpoint_url, "http://h/v1/chat/completions");
-            assert_eq!(cfg.model, "m1");
-        }
-        unsafe { std::env::remove_var("PDFUKEI_TEST_P11_KEY") };
+            Some(log_path.clone()),
+            &|name| (name == "PDFUKEI_TEST_P11_KEY").then(|| "k123".to_string()),
+        )
+        .unwrap();
+        assert_eq!(cfg.endpoint_url, "http://127.0.0.1:9/v1/chat/completions");
+        assert_eq!(cfg.model, "m1");
         let missing = OpenAiCompatConfig::resolve_with_env(
-            Some("http://h/v1".to_string()),
+            Some("http://127.0.0.1:9/v1".to_string()),
             Some("m1".to_string()),
             "PDFUKEI_TEST_P11_KEY",
             None,
             10,
-            None,
+            Some(log_path),
             &|_| None,
         );
         assert!(missing.is_err());
