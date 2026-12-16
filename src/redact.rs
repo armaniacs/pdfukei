@@ -1031,7 +1031,7 @@ fn ccitt_redact_stream(
         .map_err(|e| err(page_number, format!("CCITT image: {e}")))?;
     let height = dict_usize(&stream.dict, b"Height")
         .map_err(|e| err(page_number, format!("CCITT image: {e}")))?;
-    if width > u16::MAX as usize || height > u16::MAX as usize {
+    if width > u32::MAX as usize || height > u32::MAX as usize {
         return Err(err(page_number, "CCITT image is too large"));
     }
     let decode_parms = match stream.dict.get(b"DecodeParms") {
@@ -1083,10 +1083,10 @@ fn ccitt_redact_stream(
     let mut rows: Vec<Vec<bool>> = Vec::with_capacity(height);
     let decoded = fax::decoder::decode_g4(
         stream.content.iter().copied(),
-        width as u16,
-        Some(height as u16),
+        width as u32,
+        Some(height as u32),
         |transitions| {
-            let row: Vec<bool> = fax::decoder::pels(transitions, width as u16)
+            let row: Vec<bool> = fax::decoder::pels(transitions, width as u32)
                 .map(|c| matches!(c, fax::Color::Black))
                 .collect();
             rows.push(row);
@@ -1145,7 +1145,7 @@ fn ccitt_redact_stream(
             }
         });
         encoder
-            .encode_line(pels, new_w as u16)
+            .encode_line(pels, new_w as u32)
             .map_err(|_| err(page_number, "cannot encode CCITT G4 image data"))?;
     }
     let writer = encoder

@@ -267,7 +267,7 @@ fn build_ccitt_image(rows: &[Vec<bool>], width: usize, height: usize) -> Stream 
                 fax::Color::White
             }
         });
-        encoder.encode_line(pels, width as u16).unwrap();
+        encoder.encode_line(pels, width as u32).unwrap();
     }
     let bytes = encoder.finish().unwrap().finish();
     let dict = dictionary! {
@@ -291,11 +291,11 @@ fn decode_ccitt_rows(stream: &Stream, width: usize, height: usize) -> Vec<Vec<bo
     let mut rows = Vec::new();
     let ok = fax::decoder::decode_g4(
         stream.content.iter().copied(),
-        width as u16,
-        Some(height as u16),
+        width as u32,
+        Some(height as u32),
         |transitions| {
             rows.push(
-                fax::decoder::pels(transitions, width as u16)
+                fax::decoder::pels(transitions, width as u32)
                     .map(|c| matches!(c, fax::Color::Black))
                     .collect(),
             );

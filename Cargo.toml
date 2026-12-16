@@ -33,12 +33,12 @@ exclude = [
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 dct-io = "0.1"
-fax = "0.2"
+fax = "0.3"
 hayro = "0.10"
 image = { version = "0.25", default-features = false, features = ["png"] }
 lopdf = "0.48"
 # Exact pin: model digests are duplicated in src/ocr/orono_model_store.rs and must be re-pinned together with this version.
-orono-tiny = "=0.2.4"
+orono-tiny = "=0.2.5"
 pure-onnx-ocr = "0.3.2"
 rayon = "1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
