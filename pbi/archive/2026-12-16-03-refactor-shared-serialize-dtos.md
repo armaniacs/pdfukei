@@ -35,12 +35,12 @@ Scenario: フロントエンド定数が Rust の定数と一致する
 
 ## 受け入れ基準
 
-- [ ] GUI の検査・テキスト層・メタデータ DTO を core の単一定義（Serialize 付き DTO または変換関数）から生成し、GUI 側の手作業フィールド列挙を削除する
-- [ ] `inspection_to_json` と CLI の `text_layer_json` の出力キー集合・値は従来と同一で、既存テストが通る
-- [ ] メタデータ提案の GUI 応答は `MetadataSuggestion` から直接導出し、`MetadataDto` の重複定義をなくす
-- [ ] GUI の JSON は camelCase 契約を維持している
-- [ ] issue URL・`MAX_ENCODED_BODY_LEN`・既定 OCR エンジンについて、JS と Rust の一致を確認する自動テストを追加する
-- [ ] `make ci` が通る
+- [x] GUI の検査・テキスト層・メタデータ DTO を core の単一定義（Serialize 付き DTO または変換関数）から生成し、GUI 側の手作業フィールド列挙を削除する
+- [x] `inspection_to_json` と CLI の `text_layer_json` の出力キー集合・値は従来と同一で、既存テストが通る
+- [x] メタデータ提案の GUI 応答は `MetadataSuggestion` から直接導出し、`MetadataDto` の重複定義をなくす
+- [x] GUI の JSON は camelCase 契約を維持している
+- [x] issue URL・`MAX_ENCODED_BODY_LEN`・既定 OCR エンジンについて、JS と Rust の一致を確認する自動テストを追加する
+- [x] `make ci` が通る
 
 ## テスト戦略
 
@@ -60,7 +60,7 @@ Scenario: フロントエンド定数が Rust の定数と一致する
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準の全項目を満たす
-- [ ] コードレビュー完了
-- [ ] `make ci` が通る
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準の全項目を満たす
+- [x] コードレビュー完了
+- [x] `make ci` が通る
