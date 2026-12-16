@@ -13,11 +13,11 @@ use std::fmt;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::Arc;
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
+use crate::net::build_http_agent;
 use crate::{PdfukeiError, Result};
 
 /// Default Hugging Face organization base URL hosting official PaddleOCR ONNX exports.
@@ -440,7 +440,7 @@ pub(crate) fn ensure_cached_asset(
             parent.display()
         ))
     })?;
-    let http = agent.get_or_insert_with(|| build_http_agent(Duration::from_secs(120)));
+    let http = agent.get_or_insert_with(|| build_http_agent(Duration::from_secs(120), true));
     download_asset_with_progress(
         http,
         url,
@@ -648,20 +648,6 @@ fn ensure_cached_official_model(
     validate_stage_files(&det_dir, &rec_dir)?;
 
     Ok((det_dir, rec_dir))
-}
-
-/// Build a Pure Rust `ureq::Agent` backed by `rustls` + `ring` (avoiding `aws-lc-rs` CMake/NASM
-/// build dependencies across Linux, macOS, and Windows).
-#[allow(deprecated)]
-pub(crate) fn build_http_agent(timeout: Duration) -> ureq::Agent {
-    let tls = ureq::tls::TlsConfig::builder()
-        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .build();
-    let config = ureq::Agent::config_builder()
-        .tls_config(tls)
-        .timeout_global(Some(timeout))
-        .build();
-    ureq::Agent::new_with_config(config)
 }
 
 pub(crate) fn download_and_verify_atomic(
@@ -1075,7 +1061,7 @@ mod tests {
         let (addr, handle) = serve_bodies(files, 1);
         let tmp = tempfile::tempdir().unwrap();
         let target = tmp.path().join("big.bin");
-        let agent = build_http_agent(Duration::from_secs(10));
+        let agent = build_http_agent(Duration::from_secs(10), true);
 
         let events = std::cell::RefCell::new(Vec::new());
         let hook = |done: u64, total: Option<u64>| events.borrow_mut().push((done, total));

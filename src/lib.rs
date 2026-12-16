@@ -35,6 +35,7 @@ pub mod error;
 pub mod geometry;
 pub(crate) mod json_contract;
 pub mod metadata;
+pub(crate) mod net;
 pub mod ocr;
 pub(crate) mod pdf_obj;
 pub mod pdf_text;

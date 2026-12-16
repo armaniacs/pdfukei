@@ -1,6 +1,6 @@
 # PBI: OpenAI 互換 HTTPS 通信の panic を解消し、HTTP エージェント設定を共通化する
 
-ステータス: READY
+ステータス: DONE
 
 優先度: 順位1 / RICE 27.0（Reach 9 × Impact 3 × Conf 1.0 / Effort 1）
 依存: なし
@@ -33,11 +33,11 @@ Scenario: モデルダウンロードと AI 通信が同じ TLS 設定を使う
 
 ## 受け入れ基準
 
-- [ ] `src/ocr/model_store.rs` の `build_http_agent` 相当を共通モジュール（例: `src/net.rs`）へ移動し、モデルダウンロードと `src/ai/openai_compat.rs` の両方がそれを使う
-- [ ] `openai_compat` のエージェントが ring CryptoProvider を設定し、HTTPS リクエストで panic しない
-- [ ] タイムアウトは呼び出し元の設定（AI は `config.timeout`、モデルは従来の 120 秒）を維持する
-- [ ] HTTPS を模した（実際には到達不能な `https://127.0.0.1:9` 等への接続でよい）テストで panic せずエラーになることを固定する
-- [ ] `cargo test` と `make ci` が通る
+- [x] `src/ocr/model_store.rs` の `build_http_agent` 相当を共通モジュール（例: `src/net.rs`）へ移動し、モデルダウンロードと `src/ai/openai_compat.rs` の両方がそれを使う
+- [x] `openai_compat` のエージェントが ring CryptoProvider を設定し、HTTPS リクエストで panic しない
+- [x] タイムアウトは呼び出し元の設定（AI は `config.timeout`、モデルは従来の 120 秒）を維持する
+- [x] HTTPS を模した（ローカル TCP リスナーへ `https://` で接続し TLS ハンドシェイクを失敗させる）テストで panic せずエラーになることを固定する
+- [x] `cargo test` と `make ci` が通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -99,9 +99,15 @@ rg -n "rustls-no-provider|rustls =" Cargo.toml
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `make ci` が通る
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（既存 E2E/統合テスト回帰 + 単体/結合テスト追加）
+- [x] `make ci` が通る
 - [ ] コードレビュー完了
-- [ ] リファクタリング完了（重複した HTTP エージェント設定の除去）
-- [ ] ドキュメント更新済み（必要な場合）
+- [x] リファクタリング完了（重複した HTTP エージェント設定の除去）
+- [x] ドキュメント更新済み（必要な場合: CLI/ユーザー向け仕様変更なしのためドキュメント更新は不要）
+
+## 実装メモ
+
+- `src/net.rs` に `build_http_agent(timeout, http_status_as_error)` を新設し、`rustls` + `ring` の CryptoProvider を明示設定。
+- `src/ocr/model_store.rs` はタイムアウト 120 秒・`http_status_as_error(true)`（従来の既定）、`src/ai/openai_compat.rs` は `config.timeout`・`http_status_as_error(false)` で共通ビルダーを利用。
+- `tests/architecture_guard.rs` の `allowed_network_files` に `src/net.rs` を追加（ガードのコメント「新しいネットワークモジュールはこのガードを更新する」に従う）。
