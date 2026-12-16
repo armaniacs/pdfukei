@@ -6,7 +6,7 @@ use dct_io::read_coefficients;
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
 use lopdf::content::{Content, Operation};
-use lopdf::{Document, Object, ObjectId, Stream, dictionary};
+use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 use pdfukei::PdfukeiError;
 use pdfukei::detector::PageOverride;
 use pdfukei::splitter::{SplitOptions, split_pdf_bytes};
@@ -604,6 +604,11 @@ fn unsupported_images_and_pages_fail_with_page_reason() {
     assert!(matches!(err, PdfukeiError::Redact(_)), "{err:?}");
     let msg = err.to_string();
     assert!(msg.contains("page 1") && msg.contains("JPXDecode"), "{msg}");
+    assert_eq!(
+        msg.matches("Cannot remove hidden-side image data").count(),
+        1,
+        "internal redaction errors must not be double-wrapped: {msg}"
+    );
 
     let image = generic_image_stream(rgb_spread(), W, H);
     let (pdf, _) = build_pdf_with_image_stream(image.clone(), "BT (hidden text) Tj ET");
@@ -729,6 +734,11 @@ fn annotations_fail_and_rotated_page_crops_visually_hidden_rows() {
             "hidden blue row survived: {px:?}"
         );
     }
+    let (x0, y0, x1, y1) = draw_bbox_in_user_space(&out);
+    assert!((x0 - 0.0).abs() < 1e-6, "{x0}");
+    assert!((x1 - 100.0).abs() < 1e-6, "{x1}");
+    assert!((y0 - 0.0).abs() < 1e-6, "{y0}");
+    assert!((y1 - 20.0).abs() < 1e-6, "{y1}");
 }
 
 #[test]
@@ -783,4 +793,290 @@ fn e2e_cli_redact_hidden_crops_and_writes_pdf() {
     );
     let saved = Document::load(&output).unwrap();
     assert_rgb_has_no_hidden_left(&saved);
+}
+
+fn parse_matrix(ops: &[Object]) -> [f64; 6] {
+    let mut v = [0.0; 6];
+    for (slot, obj) in v.iter_mut().zip(ops) {
+        *slot = match obj {
+            Object::Integer(i) => *i as f64,
+            Object::Real(f) => *f,
+            _ => panic!("matrix operand is not numeric"),
+        };
+    }
+    v
+}
+
+fn mul_matrix(outer: [f64; 6], inner: [f64; 6]) -> [f64; 6] {
+    [
+        outer[0] * inner[0] + outer[2] * inner[1],
+        outer[1] * inner[0] + outer[3] * inner[1],
+        outer[0] * inner[2] + outer[2] * inner[3],
+        outer[1] * inner[2] + outer[3] * inner[3],
+        outer[0] * inner[4] + outer[2] * inner[5] + outer[4],
+        outer[1] * inner[4] + outer[3] * inner[5] + outer[5],
+    ]
+}
+
+fn draw_bbox_in_user_space(doc: &Document) -> (f64, f64, f64, f64) {
+    let page_id = *doc.get_pages().values().next().unwrap();
+    let bytes = doc.get_page_content(page_id);
+    let content = Content::decode(&bytes).unwrap();
+    let mut stack: Vec<[f64; 6]> = Vec::new();
+    let mut ctm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let mut bbox: Option<(f64, f64, f64, f64)> = None;
+    for op in &content.operations {
+        match op.operator.as_str() {
+            "q" => stack.push(ctm),
+            "Q" => ctm = stack.pop().unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
+            "cm" => ctm = mul_matrix(ctm, parse_matrix(&op.operands)),
+            "Do" => {
+                let corners = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)];
+                let mut min_x = f64::INFINITY;
+                let mut min_y = f64::INFINITY;
+                let mut max_x = f64::NEG_INFINITY;
+                let mut max_y = f64::NEG_INFINITY;
+                for (x, y) in corners {
+                    let px = ctm[0] * x + ctm[2] * y + ctm[4];
+                    let py = ctm[1] * x + ctm[3] * y + ctm[5];
+                    min_x = min_x.min(px);
+                    min_y = min_y.min(py);
+                    max_x = max_x.max(px);
+                    max_y = max_y.max(py);
+                }
+                bbox = Some((min_x, min_y, max_x, max_y));
+            }
+            _ => {}
+        }
+    }
+    bbox.expect("page draws the image")
+}
+
+#[test]
+fn cropped_images_keep_the_visible_placement_region() {
+    let (pdf, _) = build_pdf(generic_image_stream(rgb_spread(), W, H));
+    let (doc, _) = split_pdf_bytes(pdf.clone(), &right_only(true)).unwrap();
+    let (x0, y0, x1, y1) = draw_bbox_in_user_space(&doc);
+    assert!((x0 - 50.0).abs() < 1e-6, "{x0}");
+    assert!((x1 - 100.0).abs() < 1e-6, "{x1}");
+    assert!((y0 - 0.0).abs() < 1e-6, "{y0}");
+    assert!((y1 - 40.0).abs() < 1e-6, "{y1}");
+}
+
+fn build_empty_page_pdf(resources: Dictionary) -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let content_id = doc.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 100.into(), 40.into()],
+        "Contents" => content_id,
+        "Resources" => resources,
+    });
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(page_id)],
+            "Count" => 1,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    let mut pdf = Vec::new();
+    doc.save_to(&mut pdf).unwrap();
+    pdf
+}
+
+#[test]
+fn pattern_extgstate_and_extra_xobjects_fail_closed() {
+    // Pattern resources can hide raster images behind scn/colored operators.
+    // Build with an inline pattern dictionary value (resolve_resource_dict
+    // only checks non-empty Pattern resources before parsing).
+    let pattern_pdf = build_empty_page_pdf(dictionary! {
+        "Pattern" => dictionary! { "P1" => dictionary! { "PatternType" => 1 } },
+    });
+    let err = split_pdf_bytes(pattern_pdf, &left_only(true)).unwrap_err();
+    assert!(err.to_string().contains("pattern resources"), "{err}");
+
+    let gs_pdf = build_empty_page_pdf(dictionary! {
+        "ExtGState" => dictionary! {
+            "GS1" => dictionary! { "SMask" => dictionary! { "S" => "Alpha" } },
+        },
+    });
+    let err = split_pdf_bytes(gs_pdf, &left_only(true)).unwrap_err();
+    assert!(err.to_string().contains("soft mask"), "{err}");
+
+    // An image Draw plus an unused image XObject resource must not silently
+    // leave the second image accessible.
+    let (pdf, _) = build_pdf(generic_image_stream(rgb_spread(), W, H));
+    let mut doc = Document::load_mem(&pdf).unwrap();
+    let page_id = *doc.get_pages().values().next().unwrap();
+    let extra_id = doc.add_object(Object::Stream(generic_image_stream(rgb_spread(), W, H)));
+    let resources = doc
+        .get_dictionary(page_id)
+        .unwrap()
+        .get(b"Resources")
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .clone();
+    let mut xobj = resources
+        .get(b"XObject")
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .clone();
+    xobj.set("Im1", Object::Reference(extra_id));
+    let mut new_res = resources;
+    new_res.set("XObject", Object::Dictionary(xobj));
+    doc.get_dictionary_mut(page_id)
+        .unwrap()
+        .set("Resources", Object::Dictionary(new_res));
+    let mut modified = Vec::new();
+    doc.save_to(&mut modified).unwrap();
+    let err = split_pdf_bytes(modified, &left_only(true)).unwrap_err();
+    assert!(err.to_string().contains("additional XObject"), "{err}");
+}
+
+#[test]
+fn nested_old_resource_objects_are_removed_from_xref() {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let image_id = doc.add_object(Object::Stream(generic_image_stream(rgb_spread(), W, H)));
+    let xobj_id = doc.add_object(Object::Dictionary(dictionary! {
+        "Im0" => image_id,
+    }));
+    let res_id = doc.add_object(Object::Dictionary(dictionary! {
+        "XObject" => Object::Reference(xobj_id),
+    }));
+    let content_id = doc.add_object(Stream::new(
+        dictionary! {},
+        b"q 100 0 0 40 0 0 cm /Im0 Do Q".to_vec(),
+    ));
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 100.into(), 40.into()],
+        "Contents" => content_id,
+        "Resources" => Object::Reference(res_id),
+    });
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(page_id)],
+            "Count" => 1,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    let mut pdf = Vec::new();
+    doc.save_to(&mut pdf).unwrap();
+
+    let (out, _) = split_pdf_bytes(pdf, &left_only(true)).unwrap();
+    assert!(
+        !out.objects.contains_key(&res_id),
+        "old resources dict remains"
+    );
+    assert!(
+        !out.objects.contains_key(&xobj_id),
+        "old XObject dict remains"
+    );
+    assert!(!out.objects.contains_key(&image_id), "old image remains");
+    assert_rgb_has_no_hidden_left(&out);
+}
+
+#[test]
+fn jpeg_dimension_mismatch_is_rejected() {
+    let original = include_bytes!("fixtures/redact_gray.jpg").to_vec();
+    let image = build_jpeg_image(original, W, H, "DeviceGray");
+    let mut image = image;
+    image.dict.set("Width", (W + 1) as i64);
+    let (pdf, _) = build_pdf(image);
+    let err = split_pdf_bytes(pdf, &left_only(true)).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("do not match PDF image dictionary"),
+        "{err}"
+    );
+}
+
+#[test]
+fn jpeg_metadata_segments_are_stripped() {
+    let original = include_bytes!("fixtures/redact_gray.jpg").to_vec();
+    let payload = b"hidden-preview";
+    let mut with_meta = vec![0xFF, 0xD8, 0xFF, 0xFE];
+    with_meta.extend_from_slice(&((2 + payload.len()) as u16).to_be_bytes());
+    with_meta.extend_from_slice(payload);
+    with_meta.extend_from_slice(&original[2..]);
+    let image = build_jpeg_image(with_meta, W, H, "DeviceGray");
+    let (pdf, _) = build_pdf(image);
+    let (out, _) = split_pdf_bytes(pdf, &left_only(true)).unwrap();
+    let streams = image_streams(&out);
+    let (_, stream) = &streams[0];
+    assert!(
+        !stream.content.windows(payload.len()).any(|w| w == payload),
+        "JPEG COM metadata segment must be stripped"
+    );
+    assert_jpeg_hidden_blocks_removed(&original, &stream.content);
+}
+
+#[test]
+fn ccitt_decode_parms_flags_are_validated_and_preserved() {
+    let mut rows = Vec::with_capacity(H);
+    for _y in 0..H {
+        let mut row = vec![false; W];
+        for (x, bit) in row.iter_mut().enumerate() {
+            *bit = if x < W / 2 {
+                (x / 7) % 2 == 0
+            } else {
+                (60..90).contains(&x)
+            };
+        }
+        rows.push(row);
+    }
+    let image = build_ccitt_image(&rows, W, H);
+    let mut image = image;
+    let mut parms = image
+        .dict
+        .get(b"DecodeParms")
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .clone();
+    parms.set("BlackIs1", Object::Boolean(true));
+    image.dict.set("DecodeParms", Object::Dictionary(parms));
+    let (pdf, _) = build_pdf(image);
+    let (out, _) = split_pdf_bytes(pdf, &left_only(true)).unwrap();
+    let streams = image_streams(&out);
+    let parms = streams[0]
+        .1
+        .dict
+        .get(b"DecodeParms")
+        .unwrap()
+        .as_dict()
+        .unwrap();
+    assert_eq!(parms.get(b"BlackIs1").unwrap(), &Object::Boolean(true));
+
+    let mut bad = build_ccitt_image(&rows, W, H);
+    let mut bad_parms = bad
+        .dict
+        .get(b"DecodeParms")
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .clone();
+    bad_parms.set("EncodedByteAlign", Object::Boolean(true));
+    bad.dict.set("DecodeParms", Object::Dictionary(bad_parms));
+    let (pdf, _) = build_pdf(bad);
+    let err = split_pdf_bytes(pdf, &left_only(true)).unwrap_err();
+    assert!(err.to_string().contains("EncodedByteAlign"), "{err}");
 }

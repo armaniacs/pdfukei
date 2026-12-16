@@ -132,17 +132,36 @@ fn err(page: usize, message: impl Into<String>) -> PdfukeiError {
     PdfukeiError::Redact(format!("page {page}: {}", message.into()))
 }
 
+fn redact_message(error: PdfukeiError) -> String {
+    match error {
+        PdfukeiError::Redact(message) => message,
+        other => other.to_string(),
+    }
+}
+
+/// Upper bound for decoded page/image streams during redaction (about 512 MiB).
+const MAX_DECOMPRESSED_BYTES: usize = 512 * 1024 * 1024;
+
+/// Maximum nesting depth when following references for cleanup.
+const MAX_OBJECT_NESTING_DEPTH: usize = 256;
+
 /// Redact hidden-side image data for every left-only/right-only page target.
 pub(crate) fn redact_pages(doc: &mut Document, targets: &[RedactPageTarget]) -> Result<()> {
+    // Snapshot what was reachable before redaction. Afterwards, anything that
+    // became unreachable from the trailer is part of the replaced resource
+    // graph (old image, masks, content, nested XObject/Pattern dictionaries)
+    // and must be removed because `Document::save` serializes all objects.
+    let before = reachable_objects(doc);
     let mut candidates: Vec<ObjectId> = Vec::new();
     for target in targets {
         redact_page(doc, target, &mut candidates)?;
     }
-    // Remove old image/SMask/resources/content objects that are no longer
-    // reachable from the trailer (shared objects remain for other pages).
-    let reachable = reachable_objects(doc);
+    let after = reachable_objects(doc);
+    for id in before.difference(&after) {
+        doc.objects.remove(id);
+    }
     for id in candidates {
-        if !reachable.contains(&id) {
+        if !after.contains(&id) {
             doc.objects.remove(&id);
         }
     }
@@ -193,12 +212,18 @@ fn redact_page(
         .map_err(|e| err(page_number, format!("content stream invalid: {e}")))?
         .clone();
     let content_bytes = content_stream
-        .decompressed_content()
-        .map_err(|e| err(page_number, format!("cannot decode page content: {e}")))?;
+        .decompressed_content_with_limit(MAX_DECOMPRESSED_BYTES)
+        .map_err(|e| {
+            err(
+                page_number,
+                format!("cannot decode page content (limit {MAX_DECOMPRESSED_BYTES} bytes): {e}"),
+            )
+        })?;
     let content = Content::decode(&content_bytes)
         .map_err(|e| err(page_number, format!("cannot parse page content: {e}")))?;
 
     let mut draws = parse_image_draws(&content.operations, page_number)?;
+    ensure_no_pattern_or_soft_mask_resources(doc, &resources, page_number)?;
 
     // Always drop the page thumbnail (it can expose the hidden half).
     let mut new_page_dict = page_dict.clone();
@@ -207,6 +232,12 @@ fn redact_page(
     }
 
     if draws.is_empty() {
+        if !xobjects.is_empty() {
+            return Err(err(
+                page_number,
+                "page has /XObject resources but content draws no direct image; refusing silent success",
+            ));
+        }
         doc.objects
             .insert(page_id, Object::Dictionary(new_page_dict));
         return Ok(());
@@ -222,6 +253,7 @@ fn redact_page(
     }
     let draw = draws.remove(0);
     let (old_image_id, old_image_stream) = lookup_xobject(doc, &xobjects, &draw.name, page_number)?;
+    ensure_only_target_xobject(doc, &xobjects, &draw.name, old_image_id, page_number)?;
     if old_image_stream
         .dict
         .get(b"Subtype")
@@ -396,6 +428,126 @@ fn resource_xobjects(
         Ok(_) => Err(err(page_number, "invalid /XObject dictionary")),
         Err(_) => Ok(Dictionary::new()),
     }
+}
+
+fn resolve_resource_dict(
+    doc: &Document,
+    resources: &Dictionary,
+    key: &[u8],
+    page_number: usize,
+) -> Result<Option<Dictionary>> {
+    match resources.get(key) {
+        Err(_) => Ok(None),
+        Ok(Object::Dictionary(dict)) => Ok(Some(dict.clone())),
+        Ok(Object::Reference(id)) => {
+            let obj = doc.get_object(*id).map_err(|e| {
+                err(
+                    page_number,
+                    format!(
+                        "cannot resolve /{} resources: {e}",
+                        String::from_utf8_lossy(key)
+                    ),
+                )
+            })?;
+            obj.as_dict().map(|dict| Some(dict.clone())).map_err(|_| {
+                err(
+                    page_number,
+                    format!(
+                        "/{} resources is not a dictionary",
+                        String::from_utf8_lossy(key)
+                    ),
+                )
+            })
+        }
+        Ok(_) => Err(err(
+            page_number,
+            format!(
+                "/{} resources is not a dictionary",
+                String::from_utf8_lossy(key)
+            ),
+        )),
+    }
+}
+
+fn ensure_no_pattern_or_soft_mask_resources(
+    doc: &Document,
+    resources: &Dictionary,
+    page_number: usize,
+) -> Result<()> {
+    if let Some(patterns) = resolve_resource_dict(doc, resources, b"Pattern", page_number)?
+        && !patterns.is_empty()
+    {
+        return Err(err(
+            page_number,
+            "pattern resources are not supported yet for hidden-side redaction",
+        ));
+    }
+    if let Some(states) = resolve_resource_dict(doc, resources, b"ExtGState", page_number)? {
+        for (name, value) in states.iter() {
+            let resolved = match value {
+                Object::Reference(id) => doc.get_object(*id).map_err(|e| {
+                    err(
+                        page_number,
+                        format!(
+                            "cannot resolve ExtGState /{}: {e}",
+                            String::from_utf8_lossy(name)
+                        ),
+                    )
+                })?,
+                other => other,
+            };
+            if let Ok(dict) = resolved.as_dict()
+                && let Ok(smask) = dict.get(b"SMask")
+            {
+                let disabled = matches!(smask, Object::Name(n) if n.as_slice() == b"None");
+                if !disabled {
+                    return Err(err(
+                        page_number,
+                        format!(
+                            "ExtGState /{} uses a soft mask; not supported yet for hidden-side redaction",
+                            String::from_utf8_lossy(name)
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn ensure_only_target_xobject(
+    doc: &Document,
+    xobjects: &Dictionary,
+    target_name: &[u8],
+    old_image_id: Option<ObjectId>,
+    page_number: usize,
+) -> Result<()> {
+    for (name, value) in xobjects.iter() {
+        if name.as_slice() == target_name {
+            continue;
+        }
+        let same_old_image = old_image_id.is_some_and(|id| {
+            if matches!(value, Object::Reference(actual) if *actual == id) {
+                return true;
+            }
+            let resolved = match value {
+                Object::Reference(actual) => doc.get_object(*actual).ok(),
+                other => Some(other),
+            };
+            matches!(resolved, Some(Object::Reference(actual)) if *actual == id)
+        });
+        if same_old_image {
+            continue;
+        }
+        return Err(err(
+            page_number,
+            format!(
+                "additional XObject resource /{} is not supported yet for hidden-side redaction",
+                String::from_utf8_lossy(name)
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn lookup_xobject(
@@ -844,11 +996,15 @@ fn redact_generic_stream(
     crop: bool,
     page_number: usize,
 ) -> Result<(Stream, Option<CropInfo>)> {
-    let spec = image_spec(doc, &stream.dict)
-        .map_err(|e| err(page_number, format!("cannot parse image: {e}")))?;
+    let spec = image_spec(doc, &stream.dict).map_err(|e| err(page_number, redact_message(e)))?;
     let raw = stream
-        .decompressed_content()
-        .map_err(|e| err(page_number, format!("cannot decode image data: {e}")))?;
+        .decompressed_content_with_limit(MAX_DECOMPRESSED_BYTES)
+        .map_err(|e| {
+            err(
+                page_number,
+                format!("cannot decode image data (limit {MAX_DECOMPRESSED_BYTES} bytes): {e}"),
+            )
+        })?;
     let (new_raw, crop_info) = rewrite_generic_samples(&raw, &spec, visible, crop, page_number)?;
     let mut new_stream = stream.clone();
     if let Some(info) = crop_info {
@@ -895,6 +1051,34 @@ fn ccitt_redact_stream(
         .unwrap_or(0);
     if k >= 0 {
         return Err(err(page_number, "only CCITT Group 4 (K < 0) is supported"));
+    }
+    if let Some(parms) = &decode_parms {
+        if matches!(parms.get(b"EndOfLine"), Ok(Object::Boolean(true))) {
+            return Err(err(
+                page_number,
+                "CCITT DecodeParms /EndOfLine true is not supported",
+            ));
+        }
+        if matches!(parms.get(b"EncodedByteAlign"), Ok(Object::Boolean(true))) {
+            return Err(err(
+                page_number,
+                "CCITT DecodeParms /EncodedByteAlign true is not supported",
+            ));
+        }
+        if matches!(parms.get(b"EndOfBlock"), Ok(Object::Boolean(false))) {
+            return Err(err(
+                page_number,
+                "CCITT DecodeParms /EndOfBlock false is not supported",
+            ));
+        }
+        if let Ok(Object::Integer(damaged)) = parms.get(b"DamagedRowsBeforeError")
+            && *damaged != 0
+        {
+            return Err(err(
+                page_number,
+                "CCITT DecodeParms /DamagedRowsBeforeError is not supported",
+            ));
+        }
     }
     let mut rows: Vec<Vec<bool>> = Vec::with_capacity(height);
     let decoded = fax::decoder::decode_g4(
@@ -1221,7 +1405,7 @@ fn redact_jpeg_coefficients(
     page_number: usize,
 ) -> Result<Vec<u8>> {
     dct_inspect(jpeg).map_err(|e| err(page_number, format!("unsupported JPEG image: {e}")))?;
-    let meta = parse_jpeg_meta(jpeg).map_err(|e| err(page_number, e.to_string()))?;
+    let meta = parse_jpeg_meta(jpeg).map_err(|e| err(page_number, redact_message(e)))?;
     let mut coeffs: JpegCoefficients = read_coefficients(jpeg)
         .map_err(|e| err(page_number, format!("cannot read JPEG coefficients: {e}")))?;
     if coeffs.components.len() != meta.components.len() {
@@ -1351,8 +1535,75 @@ fn redact_jpeg_coefficients(
     }
 }
 
+fn strip_jpeg_metadata_segments(jpeg: &[u8]) -> Result<Vec<u8>> {
+    if jpeg.len() < 2 || jpeg[0] != 0xFF || jpeg[1] != 0xD8 {
+        return Err(PdfukeiError::Redact("not a JPEG stream".to_string()));
+    }
+    let mut out = Vec::with_capacity(jpeg.len());
+    out.extend_from_slice(&jpeg[..2]);
+    let mut pos = 2usize;
+    while pos < jpeg.len() {
+        if jpeg[pos] != 0xFF {
+            return Err(PdfukeiError::Redact(
+                "malformed JPEG marker stream".to_string(),
+            ));
+        }
+        let marker_start = pos;
+        while pos < jpeg.len() && jpeg[pos] == 0xFF {
+            pos += 1;
+        }
+        if pos >= jpeg.len() {
+            return Err(PdfukeiError::Redact("truncated JPEG marker".to_string()));
+        }
+        let marker = jpeg[pos];
+        pos += 1;
+        if marker == 0xD9 {
+            out.extend_from_slice(&jpeg[marker_start..pos]);
+            break;
+        }
+        if marker == 0xD8 || (0xD0..=0xD7).contains(&marker) || marker == 0x01 {
+            out.extend_from_slice(&jpeg[marker_start..pos]);
+            continue;
+        }
+        if pos + 2 > jpeg.len() {
+            return Err(PdfukeiError::Redact("truncated JPEG segment".to_string()));
+        }
+        let len = u16::from_be_bytes([jpeg[pos], jpeg[pos + 1]]) as usize;
+        if len < 2 || pos + len > jpeg.len() {
+            return Err(PdfukeiError::Redact("truncated JPEG segment".to_string()));
+        }
+        let seg_end = pos + len;
+        let is_metadata = (0xE0..=0xEF).contains(&marker) || marker == 0xFE;
+        if !is_metadata {
+            out.extend_from_slice(&jpeg[marker_start..seg_end]);
+        }
+        if marker == 0xDA {
+            out.extend_from_slice(&jpeg[seg_end..]);
+            break;
+        }
+        pos = seg_end;
+    }
+    Ok(out)
+}
+
 fn redact_jpeg_stream(stream: &Stream, visible: VisibleRect, page_number: usize) -> Result<Stream> {
+    let meta = parse_jpeg_meta(&stream.content).map_err(|e| err(page_number, redact_message(e)))?;
+    let pdf_w = dict_usize(&stream.dict, b"Width")
+        .map_err(|e| err(page_number, format!("JPEG image: {e}")))?;
+    let pdf_h = dict_usize(&stream.dict, b"Height")
+        .map_err(|e| err(page_number, format!("JPEG image: {e}")))?;
+    if meta.width != pdf_w || meta.height != pdf_h {
+        return Err(err(
+            page_number,
+            format!(
+                "JPEG dimensions {}x{} do not match PDF image dictionary {}x{}",
+                meta.width, meta.height, pdf_w, pdf_h
+            ),
+        ));
+    }
     let bytes = redact_jpeg_coefficients(&stream.content, visible, page_number)?;
+    let bytes =
+        strip_jpeg_metadata_segments(&bytes).map_err(|e| err(page_number, redact_message(e)))?;
     let mut new_stream = stream.clone();
     new_stream.set_content(bytes);
     Ok(new_stream)
@@ -1397,7 +1648,7 @@ fn redact_image_tree(
     old_stream: &Stream,
     visible: VisibleRect,
 ) -> Result<(ObjectId, Vec<ObjectId>, Option<CropInfo>)> {
-    let kind = image_kind(&old_stream.dict).map_err(|e| err(page_number, e.to_string()))?;
+    let kind = image_kind(&old_stream.dict).map_err(|e| err(page_number, redact_message(e)))?;
     let base_crop = kind != ImageKind::Jpeg;
     let mut candidates = Vec::new();
     let (mut new_stream, base_crop_info) = match kind {
@@ -1426,7 +1677,7 @@ fn redact_image_tree(
             continue;
         };
         let attr_kind =
-            image_kind(&old_attr_stream.dict).map_err(|e| err(page_number, e.to_string()))?;
+            image_kind(&old_attr_stream.dict).map_err(|e| err(page_number, redact_message(e)))?;
         let attr_is_crop = if base_crop {
             if attr_kind == ImageKind::Jpeg {
                 return Err(err(
@@ -1487,28 +1738,31 @@ fn redact_image_tree(
 // Reachability cleanup
 // ---------------------------------------------------------------------------
 
-fn collect_refs(obj: &Object, doc: &Document, seen: &mut HashSet<ObjectId>) {
+fn collect_refs(obj: &Object, doc: &Document, seen: &mut HashSet<ObjectId>, depth: usize) {
+    if depth > MAX_OBJECT_NESTING_DEPTH {
+        return;
+    }
     match obj {
         Object::Reference(id) => {
             if seen.insert(*id)
                 && let Some(child) = doc.objects.get(id)
             {
-                collect_refs(child, doc, seen);
+                collect_refs(child, doc, seen, depth + 1);
             }
         }
         Object::Array(items) => {
             for item in items {
-                collect_refs(item, doc, seen);
+                collect_refs(item, doc, seen, depth + 1);
             }
         }
         Object::Dictionary(dict) => {
             for (_, value) in dict.iter() {
-                collect_refs(value, doc, seen);
+                collect_refs(value, doc, seen, depth + 1);
             }
         }
         Object::Stream(stream) => {
             for (_, value) in stream.dict.iter() {
-                collect_refs(value, doc, seen);
+                collect_refs(value, doc, seen, depth + 1);
             }
         }
         _ => {}
@@ -1518,7 +1772,24 @@ fn collect_refs(obj: &Object, doc: &Document, seen: &mut HashSet<ObjectId>) {
 fn reachable_objects(doc: &Document) -> HashSet<ObjectId> {
     let mut seen = HashSet::new();
     for (_, value) in doc.trailer.iter() {
-        collect_refs(value, doc, &mut seen);
+        collect_refs(value, doc, &mut seen, 0);
     }
     seen
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collect_refs_stops_at_depth_limit_without_panicking() {
+        let doc = Document::new();
+        let mut nested = Object::Integer(1);
+        for _ in 0..(MAX_OBJECT_NESTING_DEPTH + 50) {
+            nested = Object::Array(vec![nested]);
+        }
+        let mut seen = HashSet::new();
+        collect_refs(&nested, &doc, &mut seen, 0);
+        assert!(seen.is_empty());
+    }
 }
