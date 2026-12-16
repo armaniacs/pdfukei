@@ -1,6 +1,6 @@
 # PBI: 透明テキスト埋め込み経路の本番 `unwrap` を排除し、壊れた PDF で panic しないようにする
 
-ステータス: READY
+ステータス: DONE
 
 優先度: 順位10 / RICE 3.2（Reach 4 × Impact 2 × Conf 0.8 / Effort 2）
 依存: なし（他と並列可）
@@ -36,11 +36,11 @@ Scenario: 正常な PDF では従来どおり透明テキストを埋め込め�
 
 ## 受け入れ基準
 
-- [ ] `src/pdf_text/mod.rs` の本番コードにある `unwrap()` と到達可能な `expect()`（少なくとも 729, 792, 881, 888, 902, 914-915 付近）を `Result` 伝播または事前に取得した値の再利用に置き換える
-- [ ] ページ辞書・`/Contents`・`/Resources` の取得失敗が `PdfukeiError::PdfStructure` になる
-- [ ] 既存の `extracts_literal_tj_tj_and_utf16be_pages` やテキスト埋め込みテストが通る
-- [ ] 異常系の単体テストを追加し、panic せずエラーを返すことを確認する
-- [ ] `make ci` が通る
+- [x] `src/pdf_text/mod.rs` の本番コードにある `unwrap()` と到達可能な `expect()`（少なくとも 729, 792, 881, 888, 902, 914-915 付近）を `Result` 伝播または事前に取得した値の再利用に置き換える
+- [x] ページ辞書・`/Contents`・`/Resources` の取得失敗が `PdfukeiError::PdfStructure` になる
+- [x] 既存の `extracts_literal_tj_tj_and_utf16be_pages` やテキスト埋め込みテストが通る
+- [x] 異常系の単体テストを追加し、panic せずエラーを返すことを確認する
+- [x] `make ci` が通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -106,9 +106,9 @@ sed -n '760,925p' src/pdf_text/mod.rs
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `make ci` が通る
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `make ci` が通る
 - [ ] コードレビュー完了
-- [ ] リファクタリング完了
-- [ ] ドキュメント更新済み（必要な場合）
+- [x] リファクタリング完了
+- [x] ドキュメント更新済み（必要な場合）
