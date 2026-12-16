@@ -89,7 +89,7 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <section id="options" class="guide-section">
 <h2>オプション</h2>
 <p>書式は pdfukei [OPTIONS] &lt;INPUT&gt;... です。INPUT を複数指定すると一括処理になります（-o との併用は不可。--output-dir を指定）。</p>
-<p><code>--drop-pages</code> / <code>--drop-blank</code> 等でページ単位で削除したページは既定ではページツリーから外すだけで、画像などのデータは PDF ファイル内に残ります。<code>--prune-dropped-pages</code> を付けると、削除したページのオブジェクトと未参照オブジェクトを出力 PDF から除去します（<code>--left-pages</code> / <code>--right-pages</code> や白紙片面の自動削除による非表示側は CropBox の書き換えのみで対象外）。</p>
+<p><code>--drop-pages</code> / <code>--drop-blank</code> 等でページ単位で削除したページは既定ではページツリーから外すだけで、画像などのデータは PDF ファイル内に残ります。<code>--prune-dropped-pages</code> を付けると、削除したページのオブジェクトと未参照オブジェクトを出力 PDF から除去します（<code>--left-pages</code> / <code>--right-pages</code> や白紙片面の自動削除による非表示側は CropBox の書き換えのみで対象外。画像データを除去するには <code>--redact-hidden</code> を併用）。</p>
 <div class="spec-table-wrap"><table class="spec-table"><thead><tr>
 <th>オプション</th>
 <th>初期値</th>
@@ -169,6 +169,11 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <td><code>--prune-dropped-pages</code></td>
 <td>-</td>
 <td>削除対象ページ（--drop-pages / --drop-blank など）のオブジェクトと未参照オブジェクトを出力PDFから除去（未指定時はページツリーから外すだけ）</td>
+</tr>
+<tr>
+<td><code>--redact-hidden</code></td>
+<td><code>false</code></td>
+<td>左のみ／右のみにしたページの非表示側の画像データをPDFから除去する。可逆再符号化（JPEGは境界ブロックのみ非可逆再エンコード）を行う。未対応の画像形式・配置・既存テキスト層・注釈などは理由つきエラーになる</td>
 </tr>
 <tr>
 <td><code>--no-split</code></td>
@@ -288,7 +293,7 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <li><code>--drop-blank</code>: ほぼ白紙のページと、見開きのほぼ白紙な片面を自動削除します。画像認識で判定するため <code>--no-visual</code> では働きません</li>
 </ul>
 <p>ページ番号は元の入力 PDF のページ番号です。<code>--dry-run --format json</code> を使うと、削除対象のページ（<code>action</code> / <code>dropped_count</code> など）を出力前に確認できます。</p>
-<p><code>--left-pages</code> / <code>--right-pages</code> は表示範囲の切り替え（<code>CropBox</code> の変更）であり、非表示側の画像データは PDF に残るため、ページの削除用途には向きません。</p>
+<p><code>--left-pages</code> / <code>--right-pages</code> は表示範囲の切り替え（<code>CropBox</code> の変更）であり、非表示側の画像データは PDF に残るため、ページの削除用途には向きません。<code>--redact-hidden</code> を併用すると、非表示側の画像データを出力 PDF から除去します（未対応形式・配置は成功扱いにせずエラー）。</p>
 </section>
 <section id="json-output" class="guide-section">
 <h2>JSON出力のキー構成</h2>

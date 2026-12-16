@@ -545,9 +545,9 @@ dependencies = [
 
 [[package]]
 name = "brotli"
-version = "9.1.5"
+version = "9.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8aa80dae1bf2461007e6b64308edc7c59b1aca84e5b0fc59dc0a22606d897a86"
+checksum = "3f0a0059e8bade81e72d4f7f1c4a13f23b8463f325e2c847b0eb144fd795d8d2"
 dependencies = [
  "alloc-no-stdlib 3.0.0",
  "alloc-stdlib 0.3.0",
@@ -1045,9 +1045,9 @@ dependencies = [
 
 [[package]]
 name = "ctor"
-version = "1.0.14"
+version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea691ed9f36489d087419b8b2ba3ef27d89621380b4178c73e2445a379e4e0f4"
+checksum = "634fddd2efdd9320b175eef51a91fa8c787e76f8f848024daf372cf4fd286392"
 dependencies = [
  "link-section",
 ]
@@ -1096,6 +1096,12 @@ dependencies = [
  "libdbus-sys",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "dct-io"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5aa783e53cf5500edb663764e888a4755665fdb0a320aff05ef7fec7508aa409"
 
 [[package]]
 name = "deranged"
@@ -1464,6 +1470,12 @@ name = "fax"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "caf1079563223d5d59d83c85886a56e586cfd5c1a26292e971a0fa266531ac5a"
+
+[[package]]
+name = "fax"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "70ed8646f3993cad0585c6669ffba6f7e5440a0bfb0a1f16600cae33ce7cf307"
 
 [[package]]
 name = "fdeflate"
@@ -2563,9 +2575,9 @@ dependencies = [
 
 [[package]]
 name = "inventory"
-version = "0.3.25"
+version = "0.3.26"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6928282826c822ad91bf1c9a1cb90a30ba1c26770749929b4656cd6be829cd7c"
+checksum = "2f6a34cdc93c0207f6866c9d06c997c5d1dba66f39aac2866d351f5911f67da1"
 dependencies = [
  "rustversion",
 ]
@@ -2703,9 +2715,9 @@ dependencies = [
 
 [[package]]
 name = "jobserver"
-version = "0.1.35"
+version = "0.1.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
+checksum = "a1cd2b3c7d559deea925c21c9ec750b70fccb124d77d9d66bdaad54796a61be2"
 dependencies = [
  "getrandom 0.4.4",
  "libc",
@@ -2856,9 +2868,9 @@ checksum = "d4a5ff6bcca6c4867b1c4fd4ef63e4db7436ef363e0ad7531d1558856bae64f4"
 
 [[package]]
 name = "link-section"
-version = "0.19.4"
+version = "0.19.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d9aae57673c1a235149777a74d152f3210ebd3e3b13346d2cdb6809e566bd3c"
+checksum = "91d3c7928816ab9ebef4682f0ade7e64c74f0ecd50428cef4eeaa5aa62155307"
 
 [[package]]
 name = "linux-raw-sys"
@@ -3587,9 +3599,9 @@ dependencies = [
 
 [[package]]
 name = "orono-tiny"
-version = "0.2.4"
+version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1f53063dc485a1c67fa5daa249ab20d04e2a5e0ab63a8f3992b751b6b2ec106f"
+checksum = "cbd3d58e42d8973319dacf0dd9257bf27bbdf621fefe5b0f8e093a715f15a88f"
 dependencies = [
  "image",
  "rayon",
@@ -3707,6 +3719,9 @@ version = "0.9.7"
 dependencies = [
  "anyhow",
  "clap",
+ "dct-io",
+ "fax 0.3.0",
+ "flate2",
  "hayro",
  "image",
  "libc",
@@ -3715,6 +3730,7 @@ dependencies = [
  "pure-onnx-ocr",
  "rayon",
  "rustls",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",
@@ -5224,7 +5240,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9c8908ff0e39e23bcec88b9a4690378b1065b33e087d2fbf1d36c2401afab899"
 dependencies = [
  "base64 0.23.1",
- "brotli 9.1.5",
+ "brotli 9.1.6",
  "ico",
  "json-patch",
  "plist",
@@ -5391,7 +5407,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "08abe4436b8c4f1e616aa25f54e226bb51342fe490472cdf65465c814ab62015"
 dependencies = [
  "anyhow",
- "brotli 9.1.5",
+ "brotli 9.1.6",
  "cargo_metadata",
  "ctor",
  "dom_query",
@@ -5501,7 +5517,7 @@ version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b63feaf3343d35b6ca4d50483f94843803b0f51634937cc2ec519fc32232bc52"
 dependencies = [
- "fax",
+ "fax 0.2.7",
  "flate2",
  "half",
  "quick-error",
@@ -7037,9 +7053,9 @@ dependencies = [
 
 [[package]]
 name = "zune-jpeg"
-version = "0.5.15"
+version = "0.5.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
+checksum = "6eb1cee40a2340f6da285a47e41ff72a40a3a62b23ded56a1612683014489165"
 dependencies = [
  "zune-core",
 ]

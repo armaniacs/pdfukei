@@ -36,6 +36,7 @@ test("roundtrips custom options and outputDir", () => {
       gutterThreshold: 24,
       dropBlankPages: false,
       pruneDroppedPages: true,
+      redactHidden: true,
     },
     outputDir: "/Users/example/output",
   };
@@ -67,6 +68,7 @@ test("sanitizes out-of-range numbers, unknown directionMode, wrong types, and bl
       gutterThreshold: 99,
       dropBlankPages: 0,
       pruneDroppedPages: "yes",
+      redactHidden: "yes",
     },
     outputDir: "   ",
   });
@@ -88,6 +90,9 @@ test("sanitizes out-of-range numbers, unknown directionMode, wrong types, and bl
   assert.equal(sanitizeOptions({}).pruneDroppedPages, false);
   assert.equal(sanitizeOptions({ pruneDroppedPages: true }).pruneDroppedPages, true);
   assert.equal(sanitizeOptions({ pruneDroppedPages: "yes" }).pruneDroppedPages, false);
+  assert.equal(sanitizeOptions({}).redactHidden, false);
+  assert.equal(sanitizeOptions({ redactHidden: true }).redactHidden, true);
+  assert.equal(sanitizeOptions({ redactHidden: "yes" }).redactHidden, false);
 });
 
 test("handles storage exceptions gracefully without throwing", () => {

@@ -253,7 +253,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
               </tbody>
             </table>
           </div>
-          <p>Left only and Right only only change the page dictionary's <code>CropBox</code>, so the image data on the hidden side remains in the PDF. It is not shown or normally printed, but may be extracted with image extraction tools. Do not use this to distribute content whose visible area is confidential.</p>
+          <p>Left only and Right only only change the page dictionary's <code>CropBox</code>, so the image data on the hidden side remains in the PDF. It is not shown or normally printed, but may be extracted with image extraction tools. Do not use this to distribute content whose visible area is confidential. Turn on the sidebar option to remove hidden-side image data (CLI: <code>--redact-hidden</code>) to strip that image data from the output PDF; it re-encodes images (which may change quality) and fails on unsupported formats or placement.</p>
 
           <h4>Adjusting center gutter overlap</h4>
           <p>When text sits close to the center fold, raise the Center Overlap slider (for example to 2% or 3%) to keep a shared margin on both sides.</p>

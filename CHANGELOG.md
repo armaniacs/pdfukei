@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `orono-tiny` を 0.2.5 に更新（公開 API・出力・CER は変更なし。ページ RGB 変換の共有、ランタイム能力定義の集約、tract plan 事前構築のキャッシュ残容量制限の修正を取り込み。固定モデルダイジェストは 0.2.4 と同一）
+- `fax` を 0.3.0 に更新（CCITT の幅・高さが `u32` 化された API 変更に追従）
+- 推移的依存を更新（`brotli` 9.1.6、`ctor` 1.0.15、`inventory` 0.3.26、`jobserver` 0.1.36、`link-section` 0.19.5、`zune-jpeg` 0.5.17）
+
+### Added
+- `--redact-hidden` と GUI の「左のみ／右のみで外した側の画像データを除去」を追加。`--left-pages` / `--right-pages` や白紙片面の自動削除で外した側の画像データを出力 PDF から除去する（既定オフ）。Flate / CCITT G4 / JPEG baseline（ページ全体の単一画像と SMask/Mask）に対応し、未対応の形式・配置・既存テキスト層・注釈は成功扱いにせず理由つきエラーにする
+
+### Fixed
+- GUI のエラー表示のうち英語のままだったもの（I/O・PDF 解析・保存・OCR エンジン/モデル・重複入力など）を日本語化した
+- GUI の OCR 計測記録が、バッチ後の AI 提案プレビューで OCR を実行すると件数が混ざる問題を修正し、直近のバッチ分だけを集計するようにした
+
 ## [0.9.7] - 2026-12-16
 
 ### Changed

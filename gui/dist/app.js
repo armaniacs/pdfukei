@@ -129,6 +129,7 @@ const el = {
   optVisual: document.getElementById("opt-visual"),
   optDropBlank: document.getElementById("opt-drop-blank"),
   optPruneDroppedPages: document.getElementById("opt-prune-dropped-pages"),
+  optRedactHidden: document.getElementById("opt-redact-hidden"),
   optRatio: document.getElementById("opt-ratio"),
   optOverlap: document.getElementById("opt-overlap"),
   optGutter: document.getElementById("opt-gutter"),
@@ -265,6 +266,7 @@ function applyOptionsToDom() {
   el.optVisual.checked = !state.options.noVisual;
   el.optDropBlank.checked = Boolean(state.options.dropBlankPages);
   el.optPruneDroppedPages.checked = Boolean(state.options.pruneDroppedPages);
+  el.optRedactHidden.checked = Boolean(state.options.redactHidden);
   el.optRatio.value = String(state.options.ratio);
   el.optOverlap.value = String(state.options.overlap);
   el.optGutter.value = String(state.options.gutterThreshold);
@@ -1360,6 +1362,11 @@ function wireEvents() {
 
   el.optPruneDroppedPages.addEventListener("change", () => {
     state.options.pruneDroppedPages = el.optPruneDroppedPages.checked;
+    persistSettings();
+  });
+
+  el.optRedactHidden.addEventListener("change", () => {
+    state.options.redactHidden = el.optRedactHidden.checked;
     persistSettings();
   });
 

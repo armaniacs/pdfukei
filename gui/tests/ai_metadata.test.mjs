@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   AI_SETTINGS_STORAGE_KEY,
   DEFAULT_AI_METADATA_SETTINGS,
+  DEFAULT_OCR_SETTINGS,
   buildBatchAiParams,
   buildBatchOcrParams,
   buildRenameOverrides,
@@ -439,4 +443,16 @@ test("choosing orono-tiny snaps the model so pp-ocrv6's medium never lingers", (
   assert.equal(picked.engine, "orono-tiny");
   assert.equal(picked.model, "tiny");
   assert.equal(picked.engineChosen, true);
+});
+
+test("default OCR engine and min score match the Rust core constants", () => {
+  const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const engineRs = readFileSync(join(repoRoot, "src", "ocr", "engine.rs"), "utf8");
+  const ocrModRs = readFileSync(join(repoRoot, "src", "ocr", "mod.rs"), "utf8");
+  const engineId = engineRs.match(/pub const DEFAULT_ENGINE_ID: &str = "([^"]+)";/);
+  const minScore = ocrModRs.match(/pub const DEFAULT_OCR_MIN_SCORE: f64 = ([\d.]+);/);
+  assert.ok(engineId, "DEFAULT_ENGINE_ID must exist in src/ocr/engine.rs");
+  assert.ok(minScore, "DEFAULT_OCR_MIN_SCORE must exist in src/ocr/mod.rs");
+  assert.equal(engineId[1], DEFAULT_OCR_SETTINGS.engine);
+  assert.equal(Number(minScore[1]), DEFAULT_OCR_SETTINGS.minScore);
 });

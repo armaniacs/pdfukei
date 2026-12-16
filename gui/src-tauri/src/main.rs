@@ -8,31 +8,31 @@ use std::str::FromStr;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use pdfukei::PdfukeiError;
-use pdfukei::ai::heuristic::{sample_context, sanitize_filename};
+use pdfukei::ai::heuristic::sanitize_filename;
 use pdfukei::ai::openai_compat::{
-    AiCommLogger, AiNetworkEvent, CommLogTarget, NetworkReporter, OpenAiCompatAdvisor,
-    OpenAiCompatConfig, default_comm_log_dir,
+    AiCommLogger, AiNetworkEvent, CommLogTarget, NetworkReporter, default_comm_log_dir,
 };
 use pdfukei::ai::{
-    AiProvider, MetadataAdvisor, MetadataSuggestion, refine_with_heuristic,
-    suggest_for_provider_with_options,
+    AiProvider, MetadataSuggestion, OpenAiCompatRequest, SuggestionRequest, metadata_context,
+    suggest_for_request,
 };
 use pdfukei::cli::{
-    build_split_options, ensure_writable_output, file_name_of, resolve_batch_output_path,
-    resolve_renamed_output,
+    build_split_options, ensure_writable_output, file_name_of, find_duplicate_input,
+    resolve_batch_output_path, resolve_renamed_output,
 };
 use pdfukei::detector::{DirectionMode, PageOverride};
-use pdfukei::metadata::embed_ai_metadata;
 use pdfukei::ocr::engine::DEFAULT_ENGINE_ID;
-use pdfukei::ocr::{
-    ModelDownloadProgress, OcrOptions, build_backend_with_progress,
-    extract_ocr_on_split_document_with_progress,
+use pdfukei::ocr::measurement::OcrMeasurement;
+use pdfukei::ocr::{ModelDownloadProgress, OcrOptions, build_backend_with_progress};
+use pdfukei::pdf_text::{TextEmbedMode, extract_document_text, page_text_presence};
+use pdfukei::pipeline::{
+    apply_ai_metadata, embed_ocr_text_layer, extract_ocr_after_split, metadata_pages, save_document,
 };
-use pdfukei::pdf_text::{
-    TextEmbedMode, embed_transparent_text_layer, extract_document_text, page_text_presence,
+use pdfukei::preview::{
+    InspectResponseDto, TextLayerSummaryDto, inspect_pdf_file as core_inspect_pdf,
+    render_page_preview_png,
 };
-use pdfukei::preview::{inspect_pdf_file as core_inspect_pdf, render_page_preview_png};
-use pdfukei::splitter::{SplitOptions, save_split_document, split_pdf_bytes};
+use pdfukei::splitter::{SplitOptions, split_pdf_bytes};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_opener::OpenerExt;
@@ -49,6 +49,12 @@ pub const HOMEPAGE_URL: &str = "https://armaniacs.github.io/pdfukei/";
 /// to clipboard copy. Must stay in sync with `MAX_ENCODED_BODY_LENGTH` in
 /// `gui/dist/report.js`.
 pub const MAX_ENCODED_BODY_LEN: usize = 8000;
+
+/// Measurement of the latest `process_batch` run only. Suggestion previews
+/// and other OCR paths never touch it, so the report dialog shows exactly
+/// what the last batch processed.
+static LAST_BATCH_MEASUREMENT: std::sync::Mutex<Option<pdfukei::ocr::measurement::OcrMeasurement>> =
+    std::sync::Mutex::new(None);
 
 /// `encodeURIComponent`-compatible percent-encoding for the issue body.
 /// Unescaped set matches JavaScript `encodeURIComponent`:
@@ -97,6 +103,8 @@ struct GuiSplitOptions {
     drop_blank_pages: bool,
     #[serde(default)]
     prune_dropped_pages: bool,
+    #[serde(default)]
+    redact_hidden: bool,
 }
 
 fn default_direction_mode() -> String {
@@ -208,29 +216,6 @@ fn parse_gui_ai_provider(raw: &str) -> Result<AiProvider, String> {
     }
 }
 
-/// Metadata suggestion DTO (camelCase for the frontend).
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct MetadataDto {
-    suggested_filename: String,
-    category: String,
-    summary: String,
-    provider_used: String,
-    fallback_reason: Option<String>,
-}
-
-impl From<&MetadataSuggestion> for MetadataDto {
-    fn from(value: &MetadataSuggestion) -> Self {
-        Self {
-            suggested_filename: value.suggested_filename.clone(),
-            category: value.category.clone(),
-            summary: value.summary.clone(),
-            provider_used: value.provider_used.clone(),
-            fallback_reason: value.fallback_reason.clone(),
-        }
-    }
-}
-
 /// Live AI-network indicator event (`pdfukei://ai-network-status`).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -284,6 +269,8 @@ fn suggest_infer_stage_message(provider: AiProvider) -> &'static str {
 }
 
 fn format_gui_error(err: PdfukeiError) -> String {
+    // Exhaustive on purpose: adding a new PdfukeiError variant must fail to
+    // compile here so no GUI error can silently fall through in English.
     match err {
         PdfukeiError::InvalidDirectionMode(raw) => format!("不正な出力順モードです: {raw}"),
         PdfukeiError::InvalidRatio(v) => {
@@ -296,6 +283,9 @@ fn format_gui_error(err: PdfukeiError) -> String {
             format!("ノド判定しきい値は 0 以上の数値にしてください ({v})")
         }
         PdfukeiError::ZeroPageNumber { .. } => "ページ番号は 1 以上で指定してください".to_string(),
+        PdfukeiError::ConflictingPageOverride(page) => {
+            format!("ページ {page} に複数のページ指定が重複しています")
+        }
         PdfukeiError::InvalidPageOverride { page, value } => {
             format!("不正なページ上書き指定です (P.{page}): {value}")
         }
@@ -307,12 +297,54 @@ fn format_gui_error(err: PdfukeiError) -> String {
             "入力ファイル '{}' と同じ場所には出力できません（原本を保護するため処理を中止しました）",
             path.display()
         ),
+        PdfukeiError::DuplicateInput { path } => format!(
+            "同じ入力ファイルが複数指定されています: '{}'（各ファイルは1回だけ指定してください）",
+            path.display()
+        ),
+        PdfukeiError::Io { path, source } => {
+            format!("PDF '{}' を読み込めませんでした: {source}", path.display())
+        }
+        PdfukeiError::PdfParse(source) => {
+            format!("入力PDFを解析できませんでした: {source}")
+        }
+        PdfukeiError::PdfSave { path, source } => {
+            format!(
+                "出力PDF '{}' を保存できませんでした: {source}",
+                path.display()
+            )
+        }
+        PdfukeiError::PdfStructure(msg) => format!("PDFの構造が不正です: {msg}"),
+        PdfukeiError::EmptyPdf => "入力PDFにはページがありません".to_string(),
+        PdfukeiError::AllPagesDropped => {
+            "すべてのページが削除され、出力するページがありません".to_string()
+        }
+        PdfukeiError::MultipleInputsWithSingleOutput => {
+            "複数の入力ファイルには単一の出力先を指定できません（出力フォルダーを指定してください）"
+                .to_string()
+        }
+        PdfukeiError::ApplyRenameWithoutSuggest => {
+            "ファイル名の自動変更を使うには、メタデータ提案を有効にしてください".to_string()
+        }
+        PdfukeiError::PageOutOfRange { page, total } => {
+            format!("ページ {page} は存在しません（全 {total} ページ）")
+        }
+        PdfukeiError::VisualRender(msg) => format!("プレビューの描画に失敗しました: {msg}"),
         PdfukeiError::InvalidOcrModel(v) => {
             format!("OCRモデル名が不正です: {v}（small / medium を指定してください）")
         }
         PdfukeiError::InvalidOcrMinScore(v) => {
             format!("OCR信頼度のしきい値は 0.0〜1.0 の範囲で指定してください（{v}）")
         }
+        PdfukeiError::UnknownOcrEngine { id, available } => {
+            format!("このビルドではOCRエンジン「{id}」を利用できません（利用可能: {available}）")
+        }
+        PdfukeiError::UnsupportedOcrModel {
+            engine,
+            variant,
+            supported,
+        } => format!(
+            "OCRエンジン「{engine}」はモデル「{variant}」に対応していません（対応モデル: {supported}）"
+        ),
         PdfukeiError::OcrModel(msg) => format!(
             "OCRモデルの準備に失敗しました: {}",
             msg.replace("--ocr-model-dir", "モデルフォルダーの指定")
@@ -326,7 +358,7 @@ fn format_gui_error(err: PdfukeiError) -> String {
         PdfukeiError::AiMetadata(msg) => {
             format!("AIメタデータの生成に失敗しました: {msg}")
         }
-        other => other.to_string(),
+        PdfukeiError::Redact(msg) => format!("非表示側のデータを除去できません: {msg}"),
     }
 }
 
@@ -372,63 +404,11 @@ impl GuiSplitOptions {
             self.gutter_threshold,
             self.drop_blank_pages,
             self.prune_dropped_pages,
+            self.redact_hidden,
             page_overrides,
         )
         .map_err(format_gui_error)
     }
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PageInspectionDto {
-    page_number: usize,
-    display_width: f64,
-    display_height: f64,
-    aspect_ratio: f64,
-    rotation_degrees: i64,
-    should_split: bool,
-    auto_should_split: bool,
-    action: &'static str,
-    auto_action: &'static str,
-    whole_page_blank: bool,
-    left_half_blank: bool,
-    right_half_blank: bool,
-    manual_override: Option<&'static str>,
-    reason_code: &'static str,
-    reason_text: String,
-    log_line: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct InspectResponse {
-    path: String,
-    file_name: String,
-    input_pages: usize,
-    split_count: usize,
-    dropped_count: usize,
-    output_pages: usize,
-    detected_direction: &'static str,
-    effective_rtl: bool,
-    direction_reason: String,
-    pages: Vec<PageInspectionDto>,
-    text_layer: Option<TextLayerSummaryDto>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TextLayerPageDto {
-    output_page_number: usize,
-    source_input_page: usize,
-    has_text_layer: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TextLayerSummaryDto {
-    pages_with_text: usize,
-    total_output_pages: usize,
-    pages: Vec<TextLayerPageDto>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -543,7 +523,7 @@ struct FileProcessResult {
     effective_rtl: bool,
     direction_reason: String,
     logs: Vec<String>,
-    metadata: Option<MetadataDto>,
+    metadata: Option<MetadataSuggestion>,
 }
 
 impl FileProcessResult {
@@ -579,68 +559,25 @@ async fn inspect_pdf_file(
     path: String,
     options: GuiSplitOptions,
     page_overrides: Option<BTreeMap<usize, String>>,
-) -> Result<InspectResponse, String> {
+) -> Result<InspectResponseDto, String> {
     let overrides = parse_page_overrides(page_overrides)?;
     let core_opts = options.to_core(overrides)?;
     tauri::async_runtime::spawn_blocking(move || {
         let p = PathBuf::from(&path);
         let inspection = core_inspect_pdf(&p, &core_opts).map_err(|e| format!("{e:#}"))?;
-        let pages = inspection
-            .pages
-            .into_iter()
-            .map(|pg| PageInspectionDto {
-                page_number: pg.page_number,
-                display_width: pg.display_width,
-                display_height: pg.display_height,
-                aspect_ratio: pg.aspect_ratio,
-                rotation_degrees: pg.rotation_degrees,
-                should_split: pg.should_split,
-                auto_should_split: pg.auto_should_split,
-                action: pg.action,
-                auto_action: pg.auto_action,
-                whole_page_blank: pg.whole_page_blank,
-                left_half_blank: pg.left_half_blank,
-                right_half_blank: pg.right_half_blank,
-                manual_override: pg.manual_override.map(PageOverride::as_code),
-                reason_code: pg.reason_code,
-                reason_text: pg.reason_text,
-                log_line: pg.log_line,
-            })
-            .collect();
         let text_layer = std::fs::read(&p)
             .ok()
             .and_then(|raw| split_pdf_bytes(raw, &core_opts).ok())
             .map(|(doc, report)| {
-                let pages: Vec<TextLayerPageDto> = page_text_presence(&doc, &report.output_layout)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|pg| pg.has_text_layer)
-                    .map(|pg| TextLayerPageDto {
-                        output_page_number: pg.output_page_number,
-                        source_input_page: pg.source_input_page,
-                        has_text_layer: true,
-                    })
-                    .collect();
-                let total = report.output_layout.len();
-                TextLayerSummaryDto {
-                    pages_with_text: pages.len(),
-                    total_output_pages: total,
-                    pages,
-                }
+                let pages = page_text_presence(&doc, &report.output_layout).unwrap_or_default();
+                TextLayerSummaryDto::from_pages(&pages)
             });
-        Ok(InspectResponse {
-            file_name: file_name_of(&p),
+        Ok(InspectResponseDto::new(
             path,
-            input_pages: inspection.input_pages,
-            split_count: inspection.split_count,
-            dropped_count: inspection.dropped_count,
-            output_pages: inspection.output_pages,
-            detected_direction: inspection.detected_direction.code(),
-            effective_rtl: inspection.effective_rtl,
-            direction_reason: inspection.direction_reason,
-            pages,
+            file_name_of(&p),
+            &inspection,
             text_layer,
-        })
+        ))
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))?
@@ -669,6 +606,16 @@ async fn render_page_preview(
     .map_err(|e| format!("Task join error: {e}"))?
 }
 
+/// Reject duplicate batch inputs with the same identity rule as the CLI
+/// (exact, relative/absolute, and symlink duplicates).
+fn validate_batch_inputs(files: &[String]) -> Result<(), String> {
+    let paths: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
+    match find_duplicate_input(&paths) {
+        Some(path) => Err(format_gui_error(PdfukeiError::DuplicateInput { path })),
+        None => Ok(()),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 async fn process_batch(
@@ -690,8 +637,8 @@ async fn process_batch(
     if let Some(ref ai_opts) = ai {
         let _ = parse_gui_ai_provider(&ai_opts.provider)?;
     }
+    validate_batch_inputs(&files)?;
     let force = force.unwrap_or(false);
-    pdfukei::ocr::measurement::reset_recorded();
     let out_dir_path = output_dir
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from);
@@ -703,6 +650,7 @@ async fn process_batch(
         let mut succeeded = 0usize;
         let mut failed = 0usize;
         let mut used_names = std::collections::HashSet::new();
+        let mut measurement: Option<pdfukei::ocr::measurement::OcrMeasurement> = None;
 
         for (idx, file_str) in files.into_iter().enumerate() {
             let input_path = PathBuf::from(&file_str);
@@ -758,6 +706,7 @@ async fn process_batch(
                 force,
                 force_ocr_overrides.as_ref(),
                 &mut used_names,
+                &mut measurement,
             ) {
                 Ok(FileSuccess {
                     output_path,
@@ -823,6 +772,9 @@ async fn process_batch(
             }
         }
 
+        *LAST_BATCH_MEASUREMENT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = measurement;
         Ok(BatchResponse {
             total_files,
             succeeded,
@@ -844,7 +796,7 @@ struct FileSuccess {
 
 /// Suggestion attached to a processed file (internal).
 struct FileMetadata {
-    suggestion: MetadataDto,
+    suggestion: MetadataSuggestion,
     output_path: String,
     renamed: bool,
 }
@@ -928,6 +880,7 @@ fn process_single_file(
     force: bool,
     force_ocr_overrides: Option<&BTreeMap<String, bool>>,
     used_names: &mut std::collections::HashSet<String>,
+    ocr_measurement: &mut Option<OcrMeasurement>,
 ) -> Result<FileSuccess, String> {
     let mut core_opts = core_opts;
     if let Some(ocr_opts_gui) = ocr {
@@ -973,37 +926,37 @@ fn process_single_file(
             }),
         )
         .map_err(format_gui_error)?;
-        let ocr_started = std::time::Instant::now();
-        let extracted = extract_ocr_on_split_document_with_progress(
+        let progress = |done: usize, total: usize| {
+            let message = if total_files > 1 {
+                format!(
+                    "OCR処理中 ({}/{total_files}件・{done}/{total}ページ): {file_label}",
+                    idx + 1
+                )
+            } else {
+                format!("OCR処理中 ({done}/{total}ページ): {file_label}")
+            };
+            emit_progress_with_pages(
+                &app_handle,
+                idx,
+                total_files,
+                Some(done),
+                Some(total),
+                file_str,
+                &file_label,
+                "ocr",
+                message,
+            );
+        };
+        let extracted = extract_ocr_after_split(
             &mut doc,
             &report.output_layout,
             &ocr_options,
             &mut *backend,
-            Some(&|done, total| {
-                let message = if total_files > 1 {
-                    format!(
-                        "OCR処理中 ({}/{total_files}件・{done}/{total}ページ): {file_label}",
-                        idx + 1
-                    )
-                } else {
-                    format!("OCR処理中 ({done}/{total}ページ): {file_label}")
-                };
-                emit_progress_with_pages(
-                    &app_handle,
-                    idx,
-                    total_files,
-                    Some(done),
-                    Some(total),
-                    file_str,
-                    &file_label,
-                    "ocr",
-                    message,
-                );
-            }),
+            Some(&progress),
+            ocr_measurement,
         )
         .map_err(|e| format!("{:#}", format_gui_error(e)))?;
-        pdfukei::ocr::measurement::record(&extracted, ocr_started.elapsed());
-        embed_transparent_text_layer(
+        embed_ocr_text_layer(
             &mut doc,
             &report.output_layout,
             &extracted.pages,
@@ -1021,12 +974,8 @@ fn process_single_file(
     let mut metadata = None;
     if let Some(ai_opts) = ai {
         let provider = parse_gui_ai_provider(&ai_opts.provider)?;
-        let pages: Vec<String> = match ocr_result.as_ref() {
-            Some(ocr) => ocr.pages.iter().map(|p| p.full_text()).collect(),
-            None => extract_document_text(&doc),
-        };
-        let refs: Vec<&str> = pages.iter().map(String::as_str).collect();
-        let context = sample_context(&refs);
+        let pages = metadata_pages(ocr_result.as_ref(), &doc);
+        let context = metadata_context(&pages);
         emit_progress(
             app,
             idx,
@@ -1036,9 +985,11 @@ fn process_single_file(
             "ai",
             format!("AI提案を生成中: {file_name}"),
         );
-        let suggestion = match provider {
-            AiProvider::OpenAiCompat => {
-                let advisor = build_openai_advisor(
+        let request = SuggestionRequest {
+            provider,
+            heuristic_refine: ai_opts.heuristic_refine,
+            openai: matches!(provider, AiProvider::OpenAiCompat).then(|| {
+                build_openai_request(
                     app,
                     ai_opts.ai_base_url.clone(),
                     ai_opts.ai_model.clone(),
@@ -1047,17 +998,10 @@ fn process_single_file(
                     ai_opts.ai_timeout_secs,
                     ai_opts.ai_comm_log.clone(),
                     file_name,
-                )?;
-                let raw = advisor.suggest(&context).map_err(|e| format!("{e:#}"))?;
-                if ai_opts.heuristic_refine {
-                    refine_with_heuristic(raw, &context)
-                } else {
-                    raw
-                }
-            }
-            other => suggest_for_provider_with_options(other, &context, ai_opts.heuristic_refine)
-                .map_err(|e| format!("{e:#}"))?,
+                )
+            }),
         };
+        let suggestion = suggest_for_request(&context, &request).map_err(format_gui_error)?;
         emit_progress(
             app,
             idx,
@@ -1067,8 +1011,7 @@ fn process_single_file(
             "save",
             format!("AIメタデータを書き込んでいます: {file_name}"),
         );
-        embed_ai_metadata(&mut doc, &suggestion);
-        let dto = MetadataDto::from(&suggestion);
+        apply_ai_metadata(&mut doc, Some(&suggestion));
         let rename_override = ai_opts
             .rename_overrides
             .as_ref()
@@ -1088,7 +1031,7 @@ fn process_single_file(
             RenameAction::KeepDefault => (default_output.to_string_lossy().to_string(), false),
         };
         metadata = Some(FileMetadata {
-            suggestion: dto,
+            suggestion,
             output_path: output_path.clone(),
             renamed,
         });
@@ -1109,7 +1052,7 @@ fn process_single_file(
         "save",
         format!("出力PDFを保存しています: {file_name}"),
     );
-    save_split_document(input_path, &final_output, &mut doc)
+    save_document(input_path, &final_output, &mut doc)
         .map_err(|e| format!("{:#}", format_gui_error(e)))?;
 
     let mut logs = Vec::with_capacity(report.detections.len() + 2);
@@ -1162,7 +1105,7 @@ fn resolve_batch_name(
 /// The API key comes from the session-memory input when non-empty, otherwise
 /// from the named environment variable. It is never written to disk.
 #[allow(clippy::too_many_arguments)]
-fn build_openai_advisor(
+fn build_openai_request(
     app: &AppHandle,
     ai_base_url: Option<String>,
     ai_model: Option<String>,
@@ -1171,50 +1114,44 @@ fn build_openai_advisor(
     ai_timeout_secs: Option<u64>,
     ai_comm_log: Option<String>,
     file_name: &str,
-) -> Result<OpenAiCompatAdvisor, String> {
+) -> OpenAiCompatRequest {
     let key_env = ai_api_key_env
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "PDFUKEI_AI_API_KEY".to_string());
-    let config = match ai_key_session.filter(|k| !k.is_empty()) {
-        Some(key) => OpenAiCompatConfig::resolve_with_key(
-            ai_base_url,
-            ai_model,
-            &key,
-            ai_timeout_secs.unwrap_or(30),
-            ai_comm_log.map(PathBuf::from),
-        ),
-        None => OpenAiCompatConfig::resolve(
-            ai_base_url,
-            ai_model,
-            &key_env,
-            ai_timeout_secs.unwrap_or(30),
-            ai_comm_log.map(PathBuf::from),
-        ),
-    }
-    .map_err(format_gui_error)?;
     let app_handle = app.clone();
-    let host = config.host.clone();
-    let model = config.model.clone();
+    let last: std::sync::Arc<std::sync::Mutex<(String, String)>> =
+        std::sync::Arc::new(std::sync::Mutex::new((String::new(), String::new())));
     let reporter: NetworkReporter = std::sync::Arc::new(move |event| {
-        let (active, status) = match &event {
-            AiNetworkEvent::Started { .. } => (true, None),
-            AiNetworkEvent::Finished { status_code, .. } => (false, *status_code),
+        let (active, host, model, status) = match &event {
+            AiNetworkEvent::Started { host, model, .. } => {
+                *last.lock().unwrap_or_else(|e| e.into_inner()) = (host.clone(), model.clone());
+                (true, host.clone(), model.clone(), None)
+            }
+            AiNetworkEvent::Finished { status_code, .. } => {
+                let (host, model) = last.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                (false, host, model, *status_code)
+            }
         };
         let _ = app_handle.emit(
             "pdfukei://ai-network-status",
             AiNetworkStatusEvent {
                 active,
-                host: host.clone(),
-                model: model.clone(),
+                host,
+                model,
                 status,
             },
         );
     });
-    Ok(OpenAiCompatAdvisor::new(
-        config,
-        Some(file_name.to_string()),
+    OpenAiCompatRequest {
+        base_url: ai_base_url,
+        model: ai_model,
+        api_key_env: key_env,
+        api_key_session: ai_key_session,
+        timeout_secs: ai_timeout_secs.unwrap_or(30),
+        comm_log: ai_comm_log.map(PathBuf::from),
+        file_name: Some(file_name.to_string()),
         reporter,
-    ))
+    }
 }
 
 /// Options for the single-file metadata preview (`suggest_metadata`).
@@ -1252,7 +1189,7 @@ fn suggest_metadata_impl(
     options: GuiSplitOptions,
     page_overrides: Option<BTreeMap<usize, String>>,
     suggest: &GuiSuggestOptions,
-) -> Result<MetadataDto, String> {
+) -> Result<MetadataSuggestion, String> {
     let overrides = parse_page_overrides(page_overrides)?;
     let mut core_opts = options.to_core(overrides)?;
     if let Some(ref ocr_opts_gui) = suggest.ocr {
@@ -1301,25 +1238,28 @@ fn suggest_metadata_impl(
             }),
         )
         .map_err(format_gui_error)?;
-        let ocr_started = std::time::Instant::now();
-        let extracted = extract_ocr_on_split_document_with_progress(
+        let progress = |done: usize, total: usize| {
+            emit_suggest_progress(
+                app,
+                true,
+                "ocr",
+                format!("OCRでテキストを抽出しています… ({done}/{total}ページ)"),
+                Some(done),
+                Some(total),
+            );
+        };
+        // A preview writes no PDF and must not affect the latest-batch
+        // OCR measurement report.
+        let mut preview_measurement = None;
+        let extracted = extract_ocr_after_split(
             &mut doc,
             &report.output_layout,
             &ocr_options,
             &mut *backend,
-            Some(&|done, total| {
-                emit_suggest_progress(
-                    app,
-                    true,
-                    "ocr",
-                    format!("OCRでテキストを抽出しています… ({done}/{total}ページ)"),
-                    Some(done),
-                    Some(total),
-                );
-            }),
+            Some(&progress),
+            &mut preview_measurement,
         )
         .map_err(|e| format!("{:#}", format_gui_error(e)))?;
-        pdfukei::ocr::measurement::record(&extracted, ocr_started.elapsed());
         extracted.pages.iter().map(|p| p.full_text()).collect()
     } else {
         emit_suggest_progress(
@@ -1334,8 +1274,7 @@ fn suggest_metadata_impl(
     };
 
     let provider = parse_gui_ai_provider(&suggest.provider)?;
-    let refs: Vec<&str> = pages.iter().map(String::as_str).collect();
-    let context = sample_context(&refs);
+    let context = metadata_context(&pages);
     emit_suggest_progress(
         app,
         true,
@@ -1344,32 +1283,30 @@ fn suggest_metadata_impl(
         None,
         None,
     );
-    let suggestion = match provider {
-        AiProvider::OpenAiCompat => {
-            let app_handle = app
-                .cloned()
-                .ok_or_else(|| "AIプロバイダの通信にはアプリ本体が必要です".to_string())?;
-            let advisor = build_openai_advisor(
-                &app_handle,
-                suggest.ai_base_url.clone(),
-                suggest.ai_model.clone(),
-                suggest.ai_api_key_env.clone(),
-                suggest.ai_key_session.clone(),
-                suggest.ai_timeout_secs,
-                suggest.ai_comm_log.clone(),
-                &file_name,
-            )?;
-            let raw = advisor.suggest(&context).map_err(|e| format!("{e:#}"))?;
-            if suggest.heuristic_refine {
-                refine_with_heuristic(raw, &context)
-            } else {
-                raw
-            }
-        }
-        other => suggest_for_provider_with_options(other, &context, suggest.heuristic_refine)
-            .map_err(|e| format!("{e:#}"))?,
+    let openai = if matches!(provider, AiProvider::OpenAiCompat) {
+        let app_handle = app
+            .cloned()
+            .ok_or_else(|| "AIプロバイダの通信にはアプリ本体が必要です".to_string())?;
+        Some(build_openai_request(
+            &app_handle,
+            suggest.ai_base_url.clone(),
+            suggest.ai_model.clone(),
+            suggest.ai_api_key_env.clone(),
+            suggest.ai_key_session.clone(),
+            suggest.ai_timeout_secs,
+            suggest.ai_comm_log.clone(),
+            &file_name,
+        ))
+    } else {
+        None
     };
-    Ok(MetadataDto::from(&suggestion))
+    let request = SuggestionRequest {
+        provider,
+        heuristic_refine: suggest.heuristic_refine,
+        openai,
+    };
+    let suggestion = suggest_for_request(&context, &request).map_err(format_gui_error)?;
+    Ok(suggestion)
 }
 
 /// Preview a metadata suggestion for one file (no output is written).
@@ -1380,7 +1317,7 @@ async fn suggest_metadata(
     options: GuiSplitOptions,
     page_overrides: Option<BTreeMap<usize, String>>,
     suggest: GuiSuggestOptions,
-) -> Result<MetadataDto, String> {
+) -> Result<MetadataSuggestion, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let result = suggest_metadata_impl(Some(&app), &path, options, page_overrides, &suggest);
         let stage = if result.is_ok() { "done" } else { "error" };
@@ -1440,7 +1377,11 @@ async fn open_homepage(app: AppHandle) -> Result<(), String> {
 /// Anonymous OCR measurement of the latest batch as Markdown (`None` before any OCR ran).
 #[tauri::command]
 fn get_ocr_measurement_report() -> Option<String> {
-    pdfukei::ocr::measurement::current_report()
+    LAST_BATCH_MEASUREMENT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|m| m.to_markdown(pdfukei::ocr::measurement::peak_rss_bytes()))
 }
 
 #[tauri::command]
@@ -1524,6 +1465,7 @@ mod tests {
             gutter_threshold: 18.0,
             drop_blank_pages: true,
             prune_dropped_pages: false,
+            redact_hidden: false,
         };
         let core = valid
             .to_core(BTreeMap::new())
@@ -1590,6 +1532,7 @@ mod tests {
             gutter_threshold: 18.0,
             drop_blank_pages: true,
             prune_dropped_pages: true,
+            redact_hidden: true,
         };
         let via_gui = gui.to_core(BTreeMap::new()).expect("valid options");
         let via_core = build_split_options(
@@ -1598,6 +1541,7 @@ mod tests {
             0.02,
             false,
             18.0,
+            true,
             true,
             true,
             BTreeMap::new(),
@@ -1611,6 +1555,7 @@ mod tests {
         assert!((via_gui.gutter_threshold - via_core.gutter_threshold).abs() < 1e-12);
         assert_eq!(via_gui.drop_blank_pages, via_core.drop_blank_pages);
         assert_eq!(via_gui.prune_dropped_pages, via_core.prune_dropped_pages);
+        assert_eq!(via_gui.redact_hidden, via_core.redact_hidden);
     }
 
     #[test]
@@ -1779,6 +1724,7 @@ mod tests {
             gutter_threshold: 18.0,
             drop_blank_pages: true,
             prune_dropped_pages: false,
+            redact_hidden: false,
         }
     }
 
@@ -1942,7 +1888,7 @@ mod tests {
             supported: "tiny".to_string(),
         });
         assert!(msg.contains("orono-tiny"), "{msg}");
-        assert!(msg.contains("supported: tiny"), "{msg}");
+        assert!(msg.contains("対応モデル: tiny"), "{msg}");
         assert!(!msg.contains("small / medium"), "{msg}");
     }
 
@@ -1995,6 +1941,133 @@ mod tests {
             resolve_batch_name(Some("../etc"), Some("請求書"), true),
             Rename("___etc".to_string())
         );
+    }
+
+    #[test]
+    fn format_gui_error_covers_every_variant_with_japanese() {
+        let sample = PathBuf::from("/tmp/sample.pdf");
+        let cases: Vec<(PdfukeiError, &str)> = vec![
+            (PdfukeiError::InvalidRatio(0.0), "アスペクト比"),
+            (PdfukeiError::InvalidOverlap(0.5), "重なり割合"),
+            (PdfukeiError::InvalidGutterThreshold(-1.0), "ノド判定"),
+            (PdfukeiError::InvalidOcrMinScore(2.0), "OCR信頼度"),
+            (
+                PdfukeiError::InvalidOcrModel("xl".to_string()),
+                "OCRモデル名",
+            ),
+            (
+                PdfukeiError::UnknownOcrEngine {
+                    id: "missing".to_string(),
+                    available: "orono-tiny, pp-ocrv6".to_string(),
+                },
+                "OCRエンジン",
+            ),
+            (
+                PdfukeiError::UnsupportedOcrModel {
+                    engine: "pp-ocrv6".to_string(),
+                    variant: "tiny".to_string(),
+                    supported: "small, medium".to_string(),
+                },
+                "対応していません",
+            ),
+            (PdfukeiError::ZeroPageNumber { flag: "page" }, "ページ番号"),
+            (PdfukeiError::ConflictingPageOverride(2), "重複"),
+            (
+                PdfukeiError::InvalidDirectionMode("x".to_string()),
+                "出力順モード",
+            ),
+            (
+                PdfukeiError::InvalidPageOverride {
+                    page: 3,
+                    value: "bad".to_string(),
+                },
+                "ページ上書き",
+            ),
+            (
+                PdfukeiError::Io {
+                    path: sample.clone(),
+                    source: std::io::Error::new(std::io::ErrorKind::NotFound, "missing"),
+                },
+                "読み込めませんでした",
+            ),
+            (
+                PdfukeiError::PdfParse(lopdf::Error::AlreadyEncrypted),
+                "解析できませんでした",
+            ),
+            (
+                PdfukeiError::PdfSave {
+                    path: sample.clone(),
+                    source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied"),
+                },
+                "保存できませんでした",
+            ),
+            (
+                PdfukeiError::PdfStructure("bad tree".to_string()),
+                "PDFの構造",
+            ),
+            (PdfukeiError::EmptyPdf, "ページがありません"),
+            (PdfukeiError::AllPagesDropped, "出力するページがありません"),
+            (
+                PdfukeiError::OutputSameAsInput {
+                    path: sample.clone(),
+                },
+                "同じ場所には出力できません",
+            ),
+            (
+                PdfukeiError::OutputExists {
+                    path: sample.clone(),
+                },
+                "既にあります",
+            ),
+            (
+                PdfukeiError::MultipleInputsWithSingleOutput,
+                "出力フォルダー",
+            ),
+            (PdfukeiError::ApplyRenameWithoutSuggest, "メタデータ提案"),
+            (
+                PdfukeiError::DuplicateInput {
+                    path: sample.clone(),
+                },
+                "複数指定",
+            ),
+            (
+                PdfukeiError::PageOutOfRange { page: 9, total: 2 },
+                "存在しません",
+            ),
+            (
+                PdfukeiError::VisualRender("boom".to_string()),
+                "プレビューの描画",
+            ),
+            (
+                PdfukeiError::OcrModel("missing --ocr-model-dir test".to_string()),
+                "OCRモデルの準備",
+            ),
+            (PdfukeiError::OcrInference("boom".to_string()), "OCR処理"),
+            (PdfukeiError::AiMetadata("boom".to_string()), "AIメタデータ"),
+            (
+                PdfukeiError::TransparentText("boom".to_string()),
+                "透明テキスト",
+            ),
+            (
+                PdfukeiError::Redact("page 1: unsupported image".to_string()),
+                "非表示側",
+            ),
+        ];
+        for (err, expected) in cases {
+            let msg = format_gui_error(err);
+            assert!(
+                msg.contains(expected),
+                "expected `{expected}` in GUI error message, got: {msg}"
+            );
+            assert!(
+                msg.chars().any(|c| ('\u{3040}'..='\u{309F}').contains(&c)),
+                "GUI message must be Japanese: {msg}"
+            );
+            assert!(
+                !msg.contains("--") && !msg.contains("-o "),
+                "GUI message must not leak CLI terms: {msg}"
+            );
+        }
     }
 
     #[test]
@@ -2077,7 +2150,7 @@ mod tests {
         let dto = TextLayerSummaryDto {
             pages_with_text: 2,
             total_output_pages: 4,
-            pages: vec![TextLayerPageDto {
+            pages: vec![pdfukei::preview::TextLayerPageDto {
                 output_page_number: 1,
                 source_input_page: 1,
                 has_text_layer: true,
@@ -2192,6 +2265,49 @@ mod tests {
                 "unexpected message for {provider:?}: {msg}"
             );
         }
+    }
+
+    #[test]
+    fn validate_batch_inputs_rejects_exact_and_symlink_duplicates() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.pdf");
+        let b = dir.path().join("b.pdf");
+        std::fs::write(&a, b"a").unwrap();
+        std::fs::write(&b, b"b").unwrap();
+        let a_str = a.to_string_lossy().to_string();
+        let b_str = b.to_string_lossy().to_string();
+        assert!(validate_batch_inputs(&[a_str.clone(), a_str.clone()]).is_err());
+        assert!(validate_batch_inputs(&[a_str.clone(), b_str.clone()]).is_ok());
+
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link.pdf");
+            std::os::unix::fs::symlink(&a, &link).unwrap();
+            let err = validate_batch_inputs(&[a_str, link.to_string_lossy().to_string()])
+                .expect_err("symlink duplicate must be rejected");
+            assert!(err.contains("複数指定"), "{err}");
+        }
+    }
+
+    #[test]
+    fn latest_batch_measurement_report_is_scoped_to_stored_batch() {
+        *LAST_BATCH_MEASUREMENT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+        assert!(get_ocr_measurement_report().is_none());
+
+        *LAST_BATCH_MEASUREMENT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) =
+            Some(pdfukei::ocr::measurement::OcrMeasurement::default());
+        let report = get_ocr_measurement_report().expect("stored batch report");
+        assert!(report.contains("## OCR measurement"), "{report}");
+        assert!(report.contains("- pages: 0"), "{report}");
+
+        *LAST_BATCH_MEASUREMENT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+        assert!(get_ocr_measurement_report().is_none());
     }
 
     #[test]

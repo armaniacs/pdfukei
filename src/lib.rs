@@ -8,6 +8,7 @@
 //! - [`splitter`]: Inheritance resolution and lossless `CropBox` rewriting via `lopdf`.
 //! - [`metadata`]: PDF `/Producer` stamping and OS extended metadata preservation.
 //! - [`preview`]: Non-destructive inspection and PNG preview rendering for UIs.
+//! - [`pipeline`]: Shared split/OCR/embed/save steps used by the CLI and GUI.
 //! - [`ocr`]: On-device Japanese OCR (`pure-onnx-ocr`) and 3-tier PP-OCRv6 model resolution.
 //! - [`ai`]: AI metadata suggestions (Apple Intelligence + heuristic fallback).
 //! - [`pdf_text`]: Lossless transparent-text embedding (glyphless font + `ToUnicode`).
@@ -32,10 +33,13 @@ pub mod cli;
 pub mod detector;
 pub mod error;
 pub mod geometry;
+pub(crate) mod json_contract;
 pub mod metadata;
 pub mod ocr;
 pub mod pdf_text;
+pub mod pipeline;
 pub mod preview;
+mod redact;
 pub mod splitter;
 
 pub use error::{PdfukeiError, Result};

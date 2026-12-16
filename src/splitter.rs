@@ -32,6 +32,8 @@ pub struct SplitOptions {
     pub drop_blank_pages: bool,
     /// Physically remove dropped pages and unreferenced objects from the output PDF.
     pub prune_dropped_pages: bool,
+    /// Remove the hidden side's image data on pages kept as left-only/right-only.
+    pub redact_hidden: bool,
     /// Per-page manual Split/Keep/LeftOnly/RightOnly/Drop overrides (1-based page number).
     pub page_overrides: BTreeMap<usize, PageOverride>,
 }
@@ -48,6 +50,7 @@ impl Default for SplitOptions {
             gutter_threshold: 18.0,
             drop_blank_pages: false,
             prune_dropped_pages: false,
+            redact_hidden: false,
             page_overrides: BTreeMap::new(),
         }
     }
@@ -288,6 +291,7 @@ pub fn split_pdf_bytes(
     let mut split_count = 0usize;
     let mut dropped_count = 0usize;
     let mut dropped_page_ids: Vec<ObjectId> = Vec::new();
+    let mut redact_targets: Vec<crate::redact::RedactPageTarget> = Vec::new();
 
     for (info, detection) in page_infos.iter().zip(analysis.detections.iter()) {
         if matches!(detection.decision, SplitDecision::DropPage(_)) {
@@ -376,6 +380,14 @@ pub fn split_pdf_bytes(
                     crop_box: left_box,
                     rotation: info.rotation,
                 });
+                if options.redact_hidden {
+                    redact_targets.push(crate::redact::RedactPageTarget {
+                        page_id: info.page_id,
+                        page_number: info.page_number,
+                        original_box: info.effective_box,
+                        kept_box: left_box,
+                    });
+                }
             }
             SplitDecision::KeepRightOnly(_) => {
                 dropped_count += 1;
@@ -392,6 +404,14 @@ pub fn split_pdf_bytes(
                     crop_box: right_box,
                     rotation: info.rotation,
                 });
+                if options.redact_hidden {
+                    redact_targets.push(crate::redact::RedactPageTarget {
+                        page_id: info.page_id,
+                        page_number: info.page_number,
+                        original_box: info.effective_box,
+                        kept_box: right_box,
+                    });
+                }
             }
             SplitDecision::KeepSingle(_) => {
                 doc.objects
@@ -421,6 +441,10 @@ pub fn split_pdf_bytes(
         })?;
         pages_dict.set("Kids", Object::Array(new_kids));
         pages_dict.set("Count", Object::Integer(output_pages as i64));
+    }
+
+    if !redact_targets.is_empty() {
+        crate::redact::redact_pages(&mut doc, &redact_targets)?;
     }
 
     stamp_pdfukei_producer(&mut doc);

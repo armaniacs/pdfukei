@@ -10,6 +10,7 @@ export const DEFAULT_OPTIONS = Object.freeze({
   gutterThreshold: 18.0,
   dropBlankPages: true,
   pruneDroppedPages: false,
+  redactHidden: false,
 });
 
 export const DEFAULT_SETTINGS = Object.freeze({
@@ -43,6 +44,10 @@ export function sanitizeOptions(raw) {
       typeof src.pruneDroppedPages === "boolean"
         ? src.pruneDroppedPages
         : DEFAULT_OPTIONS.pruneDroppedPages,
+    redactHidden:
+      typeof src.redactHidden === "boolean"
+        ? src.redactHidden
+        : DEFAULT_OPTIONS.redactHidden,
   };
 }
 

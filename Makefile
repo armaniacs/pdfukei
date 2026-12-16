@@ -58,6 +58,7 @@ check: ## Run fmt check, clippy, JS, shell, Python and JSON syntax checks
 	node --test gui/tests/overwrite.test.mjs
 	node --test gui/tests/beta.test.mjs
 	node --test gui/tests/prune.test.mjs
+	node --test gui/tests/redact_hidden.test.mjs
 	node --test gui/tests/sidebar_ux.test.mjs
 	bash -n scripts/build-macos-app.sh
 	bash -n scripts/e2e-gui.sh

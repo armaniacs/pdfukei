@@ -300,6 +300,47 @@ fn e2e_cli_dry_run_json_outputs_machine_readable_report() {
 }
 
 #[test]
+fn e2e_cli_single_and_batch_dry_run_produce_identical_inspection() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first.pdf");
+    let second = dir.path().join("second.pdf");
+    let raw = build_e2e_sample_pdf();
+    std::fs::write(&first, &raw).unwrap();
+    std::fs::write(&second, &raw).unwrap();
+
+    let single = Command::new(pdfukei_bin())
+        .args(["--dry-run", "--format", "json", first.to_str().unwrap()])
+        .output()
+        .expect("run single dry-run");
+    assert!(
+        single.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&single.stderr)
+    );
+    let single_json: serde_json::Value =
+        serde_json::from_slice(&single.stdout).expect("single dry-run JSON");
+
+    let batch = Command::new(pdfukei_bin())
+        .args([
+            "--dry-run",
+            "--format",
+            "json",
+            first.to_str().unwrap(),
+            second.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run batch dry-run");
+    assert!(
+        batch.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&batch.stderr)
+    );
+    let batch_json: serde_json::Value =
+        serde_json::from_slice(&batch.stdout).expect("batch dry-run JSON");
+    assert_eq!(single_json, batch_json["results"][0]["inspection"]);
+}
+
+#[test]
 fn e2e_cli_dry_run_rejects_invalid_arguments() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("sample.pdf");

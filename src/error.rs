@@ -135,4 +135,8 @@ pub enum PdfukeiError {
     /// Transparent text layer embedding failed.
     #[error("Transparent text embedding failed: {0}")]
     TransparentText(String),
+
+    /// Hidden-side image data could not be removed (`--redact-hidden`).
+    #[error("Cannot remove hidden-side image data: {0}")]
+    Redact(String),
 }

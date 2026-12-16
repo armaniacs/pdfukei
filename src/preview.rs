@@ -6,8 +6,11 @@ use std::sync::Arc;
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+use serde::Serialize;
 
 use crate::detector::{DetectedDirection, PageOverride, SplitDecision};
+use crate::json_contract::snake_case_keys;
+use crate::pdf_text::TextLayerPage;
 use crate::splitter::{SplitOptions, load_and_analyze};
 use crate::{PdfukeiError, Result};
 
@@ -204,38 +207,205 @@ pub fn render_page_preview_png_bytes(
     })
 }
 
+/// One inspected page serialized for the GUI (`camelCase`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageInspectionDto {
+    pub page_number: usize,
+    pub display_width: f64,
+    pub display_height: f64,
+    pub aspect_ratio: f64,
+    pub rotation_degrees: i64,
+    pub should_split: bool,
+    pub auto_should_split: bool,
+    pub action: &'static str,
+    pub auto_action: &'static str,
+    pub whole_page_blank: bool,
+    pub left_half_blank: bool,
+    pub right_half_blank: bool,
+    pub manual_override: Option<&'static str>,
+    pub reason_code: &'static str,
+    pub reason_text: String,
+    pub log_line: String,
+}
+
+impl From<&PageInspection> for PageInspectionDto {
+    fn from(pg: &PageInspection) -> Self {
+        // Destructure without `..` so adding a PageInspection field forces
+        // updating this single mapping (CLI/GUI contract cannot drift).
+        let PageInspection {
+            page_number,
+            display_width,
+            display_height,
+            aspect_ratio,
+            rotation_degrees,
+            should_split,
+            auto_should_split,
+            action,
+            auto_action,
+            whole_page_blank,
+            left_half_blank,
+            right_half_blank,
+            manual_override,
+            reason_code,
+            reason_text,
+            log_line,
+        } = pg;
+        Self {
+            page_number: *page_number,
+            display_width: *display_width,
+            display_height: *display_height,
+            aspect_ratio: *aspect_ratio,
+            rotation_degrees: *rotation_degrees,
+            should_split: *should_split,
+            auto_should_split: *auto_should_split,
+            action,
+            auto_action,
+            whole_page_blank: *whole_page_blank,
+            left_half_blank: *left_half_blank,
+            right_half_blank: *right_half_blank,
+            manual_override: manual_override.map(PageOverride::as_code),
+            reason_code,
+            reason_text: reason_text.clone(),
+            log_line: log_line.clone(),
+        }
+    }
+}
+
+/// Document-level inspection DTO serialized for the GUI (`camelCase`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InspectionDto {
+    pub input_pages: usize,
+    pub split_count: usize,
+    pub dropped_count: usize,
+    pub output_pages: usize,
+    pub detected_direction: &'static str,
+    pub effective_rtl: bool,
+    pub direction_reason: String,
+    pub pages: Vec<PageInspectionDto>,
+}
+
+impl From<&PdfInspection> for InspectionDto {
+    fn from(inspection: &PdfInspection) -> Self {
+        let PdfInspection {
+            input_pages,
+            split_count,
+            dropped_count,
+            output_pages,
+            detected_direction,
+            effective_rtl,
+            direction_reason,
+            pages,
+        } = inspection;
+        Self {
+            input_pages: *input_pages,
+            split_count: *split_count,
+            dropped_count: *dropped_count,
+            output_pages: *output_pages,
+            detected_direction: detected_direction.code(),
+            effective_rtl: *effective_rtl,
+            direction_reason: direction_reason.clone(),
+            pages: pages.iter().map(PageInspectionDto::from).collect(),
+        }
+    }
+}
+
+/// One text-layer page entry for the GUI (`camelCase`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextLayerPageDto {
+    pub output_page_number: usize,
+    pub source_input_page: usize,
+    pub has_text_layer: bool,
+}
+
+/// Text-layer presence summary for the GUI (`camelCase`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextLayerSummaryDto {
+    pub pages_with_text: usize,
+    pub total_output_pages: usize,
+    pub pages: Vec<TextLayerPageDto>,
+}
+
+impl TextLayerSummaryDto {
+    /// Summarize output pages that already carry a text layer.
+    pub fn from_pages(pages: &[TextLayerPage]) -> Self {
+        let present: Vec<TextLayerPageDto> = pages
+            .iter()
+            .filter(|pg| pg.has_text_layer)
+            .map(|pg| TextLayerPageDto {
+                output_page_number: pg.output_page_number,
+                source_input_page: pg.source_input_page,
+                has_text_layer: true,
+            })
+            .collect();
+        Self {
+            pages_with_text: present.len(),
+            total_output_pages: pages.len(),
+            pages: present,
+        }
+    }
+}
+
+/// Full inspection response for the GUI (`camelCase`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InspectResponseDto {
+    pub path: String,
+    pub file_name: String,
+    #[serde(flatten)]
+    pub inspection: InspectionDto,
+    pub text_layer: Option<TextLayerSummaryDto>,
+}
+
+impl InspectResponseDto {
+    pub fn new(
+        path: String,
+        file_name: String,
+        inspection: &PdfInspection,
+        text_layer: Option<TextLayerSummaryDto>,
+    ) -> Self {
+        Self {
+            path,
+            file_name,
+            inspection: InspectionDto::from(inspection),
+            text_layer,
+        }
+    }
+}
+
 /// Render a [`PdfInspection`] as a machine-readable JSON value.
 ///
 /// The key set is the stable contract for agents and scripts: document-level
 /// counts plus one entry per page with `action`, `auto_action`, `reason_code`,
 /// and `manual_override` (`null` when the decision is fully automatic).
 pub fn inspection_to_json(inspection: &PdfInspection) -> serde_json::Value {
-    serde_json::json!({
-        "input_pages": inspection.input_pages,
-        "split_count": inspection.split_count,
-        "dropped_count": inspection.dropped_count,
-        "output_pages": inspection.output_pages,
-        "detected_direction": inspection.detected_direction.code(),
-        "effective_rtl": inspection.effective_rtl,
-        "direction_reason": inspection.direction_reason,
-        "pages": inspection.pages.iter().map(|pg| serde_json::json!({
-            "page_number": pg.page_number,
-            "display_width": pg.display_width,
-            "display_height": pg.display_height,
-            "aspect_ratio": pg.aspect_ratio,
-            "rotation_degrees": pg.rotation_degrees,
-            "should_split": pg.should_split,
-            "auto_should_split": pg.auto_should_split,
-            "action": pg.action,
-            "auto_action": pg.auto_action,
-            "whole_page_blank": pg.whole_page_blank,
-            "left_half_blank": pg.left_half_blank,
-            "right_half_blank": pg.right_half_blank,
-            "manual_override": pg.manual_override.map(PageOverride::as_code),
-            "reason_code": pg.reason_code,
-            "reason_text": pg.reason_text,
-        })).collect::<Vec<_>>(),
-    })
+    let mut value = snake_case_keys(
+        serde_json::to_value(InspectionDto::from(inspection))
+            .expect("InspectionDto is serializable"),
+    );
+    if let Some(pages) = value
+        .get_mut("pages")
+        .and_then(|pages| pages.as_array_mut())
+    {
+        for page in pages {
+            if let Some(object) = page.as_object_mut() {
+                // The CLI contract predates `log_line` and stays stable.
+                object.remove("log_line");
+            }
+        }
+    }
+    value
+}
+
+/// Machine-readable embedded-text presence object for CLI dry-run JSON output.
+pub fn text_layer_summary_to_json(pages: &[TextLayerPage]) -> serde_json::Value {
+    snake_case_keys(
+        serde_json::to_value(TextLayerSummaryDto::from_pages(pages))
+            .expect("TextLayerSummaryDto is serializable"),
+    )
 }
 
 fn describe_decision(decision: &SplitDecision) -> (&'static str, String) {
@@ -315,5 +485,55 @@ mod tests {
         assert!(pages[0]["manual_override"].is_null());
         assert_eq!(pages[1]["action"], "split");
         assert_eq!(pages[1]["manual_override"], "split");
+        assert!(pages[0].get("log_line").is_none());
+    }
+
+    #[test]
+    fn gui_inspection_dto_is_camel_case_single_mapping() {
+        let dto = InspectionDto::from(&sample_inspection());
+        let json = serde_json::to_value(&dto).unwrap();
+        assert_eq!(json["inputPages"], 2);
+        assert_eq!(json["detectedDirection"], "horizontal_ltr");
+        assert_eq!(json["pages"][0]["shouldSplit"], false);
+        assert_eq!(json["pages"][1]["manualOverride"], "split");
+        assert_eq!(json["pages"][0]["logLine"], "Page    1: KEEP");
+        let response = InspectResponseDto::new(
+            "/tmp/a.pdf".to_string(),
+            "a.pdf".to_string(),
+            &sample_inspection(),
+            None,
+        );
+        let response = serde_json::to_value(&response).unwrap();
+        assert_eq!(response["path"], "/tmp/a.pdf");
+        assert_eq!(response["fileName"], "a.pdf");
+        assert_eq!(response["inputPages"], 2);
+    }
+
+    #[test]
+    fn text_layer_summary_uses_one_mapping_for_cli_and_gui() {
+        let pages = vec![
+            TextLayerPage {
+                output_page_number: 1,
+                source_input_page: 1,
+                has_text_layer: true,
+            },
+            TextLayerPage {
+                output_page_number: 2,
+                source_input_page: 2,
+                has_text_layer: false,
+            },
+        ];
+        let gui = serde_json::to_value(TextLayerSummaryDto::from_pages(&pages)).unwrap();
+        assert_eq!(gui["pagesWithText"], 1);
+        assert_eq!(gui["totalOutputPages"], 2);
+        assert_eq!(gui["pages"][0]["outputPageNumber"], 1);
+        assert_eq!(gui["pages"][0]["hasTextLayer"], true);
+
+        let cli = text_layer_summary_to_json(&pages);
+        assert_eq!(cli["pages_with_text"], 1);
+        assert_eq!(cli["total_output_pages"], 2);
+        assert_eq!(cli["pages"][0]["output_page_number"], 1);
+        assert_eq!(cli["pages"][0]["has_text_layer"], true);
+        assert_eq!(cli["pages"].as_array().unwrap().len(), 1);
     }
 }

@@ -12,13 +12,12 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 #[cfg(test)]
-use crate::ocr::model_store::ModelDownloadProgress;
+use crate::ocr::model_store::{ModelDownloadProgress, compute_file_sha256_hex};
 use crate::ocr::model_store::{
-    ENV_OCR_MODEL_DIR, ModelProgressFn, ModelStoreContext, OcrModelSource, build_http_agent,
-    compute_file_sha256_hex, download_asset_with_progress, verify_optional_sha256_manifest,
+    ModelProgressFn, ModelStoreContext, OcrModelSource, ensure_cached_asset,
+    ensure_explicit_dir_root, resolve_tiered_source, verify_optional_sha256_manifest,
 };
 use crate::{PdfukeiError, Result};
 
@@ -134,19 +133,7 @@ fn validate_files(dir: &Path) -> Result<()> {
 }
 
 fn validate_explicit_or_env_dir(root: &Path, label: &str) -> Result<PathBuf> {
-    if !root.exists() {
-        return Err(PdfukeiError::OcrModel(format!(
-            "{label} directory '{}' does not exist",
-            root.display()
-        )));
-    }
-    if !root.is_dir() {
-        return Err(PdfukeiError::OcrModel(format!(
-            "{label} path '{}' is not a directory",
-            root.display()
-        )));
-    }
-    verify_optional_sha256_manifest(root)?;
+    ensure_explicit_dir_root(root, label)?;
     let dir = find_layout(root).ok_or_else(|| {
         let missing: Vec<&str> = ORONO_ASSETS
             .iter()
@@ -167,7 +154,7 @@ fn ensure_cached(
     cache_root: &Path,
     ctx: &OronoStoreContext,
     progress: Option<ModelProgressFn<'_>>,
-) -> Result<ResolvedOronoModel> {
+) -> Result<PathBuf> {
     let dir = cache_root.join(ORONO_SUBDIR);
     let base_url = ctx.download_base_url.trim_end_matches('/');
     let mut agent: Option<ureq::Agent> = None;
@@ -179,34 +166,13 @@ fn ensure_cached(
             .and_then(|m| m.get(asset.file_name).map(String::as_str))
             .unwrap_or(asset.sha256_hex);
         let target = dir.join(asset.file_name);
-
-        if target.is_file()
-            && let Ok(actual) = compute_file_sha256_hex(&target)
-            && actual.eq_ignore_ascii_case(expected_sha)
-        {
-            continue;
-        }
-
-        if !ctx.allow_download {
-            return Err(PdfukeiError::OcrModel(format!(
-                "Cached OCR model file '{}' is missing or unverified and offline mode is active",
-                target.display()
-            )));
-        }
-
-        std::fs::create_dir_all(&dir).map_err(|e| {
-            PdfukeiError::OcrModel(format!(
-                "Failed to create model cache directory '{}': {e}",
-                dir.display()
-            ))
-        })?;
-        let http = agent.get_or_insert_with(|| build_http_agent(Duration::from_secs(120)));
         let url = format!("{base_url}/{}", asset.file_name);
-        download_asset_with_progress(
-            http,
-            &url,
+        ensure_cached_asset(
             &target,
+            &url,
             expected_sha,
+            ctx.allow_download,
+            &mut agent,
             file_index,
             ORONO_ASSETS.len(),
             progress,
@@ -214,10 +180,7 @@ fn ensure_cached(
     }
 
     validate_files(&dir)?;
-    Ok(ResolvedOronoModel {
-        dir,
-        source: OcrModelSource::Cache,
-    })
+    Ok(dir)
 }
 
 /// Resolve the directory to pass to `OronoOcr::from_dir`.
@@ -230,36 +193,20 @@ pub fn resolve_orono_model_dir_with_progress(
     ctx: &OronoStoreContext,
     progress: Option<ModelProgressFn<'_>>,
 ) -> Result<ResolvedOronoModel> {
-    if let Some(dir) = &ctx.explicit_dir {
-        return Ok(ResolvedOronoModel {
-            dir: validate_explicit_or_env_dir(dir, "--ocr-model-dir")?,
-            source: OcrModelSource::ExplicitDir,
-        });
-    }
-    if let Some(dir) = &ctx.env_dir {
-        return Ok(ResolvedOronoModel {
-            dir: validate_explicit_or_env_dir(dir, ENV_OCR_MODEL_DIR)?,
-            source: OcrModelSource::EnvDir,
-        });
-    }
-    for root in &ctx.bundled_dirs {
-        if let Some(dir) = find_layout(root)
-            && validate_files(&dir).is_ok()
-            && verify_optional_sha256_manifest(&dir).is_ok()
-        {
-            return Ok(ResolvedOronoModel {
-                dir,
-                source: OcrModelSource::Bundled,
-            });
-        }
-    }
-    let cache_root = ctx.cache_dir.as_ref().ok_or_else(|| {
-        PdfukeiError::OcrModel(
-            "Could not determine OS cache directory; specify --ocr-model-dir explicitly"
-                .to_string(),
-        )
-    })?;
-    ensure_cached(cache_root, ctx, progress)
+    let (dir, source) = resolve_tiered_source(
+        ctx.explicit_dir.as_deref(),
+        ctx.env_dir.as_deref(),
+        &ctx.bundled_dirs,
+        ctx.cache_dir.as_deref(),
+        validate_explicit_or_env_dir,
+        |root| {
+            let dir = find_layout(root)?;
+            (validate_files(&dir).is_ok() && verify_optional_sha256_manifest(&dir).is_ok())
+                .then_some(dir)
+        },
+        |cache_root| ensure_cached(cache_root, ctx, progress),
+    )?;
+    Ok(ResolvedOronoModel { dir, source })
 }
 
 #[cfg(test)]

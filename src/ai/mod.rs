@@ -11,9 +11,13 @@ pub mod apple;
 pub mod heuristic;
 pub mod openai_compat;
 
+use std::path::PathBuf;
+
 use apple::AppleAdvisor;
 use heuristic::HeuristicAdvisor;
 pub use heuristic::refine_with_heuristic;
+use openai_compat::{NetworkReporter, OpenAiCompatAdvisor, OpenAiCompatConfig};
+use serde::Serialize;
 
 use crate::cli::CliAiProvider;
 use crate::{PdfukeiError, Result};
@@ -30,7 +34,11 @@ impl From<CliAiProvider> for AiProvider {
 }
 
 /// Metadata proposal for one document.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Serializes as camelCase for the GUI contract; [`Self::to_json`] exposes
+/// the documented snake_case CLI contract from the same field list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MetadataSuggestion {
     /// Filesystem-safe base name (no extension, no separators).
     pub suggested_filename: String,
@@ -47,13 +55,9 @@ pub struct MetadataSuggestion {
 impl MetadataSuggestion {
     /// Minimal JSON contract for `--suggest-metadata --format json`.
     pub fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({
-            "suggested_filename": self.suggested_filename,
-            "category": self.category,
-            "summary": self.summary,
-            "provider_used": self.provider_used,
-            "fallback_reason": self.fallback_reason,
-        })
+        crate::json_contract::snake_case_keys(
+            serde_json::to_value(self).expect("MetadataSuggestion is serializable"),
+        )
     }
 }
 
@@ -63,6 +67,78 @@ pub trait MetadataAdvisor {
     fn provider_name(&self) -> &'static str;
     /// Propose metadata for the sampled document `context`.
     fn suggest(&self, context: &str) -> Result<MetadataSuggestion>;
+}
+
+/// OpenAI-compatible endpoint settings for [`SuggestionRequest`].
+pub struct OpenAiCompatRequest {
+    pub base_url: Option<String>,
+    pub model: Option<String>,
+    pub api_key_env: String,
+    /// Session-memory key (GUI only); takes precedence when non-empty.
+    pub api_key_session: Option<String>,
+    pub timeout_secs: u64,
+    pub comm_log: Option<PathBuf>,
+    pub file_name: Option<String>,
+    pub reporter: NetworkReporter,
+}
+
+/// Frontend-independent request to produce one metadata suggestion.
+pub struct SuggestionRequest {
+    pub provider: AiProvider,
+    pub heuristic_refine: bool,
+    /// Required when `provider` is [`AiProvider::OpenAiCompat`].
+    pub openai: Option<OpenAiCompatRequest>,
+}
+
+/// Build the sampled context used for metadata suggestion from page texts.
+pub fn metadata_context(pages: &[String]) -> String {
+    let refs: Vec<&str> = pages.iter().map(String::as_str).collect();
+    heuristic::sample_context(&refs)
+}
+
+/// Resolve a metadata suggestion with the shared provider policy.
+///
+/// This is the single place where provider dispatch, OpenAI-compatible
+/// configuration, and heuristic post-processing are wired together so the
+/// CLI and GUI cannot drift.
+pub fn suggest_for_request(
+    context: &str,
+    request: &SuggestionRequest,
+) -> Result<MetadataSuggestion> {
+    match request.provider {
+        AiProvider::OpenAiCompat => {
+            let req = request.openai.as_ref().ok_or_else(|| {
+                PdfukeiError::AiMetadata(
+                    "openai-compat requires endpoint configuration".to_string(),
+                )
+            })?;
+            let config = match req.api_key_session.clone().filter(|key| !key.is_empty()) {
+                Some(key) => OpenAiCompatConfig::resolve_with_key(
+                    req.base_url.clone(),
+                    req.model.clone(),
+                    &key,
+                    req.timeout_secs,
+                    req.comm_log.clone(),
+                )?,
+                None => OpenAiCompatConfig::resolve(
+                    req.base_url.clone(),
+                    req.model.clone(),
+                    &req.api_key_env,
+                    req.timeout_secs,
+                    req.comm_log.clone(),
+                )?,
+            };
+            let advisor =
+                OpenAiCompatAdvisor::new(config, req.file_name.clone(), req.reporter.clone());
+            let suggestion = advisor.suggest(context)?;
+            Ok(if request.heuristic_refine {
+                refine_with_heuristic(suggestion, context)
+            } else {
+                suggestion
+            })
+        }
+        other => suggest_for_provider_with_options(other, context, request.heuristic_refine),
+    }
 }
 
 /// Backend selector for [`suggest_for_provider`], mirroring `--ai-provider`.
@@ -323,5 +399,55 @@ mod tests {
         assert_eq!(normalize_category("論文"), "論文・調査レポート");
         assert_eq!(normalize_category("その他"), "その他・一時保管");
         assert_eq!(normalize_category("invoice"), "その他・一時保管");
+    }
+
+    #[test]
+    fn suggest_for_request_uses_shared_provider_policy() {
+        let request = SuggestionRequest {
+            provider: AiProvider::Heuristic,
+            heuristic_refine: true,
+            openai: None,
+        };
+        let suggestion = suggest_for_request("請求書 2026年1月5日", &request).unwrap();
+        assert_eq!(suggestion.provider_used, "heuristic");
+    }
+
+    #[test]
+    fn suggest_for_request_openai_requires_endpoint_configuration() {
+        let request = SuggestionRequest {
+            provider: AiProvider::OpenAiCompat,
+            heuristic_refine: true,
+            openai: None,
+        };
+        assert!(suggest_for_request("本文", &request).is_err());
+    }
+
+    #[test]
+    fn metadata_context_uses_page_texts() {
+        let context = metadata_context(&["請求書".to_string(), "2026年1月5日".to_string()]);
+        assert!(context.contains("請求書"), "{context}");
+        assert!(context.contains("2026年1月5日"), "{context}");
+    }
+
+    #[test]
+    fn metadata_suggestion_serializes_camel_case_for_gui_and_snake_case_for_cli() {
+        let suggestion = MetadataSuggestion {
+            suggested_filename: "2026_試験".to_string(),
+            category: "試験・評価".to_string(),
+            summary: "要約".to_string(),
+            provider_used: "heuristic".to_string(),
+            fallback_reason: Some("reason".to_string()),
+        };
+        let camel = serde_json::to_value(&suggestion).unwrap();
+        assert_eq!(camel["suggestedFilename"], "2026_試験");
+        assert_eq!(camel["providerUsed"], "heuristic");
+        assert_eq!(camel["fallbackReason"], "reason");
+        assert!(camel.get("suggested_filename").is_none());
+
+        let snake = suggestion.to_json();
+        assert_eq!(snake["suggested_filename"], "2026_試験");
+        assert_eq!(snake["provider_used"], "heuristic");
+        assert_eq!(snake["fallback_reason"], "reason");
+        assert!(snake.get("suggestedFilename").is_none());
     }
 }
