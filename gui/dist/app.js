@@ -34,6 +34,13 @@ import {
   buildMeasurementContent,
   detectOsInfo,
 } from "./report.js";
+import {
+  actionShortLabel,
+  basename,
+  getEffectiveRtl,
+  getFilteredPages,
+  recalcInspectionCounts,
+} from "./queue.js";
 
 const tauri = window.__TAURI__;
 const invoke = tauri?.core?.invoke;
@@ -201,10 +208,6 @@ const staticOcrModelOptions = Array.from(el.optOcrModel?.options ?? [], (o) => [
 
 let reinspectTimer = null;
 
-function basename(path) {
-  return path.split(/[\\/]/).pop() || path;
-}
-
 function appendLog(text, kind = "keep") {
   if (kind === "error") {
     state.recentErrors.push(String(text));
@@ -227,12 +230,6 @@ function setActiveTab(tabName) {
   el.tabLogs.setAttribute("aria-selected", String(!isPreview));
   el.panelPreview.hidden = !isPreview;
   el.panelLogs.hidden = isPreview;
-}
-
-function getEffectiveRtl(item) {
-  if (state.options.directionMode === "rtl") return true;
-  if (state.options.directionMode === "ltr") return false;
-  return Boolean(item?.inspection?.effectiveRtl);
 }
 
 function syncOptionLabels() {
@@ -298,38 +295,6 @@ function updateDirectionStatus() {
   }
 }
 
-function recalcInspectionCounts(item) {
-  if (!item?.inspection) return;
-  let splitCount = 0;
-  let droppedCount = 0;
-  let outputPages = 0;
-  for (const pg of item.inspection.pages) {
-    const ov = item.overrides[pg.pageNumber];
-    if (ov === "split" || ov === "keep" || ov === "left" || ov === "right" || ov === "drop") {
-      pg.action = ov;
-      pg.manualOverride = ov;
-    } else {
-      pg.action = pg.autoAction;
-      pg.manualOverride = null;
-    }
-    pg.shouldSplit = pg.action === "split";
-    if (pg.action === "split") {
-      splitCount += 1;
-      outputPages += 2;
-    } else if (pg.action === "left" || pg.action === "right") {
-      droppedCount += 1;
-      outputPages += 1;
-    } else if (pg.action === "drop") {
-      droppedCount += 1;
-    } else {
-      outputPages += 1;
-    }
-  }
-  item.inspection.splitCount = splitCount;
-  item.inspection.droppedCount = droppedCount;
-  item.inspection.outputPages = outputPages;
-}
-
 function renderQueue() {
   el.queueCount.textContent = `(${state.queue.length})`;
   el.btnClearQueue.disabled = state.queue.length === 0 || state.busy;
@@ -393,7 +358,7 @@ function renderQueue() {
     } else if (item.status === "done" && item.inspection) {
       meta.textContent = `完了: ${item.inspection.inputPages}p → ${item.inspection.outputPages}p${ovNote}${textNote}`;
     } else if (item.inspection) {
-      const dirTag = getEffectiveRtl(item) ? "右開き" : "左開き";
+      const dirTag = getEffectiveRtl(item, state.options.directionMode) ? "右開き" : "左開き";
       meta.textContent = `${item.inspection.inputPages}p → ${item.inspection.outputPages}p (${dirTag}${ovNote})${textNote}`;
     } else {
       meta.textContent = "待機中";
@@ -569,32 +534,6 @@ async function inspectItem(item) {
   updateDirectionStatus();
 }
 
-function getFilteredPages(inspection) {
-  if (!inspection) return [];
-  if (state.filter === "split") {
-    return inspection.pages.filter((p) => p.shouldSplit);
-  }
-  if (state.filter === "keep") {
-    return inspection.pages.filter((p) => !p.shouldSplit);
-  }
-  return inspection.pages;
-}
-
-function actionShortLabel(action) {
-  switch (action) {
-    case "split":
-      return "2分割";
-    case "left":
-      return "左のみ";
-    case "right":
-      return "右のみ";
-    case "drop":
-      return "削除";
-    default:
-      return "単ページ";
-  }
-}
-
 function updatePreviewControls() {
   const item = state.queue.find((q) => q.path === state.selectedPath);
   if (!item || !item.inspection) {
@@ -604,13 +543,13 @@ function updatePreviewControls() {
 
   recalcInspectionCounts(item);
   const ins = item.inspection;
-  const dirLabel = getEffectiveRtl(item) ? "右開き" : "左開き";
+  const dirLabel = getEffectiveRtl(item, state.options.directionMode) ? "右開き" : "左開き";
   const dropNote = ins.droppedCount > 0 ? ` / 削除 ${ins.droppedCount}件` : "";
   el.summaryStrip.hidden = false;
   el.summaryFile.textContent = ins.fileName;
   el.summaryCounts.textContent = `${ins.inputPages}ページ → ${ins.outputPages}ページ（見開き ${ins.splitCount}件${dropNote} / ${dirLabel}）`;
 
-  const filtered = getFilteredPages(ins);
+  const filtered = getFilteredPages(ins, state.filter);
   el.pageFilterGroup.disabled = false;
   el.pageSelect.innerHTML = "";
 
@@ -778,7 +717,7 @@ function updateSplitOverlay(item, pageInfo) {
     el.badgeLeft.textContent = "削除・左";
     el.badgeLeft.classList.add("is-dropped");
     el.badgeRight.textContent = "出力・右";
-  } else if (getEffectiveRtl(item)) {
+  } else if (getEffectiveRtl(item, state.options.directionMode)) {
     el.badgeLeft.textContent = "出力 2・左";
     el.badgeRight.textContent = "出力 1・右";
   } else {
@@ -791,7 +730,7 @@ async function loadCurrentPagePreview() {
   const item = state.queue.find((q) => q.path === state.selectedPath);
   if (!item || !item.inspection || !invoke) return;
 
-  const filtered = getFilteredPages(item.inspection);
+  const filtered = getFilteredPages(item.inspection, state.filter);
   const pageInfo = filtered.find((p) => p.pageNumber === state.currentPage);
   if (!pageInfo) return;
 
@@ -1470,7 +1409,7 @@ function wireEvents() {
   const stepPage = (delta) => {
     const item = state.queue.find((q) => q.path === state.selectedPath);
     if (!item?.inspection) return;
-    const filtered = getFilteredPages(item.inspection);
+    const filtered = getFilteredPages(item.inspection, state.filter);
     const idx = filtered.findIndex((p) => p.pageNumber === state.currentPage);
     const next = filtered[idx + delta];
     if (!next) return;
@@ -1577,7 +1516,7 @@ function collectReportVerdict() {
     splitCount: ins.splitCount ?? ins.split_count ?? 0,
     droppedCount: ins.droppedCount ?? ins.dropped_count ?? 0,
     outputPages: ins.outputPages ?? ins.output_pages ?? 0,
-    effectiveRtl: getEffectiveRtl(item),
+    effectiveRtl: getEffectiveRtl(item, state.options.directionMode),
     directionReason: ins.directionReason ?? ins.direction_reason ?? "",
     reasonCounts,
   };
