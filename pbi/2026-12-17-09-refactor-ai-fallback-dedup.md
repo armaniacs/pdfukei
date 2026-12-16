@@ -1,6 +1,6 @@
 # PBI: AI フォールバックとヒューリスティック補正の重複を整理する
 
-ステータス: READY
+ステータス: DONE
 
 優先度: 順位9 / RICE 4.0（Reach 4 × Impact 1 × Conf 1.0 / Effort 1）
 依存: 02 完了後（`src/ai/mod.rs` を共有）
@@ -37,11 +37,11 @@ Scenario: ヒューリスティック補正が OpenAI 互換・Apple の両経�
 
 ## 受け入れ基準
 
-- [ ] `suggest_with_fallback` の `None` 側・`Some(Err)` 側で重複しているヒューリスティック呼び出しと `expect` を共通ヘルパー（またはローカル関数）にまとめる
-- [ ] `suggest_for_request` と `suggest_for_provider_with_options` で重複している `refine_with_heuristic` 適用条件を 1 箇所に寄せる
-- [ ] 既存の `auto_uses_apple_when_it_succeeds` / `auto_falls_back_with_reason_when_apple_fails` / `auto_falls_back_with_reason_when_apple_missing` テストが通る
-- [ ] `heuristic_refine` の有無による挙動のテストを必要に応じて追加する
-- [ ] `make ci` が通る
+- [x] `suggest_with_fallback` の `None` 側・`Some(Err)` 側で重複しているヒューリスティック呼び出しと `expect` を共通ヘルパー（またはローカル関数）にまとめる
+- [x] `suggest_for_request` と `suggest_for_provider_with_options` で重複している `refine_with_heuristic` 適用条件を 1 箇所に寄せる
+- [x] 既存の `auto_uses_apple_when_it_succeeds` / `auto_falls_back_with_reason_when_apple_fails` / `auto_falls_back_with_reason_when_apple_missing` テストが通る
+- [x] `heuristic_refine` の有無による挙動のテストを必要に応じて追加する
+- [x] `make ci` が通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -99,9 +99,9 @@ sed -n '278,320p' src/ai/mod.rs
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `make ci` が通る
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `make ci` が通る
 - [ ] コードレビュー完了
-- [ ] リファクタリング完了
-- [ ] ドキュメント更新済み（必要な場合）
+- [x] リファクタリング完了
+- [x] ドキュメント更新済み（必要な場合）
