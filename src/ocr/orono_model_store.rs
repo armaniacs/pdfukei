@@ -318,6 +318,31 @@ mod tests {
     }
 
     #[test]
+    fn explicit_dir_sha256sums_rejects_parent_dir_traversal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tmp.path().join("outside.txt");
+        std::fs::write(&outside, b"orono-outside-secret").unwrap();
+        let outside_hex = compute_file_sha256_hex(&outside).unwrap();
+
+        let dir = tmp.path().join("model");
+        populate(&dir, b"payload");
+        std::fs::write(
+            dir.join("SHA256SUMS"),
+            format!("{outside_hex}  ../outside.txt\n"),
+        )
+        .unwrap();
+        let mut c = ctx(tmp.path());
+        c.explicit_dir = Some(dir);
+        let err = resolve_orono_model_dir(&c).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("Invalid path"), "{msg}");
+        assert!(
+            !msg.to_ascii_lowercase().contains(&outside_hex),
+            "outside hash leaked: {msg}"
+        );
+    }
+
+    #[test]
     fn missing_explicit_dir_is_reported() {
         let tmp = tempfile::tempdir().unwrap();
         let mut c = ctx(tmp.path());
