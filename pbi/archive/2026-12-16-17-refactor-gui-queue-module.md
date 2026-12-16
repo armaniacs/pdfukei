@@ -1,6 +1,6 @@
 # PBI: GUI のキュー・検査判定ロジックを DOM 非依存モジュールへ抽出し振る舞いテストを追加する
 
-ステータス: READY
+ステータス: DONE
 
 優先度: 順位2 / RICE 3.0（Reach 6 × Impact 1 × Conf 1.0 / Effort 2）
 依存: なし
@@ -97,4 +97,4 @@ grep -rn "readFileSync.*app.js" gui/tests/
 - [x] 受け入れ基準の全項目を満たす
 - [x] `make ci` が通る
 - [x] ドキュメント（必要な場合）を更新済み
-- [ ] コードレビュー完了
+- [x] コードレビュー完了
