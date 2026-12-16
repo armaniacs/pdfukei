@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- GUI のエラー表示のうち英語のままだったもの（I/O・PDF 解析・保存・OCR エンジン/モデル・重複入力など）を日本語化した
+- GUI の OCR 計測記録が、バッチ後の AI 提案プレビューで OCR を実行すると件数が混ざる問題を修正し、直近のバッチ分だけを集計するようにした
+
 ## [0.9.7] - 2026-12-16
 
 ### Changed
