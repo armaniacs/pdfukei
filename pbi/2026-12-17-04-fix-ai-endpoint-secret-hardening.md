@@ -1,6 +1,6 @@
 # PBI: AI エンドポイント URL と秘密情報の扱いを強化する
 
-ステータス: READY
+ステータス: DONE
 
 優先度: 順位4 / RICE 8.1（Reach 6 × Impact 3 × Conf 0.9 / Effort 2）
 依存: 01 完了後（`src/ai/openai_compat.rs` を共有）
@@ -37,12 +37,12 @@ Scenario: API キーがデバッグ出力や通信ログに出ない
 
 ## 受け入れ基準
 
-- [ ] `normalize_base_url` が userinfo（`@`）・query（`?`）・fragment（`#`）を含む URL を拒否する
-- [ ] `http://` はループバックホスト（`localhost`, `127.0.0.1`, `[::1]` 等）のみ許可し、それ以外は https を要求する
-- [ ] `OpenAiCompatConfig` の `Debug` 実装で `api_key` を伏せる（`[REDACTED]` 等）
-- [ ] 通信ログ・エラー表示に URL の資格情報や API キーが含まれない（`mask_secrets` の対象に URL も含める）
-- [ ] 既存のローカル HTTP サーバを使う統合テストが通り、`http://h/v1` 等の既存テストは新しい規則に合わせて更新される
-- [ ] `make ci` が通る
+- [x] `normalize_base_url` が userinfo（`@`）・query（`?`）・fragment（`#`）を含む URL を拒否する
+- [x] `http://` はループバックホスト（`localhost`, `127.0.0.1`, `[::1]` 等）のみ許可し、それ以外は https を要求する
+- [x] `OpenAiCompatConfig` の `Debug` 実装で `api_key` を伏せる（`[REDACTED]` 等）
+- [x] 通信ログ・エラー表示に URL の資格情報や API キーが含まれない（`mask_secrets` の対象に URL も含める）
+- [x] 既存のローカル HTTP サーバを使う統合テストが通り、`http://h/v1` 等の既存テストは新しい規則に合わせて更新される
+- [x] `make ci` が通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -105,9 +105,9 @@ rg -n "normalize_base_url|derive\(Debug|api_key|endpoint_url|mask_secrets" src/a
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `make ci` が通る
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `make ci` が通る
 - [ ] コードレビュー完了
-- [ ] リファクタリング完了
-- [ ] ドキュメント更新済み（必要な場合）
+- [x] リファクタリング完了
+- [ ] ドキュメント更新済み（必要な場合） — README/CHANGELOG は本タスクの編集対象外のため未変更
