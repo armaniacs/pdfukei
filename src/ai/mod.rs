@@ -231,6 +231,13 @@ pub(crate) fn parse_model_json(raw: &str) -> Result<(String, String, String)> {
     let end = raw
         .rfind('}')
         .ok_or_else(|| PdfukeiError::AiMetadata(format!("model output is not JSON: {raw}")))?;
+    // `{` and `}` are single-byte ASCII, so both offsets are valid UTF-8
+    // boundaries; reject inverted ("}{") or empty spans before slicing.
+    if start >= end {
+        return Err(PdfukeiError::AiMetadata(format!(
+            "model output is not JSON: {raw}"
+        )));
+    }
     let value: serde_json::Value = serde_json::from_str(&raw[start..=end])
         .map_err(|e| PdfukeiError::AiMetadata(format!("model JSON unparseable: {e}")))?;
     let get = |key: &str| {
@@ -427,6 +434,47 @@ mod tests {
         let context = metadata_context(&["請求書".to_string(), "2026年1月5日".to_string()]);
         assert!(context.contains("請求書"), "{context}");
         assert!(context.contains("2026年1月5日"), "{context}");
+    }
+
+    #[test]
+    fn parse_model_json_rejects_inverted_braces_without_panicking() {
+        for raw in ["}{", "}text{", "} 説明 {"] {
+            let err = parse_model_json(raw).expect_err(raw);
+            assert!(
+                matches!(&err, PdfukeiError::AiMetadata(msg) if msg.starts_with("model output is not JSON:")),
+                "unexpected error for {raw:?}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_model_json_rejects_missing_braces_without_panicking() {
+        for raw in ["{", "}", ""] {
+            let err = parse_model_json(raw).expect_err(raw);
+            assert!(
+                matches!(&err, PdfukeiError::AiMetadata(msg) if msg.starts_with("model output is not JSON:")),
+                "unexpected error for {raw:?}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_model_json_extracts_bare_and_fenced_json() {
+        let bare =
+            r#"{"suggested_filename": "2026_請求書", "category": "会計・経理", "summary": "要約"}"#;
+        assert_eq!(
+            parse_model_json(bare).unwrap(),
+            (
+                "2026_請求書".to_string(),
+                "会計・経理".to_string(),
+                "要約".to_string()
+            )
+        );
+        let fenced = format!("```json\n{bare}\n```");
+        assert_eq!(
+            parse_model_json(&fenced).unwrap(),
+            parse_model_json(bare).unwrap()
+        );
     }
 
     #[test]
