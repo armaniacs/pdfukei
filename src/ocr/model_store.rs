@@ -352,6 +352,106 @@ pub(crate) fn download_asset_with_progress(
     download_and_verify_atomic(agent, url, target, expected_sha256, hook_ref)
 }
 
+/// Common pre-check for an explicit or environment-specified model directory:
+/// exists, is a directory, and passes the optional `SHA256SUMS` manifest.
+pub(crate) fn ensure_explicit_dir_root(root: &Path, label: &str) -> Result<()> {
+    if !root.exists() {
+        return Err(PdfukeiError::OcrModel(format!(
+            "{label} directory '{}' does not exist",
+            root.display()
+        )));
+    }
+    if !root.is_dir() {
+        return Err(PdfukeiError::OcrModel(format!(
+            "{label} path '{}' is not a directory",
+            root.display()
+        )));
+    }
+    verify_optional_sha256_manifest(root)
+}
+
+/// Shared tier order: explicit dir -> env dir -> bundled dirs -> OS cache.
+///
+/// Explicit/env failures propagate (strict: never fall back); bundled
+/// candidates are tried in order and skipped when invalid.
+pub(crate) fn resolve_tiered_source<T>(
+    explicit_dir: Option<&Path>,
+    env_dir: Option<&Path>,
+    bundled_dirs: &[PathBuf],
+    cache_dir: Option<&Path>,
+    mut resolve_explicit: impl FnMut(&Path, &str) -> Result<T>,
+    mut resolve_bundled: impl FnMut(&Path) -> Option<T>,
+    resolve_cache: impl FnOnce(&Path) -> Result<T>,
+) -> Result<(T, OcrModelSource)> {
+    if let Some(dir) = explicit_dir {
+        return Ok((
+            resolve_explicit(dir, "--ocr-model-dir")?,
+            OcrModelSource::ExplicitDir,
+        ));
+    }
+    if let Some(dir) = env_dir {
+        return Ok((
+            resolve_explicit(dir, ENV_OCR_MODEL_DIR)?,
+            OcrModelSource::EnvDir,
+        ));
+    }
+    for bundled_root in bundled_dirs {
+        if let Some(value) = resolve_bundled(bundled_root) {
+            return Ok((value, OcrModelSource::Bundled));
+        }
+    }
+    let cache_root = cache_dir.ok_or_else(|| {
+        PdfukeiError::OcrModel(
+            "Could not determine OS cache directory; specify --ocr-model-dir explicitly"
+                .to_string(),
+        )
+    })?;
+    Ok((resolve_cache(cache_root)?, OcrModelSource::Cache))
+}
+
+/// Verify one cached asset or download it (shared offline + atomic SHA-256 rules).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn ensure_cached_asset(
+    target_path: &Path,
+    url: &str,
+    expected_sha256: &str,
+    allow_download: bool,
+    agent: &mut Option<ureq::Agent>,
+    file_index: usize,
+    file_count: usize,
+    progress: Option<ModelProgressFn<'_>>,
+) -> Result<()> {
+    if target_path.is_file()
+        && let Ok(actual) = compute_file_sha256_hex(target_path)
+        && actual.eq_ignore_ascii_case(expected_sha256)
+    {
+        return Ok(());
+    }
+    if !allow_download {
+        return Err(PdfukeiError::OcrModel(format!(
+            "Cached OCR model file '{}' is missing or unverified and offline mode is active",
+            target_path.display()
+        )));
+    }
+    let parent = target_path.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent).map_err(|e| {
+        PdfukeiError::OcrModel(format!(
+            "Failed to create model cache directory '{}': {e}",
+            parent.display()
+        ))
+    })?;
+    let http = agent.get_or_insert_with(|| build_http_agent(Duration::from_secs(120)));
+    download_asset_with_progress(
+        http,
+        url,
+        target_path,
+        expected_sha256,
+        file_index,
+        file_count,
+        progress,
+    )
+}
+
 /// Resolve PP-OCRv6 `det` and `rec` model directories following the strict 3-tier order.
 pub fn resolve_model_paths(
     variant: OcrModelVariant,
@@ -366,52 +466,26 @@ pub fn resolve_model_paths_with_progress(
     ctx: &ModelStoreContext,
     progress: Option<ModelProgressFn<'_>>,
 ) -> Result<ResolvedModelPaths> {
-    // Tier 1a: Explicit `--ocr-model-dir` (strict: never fall back on failure)
-    if let Some(ref dir) = ctx.explicit_dir {
-        let (det_dir, rec_dir) = validate_explicit_or_env_dir(dir, variant, "--ocr-model-dir")?;
-        return Ok(ResolvedModelPaths {
-            variant,
-            source: OcrModelSource::ExplicitDir,
-            det_dir,
-            rec_dir,
-        });
-    }
-
-    // Tier 1b: `PDFUKEI_OCR_MODEL_DIR` env var (strict: never fall back on failure)
-    if let Some(ref dir) = ctx.env_dir {
-        let (det_dir, rec_dir) = validate_explicit_or_env_dir(dir, variant, ENV_OCR_MODEL_DIR)?;
-        return Ok(ResolvedModelPaths {
-            variant,
-            source: OcrModelSource::EnvDir,
-            det_dir,
-            rec_dir,
-        });
-    }
-
-    // Tier 2: Bundled resource directory beside executable
-    for bundled_root in &ctx.bundled_dirs {
-        if let Some((det_dir, rec_dir)) = find_variant_layout_in_root(bundled_root, variant, false)
-            && validate_stage_files(&det_dir, &rec_dir).is_ok()
-            && verify_optional_sha256_manifest(bundled_root).is_ok()
-        {
-            return Ok(ResolvedModelPaths {
-                variant,
-                source: OcrModelSource::Bundled,
-                det_dir,
-                rec_dir,
-            });
-        }
-    }
-
-    // Tier 3: OS standard cache directory (with verified on-demand download)
-    let cache_root = ctx.cache_dir.as_ref().ok_or_else(|| {
-        PdfukeiError::OcrModel(
-            "Could not determine OS cache directory; specify --ocr-model-dir explicitly"
-                .to_string(),
-        )
-    })?;
-
-    ensure_cached_official_model(cache_root, variant, ctx, progress)
+    let ((det_dir, rec_dir), source) = resolve_tiered_source(
+        ctx.explicit_dir.as_deref(),
+        ctx.env_dir.as_deref(),
+        &ctx.bundled_dirs,
+        ctx.cache_dir.as_deref(),
+        |root, label| validate_explicit_or_env_dir(root, variant, label),
+        |bundled_root| {
+            let (det_dir, rec_dir) = find_variant_layout_in_root(bundled_root, variant, false)?;
+            (validate_stage_files(&det_dir, &rec_dir).is_ok()
+                && verify_optional_sha256_manifest(bundled_root).is_ok())
+            .then_some((det_dir, rec_dir))
+        },
+        |cache_root| ensure_cached_official_model(cache_root, variant, ctx, progress),
+    )?;
+    Ok(ResolvedModelPaths {
+        variant,
+        source,
+        det_dir,
+        rec_dir,
+    })
 }
 
 fn validate_explicit_or_env_dir(
@@ -419,20 +493,7 @@ fn validate_explicit_or_env_dir(
     variant: OcrModelVariant,
     label: &str,
 ) -> Result<(PathBuf, PathBuf)> {
-    if !root.exists() {
-        return Err(PdfukeiError::OcrModel(format!(
-            "{label} directory '{}' does not exist",
-            root.display()
-        )));
-    }
-    if !root.is_dir() {
-        return Err(PdfukeiError::OcrModel(format!(
-            "{label} path '{}' is not a directory",
-            root.display()
-        )));
-    }
-
-    verify_optional_sha256_manifest(root)?;
+    ensure_explicit_dir_root(root, label)?;
 
     let (det_dir, rec_dir) = find_variant_layout_in_root(root, variant, true).ok_or_else(|| {
         PdfukeiError::OcrModel(format!(
@@ -553,7 +614,7 @@ fn ensure_cached_official_model(
     variant: OcrModelVariant,
     ctx: &ModelStoreContext,
     progress: Option<ModelProgressFn<'_>>,
-) -> Result<ResolvedModelPaths> {
+) -> Result<(PathBuf, PathBuf)> {
     let base_url = ctx.download_base_url.trim_end_matches('/');
     let mut agent: Option<ureq::Agent> = None;
     let assets = variant.official_assets();
@@ -565,41 +626,17 @@ fn ensure_cached_official_model(
             .as_ref()
             .and_then(|m| m.get(&key).map(String::as_str))
             .unwrap_or(asset.sha256_hex);
-
-        let target_dir = cache_root.join(asset.repo_dir);
-        let target_path = target_dir.join(asset.file_name);
-
-        if target_path.is_file()
-            && let Ok(actual) = compute_file_sha256_hex(&target_path)
-            && actual.eq_ignore_ascii_case(expected_sha)
-        {
-            continue;
-        }
-
-        if !ctx.allow_download {
-            return Err(PdfukeiError::OcrModel(format!(
-                "Cached OCR model file '{}' is missing or unverified and offline mode is active",
-                target_path.display()
-            )));
-        }
-
-        std::fs::create_dir_all(&target_dir).map_err(|e| {
-            PdfukeiError::OcrModel(format!(
-                "Failed to create model cache directory '{}': {e}",
-                target_dir.display()
-            ))
-        })?;
-
-        let http = agent.get_or_insert_with(|| build_http_agent(Duration::from_secs(120)));
+        let target_path = cache_root.join(asset.repo_dir).join(asset.file_name);
         let url = format!(
             "{base_url}/{}/resolve/main/{}",
             asset.repo_dir, asset.file_name
         );
-        download_asset_with_progress(
-            http,
-            &url,
+        ensure_cached_asset(
             &target_path,
+            &url,
             expected_sha,
+            ctx.allow_download,
+            &mut agent,
             file_index,
             assets.len(),
             progress,
@@ -610,12 +647,7 @@ fn ensure_cached_official_model(
     let rec_dir = cache_root.join(variant.official_rec_dir_name());
     validate_stage_files(&det_dir, &rec_dir)?;
 
-    Ok(ResolvedModelPaths {
-        variant,
-        source: OcrModelSource::Cache,
-        det_dir,
-        rec_dir,
-    })
+    Ok((det_dir, rec_dir))
 }
 
 /// Build a Pure Rust `ureq::Agent` backed by `rustls` + `ring` (avoiding `aws-lc-rs` CMake/NASM
