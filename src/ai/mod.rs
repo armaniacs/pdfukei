@@ -14,6 +14,7 @@ pub mod openai_compat;
 use apple::AppleAdvisor;
 use heuristic::HeuristicAdvisor;
 pub use heuristic::refine_with_heuristic;
+use serde::Serialize;
 
 use crate::cli::CliAiProvider;
 use crate::{PdfukeiError, Result};
@@ -30,7 +31,11 @@ impl From<CliAiProvider> for AiProvider {
 }
 
 /// Metadata proposal for one document.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Serializes as camelCase for the GUI contract; [`Self::to_json`] exposes
+/// the documented snake_case CLI contract from the same field list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MetadataSuggestion {
     /// Filesystem-safe base name (no extension, no separators).
     pub suggested_filename: String,
@@ -47,13 +52,9 @@ pub struct MetadataSuggestion {
 impl MetadataSuggestion {
     /// Minimal JSON contract for `--suggest-metadata --format json`.
     pub fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({
-            "suggested_filename": self.suggested_filename,
-            "category": self.category,
-            "summary": self.summary,
-            "provider_used": self.provider_used,
-            "fallback_reason": self.fallback_reason,
-        })
+        crate::json_contract::snake_case_keys(
+            serde_json::to_value(self).expect("MetadataSuggestion is serializable"),
+        )
     }
 }
 
@@ -323,5 +324,27 @@ mod tests {
         assert_eq!(normalize_category("論文"), "論文・調査レポート");
         assert_eq!(normalize_category("その他"), "その他・一時保管");
         assert_eq!(normalize_category("invoice"), "その他・一時保管");
+    }
+
+    #[test]
+    fn metadata_suggestion_serializes_camel_case_for_gui_and_snake_case_for_cli() {
+        let suggestion = MetadataSuggestion {
+            suggested_filename: "2026_試験".to_string(),
+            category: "試験・評価".to_string(),
+            summary: "要約".to_string(),
+            provider_used: "heuristic".to_string(),
+            fallback_reason: Some("reason".to_string()),
+        };
+        let camel = serde_json::to_value(&suggestion).unwrap();
+        assert_eq!(camel["suggestedFilename"], "2026_試験");
+        assert_eq!(camel["providerUsed"], "heuristic");
+        assert_eq!(camel["fallbackReason"], "reason");
+        assert!(camel.get("suggested_filename").is_none());
+
+        let snake = suggestion.to_json();
+        assert_eq!(snake["suggested_filename"], "2026_試験");
+        assert_eq!(snake["provider_used"], "heuristic");
+        assert_eq!(snake["fallback_reason"], "reason");
+        assert!(snake.get("suggestedFilename").is_none());
     }
 }

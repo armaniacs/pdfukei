@@ -31,7 +31,10 @@ use pdfukei::ocr::{
 use pdfukei::pdf_text::{
     TextEmbedMode, embed_transparent_text_layer, extract_document_text, page_text_presence,
 };
-use pdfukei::preview::{inspect_pdf_file as core_inspect_pdf, render_page_preview_png};
+use pdfukei::preview::{
+    InspectResponseDto, TextLayerSummaryDto, inspect_pdf_file as core_inspect_pdf,
+    render_page_preview_png,
+};
 use pdfukei::splitter::{SplitOptions, save_split_document, split_pdf_bytes};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
@@ -211,29 +214,6 @@ fn parse_gui_ai_provider(raw: &str) -> Result<AiProvider, String> {
         other => Err(format!(
             "AIプロバイダ名が不正です: {other}（auto / apple / heuristic / openai-compat を指定してください）"
         )),
-    }
-}
-
-/// Metadata suggestion DTO (camelCase for the frontend).
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct MetadataDto {
-    suggested_filename: String,
-    category: String,
-    summary: String,
-    provider_used: String,
-    fallback_reason: Option<String>,
-}
-
-impl From<&MetadataSuggestion> for MetadataDto {
-    fn from(value: &MetadataSuggestion) -> Self {
-        Self {
-            suggested_filename: value.suggested_filename.clone(),
-            category: value.category.clone(),
-            summary: value.summary.clone(),
-            provider_used: value.provider_used.clone(),
-            fallback_reason: value.fallback_reason.clone(),
-        }
     }
 }
 
@@ -432,59 +412,6 @@ impl GuiSplitOptions {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct PageInspectionDto {
-    page_number: usize,
-    display_width: f64,
-    display_height: f64,
-    aspect_ratio: f64,
-    rotation_degrees: i64,
-    should_split: bool,
-    auto_should_split: bool,
-    action: &'static str,
-    auto_action: &'static str,
-    whole_page_blank: bool,
-    left_half_blank: bool,
-    right_half_blank: bool,
-    manual_override: Option<&'static str>,
-    reason_code: &'static str,
-    reason_text: String,
-    log_line: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct InspectResponse {
-    path: String,
-    file_name: String,
-    input_pages: usize,
-    split_count: usize,
-    dropped_count: usize,
-    output_pages: usize,
-    detected_direction: &'static str,
-    effective_rtl: bool,
-    direction_reason: String,
-    pages: Vec<PageInspectionDto>,
-    text_layer: Option<TextLayerSummaryDto>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TextLayerPageDto {
-    output_page_number: usize,
-    source_input_page: usize,
-    has_text_layer: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TextLayerSummaryDto {
-    pages_with_text: usize,
-    total_output_pages: usize,
-    pages: Vec<TextLayerPageDto>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 struct PreviewResponse {
     page_number: usize,
     width: u32,
@@ -595,7 +522,7 @@ struct FileProcessResult {
     effective_rtl: bool,
     direction_reason: String,
     logs: Vec<String>,
-    metadata: Option<MetadataDto>,
+    metadata: Option<MetadataSuggestion>,
 }
 
 impl FileProcessResult {
@@ -631,68 +558,25 @@ async fn inspect_pdf_file(
     path: String,
     options: GuiSplitOptions,
     page_overrides: Option<BTreeMap<usize, String>>,
-) -> Result<InspectResponse, String> {
+) -> Result<InspectResponseDto, String> {
     let overrides = parse_page_overrides(page_overrides)?;
     let core_opts = options.to_core(overrides)?;
     tauri::async_runtime::spawn_blocking(move || {
         let p = PathBuf::from(&path);
         let inspection = core_inspect_pdf(&p, &core_opts).map_err(|e| format!("{e:#}"))?;
-        let pages = inspection
-            .pages
-            .into_iter()
-            .map(|pg| PageInspectionDto {
-                page_number: pg.page_number,
-                display_width: pg.display_width,
-                display_height: pg.display_height,
-                aspect_ratio: pg.aspect_ratio,
-                rotation_degrees: pg.rotation_degrees,
-                should_split: pg.should_split,
-                auto_should_split: pg.auto_should_split,
-                action: pg.action,
-                auto_action: pg.auto_action,
-                whole_page_blank: pg.whole_page_blank,
-                left_half_blank: pg.left_half_blank,
-                right_half_blank: pg.right_half_blank,
-                manual_override: pg.manual_override.map(PageOverride::as_code),
-                reason_code: pg.reason_code,
-                reason_text: pg.reason_text,
-                log_line: pg.log_line,
-            })
-            .collect();
         let text_layer = std::fs::read(&p)
             .ok()
             .and_then(|raw| split_pdf_bytes(raw, &core_opts).ok())
             .map(|(doc, report)| {
-                let pages: Vec<TextLayerPageDto> = page_text_presence(&doc, &report.output_layout)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|pg| pg.has_text_layer)
-                    .map(|pg| TextLayerPageDto {
-                        output_page_number: pg.output_page_number,
-                        source_input_page: pg.source_input_page,
-                        has_text_layer: true,
-                    })
-                    .collect();
-                let total = report.output_layout.len();
-                TextLayerSummaryDto {
-                    pages_with_text: pages.len(),
-                    total_output_pages: total,
-                    pages,
-                }
+                let pages = page_text_presence(&doc, &report.output_layout).unwrap_or_default();
+                TextLayerSummaryDto::from_pages(&pages)
             });
-        Ok(InspectResponse {
-            file_name: file_name_of(&p),
+        Ok(InspectResponseDto::new(
             path,
-            input_pages: inspection.input_pages,
-            split_count: inspection.split_count,
-            dropped_count: inspection.dropped_count,
-            output_pages: inspection.output_pages,
-            detected_direction: inspection.detected_direction.code(),
-            effective_rtl: inspection.effective_rtl,
-            direction_reason: inspection.direction_reason,
-            pages,
+            file_name_of(&p),
+            &inspection,
             text_layer,
-        })
+        ))
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))?
@@ -908,7 +792,7 @@ struct FileSuccess {
 
 /// Suggestion attached to a processed file (internal).
 struct FileMetadata {
-    suggestion: MetadataDto,
+    suggestion: MetadataSuggestion,
     output_path: String,
     renamed: bool,
 }
@@ -1133,7 +1017,6 @@ fn process_single_file(
             format!("AIメタデータを書き込んでいます: {file_name}"),
         );
         embed_ai_metadata(&mut doc, &suggestion);
-        let dto = MetadataDto::from(&suggestion);
         let rename_override = ai_opts
             .rename_overrides
             .as_ref()
@@ -1153,7 +1036,7 @@ fn process_single_file(
             RenameAction::KeepDefault => (default_output.to_string_lossy().to_string(), false),
         };
         metadata = Some(FileMetadata {
-            suggestion: dto,
+            suggestion,
             output_path: output_path.clone(),
             renamed,
         });
@@ -1318,7 +1201,7 @@ fn suggest_metadata_impl(
     options: GuiSplitOptions,
     page_overrides: Option<BTreeMap<usize, String>>,
     suggest: &GuiSuggestOptions,
-) -> Result<MetadataDto, String> {
+) -> Result<MetadataSuggestion, String> {
     let overrides = parse_page_overrides(page_overrides)?;
     let mut core_opts = options.to_core(overrides)?;
     if let Some(ref ocr_opts_gui) = suggest.ocr {
@@ -1433,7 +1316,7 @@ fn suggest_metadata_impl(
         other => suggest_for_provider_with_options(other, &context, suggest.heuristic_refine)
             .map_err(|e| format!("{e:#}"))?,
     };
-    Ok(MetadataDto::from(&suggestion))
+    Ok(suggestion)
 }
 
 /// Preview a metadata suggestion for one file (no output is written).
@@ -1444,7 +1327,7 @@ async fn suggest_metadata(
     options: GuiSplitOptions,
     page_overrides: Option<BTreeMap<usize, String>>,
     suggest: GuiSuggestOptions,
-) -> Result<MetadataDto, String> {
+) -> Result<MetadataSuggestion, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let result = suggest_metadata_impl(Some(&app), &path, options, page_overrides, &suggest);
         let stage = if result.is_ok() { "done" } else { "error" };
@@ -2010,7 +1893,7 @@ mod tests {
             supported: "tiny".to_string(),
         });
         assert!(msg.contains("orono-tiny"), "{msg}");
-        assert!(msg.contains("supported: tiny"), "{msg}");
+        assert!(msg.contains("対応モデル: tiny"), "{msg}");
         assert!(!msg.contains("small / medium"), "{msg}");
     }
 
@@ -2268,7 +2151,7 @@ mod tests {
         let dto = TextLayerSummaryDto {
             pages_with_text: 2,
             total_output_pages: 4,
-            pages: vec![TextLayerPageDto {
+            pages: vec![pdfukei::preview::TextLayerPageDto {
                 output_page_number: 1,
                 source_input_page: 1,
                 has_text_layer: true,

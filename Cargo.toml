@@ -40,6 +40,7 @@ orono-tiny = "=0.2.4"
 pure-onnx-ocr = "0.3.2"
 rayon = "1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 thiserror = "2"

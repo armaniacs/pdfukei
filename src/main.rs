@@ -445,7 +445,8 @@ fn run_batch(
                         insp_json["metadata"] = meta.to_json();
                     }
                     if let Some(ref pages) = text_layer {
-                        insp_json["text_layer"] = text_layer_json(pages);
+                        insp_json["text_layer"] =
+                            pdfukei::preview::text_layer_summary_to_json(pages);
                     }
                     results.push(serde_json::json!({
                         "input": input.to_string_lossy(),
@@ -615,19 +616,6 @@ fn embed_and_save(
     Ok(())
 }
 
-/// Machine-readable embedded-text presence object for dry-run JSON output.
-fn text_layer_json(pages: &[TextLayerPage]) -> serde_json::Value {
-    serde_json::json!({
-        "pages_with_text": pages.iter().filter(|p| p.has_text_layer).count(),
-        "total_output_pages": pages.len(),
-        "pages": pages.iter().filter(|p| p.has_text_layer).map(|p| serde_json::json!({
-            "output_page_number": p.output_page_number,
-            "source_input_page": p.source_input_page,
-            "has_text_layer": p.has_text_layer,
-        })).collect::<Vec<_>>(),
-    })
-}
-
 /// Best-effort embedded-text presence for dry-run display: splits in-memory
 /// and never fails the inspection (`None` means "not computed").
 fn best_effort_text_layer(input: &Path, options: &SplitOptions) -> Option<Vec<TextLayerPage>> {
@@ -659,7 +647,7 @@ fn print_inspection(
                 v["metadata"] = meta.to_json();
             }
             if let Some(pages) = text_layer {
-                v["text_layer"] = text_layer_json(pages);
+                v["text_layer"] = pdfukei::preview::text_layer_summary_to_json(pages);
             }
             println!("{v}");
         }

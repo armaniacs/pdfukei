@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   ISSUE_NEW_URL,
@@ -183,4 +186,18 @@ test("a path that slips into the content is still redacted", () => {
   });
   assert.ok(!body.includes("yamada"));
   assert.ok(!body.includes("secret"));
+});
+
+test("issue report constants match the Rust backend", () => {
+  const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const rust = readFileSync(
+    join(repoRoot, "gui", "src-tauri", "src", "main.rs"),
+    "utf8"
+  );
+  const url = rust.match(/pub const ISSUE_NEW_URL: &str = "([^"]+)";/);
+  const maxLen = rust.match(/pub const MAX_ENCODED_BODY_LEN: usize = (\d+);/);
+  assert.ok(url, "ISSUE_NEW_URL must exist in the Rust backend");
+  assert.ok(maxLen, "MAX_ENCODED_BODY_LEN must exist in the Rust backend");
+  assert.equal(url[1], ISSUE_NEW_URL);
+  assert.equal(Number(maxLen[1]), MAX_ENCODED_BODY_LENGTH);
 });

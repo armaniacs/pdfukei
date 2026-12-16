@@ -32,6 +32,7 @@ pub mod cli;
 pub mod detector;
 pub mod error;
 pub mod geometry;
+pub(crate) mod json_contract;
 pub mod metadata;
 pub mod ocr;
 pub mod pdf_text;
