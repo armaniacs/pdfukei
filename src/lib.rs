@@ -36,6 +36,7 @@ pub mod geometry;
 pub(crate) mod json_contract;
 pub mod metadata;
 pub mod ocr;
+pub(crate) mod pdf_obj;
 pub mod pdf_text;
 pub mod pipeline;
 pub mod preview;

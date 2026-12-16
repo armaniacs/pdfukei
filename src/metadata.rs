@@ -6,6 +6,7 @@ use std::path::Path;
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
 use crate::ai::MetadataSuggestion;
+use crate::pdf_obj::{decode_pdf_text_string, deref_object_opt, encode_pdf_text_string};
 
 /// Tag identifying this build of `pdfukei` in PDF `/Info` `/Producer`.
 pub fn pdfukei_producer_tag() -> String {
@@ -41,7 +42,7 @@ fn read_info_string(doc: &Document, info_id: ObjectId, key: &[u8]) -> Option<Str
     doc.get_dictionary(info_id)
         .ok()
         .and_then(|d| d.get(key).ok())
-        .and_then(|obj| deref_object(doc, obj).ok())
+        .and_then(|obj| deref_object_opt(doc, obj))
         .and_then(decode_pdf_text_string)
 }
 
@@ -167,7 +168,7 @@ pub fn embed_document_keywords_and_summary(doc: &mut Document, category: &str, s
 pub fn read_xmp_metadata(doc: &Document) -> Option<String> {
     let catalog = doc.catalog().ok()?;
     let meta_obj = catalog.get(b"Metadata").ok()?;
-    let resolved = deref_object(doc, meta_obj).ok()?;
+    let resolved = deref_object_opt(doc, meta_obj)?;
     let stream = resolved.as_stream().ok()?;
     let bytes = stream
         .decompressed_content()
@@ -178,10 +179,10 @@ pub fn read_xmp_metadata(doc: &Document) -> Option<String> {
 /// Read a decoded text string from the PDF trailer `/Info` dictionary.
 pub fn read_info_metadata_string(doc: &Document, key: &[u8]) -> Option<String> {
     let info_obj = doc.trailer.get(b"Info").ok()?;
-    let resolved = deref_object(doc, info_obj).ok()?;
+    let resolved = deref_object_opt(doc, info_obj)?;
     let dict = resolved.as_dict().ok()?;
     let value = dict.get(key).ok()?;
-    let value_resolved = deref_object(doc, value).ok()?;
+    let value_resolved = deref_object_opt(doc, value)?;
     decode_pdf_text_string(value_resolved)
 }
 
@@ -565,48 +566,6 @@ fn xml_unescape(input: &str) -> String {
     }
     out.push_str(rest);
     out
-}
-
-fn deref_object<'a>(doc: &'a Document, obj: &'a Object) -> std::result::Result<&'a Object, ()> {
-    match obj {
-        Object::Reference(id) => doc.get_object(*id).map_err(|_| ()),
-        other => Ok(other),
-    }
-}
-
-/// Decode a PDF string object (UTF-16BE with BOM or ASCII/Latin-1/UTF-8).
-fn decode_pdf_text_string(obj: &Object) -> Option<String> {
-    let bytes = match obj {
-        Object::String(b, _) => b.as_slice(),
-        _ => return None,
-    };
-    if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
-        let u16s: Vec<u16> = bytes[2..]
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&pair| u16::from_be_bytes(pair))
-            .collect();
-        return Some(String::from_utf16_lossy(&u16s));
-    }
-    if let Ok(s) = std::str::from_utf8(bytes) {
-        return Some(s.to_string());
-    }
-    Some(bytes.iter().map(|&b| b as char).collect())
-}
-
-/// Encode a string into a PDF string object (ASCII literal if pure ASCII, UTF-16BE with BOM otherwise).
-fn encode_pdf_text_string(text: &str) -> Object {
-    if text.is_ascii() {
-        Object::string_literal(text.as_bytes())
-    } else {
-        let mut bytes = Vec::with_capacity(2 + text.len() * 2);
-        bytes.extend_from_slice(&[0xFE, 0xFF]);
-        for code_unit in text.encode_utf16() {
-            bytes.extend_from_slice(&code_unit.to_be_bytes());
-        }
-        Object::string_literal(bytes)
-    }
 }
 
 /// Preserve OS-level file metadata from `input` onto `output` (best-effort; never fails splitting).
