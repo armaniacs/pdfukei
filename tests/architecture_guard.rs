@@ -486,6 +486,73 @@ fn lockfile_guard_flags_native_runtime_and_orono_download() {
 /// (missing `@rpath/libswift_Concurrency.dylib`) aborts the process
 /// (SIGABRT) inside FoundationModels type resolution on the first non-empty
 /// `suggest_metadata` call with provider `auto`/`apple`.
+/// I7: the anonymous OCR measurement report never sends anything on its own.
+/// Network clients may only live in the two explicit opt-in paths (model
+/// download and the OpenAI-compatible provider). Adding a network call
+/// anywhere else — including the measurement report — must update this guard.
+#[test]
+fn anonymous_measurement_report_has_no_network_sender() {
+    fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("read src dir").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect_rs_files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    let root = manifest_dir();
+    let src = root.join("src");
+    let mut files = Vec::new();
+    collect_rs_files(&src, &mut files);
+    let allowed_network_files = [
+        "src/ocr/model_store.rs",
+        "src/ocr/orono_model_store.rs",
+        "src/ai/openai_compat.rs",
+    ];
+    for file in &files {
+        let rel = file
+            .strip_prefix(&root)
+            .expect("src file under repo root")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let text = std::fs::read_to_string(file).expect("read src file");
+        if text.contains("ureq::") || text.contains("reqwest") {
+            assert!(
+                allowed_network_files.contains(&rel.as_str()),
+                "{rel} must not introduce a network client; allowed: {allowed_network_files:?}"
+            );
+        }
+    }
+
+    let measurement = std::fs::read_to_string(src.join("ocr/measurement.rs")).expect("read");
+    for forbidden in [
+        "ureq",
+        "reqwest",
+        "std::net",
+        "TcpStream",
+        "UdpSocket",
+        "http://",
+        "https://",
+    ] {
+        assert!(
+            !measurement.contains(forbidden),
+            "measurement report must not contain network reference `{forbidden}`"
+        );
+    }
+
+    let gui_main =
+        std::fs::read_to_string(root.join("gui/src-tauri/src/main.rs")).expect("read gui main");
+    for forbidden in ["ureq::", "reqwest::"] {
+        assert!(
+            !gui_main.contains(forbidden),
+            "GUI backend must not call a network client directly (`{forbidden}`)"
+        );
+    }
+}
+
 #[test]
 fn apple_bridge_linkage_parity_between_cli_and_gui() {
     for build_rs in [
