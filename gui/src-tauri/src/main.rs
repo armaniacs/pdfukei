@@ -50,6 +50,12 @@ pub const HOMEPAGE_URL: &str = "https://armaniacs.github.io/pdfukei/";
 /// `gui/dist/report.js`.
 pub const MAX_ENCODED_BODY_LEN: usize = 8000;
 
+/// Measurement of the latest `process_batch` run only. Suggestion previews
+/// and other OCR paths never touch it, so the report dialog shows exactly
+/// what the last batch processed.
+static LAST_BATCH_MEASUREMENT: std::sync::Mutex<Option<pdfukei::ocr::measurement::OcrMeasurement>> =
+    std::sync::Mutex::new(None);
+
 /// `encodeURIComponent`-compatible percent-encoding for the issue body.
 /// Unescaped set matches JavaScript `encodeURIComponent`:
 /// `A-Za-z0-9` plus `- _ . ! ~ * ' ( )`. Everything else (including `&`, `#`,
@@ -323,7 +329,10 @@ fn format_gui_error(err: PdfukeiError) -> String {
             format!("入力PDFを解析できませんでした: {source}")
         }
         PdfukeiError::PdfSave { path, source } => {
-            format!("出力PDF '{}' を保存できませんでした: {source}", path.display())
+            format!(
+                "出力PDF '{}' を保存できませんでした: {source}",
+                path.display()
+            )
         }
         PdfukeiError::PdfStructure(msg) => format!("PDFの構造が不正です: {msg}"),
         PdfukeiError::EmptyPdf => "入力PDFにはページがありません".to_string(),
@@ -347,9 +356,9 @@ fn format_gui_error(err: PdfukeiError) -> String {
         PdfukeiError::InvalidOcrMinScore(v) => {
             format!("OCR信頼度のしきい値は 0.0〜1.0 の範囲で指定してください（{v}）")
         }
-        PdfukeiError::UnknownOcrEngine { id, available } => format!(
-            "このビルドではOCRエンジン「{id}」を利用できません（利用可能: {available}）"
-        ),
+        PdfukeiError::UnknownOcrEngine { id, available } => {
+            format!("このビルドではOCRエンジン「{id}」を利用できません（利用可能: {available}）")
+        }
         PdfukeiError::UnsupportedOcrModel {
             engine,
             variant,
@@ -734,7 +743,6 @@ async fn process_batch(
         let _ = parse_gui_ai_provider(&ai_opts.provider)?;
     }
     let force = force.unwrap_or(false);
-    pdfukei::ocr::measurement::reset_recorded();
     let out_dir_path = output_dir
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from);
@@ -746,6 +754,7 @@ async fn process_batch(
         let mut succeeded = 0usize;
         let mut failed = 0usize;
         let mut used_names = std::collections::HashSet::new();
+        let mut measurement: Option<pdfukei::ocr::measurement::OcrMeasurement> = None;
 
         for (idx, file_str) in files.into_iter().enumerate() {
             let input_path = PathBuf::from(&file_str);
@@ -807,7 +816,15 @@ async fn process_batch(
                     report,
                     metadata,
                     mut logs,
+                    ocr_sample,
                 }) => {
+                    if let Some((ref ocr, elapsed)) = ocr_sample {
+                        pdfukei::ocr::measurement::OcrMeasurement::accumulate(
+                            &mut measurement,
+                            ocr,
+                            elapsed,
+                        );
+                    }
                     succeeded += 1;
                     if let Some(ref meta) = metadata {
                         logs.push(format!(
@@ -866,6 +883,9 @@ async fn process_batch(
             }
         }
 
+        *LAST_BATCH_MEASUREMENT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = measurement;
         Ok(BatchResponse {
             total_files,
             succeeded,
@@ -883,6 +903,7 @@ struct FileSuccess {
     report: pdfukei::splitter::SplitReport,
     metadata: Option<FileMetadata>,
     logs: Vec<String>,
+    ocr_sample: Option<(pdfukei::ocr::OcrDocumentResult, std::time::Duration)>,
 }
 
 /// Suggestion attached to a processed file (internal).
@@ -995,6 +1016,7 @@ fn process_single_file(
 
     // OCR extraction + transparent-text embedding.
     let mut ocr_result = None;
+    let mut ocr_elapsed = None;
     if let Some(ocr_opts_gui) = ocr {
         let ocr_options = ocr_opts_gui.to_core()?;
         let app_handle = app.clone();
@@ -1045,7 +1067,7 @@ fn process_single_file(
             }),
         )
         .map_err(|e| format!("{:#}", format_gui_error(e)))?;
-        pdfukei::ocr::measurement::record(&extracted, ocr_started.elapsed());
+        ocr_elapsed = Some(ocr_started.elapsed());
         embed_transparent_text_layer(
             &mut doc,
             &report.output_layout,
@@ -1170,6 +1192,7 @@ fn process_single_file(
         report,
         metadata,
         logs,
+        ocr_sample: ocr_result.zip(ocr_elapsed),
     })
 }
 
@@ -1344,7 +1367,6 @@ fn suggest_metadata_impl(
             }),
         )
         .map_err(format_gui_error)?;
-        let ocr_started = std::time::Instant::now();
         let extracted = extract_ocr_on_split_document_with_progress(
             &mut doc,
             &report.output_layout,
@@ -1362,7 +1384,6 @@ fn suggest_metadata_impl(
             }),
         )
         .map_err(|e| format!("{:#}", format_gui_error(e)))?;
-        pdfukei::ocr::measurement::record(&extracted, ocr_started.elapsed());
         extracted.pages.iter().map(|p| p.full_text()).collect()
     } else {
         emit_suggest_progress(
@@ -1483,7 +1504,11 @@ async fn open_homepage(app: AppHandle) -> Result<(), String> {
 /// Anonymous OCR measurement of the latest batch as Markdown (`None` before any OCR ran).
 #[tauri::command]
 fn get_ocr_measurement_report() -> Option<String> {
-    pdfukei::ocr::measurement::current_report()
+    LAST_BATCH_MEASUREMENT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|m| m.to_markdown(pdfukei::ocr::measurement::peak_rss_bytes()))
 }
 
 #[tauri::command]
@@ -2067,10 +2092,7 @@ mod tests {
                 },
                 "対応していません",
             ),
-            (
-                PdfukeiError::ZeroPageNumber { flag: "page" },
-                "ページ番号",
-            ),
+            (PdfukeiError::ZeroPageNumber { flag: "page" }, "ページ番号"),
             (PdfukeiError::ConflictingPageOverride(2), "重複"),
             (
                 PdfukeiError::InvalidDirectionMode("x".to_string()),
@@ -2123,10 +2145,7 @@ mod tests {
                 PdfukeiError::MultipleInputsWithSingleOutput,
                 "出力フォルダー",
             ),
-            (
-                PdfukeiError::ApplyRenameWithoutSuggest,
-                "メタデータ提案",
-            ),
+            (PdfukeiError::ApplyRenameWithoutSuggest, "メタデータ提案"),
             (
                 PdfukeiError::DuplicateInput {
                     path: sample.clone(),
@@ -2145,14 +2164,8 @@ mod tests {
                 PdfukeiError::OcrModel("missing --ocr-model-dir test".to_string()),
                 "OCRモデルの準備",
             ),
-            (
-                PdfukeiError::OcrInference("boom".to_string()),
-                "OCR処理",
-            ),
-            (
-                PdfukeiError::AiMetadata("boom".to_string()),
-                "AIメタデータ",
-            ),
+            (PdfukeiError::OcrInference("boom".to_string()), "OCR処理"),
+            (PdfukeiError::AiMetadata("boom".to_string()), "AIメタデータ"),
             (
                 PdfukeiError::TransparentText("boom".to_string()),
                 "透明テキスト",
@@ -2370,6 +2383,27 @@ mod tests {
                 "unexpected message for {provider:?}: {msg}"
             );
         }
+    }
+
+    #[test]
+    fn latest_batch_measurement_report_is_scoped_to_stored_batch() {
+        *LAST_BATCH_MEASUREMENT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+        assert!(get_ocr_measurement_report().is_none());
+
+        *LAST_BATCH_MEASUREMENT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) =
+            Some(pdfukei::ocr::measurement::OcrMeasurement::default());
+        let report = get_ocr_measurement_report().expect("stored batch report");
+        assert!(report.contains("## OCR measurement"), "{report}");
+        assert!(report.contains("- pages: 0"), "{report}");
+
+        *LAST_BATCH_MEASUREMENT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+        assert!(get_ocr_measurement_report().is_none());
     }
 
     #[test]

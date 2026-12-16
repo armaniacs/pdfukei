@@ -5,7 +5,6 @@
 //! whether to paste it into an issue. Numbers are rounded so one run cannot be re-identified
 //! from its exact timings.
 
-use std::sync::Mutex;
 use std::time::Duration;
 
 use super::OcrDocumentResult;
@@ -36,6 +35,18 @@ impl OcrMeasurement {
             self.confidence_sum += page.lines.iter().map(|l| l.confidence).sum::<f64>();
         }
         self.elapsed += elapsed;
+    }
+
+    /// Fold one OCR'd document into a caller-owned accumulator.
+    ///
+    /// The accumulator is explicit state: callers decide scope (one CLI run,
+    /// one GUI batch) instead of sharing process-wide mutable totals.
+    pub fn accumulate(
+        slot: &mut Option<OcrMeasurement>,
+        result: &OcrDocumentResult,
+        elapsed: Duration,
+    ) {
+        slot.get_or_insert_with(Self::default).add(result, elapsed);
     }
 
     /// Issue-ready Markdown. `peak_rss_bytes` is `None` where the platform offers no cheap reading.
@@ -71,32 +82,6 @@ impl OcrMeasurement {
         }
         out
     }
-}
-
-static RUN_TOTALS: Mutex<Option<OcrMeasurement>> = Mutex::new(None);
-
-/// Record one OCR'd document into the process-wide totals.
-pub fn record(result: &OcrDocumentResult, elapsed: Duration) {
-    let mut guard = RUN_TOTALS.lock().unwrap_or_else(|e| e.into_inner());
-    guard
-        .get_or_insert_with(OcrMeasurement::default)
-        .add(result, elapsed);
-}
-
-/// Report for what has been recorded so far, without consuming it (`None` when nothing was OCR'd).
-pub fn current_report() -> Option<String> {
-    let guard = RUN_TOTALS.lock().unwrap_or_else(|e| e.into_inner());
-    guard.as_ref().map(|m| m.to_markdown(peak_rss_bytes()))
-}
-
-/// Forget everything recorded so far (the GUI starts each batch from zero).
-pub fn reset_recorded() {
-    RUN_TOTALS.lock().unwrap_or_else(|e| e.into_inner()).take();
-}
-
-/// Take the totals recorded so far (`None` when nothing was OCR'd).
-pub fn take_recorded() -> Option<OcrMeasurement> {
-    RUN_TOTALS.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
 /// Peak resident set size of this process in bytes, where the platform reports it cheaply.
@@ -219,15 +204,30 @@ mod tests {
     }
 
     #[test]
-    fn recorded_totals_can_be_read_repeatedly_then_reset() {
-        reset_recorded();
-        assert_eq!(current_report(), None);
-        record(&result(vec![line("a", 0.9)]), Duration::from_secs(2));
-        let first = current_report().expect("report after record");
-        assert!(first.contains("- pages: 1\n"), "{first}");
-        assert_eq!(current_report().as_deref(), Some(first.as_str()));
-        reset_recorded();
-        assert_eq!(current_report(), None);
+    fn accumulators_stay_isolated_between_callers() {
+        let mut first_run: Option<OcrMeasurement> = None;
+        let mut second_run: Option<OcrMeasurement> = None;
+        assert!(first_run.is_none());
+        OcrMeasurement::accumulate(
+            &mut first_run,
+            &result(vec![line("a", 0.9)]),
+            Duration::from_secs(2),
+        );
+        OcrMeasurement::accumulate(
+            &mut second_run,
+            &result(vec![line("b", 0.7)]),
+            Duration::from_secs(3),
+        );
+        OcrMeasurement::accumulate(
+            &mut first_run,
+            &result(vec![line("c", 0.5)]),
+            Duration::from_secs(4),
+        );
+        let first = first_run.expect("first accumulator").to_markdown(None);
+        let second = second_run.expect("second accumulator").to_markdown(None);
+        assert!(first.contains("- pages: 2\n"), "{first}");
+        assert!(second.contains("- pages: 1\n"), "{second}");
+        assert!(second.contains("- lines: 1\n"), "{second}");
     }
 
     #[test]

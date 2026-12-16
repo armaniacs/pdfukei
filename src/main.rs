@@ -16,6 +16,7 @@ use pdfukei::cli::{
     resolve_renamed_output,
 };
 use pdfukei::metadata::embed_ai_metadata;
+use pdfukei::ocr::measurement::OcrMeasurement;
 use pdfukei::ocr::{
     ModelDownloadProgress, OcrBackend, OcrDocumentResult, OcrOptions, build_backend_with_progress,
     extract_ocr_on_split_document,
@@ -92,20 +93,33 @@ fn main() -> Result<()> {
         None
     };
 
+    let mut ocr_measurement: Option<OcrMeasurement> = None;
     let outcome = if cli.inputs.len() == 1 {
-        run_single(&cli, &options, &ocr_options, ocr_backend.as_deref_mut())
+        run_single(
+            &cli,
+            &options,
+            &ocr_options,
+            ocr_backend.as_deref_mut(),
+            &mut ocr_measurement,
+        )
     } else {
-        run_batch(&cli, &options, &ocr_options, ocr_backend.as_deref_mut())
+        run_batch(
+            &cli,
+            &options,
+            &ocr_options,
+            ocr_backend.as_deref_mut(),
+            &mut ocr_measurement,
+        )
     };
     if cli.ocr_report {
-        print_ocr_report();
+        print_ocr_report(ocr_measurement.as_ref());
     }
     outcome
 }
 
 /// Printed to stderr so `--format json` on stdout stays machine-readable.
-fn print_ocr_report() {
-    match pdfukei::ocr::measurement::take_recorded() {
+fn print_ocr_report(measurement: Option<&OcrMeasurement>) {
+    match measurement {
         Some(measurement) => eprintln!(
             "\n{}",
             measurement.to_markdown(pdfukei::ocr::measurement::peak_rss_bytes())
@@ -119,6 +133,7 @@ fn run_single(
     options: &SplitOptions,
     ocr_options: &OcrOptions,
     ocr_backend: OcrBackendSlot<'_>,
+    ocr_measurement: &mut Option<OcrMeasurement>,
 ) -> Result<()> {
     let input = cli.single_input()?;
     let ai_request = cli.ai_request()?;
@@ -127,7 +142,7 @@ fn run_single(
         let inspection = inspect_pdf_file(input, options)?;
         let (split_doc, ocr_result, text_layer) = if ocr_backend.is_some() {
             let (split_doc, report, ocr_result) =
-                split_and_extract_ocr(input, options, ocr_options, ocr_backend)?;
+                split_and_extract_ocr(input, options, ocr_options, ocr_backend, ocr_measurement)?;
             let text_layer = page_text_presence(&split_doc, &report.output_layout).ok();
             (Some(split_doc), ocr_result, text_layer)
         } else {
@@ -166,7 +181,7 @@ fn run_single(
     }
 
     let (mut doc, report, ocr_result) =
-        split_and_extract_ocr(input, options, ocr_options, ocr_backend)?;
+        split_and_extract_ocr(input, options, ocr_options, ocr_backend, ocr_measurement)?;
     let mut used_names = std::collections::HashSet::new();
     let base_output = cli.resolved_output_path()?;
     let (metadata, output_path) = resolve_real_output(
@@ -351,6 +366,7 @@ fn run_batch(
     options: &SplitOptions,
     ocr_options: &OcrOptions,
     mut ocr_backend: OcrBackendSlot<'_>,
+    ocr_measurement: &mut Option<OcrMeasurement>,
 ) -> Result<()> {
     if let Some(dup) = cli.find_duplicate_input() {
         return Err(pdfukei::PdfukeiError::DuplicateInput { path: dup }.into());
@@ -372,6 +388,7 @@ fn run_batch(
                         options,
                         ocr_options,
                         ocr_backend.as_deref_mut(),
+                        ocr_measurement,
                     )?;
                     let text_layer = page_text_presence(&split_doc, &report.output_layout).ok();
                     (Some(split_doc), ocr_res, text_layer)
@@ -453,8 +470,13 @@ fn run_batch(
             std::path::PathBuf,
         )> = (|| {
             let base_output = resolve_batch_output_path(input, cli.output_dir.as_deref());
-            let (mut doc, report, ocr_res) =
-                split_and_extract_ocr(input, options, ocr_options, ocr_backend.as_deref_mut())?;
+            let (mut doc, report, ocr_res) = split_and_extract_ocr(
+                input,
+                options,
+                ocr_options,
+                ocr_backend.as_deref_mut(),
+                ocr_measurement,
+            )?;
             let (metadata, output_path) = resolve_real_output(
                 cli,
                 input,
@@ -546,6 +568,7 @@ fn split_and_extract_ocr(
     options: &SplitOptions,
     ocr_options: &OcrOptions,
     ocr_backend: OcrBackendSlot<'_>,
+    ocr_measurement: &mut Option<OcrMeasurement>,
 ) -> Result<(lopdf::Document, SplitReport, Option<OcrDocumentResult>)> {
     options.validate()?;
     let raw_bytes = std::fs::read(input).map_err(|source| pdfukei::PdfukeiError::Io {
@@ -557,7 +580,7 @@ fn split_and_extract_ocr(
         let started = std::time::Instant::now();
         let result =
             extract_ocr_on_split_document(&mut doc, &report.output_layout, ocr_options, backend)?;
-        pdfukei::ocr::measurement::record(&result, started.elapsed());
+        OcrMeasurement::accumulate(ocr_measurement, &result, started.elapsed());
         Some(result)
     } else {
         None
