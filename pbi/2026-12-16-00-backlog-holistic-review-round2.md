@@ -15,6 +15,11 @@
 
 16 → 17 → 18（RICE降順。18 は 16 に依存。16と17はファイル非重複のため並列ウェーブ候補）。
 
+## 実行結果
+
+- Wave 1（並列 worktree）: PBI 16（PR #61, merge `98c4475`）と PBI 17（PR #60, merge `c50845b`）を CI green 確認後に main へマージ。
+- PBI 18: PBI 16 完了後に着手（Wave 2）。
+
 ## 依存マップとファイル所有権
 
 - 16: `src/pdf_obj.rs`（新規）、`src/lib.rs`、`src/splitter.rs`、`src/metadata.rs`、`src/pdf_text/mod.rs`

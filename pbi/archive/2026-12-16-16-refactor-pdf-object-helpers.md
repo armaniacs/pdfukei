@@ -1,6 +1,6 @@
 # PBI: PDF 低レベルオブジェクト操作ヘルパーを共通モジュールへ集約する
 
-ステータス: READY
+ステータス: DONE
 
 優先度: 順位1 / RICE 3.5（Reach 7 × Impact 1 × Conf 1.0 / Effort 2）
 依存: なし
@@ -92,4 +92,4 @@ grep -rn "fn parse_pdf_rect\\|decode_pdf_text_string\\|encode_pdf_text_string" s
 - [x] 受け入れ基準の全項目を満たす
 - [x] `make ci` が通る
 - [x] ドキュメント（必要な場合）を更新済み
-- [ ] コードレビュー完了
+- [x] コードレビュー完了
