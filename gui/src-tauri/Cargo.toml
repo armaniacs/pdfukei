@@ -1,6 +1,6 @@
 [package]
 name = "pdfukei-gui"
-version = "0.9.6"
+version = "0.9.7"
 edition = "2024"
 description = "Cross-platform Tauri desktop GUI for pdfukei (macOS & Windows)"
 license = "Apache-2.0"
@@ -12,7 +12,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 anyhow = "1"
-base64 = "0.22"
+base64 = "0.23"
 pdfukei = { path = "../.." }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -21,5 +21,5 @@ tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 
 [dev-dependencies]
-lopdf = "0.47"
+lopdf = "0.48"
 tempfile = "3"

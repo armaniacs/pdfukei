@@ -10,14 +10,14 @@ fn pdfukei_bin() -> &'static str {
 }
 
 fn push_gray_rect(ops: &mut Vec<Operation>, gray: f32, x: f32, y: f32, w: f32, h: f32) {
-    ops.push(Operation::new("g", vec![Object::Real(gray)]));
+    ops.push(Operation::new("g", vec![Object::Real(f64::from(gray))]));
     ops.push(Operation::new(
         "re",
         vec![
-            Object::Real(x),
-            Object::Real(y),
-            Object::Real(w),
-            Object::Real(h),
+            Object::Real(f64::from(x)),
+            Object::Real(f64::from(y)),
+            Object::Real(f64::from(w)),
+            Object::Real(f64::from(h)),
         ],
     ));
     ops.push(Operation::new("f", vec![]));

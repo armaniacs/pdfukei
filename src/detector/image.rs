@@ -1,3 +1,4 @@
+use super::grid::{PixelRegion, analyze_grid_structure, has_structured_ink_components};
 use super::{BLANK_PAGE_STDDEV_THRESHOLD, KeepReason, RegionBlankness, SplitDecision, SplitReason};
 
 /// Convert premultiplied RGBA8 pixels into grayscale luminance `[0.0, 255.0]`,
@@ -18,11 +19,12 @@ pub fn rgba_premul_to_grayscale_on_white(rgba: &[u8]) -> Vec<f64> {
 
 /// Classify a rendered grayscale page image into `SplitSpread` or `KeepSingle`.
 ///
-/// Includes Japanese exam answer-sheet protection:
-/// - Rejects blank pages (`page_stddev < 10.0`).
+/// Includes Japanese exam answer-sheet protection and cover-safe blank checks:
+/// - Evaluates left and right halves independently before classifying a page as blank, so
+///   half-blank cover spreads whose combined `page_stddev < 10.0` are not dropped.
+/// - Detects ruled grids, enclosed empty answer boxes, and center-crossing frames via
+///   local adaptive binarization and directional morphology, keeping them as single pages.
 /// - Rejects pages with content crossing the center (`min_col_stddev > gutter_threshold`).
-/// - Detects ruled grid / answer-sheet forms (multiple vertical & horizontal grid lines or
-///   multiple horizontal rules crossing the center band) and keeps them as single pages.
 /// - Requires a contiguous low-variance gutter width (`>= 1.0%` of page width, min 2px) so
 ///   narrow 1-2px gaps between grid boxes are not mistaken for a book gutter.
 pub fn analyze_grayscale_gutter(
@@ -40,7 +42,13 @@ pub fn analyze_grayscale_gutter(
     let total_pixels = width * height;
     let page_stddev = slice_stddev(&gray[..total_pixels]);
     if page_stddev < BLANK_PAGE_STDDEV_THRESHOLD {
-        return SplitDecision::KeepSingle(KeepReason::BlankPage { page_stddev });
+        let (left, right) = analyze_spread_halves_blankness(gray, width, height);
+        if left.is_blank
+            && right.is_blank
+            && analyze_region_blankness(gray, width, height, 0.04, 0.96, 0.04, 0.96).is_blank
+        {
+            return SplitDecision::KeepSingle(KeepReason::BlankPage { page_stddev });
+        }
     }
 
     // Exclude top 10% and bottom 10% (headers / page numbers).
@@ -78,16 +86,13 @@ pub fn analyze_grayscale_gutter(
         }
     }
 
-    // Japanese exam answer-sheet / ruled-grid check (runs before generic content-across-center
-    // so answer sheets are clearly classified even when horizontal grid rules cross the center).
-    let grid = detect_grid_and_center_rules(gray, width, y_start, y_end);
-    let is_exam_grid = (grid.vertical_rules >= 6 && grid.horizontal_rules >= 4)
-        || (grid.vertical_rules >= 4 && grid.crossing_lines >= 2)
-        || (grid.vertical_rules >= 10 && grid.crossing_lines >= 1);
-    if is_exam_grid {
+    // Japanese exam answer-sheet / ruled-grid / center-crossing frame check (runs before generic
+    // content-across-center so answer sheets are clearly classified even when grid rules cross center).
+    let grid = analyze_grid_structure(gray, width, height);
+    if grid.is_answer_sheet() {
         return SplitDecision::KeepSingle(KeepReason::AnswerSheetGrid {
-            vertical_rules: grid.vertical_rules,
-            horizontal_rules: grid.horizontal_rules,
+            empty_cells: grid.empty_cells,
+            empty_area_pct: grid.empty_area_pct,
             crossing_lines: grid.crossing_lines,
         });
     }
@@ -114,134 +119,6 @@ pub fn analyze_grayscale_gutter(
         min_col_stddev,
         page_stddev,
     })
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-struct GridStats {
-    vertical_rules: usize,
-    horizontal_rules: usize,
-    crossing_lines: usize,
-}
-
-/// Update thin-line run state for a 1D scanline sweep and increment `count` when a thin line ends.
-#[inline]
-fn step_line_run(
-    condition: bool,
-    in_line: &mut bool,
-    run_len: &mut usize,
-    max_thickness: usize,
-    count: &mut usize,
-) {
-    if condition {
-        if *in_line {
-            *run_len += 1;
-        } else {
-            *in_line = true;
-            *run_len = 1;
-        }
-    } else if *in_line {
-        if *run_len <= max_thickness {
-            *count += 1;
-        }
-        *in_line = false;
-        *run_len = 0;
-    }
-}
-
-/// Detect long vertical/horizontal ruled lines (typical of Japanese genkoyoshi / exam answer sheets)
-/// and horizontal lines crossing the center spine region in a single cache-friendly row-major sweep.
-fn detect_grid_and_center_rules(
-    gray: &[f64],
-    width: usize,
-    y_start: usize,
-    y_end: usize,
-) -> GridStats {
-    let x_margin_l = ((width as f64) * 0.08).round() as usize;
-    let x_margin_r = (((width as f64) * 0.92).round() as usize).min(width);
-    let inner_w = x_margin_r.saturating_sub(x_margin_l);
-    let inner_h = y_end.saturating_sub(y_start);
-    if inner_w < 20 || inner_h < 20 {
-        return GridStats::default();
-    }
-
-    // Threshold for faint/thin scanned grid lines (slightly below white background).
-    const LINE_LUMA_THRESHOLD: f64 = 232.0;
-
-    let cx1 = (((width as f64) * 0.56).round() as usize).min(width);
-    let cx0 = (((width as f64) * 0.44).round() as usize).min(cx1);
-    let center_w = cx1.saturating_sub(cx0).max(1);
-
-    let mut col_dark = vec![0usize; inner_w];
-    let mut horizontal_rules = 0usize;
-    let mut in_h_line = false;
-    let mut h_run_height = 0usize;
-
-    let mut crossing_lines = 0usize;
-    let mut in_cross_line = false;
-    let mut cross_run_height = 0usize;
-
-    for y in y_start..y_end {
-        let row = &gray[y * width..(y + 1) * width];
-
-        let mut dark_inner = 0usize;
-        for (col_count, &px) in col_dark.iter_mut().zip(&row[x_margin_l..x_margin_r]) {
-            if px < LINE_LUMA_THRESHOLD {
-                *col_count += 1;
-                dark_inner += 1;
-            }
-        }
-        let is_h_rule = (dark_inner as f64) / (inner_w as f64) >= 0.30;
-        step_line_run(
-            is_h_rule,
-            &mut in_h_line,
-            &mut h_run_height,
-            6,
-            &mut horizontal_rules,
-        );
-
-        let dark_center = row[cx0..cx1]
-            .iter()
-            .filter(|&&px| px < LINE_LUMA_THRESHOLD)
-            .count();
-        let is_cross = (dark_center as f64) / (center_w as f64) >= 0.70;
-        step_line_run(
-            is_cross,
-            &mut in_cross_line,
-            &mut cross_run_height,
-            8,
-            &mut crossing_lines,
-        );
-    }
-    if in_h_line && h_run_height <= 6 {
-        horizontal_rules += 1;
-    }
-    if in_cross_line && cross_run_height <= 8 {
-        crossing_lines += 1;
-    }
-
-    // Count distinct thin vertical ruled lines (dark along >= 45% of inner height, thickness <= 6px).
-    let mut vertical_rules = 0usize;
-    let mut in_v_line = false;
-    let mut v_run_width = 0usize;
-    for dark in col_dark {
-        let is_rule_col = (dark as f64) / (inner_h as f64) >= 0.45;
-        step_line_run(
-            is_rule_col,
-            &mut in_v_line,
-            &mut v_run_width,
-            6,
-            &mut vertical_rules,
-        );
-    }
-    if in_v_line && v_run_width <= 6 {
-        vertical_rules += 1;
-    }
-
-    GridStats {
-        vertical_rules,
-        horizontal_rules,
-        crossing_lines,
-    }
 }
 
 /// Evaluate whether a normalized sub-region (`x0..x1`, `y0..y1` in `[0.0, 1.0]`) is nearly blank.
@@ -304,7 +181,9 @@ pub fn analyze_region_blankness(
 
     let stddev = (sq / n).sqrt();
     let dark_ratio = (dark as f64) / n;
-    let is_blank = stddev < BLANK_PAGE_STDDEV_THRESHOLD || dark_ratio < 0.002;
+    let raw_blank = stddev < BLANK_PAGE_STDDEV_THRESHOLD || dark_ratio < 0.002;
+    let is_blank = raw_blank
+        && !has_structured_ink_components(gray, width, height, PixelRegion { x0, x1, y0, y1 });
 
     RegionBlankness {
         stddev,
@@ -518,5 +397,328 @@ mod tests {
         let (left, right) = analyze_spread_halves_blankness(&gray, w, h);
         assert!(!left.is_blank);
         assert!(right.is_blank);
+    }
+
+    #[test]
+    fn faint_two_column_answer_sheet_is_kept() {
+        let w = 480;
+        let h = 320;
+        let mut gray = vec![255.0; w * h];
+        // Two-column faint gray grid (luma=237 > 232) with clean white center x=211..269,
+        // plus sparse dark header/question labels so the sheet is not treated as blank paper.
+        for x_base in [30usize, 270usize] {
+            for col in 0..=5 {
+                let x = x_base + col * 36;
+                for y in 36..=296 {
+                    gray[y * w + x] = 237.0;
+                }
+            }
+            for row in 0..=5 {
+                let y = 36 + row * 52;
+                for x in x_base..=(x_base + 180) {
+                    gray[y * w + x] = 237.0;
+                }
+            }
+            for label_idx in 0..5 {
+                let lx = x_base + 10 + label_idx * 34;
+                for y in 18..26 {
+                    for x in lx..(lx + 8) {
+                        gray[y * w + x] = 40.0;
+                    }
+                }
+            }
+        }
+        let decision = analyze_grayscale_gutter(&gray, w, h, 18.0);
+        assert!(
+            matches!(
+                decision,
+                SplitDecision::KeepSingle(KeepReason::AnswerSheetGrid { .. })
+            ),
+            "expected AnswerSheetGrid, got {decision:?}"
+        );
+    }
+
+    #[test]
+    fn dotted_vertical_answer_sheet_is_kept() {
+        let w = 480;
+        let h = 320;
+        let mut gray = vec![255.0; w * h];
+        for x_base in [30usize, 270usize] {
+            for col in 0..=5 {
+                let x = x_base + col * 36;
+                for y in 30..=290 {
+                    gray[y * w + x] = 140.0;
+                }
+            }
+            for row in 0..=5 {
+                let y = 30 + row * 52;
+                for x in x_base..=(x_base + 180) {
+                    if x % 4 < 2 {
+                        gray[y * w + x] = 140.0;
+                    }
+                }
+            }
+        }
+        let decision = analyze_grayscale_gutter(&gray, w, h, 18.0);
+        assert!(
+            matches!(
+                decision,
+                SplitDecision::KeepSingle(KeepReason::AnswerSheetGrid { .. })
+            ),
+            "expected AnswerSheetGrid, got {decision:?}"
+        );
+    }
+
+    #[test]
+    fn center_spanning_dotted_genkoyoshi_with_left_margin_is_kept() {
+        let w = 480;
+        let h = 320;
+        let mut gray = vec![255.0; w * h];
+        // Leave left 30% blank (x < 144); grid spans x=150..450 across center x=240.
+        // Skip vertical line at x=240 so center column has low stddev (<18.0) on dotted H lines.
+        for col in 0..=10 {
+            let x = 150 + col * 30;
+            if (235..=245).contains(&x) {
+                continue;
+            }
+            for y in 30..=290 {
+                gray[y * w + x] = 140.0;
+            }
+        }
+        for row in 0..=8 {
+            let y = 30 + row * 32;
+            for x in 150..=450 {
+                if x % 4 < 2 {
+                    gray[y * w + x] = 170.0;
+                }
+            }
+        }
+        let decision = analyze_grayscale_gutter(&gray, w, h, 18.0);
+        assert!(
+            matches!(
+                decision,
+                SplitDecision::KeepSingle(KeepReason::AnswerSheetGrid { crossing_lines, .. })
+                    if crossing_lines >= 2
+            ),
+            "expected AnswerSheetGrid with crossing_lines >= 2, got {decision:?}"
+        );
+    }
+
+    #[test]
+    fn problem_spread_with_map_and_bar_chart_is_split() {
+        let w = 480;
+        let h = 320;
+        let mut gray = vec![255.0; w * h];
+        // Left half: dense prose segments + framed text passage
+        for y in (30..105).step_by(9) {
+            for x in 36..196 {
+                if (x / 4) % 2 == 0 {
+                    for dy in 0..4 {
+                        gray[(y + dy) * w + x] = 40.0;
+                    }
+                }
+            }
+        }
+        for x in 30..=202 {
+            gray[24 * w + x] = 90.0;
+            gray[110 * w + x] = 90.0;
+        }
+        for y in 24..=110 {
+            gray[y * w + 30] = 90.0;
+            gray[y * w + 202] = 90.0;
+        }
+        for y in (125..285).step_by(9) {
+            for x in 30..205 {
+                if (x / 5) % 2 == 0 {
+                    for dy in 0..4 {
+                        gray[(y + dy) * w + x] = 35.0;
+                    }
+                }
+            }
+        }
+        // Right half: framed map (dense ink inside) + bar chart (8px bars, 4px gaps)
+        for x in 280..=445 {
+            gray[25 * w + x] = 80.0;
+            gray[145 * w + x] = 80.0;
+        }
+        for y in 25..=145 {
+            gray[y * w + 280] = 80.0;
+            gray[y * w + 445] = 80.0;
+        }
+        for y in (40..135).step_by(8) {
+            for x in 295..430 {
+                if (x + y) % 5 != 0 {
+                    for dy in 0..4 {
+                        gray[(y + dy) * w + x] = 70.0;
+                    }
+                }
+            }
+        }
+        for bar in 0..12 {
+            let bx = 285 + bar * 12;
+            let top = 175 + (bar % 4) * 18;
+            for y in top..290 {
+                for dx in 0..8 {
+                    gray[y * w + (bx + dx)] = 60.0;
+                }
+            }
+        }
+        let decision = analyze_grayscale_gutter(&gray, w, h, 18.0);
+        assert!(
+            matches!(
+                decision,
+                SplitDecision::SplitSpread(SplitReason::VisualGutter { .. })
+            ),
+            "expected VisualGutter split, got {decision:?}"
+        );
+    }
+
+    #[test]
+    fn spread_with_one_sided_scratch_pad_and_dense_prose_is_split() {
+        let w = 480;
+        let h = 320;
+        let mut gray = vec![255.0; w * h];
+        // Left half only: empty genkoyoshi scratch pad (area ~ 14.3% < 18%, right empty = 0%)
+        for col in 0..=5 {
+            let x = 60 + col * 24;
+            for y in 50..=230 {
+                gray[y * w + x] = 150.0;
+            }
+        }
+        for row in 0..=6 {
+            let y = 50 + row * 30;
+            for x in 60..=180 {
+                gray[y * w + x] = 150.0;
+            }
+        }
+        // Right half: dense glyph-sized prose (>200 5x5 glyph blocks)
+        for row in 0..22 {
+            let y0 = 35 + row * 11;
+            for col in 0..16 {
+                let x0 = 275 + col * 11;
+                for dy in 0..5 {
+                    for dx in 0..5 {
+                        gray[(y0 + dy) * w + (x0 + dx)] = 30.0;
+                    }
+                }
+            }
+        }
+        let decision = analyze_grayscale_gutter(&gray, w, h, 18.0);
+        assert!(
+            matches!(
+                decision,
+                SplitDecision::SplitSpread(SplitReason::VisualGutter { .. })
+            ),
+            "expected VisualGutter split, got {decision:?}"
+        );
+    }
+
+    #[test]
+    fn center_spanning_errata_frame_is_kept() {
+        let w = 480;
+        let h = 320;
+        let mut gray = vec![255.0; w * h];
+        // Single errata box spanning center (x=150..350, y=50..250) with low-contrast border (luma=140)
+        // so center col_stddev stays < 18.0 while center-crossing rules + enclosed cell catch it.
+        for x in 150..=350 {
+            for dy in 0..2 {
+                gray[(50 + dy) * w + x] = 140.0;
+                gray[(250 + dy) * w + x] = 140.0;
+            }
+        }
+        for y in 50..=251 {
+            for dx in 0..2 {
+                gray[y * w + (150 + dx)] = 140.0;
+                gray[y * w + (350 + dx)] = 140.0;
+            }
+        }
+        // Sparse errata lines strictly right of center band (x=280..320)
+        for y in (90..180).step_by(24) {
+            for x in 280..325 {
+                gray[y * w + x] = 80.0;
+            }
+        }
+        let decision = analyze_grayscale_gutter(&gray, w, h, 18.0);
+        assert!(
+            matches!(
+                decision,
+                SplitDecision::KeepSingle(KeepReason::AnswerSheetGrid { .. })
+            ),
+            "expected AnswerSheetGrid for center-spanning errata box, got {decision:?}"
+        );
+    }
+
+    #[test]
+    fn half_blank_sparse_cover_spread_is_not_dropped_as_blank() {
+        let w = 480;
+        let h = 320;
+        let mut gray = vec![255.0; w * h];
+        // Blank left half; sparse high-contrast cover on right half so whole-page stddev < 10.0.
+        for idx in 0..8 {
+            let x0 = 290 + idx * 16;
+            for y in 65..72 {
+                for x in x0..(x0 + 5) {
+                    gray[y * w + x] = 90.0;
+                }
+            }
+        }
+        for x in 280..=440 {
+            gray[120 * w + x] = 150.0;
+            gray[170 * w + x] = 150.0;
+        }
+        for y in 120..=170 {
+            gray[y * w + 280] = 150.0;
+            gray[y * w + 440] = 150.0;
+        }
+
+        let whole_std = slice_stddev(&gray);
+        assert!(
+            whole_std < BLANK_PAGE_STDDEV_THRESHOLD,
+            "whole_std={whole_std}"
+        );
+
+        let decision = analyze_grayscale_gutter(&gray, w, h, 18.0);
+        assert!(
+            matches!(
+                decision,
+                SplitDecision::SplitSpread(SplitReason::VisualGutter { .. })
+            ),
+            "expected VisualGutter rather than BlankPage, got {decision:?}"
+        );
+
+        let (left, right) = analyze_spread_halves_blankness(&gray, w, h);
+        assert!(left.is_blank, "left half should be blank");
+        assert!(!right.is_blank, "right half cover must not be blank");
+    }
+
+    #[test]
+    fn sparse_portrait_question_is_not_blank_while_dusty_blank_is_blank() {
+        let w = 300;
+        let h = 420;
+        let mut sparse = vec![255.0; w * h];
+        // 10 small 4x5 character blocks in top band -> stddev < 10 and dark_ratio < 0.002.
+        for idx in 0..10 {
+            let x0 = 40 + idx * 14;
+            for y in 40..45 {
+                for x in x0..(x0 + 4) {
+                    sparse[y * w + x] = 80.0;
+                }
+            }
+        }
+        let sparse_res = analyze_region_blankness(&sparse, w, h, 0.04, 0.96, 0.04, 0.96);
+        assert!(sparse_res.stddev < BLANK_PAGE_STDDEV_THRESHOLD);
+        assert!(sparse_res.dark_ratio < 0.002);
+        assert!(!sparse_res.is_blank, "sparse question must not be blank");
+
+        let mut dusty = vec![255.0; w * h];
+        for (px, py) in [(50usize, 60usize), (210, 350)] {
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    dusty[(py + dy) * w + (px + dx)] = 100.0;
+                }
+            }
+        }
+        let dusty_res = analyze_region_blankness(&dusty, w, h, 0.04, 0.96, 0.04, 0.96);
+        assert!(dusty_res.is_blank, "dusty blank paper must remain blank");
     }
 }

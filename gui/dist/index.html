@@ -13,13 +13,26 @@
       <aside class="sidebar">
         <header class="brand-header">
           <div class="brand-mark-row">
-            <svg class="brand-icon" viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
-              <rect x="2" y="5" width="10.5" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
-              <rect x="15.5" y="5" width="10.5" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
-              <line x1="14" y1="2.5" x2="14" y2="25.5" stroke="var(--split-color)" stroke-width="1.8" stroke-dasharray="2.5 2.5" stroke-linecap="round" />
-            </svg>
-            <h1>pdfukei</h1>
-            <span id="app-version" class="brand-version tabular-num">v0.9.0</span>
+            <a
+              id="brand-link"
+              class="brand-link"
+              href="https://armaniacs.github.io/pdfukei/"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="pdfukei の公式サイト（GitHub Pages）を開く"
+              aria-label="pdfukei 公式サイト（GitHub Pages）を開く"
+            >
+              <svg class="brand-icon" viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
+                <rect x="2" y="5" width="10.5" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+                <rect x="15.5" y="5" width="10.5" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+                <line x1="14" y1="2.5" x2="14" y2="25.5" stroke="var(--split-color)" stroke-width="1.8" stroke-dasharray="2.5 2.5" stroke-linecap="round" />
+              </svg>
+              <h1>pdfukei</h1>
+              <span id="app-version" class="brand-version tabular-num">v0.9.0</span>
+              <svg class="brand-external-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+                <path d="M9.5 2.5H13.5V6.5M13.2 2.8L7.2 8.8M12 9.5V12.5C12 13.05 11.55 13.5 11 13.5H3.5C2.95 13.5 2.5 13.05 2.5 12.5V5C2.5 4.45 2.95 4 3.5 4H6.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </a>
           </div>
           <p class="brand-sub">見開きPDFを自動判別し、無劣化で単ページ分割</p>
         </header>
@@ -94,29 +107,37 @@
               <span>削除対象のページを出力PDFから完全に削除</span>
             </label>
 
-            <div class="slider-row">
-              <div class="slider-label">
-                <label for="opt-ratio">アスペクト比しきい値</label>
-                <output id="val-ratio" class="tabular-num" for="opt-ratio">1.20</output>
-              </div>
-              <input type="range" id="opt-ratio" min="1.0" max="2.0" step="0.05" value="1.2" />
-            </div>
+            <details id="advanced-options" class="advanced-options">
+              <summary class="advanced-options-summary">
+                <span class="advanced-options-title">詳細設定</span>
+                <span id="advanced-options-badge" class="advanced-options-badge" hidden>変更あり</span>
+              </summary>
+              <div class="advanced-options-body">
+                <div class="slider-row">
+                  <div class="slider-label">
+                    <label for="opt-ratio">アスペクト比しきい値</label>
+                    <output id="val-ratio" class="tabular-num" for="opt-ratio">1.20</output>
+                  </div>
+                  <input type="range" id="opt-ratio" min="1.0" max="2.0" step="0.05" value="1.2" />
+                </div>
 
-            <div class="slider-row">
-              <div class="slider-label">
-                <label for="opt-overlap">中央ノドの重なり</label>
-                <output id="val-overlap" class="tabular-num" for="opt-overlap">0.0%</output>
-              </div>
-              <input type="range" id="opt-overlap" min="0" max="0.15" step="0.005" value="0" />
-            </div>
+                <div class="slider-row">
+                  <div class="slider-label">
+                    <label for="opt-overlap">中央ノドの重なり</label>
+                    <output id="val-overlap" class="tabular-num" for="opt-overlap">0.0%</output>
+                  </div>
+                  <input type="range" id="opt-overlap" min="0" max="0.15" step="0.005" value="0" />
+                </div>
 
-            <div class="slider-row" id="gutter-row">
-              <div class="slider-label">
-                <label for="opt-gutter">ノド標準偏差の上限</label>
-                <output id="val-gutter" class="tabular-num" for="opt-gutter">18.0</output>
+                <div class="slider-row" id="gutter-row">
+                  <div class="slider-label">
+                    <label for="opt-gutter">ノド標準偏差の上限</label>
+                    <output id="val-gutter" class="tabular-num" for="opt-gutter">18.0</output>
+                  </div>
+                  <input type="range" id="opt-gutter" min="5" max="40" step="1" value="18" />
+                </div>
               </div>
-              <input type="range" id="opt-gutter" min="5" max="40" step="1" value="18" />
-            </div>
+            </details>
 
             <div class="output-dir-row">
               <span class="field-caption">出力先フォルダ</span>

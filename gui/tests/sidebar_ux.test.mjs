@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Contract test:
+// 1. Top-left brand header links to the pinned GitHub Pages homepage via `open_homepage`.
+// 2. Fine-tuning sliders (ratio / overlap / gutter threshold) live inside a collapsed-by-default
+//    `詳細設定` <details> section with a modified-state indicator badge.
+
+const distDir = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
+const tauriDir = join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri", "src");
+const html = readFileSync(join(distDir, "index.html"), "utf8");
+const css = readFileSync(join(distDir, "styles.css"), "utf8");
+const appJs = readFileSync(join(distDir, "app.js"), "utf8");
+const backendRs = readFileSync(join(tauriDir, "main.rs"), "utf8");
+
+test("brand header links to GitHub Pages and invokes open_homepage in Tauri", () => {
+  assert.match(
+    html,
+    /<a[\s\S]*?id="brand-link"[\s\S]*?href="https:\/\/armaniacs\.github\.io\/pdfukei\/"[\s\S]*?>[\s\S]*?<h1>pdfukei<\/h1>/
+  );
+  assert.match(appJs, /brandLink:\s*document\.getElementById\("brand-link"\)/);
+  assert.match(appJs, /invoke\("open_homepage"\)/);
+  assert.match(
+    backendRs,
+    /pub const HOMEPAGE_URL: &str = "https:\/\/armaniacs\.github\.io\/pdfukei\/";/
+  );
+  assert.match(backendRs, /async fn open_homepage\(/);
+  assert.match(backendRs, /open_homepage,/);
+});
+
+test("fine-tuning sliders are collapsed by default inside 詳細設定", () => {
+  const match = html.match(
+    /<details id="advanced-options" class="advanced-options">([\s\S]*?)<\/details>/
+  );
+  assert.ok(match, "missing collapsed <details id=\"advanced-options\"> without open attribute");
+  const detailsInner = match[1];
+  assert.match(
+    detailsInner,
+    /<summary class="advanced-options-summary">[\s\S]*?詳細設定[\s\S]*?<\/summary>/
+  );
+  assert.match(detailsInner, /id="advanced-options-badge"/);
+  assert.match(detailsInner, /id="opt-ratio"/);
+  assert.match(detailsInner, /id="opt-overlap"/);
+  assert.match(detailsInner, /id="opt-gutter"/);
+});
+
+test("app.js toggles advancedOptionsBadge when fine-tuning values differ from defaults", () => {
+  assert.match(
+    appJs,
+    /advancedOptionsBadge:\s*document\.getElementById\("advanced-options-badge"\)/
+  );
+  assert.match(
+    appJs,
+    /el\.advancedOptionsBadge\.hidden\s*=\s*!modified;/
+  );
+});
+
+test("styles.css defines styles for brand-link and advanced-options", () => {
+  assert.match(css, /\.brand-link \{/);
+  assert.match(css, /\.advanced-options \{/);
+  assert.match(css, /\.advanced-options-summary \{/);
+});

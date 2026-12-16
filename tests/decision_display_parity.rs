@@ -45,11 +45,11 @@ fn all_cases() -> Vec<(SplitDecision, &'static str)> {
         ),
         (
             SplitDecision::KeepSingle(KeepReason::AnswerSheetGrid {
-                vertical_rules: 3,
-                horizontal_rules: 4,
-                crossing_lines: 5,
+                empty_cells: 38,
+                empty_area_pct: 23.2,
+                crossing_lines: 0,
             }),
-            "Page    7: KEEP  (ratio=1.67, answer sheet/grid detected: v_rules=3, h_rules=4, crossing=5)",
+            "Page    7: KEEP  (ratio=1.67, answer sheet/grid detected: empty_cells=38 (23.2%), crossing=0)",
         ),
         (
             SplitDecision::KeepSingle(KeepReason::NarrowGapNotGutter {
@@ -148,12 +148,12 @@ fn code_and_text_cases() -> Vec<(SplitDecision, &'static str, &'static str)> {
         ),
         (
             SplitDecision::KeepSingle(KeepReason::AnswerSheetGrid {
-                vertical_rules: 3,
-                horizontal_rules: 4,
-                crossing_lines: 5,
+                empty_cells: 38,
+                empty_area_pct: 23.2,
+                crossing_lines: 0,
             }),
             "keep_answer_sheet",
-            "解答用紙・グリッド構造を検出（縦罫=3, 横罫=4, 中央横断=5）",
+            "解答用紙・グリッド構造を検出（空枠=38個・23.2%, 中央横断=0）",
         ),
         (
             SplitDecision::KeepSingle(KeepReason::NarrowGapNotGutter {

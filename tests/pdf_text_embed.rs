@@ -46,10 +46,10 @@ fn add_page(
 ) -> ObjectId {
     // Vector bars on both halves plus a uniform center gutter band so the
     // detector reliably splits the spread (same pattern as architecture_guard).
-    let (w, h) = (rect[2] as f32, rect[3] as f32);
+    let (w, h) = (rect[2] as f64, rect[3] as f64);
     let mut ops = Vec::new();
     for row in 0..10 {
-        let y = 80.0 + (row as f32) * 44.0;
+        let y = 80.0 + (row as f64) * 44.0;
         ops.push(Operation::new("g", vec![Object::Real(0.1)]));
         ops.push(Operation::new(
             "re",
@@ -586,7 +586,7 @@ fn rotate_90_placement_matches_display_geometry() {
         .iter()
         .map(|o| match o {
             Object::Integer(i) => *i as f64,
-            Object::Real(r) => f64::from(*r),
+            Object::Real(r) => *r,
             other => panic!("expected number in Tm, got {other:?}"),
         })
         .collect();
@@ -671,7 +671,7 @@ fn replace_mode_strips_old_text_then_embeds_fresh_ocr() {
 fn obj_to_f64(o: &Object) -> f64 {
     match o {
         Object::Integer(i) => *i as f64,
-        Object::Real(r) => f64::from(*r),
+        Object::Real(r) => *r,
         other => panic!("expected PDF number, got {other:?}"),
     }
 }

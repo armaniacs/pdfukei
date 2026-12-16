@@ -20,7 +20,7 @@ fn build_wide_gutter_pdf() -> Vec<u8> {
     let pages_id = doc.new_object_id();
     let mut ops = Vec::new();
     for row in 0..10 {
-        let y = 80.0 + (row as f32) * 44.0;
+        let y = 80.0 + (row as f64) * 44.0;
         ops.push(Operation::new("g", vec![Object::Real(0.1)]));
         ops.push(Operation::new(
             "re",

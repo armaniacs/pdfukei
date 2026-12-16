@@ -756,6 +756,187 @@ pre {
   white-space: nowrap;
 }
 
+/* OCR performance history page */
+.perf-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 24px;
+  margin: 0 0 12px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border);
+}
+
+.perf-metric {
+  min-width: 0;
+}
+
+.perf-metric-value {
+  margin: 0 0 6px;
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.perf-metric-value span {
+  margin-left: 4px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--text-muted);
+}
+
+.perf-metric-label {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.perf-note {
+  margin: 12px 0 0;
+  max-width: 65ch;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.guide-section .perf-note {
+  margin: 12px 0 0;
+}
+
+.perf-chart-grid {
+  display: grid;
+  gap: 18px;
+  margin: 14px 0 24px;
+}
+
+.perf-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.perf-bar-row {
+  display: grid;
+  grid-template-columns: 9.5rem minmax(0, 1fr) 5.5rem;
+  gap: 12px;
+  align-items: center;
+  font-size: var(--text-sm);
+}
+
+.perf-bar-label {
+  color: var(--text-primary);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.perf-bar-label small {
+  display: block;
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.perf-bar-track {
+  height: 14px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.perf-bar-fill {
+  width: var(--w, 0%);
+  height: 100%;
+  border-radius: 4px;
+  background: var(--brand);
+}
+
+.perf-bar-fill.is-v095 {
+  background: var(--trim);
+}
+
+.perf-bar-fill.is-v096 {
+  background: var(--text-muted);
+}
+
+.perf-bar-value {
+  text-align: right;
+  color: var(--text-primary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.perf-timeline {
+  margin: 22px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.perf-timeline li {
+  margin-bottom: 0;
+}
+
+.perf-version {
+  position: relative;
+  margin-left: 8px;
+  padding: 0 0 28px 24px;
+  border-left: 1px solid var(--border);
+}
+
+.perf-version:last-child {
+  padding-bottom: 0;
+}
+
+.perf-version::before {
+  content: "";
+  position: absolute;
+  left: -5px;
+  top: 7px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--brand);
+  box-shadow: 0 0 0 3px var(--bg-page);
+}
+
+.perf-version-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.guide-section .perf-version-tag {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.perf-version-date {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.guide-section .perf-version p {
+  margin: 0 0 10px;
+  max-width: 65ch;
+}
+
+.guide-section .perf-version p:last-child {
+  margin-bottom: 0;
+}
+
+.perf-version strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
 /* Footer */
 .site-footer {
   padding: 36px 24px;
@@ -809,6 +990,10 @@ pre {
     padding-right: 0;
     padding-bottom: 20px;
   }
+
+  .perf-metrics-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 600px) {
@@ -859,6 +1044,15 @@ pre {
 
   .mac-caption {
     display: none;
+  }
+
+  .perf-bar-row {
+    grid-template-columns: 6.5rem minmax(0, 1fr) 4.8rem;
+    gap: 8px;
+  }
+
+  .perf-metric-value {
+    font-size: 1.5rem;
   }
 }
 

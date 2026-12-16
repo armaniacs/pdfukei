@@ -80,6 +80,18 @@ crates.io の初回公開だけは手動です。
 1. `cargo login` のあと `cargo publish --locked -p pdfukei` を実行する
 2. crates.io の pdfukei の Settings、Trusted Publishing で、リポジトリ `armaniacs/pdfukei`、ワークフロー `release.yml` を登録する
 
+### リリース前の OCR 性能記録
+
+リリースごとに、前回リリースと今回リリースの release バイナリを同じ固定 PDF で計測し、結果を `docs/release-metrics/` に残します。手順と記録項目は [`docs/release-metrics/README.md`](docs/release-metrics/README.md) を参照してください。
+
+```bash
+python3 scripts/benchmark-ocr-release.py \
+  --binary previous=/path/to/previous/pdfukei \
+  --binary current=target/release/pdfukei \
+  --out docs/release-metrics/vX.Y.Z.md \
+  /path/to/fixed-samples/*.pdf
+```
+
 ## ライセンス
 
 本リポジトリへのコントリビューションは [Apache-2.0](LICENSE) の下で提供されるものとします。

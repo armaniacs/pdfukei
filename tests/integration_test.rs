@@ -14,14 +14,14 @@ use pdfukei::splitter::{
 
 /// Helper to push a filled grayscale rectangle (`gray g x y w h re f`) into PDF operations.
 fn push_gray_rect(ops: &mut Vec<Operation>, gray: f32, x: f32, y: f32, w: f32, h: f32) {
-    ops.push(Operation::new("g", vec![Object::Real(gray)]));
+    ops.push(Operation::new("g", vec![Object::Real(f64::from(gray))]));
     ops.push(Operation::new(
         "re",
         vec![
-            Object::Real(x),
-            Object::Real(y),
-            Object::Real(w),
-            Object::Real(h),
+            Object::Real(f64::from(x)),
+            Object::Real(f64::from(y)),
+            Object::Real(f64::from(w)),
+            Object::Real(f64::from(h)),
         ],
     ));
     ops.push(Operation::new("f", vec![]));
@@ -850,4 +850,68 @@ fn prune_dropped_pages_removes_page_and_unreferenced_objects() {
         &default_doc,
         b"P1_UNIQUE_STREAM_MARKER"
     ));
+}
+
+#[test]
+fn drop_blank_pages_keeps_sparse_cover_half_when_whole_page_stddev_is_low() {
+    // Wide 1000x600 page whose left half is blank and right half holds a sparse cover
+    // (title blocks + thin notice box so combined page_stddev < 10.0).
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let mut ops = Vec::new();
+    for i in 0..12 {
+        let x = 600.0 + (i as f32) * 24.0;
+        push_gray_rect(&mut ops, 0.35, x, 430.0, 8.0, 12.0);
+    }
+    // Thin hollow notice box on right half (x=580..920, y=260..340)
+    push_gray_rect(&mut ops, 0.5, 580.0, 260.0, 340.0, 1.5);
+    push_gray_rect(&mut ops, 0.5, 580.0, 340.0, 340.0, 1.5);
+    push_gray_rect(&mut ops, 0.5, 580.0, 260.0, 1.5, 81.5);
+    push_gray_rect(&mut ops, 0.5, 918.5, 260.0, 1.5, 81.5);
+
+    let bytes = Content { operations: ops }.encode().unwrap();
+    let content_id = doc.add_object(Stream::new(dictionary! {}, bytes));
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 1000.into(), 600.into()],
+        "Contents" => content_id,
+        "Resources" => dictionary! {},
+    });
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(page_id)],
+            "Count" => 1,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    let mut buf = Vec::new();
+    doc.save_to(&mut buf).unwrap();
+
+    let options = SplitOptions {
+        drop_blank_pages: true,
+        ..Default::default()
+    };
+    let (out_doc, report) = split_pdf_bytes(buf, &options).unwrap();
+    assert_eq!(report.input_pages, 1);
+    assert_eq!(report.output_pages, 1);
+    assert!(report.detections[0].left_half_blank);
+    assert!(!report.detections[0].right_half_blank);
+    assert!(matches!(
+        report.detections[0].decision,
+        SplitDecision::KeepRightOnly(HalfKeepReason::OtherHalfBlank { .. })
+    ));
+
+    let out_pages: Vec<_> = out_doc.get_pages().into_values().collect();
+    assert_eq!(out_pages.len(), 1);
+    assert_rect_approx(
+        read_page_effective_box(&out_doc, out_pages[0]).unwrap(),
+        PdfRect::new(500.0, 0.0, 1000.0, 600.0),
+    );
 }

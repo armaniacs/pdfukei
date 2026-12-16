@@ -41,6 +41,10 @@ use tauri_plugin_opener::OpenerExt;
 /// `open_issue_report` only accepts a body and always uses this base URL.
 pub const ISSUE_NEW_URL: &str = "https://github.com/armaniacs/pdfukei/issues/new";
 
+/// Fixed destination for the official documentation site (GitHub Pages).
+/// The frontend cannot override this: `open_homepage` always opens this URL.
+pub const HOMEPAGE_URL: &str = "https://armaniacs.github.io/pdfukei/";
+
 /// Encoded-length threshold (bytes of percent-encoded body) for falling back
 /// to clipboard copy. Must stay in sync with `MAX_ENCODED_BODY_LENGTH` in
 /// `gui/dist/report.js`.
@@ -1426,6 +1430,13 @@ async fn open_issue_report(app: AppHandle, body: String) -> Result<OpenIssueResu
     }
 }
 
+#[tauri::command]
+async fn open_homepage(app: AppHandle) -> Result<(), String> {
+    app.opener()
+        .open_url(HOMEPAGE_URL, None::<&str>)
+        .map_err(|e| format!("Web ページを開けませんでした: {e}"))
+}
+
 /// Anonymous OCR measurement of the latest batch as Markdown (`None` before any OCR ran).
 #[tauri::command]
 fn get_ocr_measurement_report() -> Option<String> {
@@ -1492,6 +1503,7 @@ fn main() {
             get_ai_comm_log_dir,
             reveal_in_finder,
             open_issue_report,
+            open_homepage,
             get_ocr_measurement_report,
         ])
         .run(tauri::generate_context!())
@@ -2180,5 +2192,10 @@ mod tests {
                 "unexpected message for {provider:?}: {msg}"
             );
         }
+    }
+
+    #[test]
+    fn homepage_url_pins_github_pages_destination() {
+        assert_eq!(HOMEPAGE_URL, "https://armaniacs.github.io/pdfukei/");
     }
 }

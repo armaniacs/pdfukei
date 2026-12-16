@@ -160,10 +160,10 @@ mod tests {
         ops.push(Operation::new(
             "re",
             vec![
-                Object::Real(rx),
-                Object::Real(ry),
-                Object::Real(rw),
-                Object::Real(rh),
+                Object::Real(f64::from(rx)),
+                Object::Real(f64::from(ry)),
+                Object::Real(f64::from(rw)),
+                Object::Real(f64::from(rh)),
             ],
         ));
         ops.push(Operation::new("f", vec![]));
@@ -177,10 +177,10 @@ mod tests {
         ops.push(Operation::new(
             "re",
             vec![
-                Object::Real(bx),
-                Object::Real(by),
-                Object::Real(bw),
-                Object::Real(bh),
+                Object::Real(f64::from(bx)),
+                Object::Real(f64::from(by)),
+                Object::Real(f64::from(bw)),
+                Object::Real(f64::from(bh)),
             ],
         ));
         ops.push(Operation::new("f", vec![]));
@@ -194,10 +194,10 @@ mod tests {
         ops.push(Operation::new(
             "re",
             vec![
-                Object::Real(gx),
-                Object::Real(gy),
-                Object::Real(gw),
-                Object::Real(gh),
+                Object::Real(f64::from(gx)),
+                Object::Real(f64::from(gy)),
+                Object::Real(f64::from(gw)),
+                Object::Real(f64::from(gh)),
             ],
         ));
         ops.push(Operation::new("f", vec![]));
@@ -211,7 +211,12 @@ mod tests {
         let page_id = doc.add_object(dictionary! {
             "Type" => "Page",
             "Parent" => pages_id,
-            "MediaBox" => vec![0.into(), 0.into(), Object::Real(raw_w), Object::Real(raw_h)],
+            "MediaBox" => vec![
+                0.into(),
+                0.into(),
+                Object::Real(f64::from(raw_w)),
+                Object::Real(f64::from(raw_h)),
+            ],
             "Rotate" => Object::Integer(rotate_deg),
             "Contents" => content_id,
             "Resources" => dictionary! {},

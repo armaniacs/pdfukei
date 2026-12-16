@@ -78,6 +78,7 @@ const state = {
 
 // DOM references
 const el = {
+  brandLink: document.getElementById("brand-link"),
   appVersion: document.getElementById("app-version"),
   dropzone: document.getElementById("dropzone"),
   btnClearQueue: document.getElementById("btn-clear-queue"),
@@ -132,6 +133,7 @@ const el = {
   optOverlap: document.getElementById("opt-overlap"),
   optGutter: document.getElementById("opt-gutter"),
   gutterRow: document.getElementById("gutter-row"),
+  advancedOptionsBadge: document.getElementById("advanced-options-badge"),
   valRatio: document.getElementById("val-ratio"),
   valOverlap: document.getElementById("val-overlap"),
   valGutter: document.getElementById("val-gutter"),
@@ -238,6 +240,13 @@ function syncOptionLabels() {
   el.valGutter.textContent = state.options.gutterThreshold.toFixed(1);
   el.gutterRow.classList.toggle("disabled", state.options.noVisual);
   el.optGutter.disabled = state.options.noVisual;
+  if (el.advancedOptionsBadge) {
+    const modified =
+      Math.abs(state.options.ratio - DEFAULT_OPTIONS.ratio) > 1e-6 ||
+      Math.abs(state.options.overlap - DEFAULT_OPTIONS.overlap) > 1e-6 ||
+      Math.abs(state.options.gutterThreshold - DEFAULT_OPTIONS.gutterThreshold) > 1e-6;
+    el.advancedOptionsBadge.hidden = !modified;
+  }
   updateDirectionStatus();
 }
 
@@ -1181,6 +1190,18 @@ async function chooseOutputDir() {
 }
 
 function wireEvents() {
+  if (el.brandLink) {
+    el.brandLink.addEventListener("click", async (e) => {
+      if (!invoke) return;
+      e.preventDefault();
+      try {
+        await invoke("open_homepage");
+      } catch (err) {
+        appendLog(`Web ページを開けませんでした: ${err}`, "error");
+      }
+    });
+  }
+
   el.dropzone.addEventListener("click", () => openPdfDialog());
   el.dropzone.addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") {

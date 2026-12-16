@@ -8,7 +8,7 @@ use lopdf::{Document, Object, Stream, dictionary};
 use pdfukei::preview::inspect_pdf_bytes;
 use pdfukei::splitter::{SplitOptions, split_pdf_bytes};
 
-fn push_gray_rect(ops: &mut Vec<Operation>, gray: f32, x: f32, y: f32, w: f32, h: f32) {
+fn push_gray_rect(ops: &mut Vec<Operation>, gray: f64, x: f64, y: f64, w: f64, h: f64) {
     ops.push(Operation::new("g", vec![Object::Real(gray)]));
     ops.push(Operation::new(
         "re",
@@ -66,7 +66,7 @@ fn build_parity_pdf() -> Vec<u8> {
     {
         let mut ops = Vec::new();
         for row in 0..10 {
-            let y = 80.0 + (row as f32) * 44.0;
+            let y = 80.0 + (row as f64) * 44.0;
             push_gray_rect(&mut ops, 0.1, 50.0, y, 380.0, 20.0);
             push_gray_rect(&mut ops, 0.1, 570.0, y, 380.0, 20.0);
         }
@@ -272,5 +272,5 @@ fn page_box_failure_classification_matches_between_split_and_preview() {
 
 // Recorded from the pre-refactor implementation; update only with a deliberate
 // golden change, never as part of a behaviour-preserving refactor.
-// The /Producer stamp embeds the crate version ("pdfukei 0.9.6"), so the pin moves on every version bump.
-const GOLDEN_PARITY_PDF_FNV1A64: u64 = 9067743782365568691;
+// The /Producer stamp embeds the crate version ("pdfukei 0.9.7"), so the pin moves on every version bump.
+const GOLDEN_PARITY_PDF_FNV1A64: u64 = 821380870942570968;

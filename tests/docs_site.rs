@@ -6,7 +6,12 @@ use std::path::{Path, PathBuf};
 use clap::CommandFactory;
 use pdfukei::cli::Cli;
 
-const PAGES: [&str; 3] = ["index.html", "guide.html", "cli.html"];
+const PAGES: [&str; 4] = [
+    "index.html",
+    "guide.html",
+    "cli.html",
+    "ocr-performance.html",
+];
 
 fn docs() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs")

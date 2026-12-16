@@ -584,7 +584,7 @@ fn parse_pdf_rect(doc: &Document, obj: &Object) -> Result<PdfRect> {
         let v = deref_object(doc, item)?;
         *dst = match v {
             Object::Integer(i) => *i as f64,
-            Object::Real(f) => *f as f64,
+            Object::Real(f) => *f,
             other => {
                 return Err(PdfukeiError::PdfStructure(format!(
                     "Non-numeric coordinate in PDF box: {other:?}"
@@ -597,10 +597,10 @@ fn parse_pdf_rect(doc: &Document, obj: &Object) -> Result<PdfRect> {
 
 fn rect_to_pdf_array(r: PdfRect) -> Object {
     Object::Array(vec![
-        Object::Real(r.x0 as f32),
-        Object::Real(r.y0 as f32),
-        Object::Real(r.x1 as f32),
-        Object::Real(r.y1 as f32),
+        Object::Real(r.x0),
+        Object::Real(r.y0),
+        Object::Real(r.x1),
+        Object::Real(r.y1),
     ])
 }
 

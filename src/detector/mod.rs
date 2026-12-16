@@ -1,6 +1,7 @@
 //! Two-stage spread detection, writing-direction detection, and blank-page analysis.
 
 mod direction;
+mod grid;
 mod image;
 
 use std::collections::BTreeMap;
@@ -193,8 +194,8 @@ pub enum KeepReason {
     },
     /// Japanese exam answer sheet / ruled grid / form crossing the center.
     AnswerSheetGrid {
-        vertical_rules: usize,
-        horizontal_rules: usize,
+        empty_cells: usize,
+        empty_area_pct: f64,
         crossing_lines: usize,
     },
     /// Narrow 1-2px whitespace gap (e.g. between grid cells) rather than a true spread gutter.
@@ -306,11 +307,11 @@ impl SplitDecision {
                 "content across center: min_col_stddev={min_col_stddev:.2}, page_stddev={page_stddev:.2}"
             ),
             Self::KeepSingle(KeepReason::AnswerSheetGrid {
-                vertical_rules,
-                horizontal_rules,
+                empty_cells,
+                empty_area_pct,
                 crossing_lines,
             }) => format!(
-                "answer sheet/grid detected: v_rules={vertical_rules}, h_rules={horizontal_rules}, crossing={crossing_lines}"
+                "answer sheet/grid detected: empty_cells={empty_cells} ({empty_area_pct:.1}%), crossing={crossing_lines}"
             ),
             Self::KeepSingle(KeepReason::NarrowGapNotGutter {
                 contiguous_cols,
@@ -391,11 +392,11 @@ impl SplitDecision {
                 "横長図表として維持（中央に描画あり: 最小列σ={min_col_stddev:.1}, 全体σ={page_stddev:.1}）"
             ),
             Self::KeepSingle(KeepReason::AnswerSheetGrid {
-                vertical_rules,
-                horizontal_rules,
+                empty_cells,
+                empty_area_pct,
                 crossing_lines,
             }) => format!(
-                "解答用紙・グリッド構造を検出（縦罫={vertical_rules}, 横罫={horizontal_rules}, 中央横断={crossing_lines}）"
+                "解答用紙・グリッド構造を検出（空枠={empty_cells}個・{empty_area_pct:.1}%, 中央横断={crossing_lines}）"
             ),
             Self::KeepSingle(KeepReason::NarrowGapNotGutter {
                 contiguous_cols,

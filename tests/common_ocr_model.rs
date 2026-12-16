@@ -344,7 +344,7 @@ pub fn build_spread_scan_pdf() -> Vec<u8> {
     let mut ops = Vec::new();
 
     // Left page text lines (2 high-contrast horizontal dark bars)
-    for y in [420.0f32, 300.0] {
+    for y in [420.0f64, 300.0] {
         ops.push(Operation::new("g", vec![Object::Real(0.02)]));
         ops.push(Operation::new(
             "re",

@@ -58,11 +58,14 @@ check: ## Run fmt check, clippy, JS, shell, Python and JSON syntax checks
 	node --test gui/tests/overwrite.test.mjs
 	node --test gui/tests/beta.test.mjs
 	node --test gui/tests/prune.test.mjs
+	node --test gui/tests/sidebar_ux.test.mjs
 	bash -n scripts/build-macos-app.sh
 	bash -n scripts/e2e-gui.sh
 	python3 -m py_compile scripts/render-package-manifests.py
+	python3 -m py_compile scripts/benchmark-ocr-release.py
 	python3 scripts/tests/test_render_package_manifests.py
 	python3 scripts/tests/test_stage_ocr_models.py
+	python3 scripts/tests/test_benchmark_ocr_release.py
 	python3 -m json.tool bucket/pdfukei.json >/dev/null
 	python3 -m json.tool bucket/pdfukei-gui.json >/dev/null
 
