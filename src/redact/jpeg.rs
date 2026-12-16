@@ -4,7 +4,7 @@
 use dct_io::{JpegCoefficients, inspect as dct_inspect, read_coefficients, write_coefficients};
 use lopdf::Stream;
 
-use super::raster::{VisibleRect, dict_usize};
+use super::raster::{VisibleRect, dict_usize, validate_dimensions};
 use super::{err, redact_message};
 use crate::{PdfukeiError, Result};
 
@@ -142,6 +142,7 @@ fn parse_jpeg_meta(jpeg: &[u8]) -> Result<JpegMeta> {
             "JPEG lacks a baseline SOF frame".to_string(),
         ));
     }
+    validate_dimensions(width, height)?;
     let mut components = Vec::with_capacity(sampling.len());
     for (id, h, v, tq) in sampling {
         let table = quant[tq].ok_or_else(|| {
@@ -428,6 +429,8 @@ pub(super) fn redact_jpeg_stream(
         .map_err(|e| err(page_number, format!("JPEG image: {e}")))?;
     let pdf_h = dict_usize(&stream.dict, b"Height")
         .map_err(|e| err(page_number, format!("JPEG image: {e}")))?;
+    validate_dimensions(pdf_w, pdf_h)
+        .map_err(|e| err(page_number, format!("JPEG image: {}", redact_message(e))))?;
     if meta.width != pdf_w || meta.height != pdf_h {
         return Err(err(
             page_number,

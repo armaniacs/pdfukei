@@ -254,20 +254,77 @@ pub(super) fn image_kind(dict: &Dictionary) -> Result<ImageKind> {
     ))
 }
 
+/// Upper bound for a single image dimension (`/Width` or `/Height`).
+pub(super) const MAX_IMAGE_DIMENSION: usize = 100_000;
+/// Upper bound for the total pixel count (`width * height`) of one image.
+pub(super) const MAX_IMAGE_PIXELS: usize = 100_000_000;
+
 pub(super) fn dict_usize(dict: &Dictionary, key: &[u8]) -> Result<usize> {
-    match dict.get(key) {
-        Ok(Object::Integer(i)) if *i > 0 => Ok(*i as usize),
-        Ok(Object::Real(f)) if *f > 0.0 => Ok(*f as usize),
-        _ => Err(PdfukeiError::Redact(format!(
-            "missing or invalid /{}",
-            String::from_utf8_lossy(key)
-        ))),
+    let name = String::from_utf8_lossy(key);
+    let value = match dict.get(key) {
+        Ok(Object::Integer(i)) => {
+            if *i <= 0 {
+                return Err(PdfukeiError::Redact(format!(
+                    "invalid /{name}: must be a positive integer"
+                )));
+            }
+            usize::try_from(*i).map_err(|_| {
+                PdfukeiError::Redact(format!("invalid /{name}: {i} does not fit in usize"))
+            })?
+        }
+        Ok(Object::Real(f)) => {
+            if !f.is_finite() || *f <= 0.0 || f.fract() != 0.0 {
+                return Err(PdfukeiError::Redact(format!(
+                    "invalid /{name}: must be a positive finite integer"
+                )));
+            }
+            if *f > MAX_IMAGE_DIMENSION as f64 {
+                return Err(PdfukeiError::Redact(format!(
+                    "invalid /{name}: dimension {f} exceeds maximum {MAX_IMAGE_DIMENSION}"
+                )));
+            }
+            *f as usize
+        }
+        _ => {
+            return Err(PdfukeiError::Redact(format!("missing or invalid /{name}")));
+        }
+    };
+    if value > MAX_IMAGE_DIMENSION {
+        return Err(PdfukeiError::Redact(format!(
+            "invalid /{name}: dimension {value} exceeds maximum {MAX_IMAGE_DIMENSION}"
+        )));
     }
+    Ok(value)
+}
+
+/// Validate that an image's dimensions are positive, within the per-side cap,
+/// and that the total pixel count does not overflow or exceed the pixel cap.
+pub(super) fn validate_dimensions(width: usize, height: usize) -> Result<()> {
+    if width == 0 || height == 0 {
+        return Err(PdfukeiError::Redact(
+            "image dimensions must be positive".to_string(),
+        ));
+    }
+    if width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION {
+        return Err(PdfukeiError::Redact(format!(
+            "image dimension {width}x{height} exceeds maximum side {MAX_IMAGE_DIMENSION}"
+        )));
+    }
+    let pixels = width.checked_mul(height).ok_or_else(|| {
+        PdfukeiError::Redact(format!("image dimensions {width}x{height} overflow"))
+    })?;
+    if pixels > MAX_IMAGE_PIXELS {
+        return Err(PdfukeiError::Redact(format!(
+            "image dimensions {width}x{height} exceed maximum {MAX_IMAGE_PIXELS} pixels"
+        )));
+    }
+    Ok(())
 }
 
 fn image_spec(doc: &Document, dict: &Dictionary) -> Result<ImageSpec> {
     let width = dict_usize(dict, b"Width")?;
     let height = dict_usize(dict, b"Height")?;
+    validate_dimensions(width, height)?;
     let image_mask = matches!(dict.get(b"ImageMask"), Ok(Object::Boolean(true)));
     let bpc = if image_mask {
         1
@@ -420,8 +477,21 @@ fn write_sample(row: &mut [u8], index: usize, value: u16, bpc: u32) {
     }
 }
 
-fn row_bytes(width: usize, spec: &ImageSpec) -> usize {
-    (width * spec.components * spec.bpc as usize).div_ceil(8)
+fn row_bytes(width: usize, spec: &ImageSpec) -> Result<usize> {
+    let bits = width
+        .checked_mul(spec.components)
+        .and_then(|v| v.checked_mul(spec.bpc as usize))
+        .and_then(|v| v.checked_add(7))
+        .ok_or_else(|| PdfukeiError::Redact(format!("image row size overflows (width {width})")))?;
+    Ok(bits / 8)
+}
+
+fn required_image_bytes(row_bytes: usize, height: usize) -> Result<usize> {
+    row_bytes.checked_mul(height).ok_or_else(|| {
+        PdfukeiError::Redact(format!(
+            "image data size overflows ({row_bytes} bytes/row x {height} rows)"
+        ))
+    })
 }
 
 pub(super) fn pixel_crop_bounds(
@@ -455,14 +525,16 @@ fn rewrite_generic_samples(
     crop: bool,
     page_number: usize,
 ) -> Result<(Vec<u8>, Option<CropInfo>)> {
-    let old_rb = row_bytes(spec.width, spec);
-    if raw.len() < old_rb * spec.height {
+    let old_rb = row_bytes(spec.width, spec).map_err(|e| err(page_number, redact_message(e)))?;
+    let expected_len = required_image_bytes(old_rb, spec.height)
+        .map_err(|e| err(page_number, redact_message(e)))?;
+    if raw.len() < expected_len {
         return Err(err(
             page_number,
             format!(
                 "image stream is shorter than expected ({} < {})",
                 raw.len(),
-                old_rb * spec.height
+                expected_len
             ),
         ));
     }
@@ -476,8 +548,10 @@ fn rewrite_generic_samples(
         }
         let new_w = ce - cs;
         let new_h = re - rs;
-        let new_rb = row_bytes(new_w, spec);
-        let mut out = vec![0u8; new_rb * new_h];
+        let new_rb = row_bytes(new_w, spec).map_err(|e| err(page_number, redact_message(e)))?;
+        let new_len =
+            required_image_bytes(new_rb, new_h).map_err(|e| err(page_number, redact_message(e)))?;
+        let mut out = vec![0u8; new_len];
         for y in 0..new_h {
             let src_row = &raw[(rs + y) * old_rb..(rs + y + 1) * old_rb];
             let dst_row = &mut out[y * new_rb..(y + 1) * new_rb];
@@ -502,7 +576,7 @@ fn rewrite_generic_samples(
             }),
         ))
     } else {
-        let mut out = raw[..old_rb * spec.height].to_vec();
+        let mut out = raw[..expected_len].to_vec();
         for y in 0..spec.height {
             let t = (y as f64 + 0.5) / spec.height as f64;
             let row = &mut out[y * old_rb..(y + 1) * old_rb];
@@ -598,5 +672,118 @@ mod tests {
             msg.contains("page 7: Failed to dereference"),
             "unexpected message: {msg}"
         );
+    }
+
+    #[test]
+    fn dict_usize_rejects_non_positive_non_finite_fractional_and_huge_values() {
+        let mut dict = Dictionary::new();
+        assert!(dict_usize(&dict, b"Width").is_err());
+        for bad in [
+            Object::Integer(0),
+            Object::Integer(-1),
+            Object::Integer(i64::MAX),
+            Object::Integer(MAX_IMAGE_DIMENSION as i64 + 1),
+            Object::Real(0.0),
+            Object::Real(-1.0),
+            Object::Real(1.5),
+            Object::Real(f64::NAN),
+            Object::Real(f64::INFINITY),
+            Object::Real(f64::NEG_INFINITY),
+            Object::Real(1e308),
+            Object::Real(MAX_IMAGE_DIMENSION as f64 + 1.0),
+        ] {
+            dict.set("Width", bad.clone());
+            let err = dict_usize(&dict, b"Width").unwrap_err();
+            assert!(matches!(err, PdfukeiError::Redact(_)), "{bad:?}: {err}");
+        }
+        dict.set("Width", MAX_IMAGE_DIMENSION as i64);
+        assert_eq!(dict_usize(&dict, b"Width").unwrap(), MAX_IMAGE_DIMENSION);
+        dict.set("Width", MAX_IMAGE_DIMENSION as i64 - 1);
+        assert_eq!(
+            dict_usize(&dict, b"Width").unwrap(),
+            MAX_IMAGE_DIMENSION - 1
+        );
+        dict.set("Width", Object::Real(MAX_IMAGE_DIMENSION as f64));
+        assert_eq!(dict_usize(&dict, b"Width").unwrap(), MAX_IMAGE_DIMENSION);
+        dict.set("Width", Object::Real(10.0));
+        assert_eq!(dict_usize(&dict, b"Width").unwrap(), 10);
+        let err = dict_usize(&Dictionary::new(), b"Height").unwrap_err();
+        assert!(err.to_string().contains("/Height"), "{err}");
+    }
+
+    #[test]
+    fn validate_dimensions_enforces_side_and_pixel_caps() {
+        assert!(validate_dimensions(MAX_IMAGE_DIMENSION, 1_000).is_ok());
+        assert!(validate_dimensions(MAX_IMAGE_DIMENSION, 1_001).is_err());
+        assert!(validate_dimensions(MAX_IMAGE_DIMENSION + 1, 1).is_err());
+        assert!(validate_dimensions(1, MAX_IMAGE_DIMENSION + 1).is_err());
+        assert!(validate_dimensions(0, 1).is_err());
+        assert!(validate_dimensions(1, 0).is_err());
+    }
+
+    #[test]
+    fn row_bytes_and_required_size_use_checked_arithmetic() {
+        let rgb8 = ImageSpec {
+            width: 100,
+            height: 40,
+            components: 3,
+            bpc: 8,
+        };
+        assert_eq!(row_bytes(100, &rgb8).unwrap(), 300);
+        let bw = ImageSpec {
+            width: 9,
+            height: 1,
+            components: 1,
+            bpc: 1,
+        };
+        assert_eq!(row_bytes(9, &bw).unwrap(), 2);
+
+        let huge = ImageSpec {
+            width: usize::MAX,
+            height: 1,
+            components: 3,
+            bpc: 8,
+        };
+        assert!(row_bytes(usize::MAX, &huge).is_err());
+
+        let wide_bpc = ImageSpec {
+            width: 1,
+            height: 1,
+            components: 1,
+            bpc: 16,
+        };
+        assert!(row_bytes(usize::MAX / 8, &wide_bpc).is_err());
+
+        let packed = ImageSpec {
+            width: 1,
+            height: 1,
+            components: 1,
+            bpc: 4,
+        };
+        assert!(row_bytes(usize::MAX / 4, &packed).is_err());
+
+        assert_eq!(required_image_bytes(300, 40).unwrap(), 12_000);
+        let err = required_image_bytes(usize::MAX, 2).unwrap_err();
+        assert!(matches!(err, PdfukeiError::Redact(_)), "{err}");
+    }
+
+    #[test]
+    fn rewrite_generic_samples_wraps_dimension_overflow_with_page_context() {
+        let spec = ImageSpec {
+            width: usize::MAX,
+            height: 1,
+            components: 3,
+            bpc: 8,
+        };
+        let visible = VisibleRect {
+            u0: 0.0,
+            u1: 1.0,
+            t0: 0.0,
+            t1: 1.0,
+        };
+        let err = rewrite_generic_samples(&[], &spec, visible, false, 9).unwrap_err();
+        assert!(matches!(err, PdfukeiError::Redact(_)), "{err}");
+        let msg = format!("{err}");
+        assert!(msg.contains("page 9") && msg.contains("overflows"), "{msg}");
     }
 }

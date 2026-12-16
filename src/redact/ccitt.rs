@@ -2,8 +2,8 @@
 
 use lopdf::{Dictionary, Document, Object, Stream};
 
-use super::err;
-use super::raster::{CropInfo, VisibleRect, dict_usize, pixel_crop_bounds};
+use super::raster::{CropInfo, VisibleRect, dict_usize, pixel_crop_bounds, validate_dimensions};
+use super::{err, redact_message};
 use crate::Result;
 
 pub(super) fn ccitt_redact_stream(
@@ -17,6 +17,8 @@ pub(super) fn ccitt_redact_stream(
         .map_err(|e| err(page_number, format!("CCITT image: {e}")))?;
     let height = dict_usize(&stream.dict, b"Height")
         .map_err(|e| err(page_number, format!("CCITT image: {e}")))?;
+    validate_dimensions(width, height)
+        .map_err(|e| err(page_number, format!("CCITT image: {}", redact_message(e))))?;
     if width > u32::MAX as usize || height > u32::MAX as usize {
         return Err(err(page_number, "CCITT image is too large"));
     }
@@ -156,4 +158,71 @@ pub(super) fn ccitt_redact_stream(
         .set("DecodeParms", Object::Dictionary(new_parms));
     new_stream.set_content(bytes);
     Ok((new_stream, crop_info))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lopdf::dictionary;
+
+    fn visible_all() -> VisibleRect {
+        VisibleRect {
+            u0: 0.0,
+            u1: 1.0,
+            t0: 0.0,
+            t1: 1.0,
+        }
+    }
+
+    fn ccitt_stream(width: i64, height: i64) -> Stream {
+        let mut dict = Dictionary::new();
+        dict.set("Type", Object::Name(b"XObject".to_vec()));
+        dict.set("Subtype", Object::Name(b"Image".to_vec()));
+        dict.set("Width", width);
+        dict.set("Height", height);
+        dict.set("ColorSpace", Object::Name(b"DeviceGray".to_vec()));
+        dict.set("BitsPerComponent", 1i64);
+        dict.set("Filter", Object::Name(b"CCITTFaxDecode".to_vec()));
+        dict.set(
+            "DecodeParms",
+            Object::Dictionary(dictionary! { "K" => -1i64 }),
+        );
+        Stream::new(dict, Vec::new())
+    }
+
+    #[test]
+    fn rejects_huge_height_before_allocating_rows() {
+        let doc = Document::new();
+        let stream = ccitt_stream(100, 200_000);
+        let err = ccitt_redact_stream(&doc, &stream, visible_all(), true, 3).unwrap_err();
+        let msg = err.to_string();
+        assert!(matches!(err, crate::PdfukeiError::Redact(_)));
+        assert!(
+            msg.contains("page 3") && msg.contains("exceeds maximum"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn rejects_huge_width_before_calling_fax_decoder() {
+        let doc = Document::new();
+        let stream = ccitt_stream(200_000, 10);
+        let err = ccitt_redact_stream(&doc, &stream, visible_all(), true, 4).unwrap_err();
+        let msg = err.to_string();
+        assert!(matches!(err, crate::PdfukeiError::Redact(_)));
+        assert!(
+            msg.contains("page 4") && msg.contains("/Width") && msg.contains("exceeds maximum"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn rejects_excessive_pixel_count_before_calling_fax_decoder() {
+        let doc = Document::new();
+        let stream = ccitt_stream(100_000, 2_000);
+        let err = ccitt_redact_stream(&doc, &stream, visible_all(), true, 5).unwrap_err();
+        let msg = err.to_string();
+        assert!(matches!(err, crate::PdfukeiError::Redact(_)));
+        assert!(msg.contains("page 5") && msg.contains("pixels"), "{msg}");
+    }
 }

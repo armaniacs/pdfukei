@@ -1,6 +1,6 @@
 # PBI: `--redact-hidden` の画像寸法・演算を検査し、悪意ある PDF での panic / OOM を防ぐ
 
-ステータス: READY
+ステータス: DONE
 
 優先度: 順位7 / RICE 5.4（Reach 4 × Impact 3 × Conf 0.9 / Effort 2）
 依存: なし（他と並列可）
@@ -36,12 +36,12 @@ Scenario: 通常サイズの画像は従来どおり redact できる
 
 ## 受け入れ基準
 
-- [ ] `dict_usize` が負の値・非有限の Real・過大な整数を拒否し、上限付きの値だけを返す（例: 辺と画素数の上限）
-- [ ] 画像サイズ・行バイト数・必要バイト数の計算を `checked_mul` / `checked_add` にし、オーバーフロー時は `PdfukeiError::Redact` を返す
-- [ ] CCITT G4 処理が `Vec::with_capacity(height)` と `fax` 呼び出し前に寸法上限を検査する
-- [ ] 既存の redaction テスト（`tests/redact_hidden.rs` 等）がすべて通る
-- [ ] 巨大寸法・オーバーフロー・非有限値の回帰テストを追加する
-- [ ] `make ci` が通る
+- [x] `dict_usize` が負の値・非有限の Real・過大な整数を拒否し、上限付きの値だけを返す（例: 辺と画素数の上限）
+- [x] 画像サイズ・行バイト数・必要バイト数の計算を `checked_mul` / `checked_add` にし、オーバーフロー時は `PdfukeiError::Redact` を返す
+- [x] CCITT G4 処理が `Vec::with_capacity(height)` と `fax` 呼び出し前に寸法上限を検査する
+- [x] 既存の redaction テスト（`tests/redact_hidden.rs` 等）がすべて通る
+- [x] 巨大寸法・オーバーフロー・非有限値の回帰テストを追加する
+- [x] `make ci` が通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -107,9 +107,9 @@ sed -n '1,90p' src/redact/ccitt.rs
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `make ci` が通る
-- [ ] コードレビュー完了
-- [ ] リファクタリング完了
-- [ ] ドキュメント更新済み（必要な場合）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `make ci` が通る
+- [x] コードレビュー完了
+- [x] リファクタリング完了
+- [x] ドキュメント更新済み（必要な場合: ユーザー向け挙動・CLI 仕様の変更なし）

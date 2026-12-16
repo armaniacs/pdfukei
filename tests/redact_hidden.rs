@@ -1029,6 +1029,194 @@ fn jpeg_metadata_segments_are_stripped() {
     assert_jpeg_hidden_blocks_removed(&original, &stream.content);
 }
 
+fn raw_rgb_image_with(configure: impl FnOnce(&mut Dictionary), raw_len: usize) -> Stream {
+    let mut dict = dictionary! {
+        "Type" => "XObject",
+        "Subtype" => "Image",
+        "ColorSpace" => "DeviceRGB",
+        "BitsPerComponent" => 8,
+    };
+    configure(&mut dict);
+    Stream::new(dict, vec![0u8; raw_len])
+}
+
+#[test]
+fn generic_image_rejects_huge_and_non_finite_dimensions() {
+    // Huge integer Width must fail before unchecked row-size multiplication.
+    let image = raw_rgb_image_with(
+        |d| {
+            d.set("Width", i64::MAX);
+            d.set("Height", 40i64);
+        },
+        12,
+    );
+    let (pdf, _) = build_pdf(image);
+    let err = split_pdf_bytes(pdf, &left_only(true)).unwrap_err();
+    assert!(matches!(err, PdfukeiError::Redact(_)), "{err:?}");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("page 1") && msg.contains("/Width") && msg.contains("exceeds maximum"),
+        "{msg}"
+    );
+
+    // A huge real literal parses as a finite-but-enormous Real (and very
+    // large reals round-trip from lopdf as full decimal strings).
+    let image = raw_rgb_image_with(
+        |d| {
+            d.set("Width", Object::Real(1e308));
+            d.set("Height", 40i64);
+        },
+        12,
+    );
+    let (pdf, _) = build_pdf(image);
+    let err = split_pdf_bytes(pdf, &left_only(true)).unwrap_err();
+    assert!(matches!(err, PdfukeiError::Redact(_)), "{err:?}");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("page 1") && msg.contains("/Width") && msg.contains("exceeds maximum"),
+        "{msg}"
+    );
+
+    // Single-side bound.
+    let image = raw_rgb_image_with(
+        |d| {
+            d.set("Width", 100_001i64);
+            d.set("Height", 40i64);
+        },
+        12,
+    );
+    let (pdf, _) = build_pdf(image);
+    let err = split_pdf_bytes(pdf, &left_only(true)).unwrap_err();
+    assert!(matches!(err, PdfukeiError::Redact(_)), "{err:?}");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("page 1") && msg.contains("/Width") && msg.contains("exceeds maximum"),
+        "{msg}"
+    );
+
+    // Both sides within bounds, but total pixel count exceeds the cap.
+    let image = raw_rgb_image_with(
+        |d| {
+            d.set("Width", 100_000i64);
+            d.set("Height", 2_000i64);
+        },
+        12,
+    );
+    let (pdf, _) = build_pdf(image);
+    let err = split_pdf_bytes(pdf, &left_only(true)).unwrap_err();
+    assert!(matches!(err, PdfukeiError::Redact(_)), "{err:?}");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("page 1") && msg.contains("pixels") && msg.contains("exceed maximum"),
+        "{msg}"
+    );
+}
+
+#[test]
+fn generic_image_rejects_overflowing_row_size() {
+    // Width * components * bits overflows usize in debug builds if unchecked.
+    let image = raw_rgb_image_with(
+        |d| {
+            d.set("Width", 100i64);
+            d.set("Height", 40i64);
+            d.set(
+                "ColorSpace",
+                Object::Array(vec![
+                    Object::Name(b"ICCBased".to_vec()),
+                    Object::Dictionary(dictionary! { "N" => i64::MAX }),
+                ]),
+            );
+        },
+        12,
+    );
+    let (pdf, _) = build_pdf(image);
+    let err = split_pdf_bytes(pdf, &left_only(true)).unwrap_err();
+    assert!(matches!(err, PdfukeiError::Redact(_)), "{err:?}");
+    let msg = err.to_string();
+    assert!(msg.contains("page 1") && msg.contains("overflows"), "{msg}");
+}
+
+#[test]
+fn ccitt_image_rejects_huge_dimensions_before_allocation() {
+    // Height exceeds the per-side cap (old code allocated Vec::with_capacity(height)).
+    let mut image = build_ccitt_image(&[vec![false; W]], W, 1);
+    image.dict.set("Height", 200_000i64);
+    let (pdf, _) = build_pdf(image);
+    let err = split_pdf_bytes(pdf, &left_only(true)).unwrap_err();
+    assert!(matches!(err, PdfukeiError::Redact(_)), "{err:?}");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("page 1") && msg.contains("CCITT") && msg.contains("exceeds maximum"),
+        "{msg}"
+    );
+
+    // Sides within the cap, but width * height exceeds the pixel cap.
+    let mut image = build_ccitt_image(&[vec![false; W]], W, 1);
+    image.dict.set("Width", 100_000i64);
+    image.dict.set("Height", 2_000i64);
+    let (pdf, _) = build_pdf(image);
+    let err = split_pdf_bytes(pdf, &left_only(true)).unwrap_err();
+    assert!(matches!(err, PdfukeiError::Redact(_)), "{err:?}");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("page 1") && msg.contains("CCITT") && msg.contains("pixels"),
+        "{msg}"
+    );
+}
+
+#[test]
+fn jpeg_image_rejects_huge_pdf_dictionary_dimensions() {
+    let original = include_bytes!("fixtures/redact_gray.jpg").to_vec();
+    let mut image = build_jpeg_image(original, W, H, "DeviceGray");
+    image.dict.set("Width", i64::MAX);
+    let (pdf, _) = build_pdf(image);
+    let err = split_pdf_bytes(pdf, &left_only(true)).unwrap_err();
+    assert!(matches!(err, PdfukeiError::Redact(_)), "{err:?}");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("page 1") && msg.contains("JPEG") && msg.contains("exceeds maximum"),
+        "{msg}"
+    );
+}
+
+#[test]
+fn e2e_cli_rejects_huge_image_dimensions_without_panic() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("huge.pdf");
+    let output = dir.path().join("out.pdf");
+    let image = raw_rgb_image_with(
+        |d| {
+            d.set("Width", i64::MAX);
+            d.set("Height", 40i64);
+        },
+        12,
+    );
+    let (pdf, _) = build_pdf(image);
+    std::fs::write(&input, pdf).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_pdfukei"))
+        .args([
+            "--no-visual",
+            "--left-pages",
+            "1",
+            "--redact-hidden",
+            input.to_str().unwrap(),
+            "-o",
+            output.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei");
+    assert!(!out.status.success(), "huge dimensions must not succeed");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("page 1") && stderr.contains("/Width"),
+        "stderr: {stderr}"
+    );
+    assert!(
+        !stderr.contains("panicked"),
+        "must fail without panicking: {stderr}"
+    );
+}
+
 #[test]
 fn ccitt_decode_parms_flags_are_validated_and_preserved() {
     let mut rows = Vec::with_capacity(H);
