@@ -35,11 +35,11 @@ Scenario: DOM なしで純粋ロジックをテストする
 
 ## 受け入れ基準
 
-- [ ] `gui/dist/queue.js`（または同等の DOM 非依存 ES module）に `recalcInspectionCounts`・`getEffectiveRtl`・`getFilteredPages`・`actionShortLabel` などの純粋ロジックを移す
-- [ ] `gui/dist/app.js` は移した関数を import して委譲し、DOM 配線と状態表示の責務に集中する
-- [ ] `gui/tests/queue.test.mjs` で振る舞いテスト（上書き反映・件数再計算・フィルタ・RTL判定）を追加する
-- [ ] `Makefile` の `check` に新しい Node テストを追加し、既存の GUI 配線テストが引き続き通る
-- [ ] `make ci` が通る
+- [x] `gui/dist/queue.js`（または同等の DOM 非依存 ES module）に `recalcInspectionCounts`・`getEffectiveRtl`・`getFilteredPages`・`actionShortLabel` などの純粋ロジックを移す
+- [x] `gui/dist/app.js` は移した関数を import して委譲し、DOM 配線と状態表示の責務に集中する
+- [x] `gui/tests/queue.test.mjs` で振る舞いテスト（上書き反映・件数再計算・フィルタ・RTL判定）を追加する
+- [x] `Makefile` の `check` に新しい Node テストを追加し、既存の GUI 配線テストが引き続き通る
+- [x] `make ci` が通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -93,8 +93,8 @@ grep -rn "readFileSync.*app.js" gui/tests/
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準の全項目を満たす
-- [ ] `make ci` が通る
-- [ ] ドキュメント（必要な場合）を更新済み
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準の全項目を満たす
+- [x] `make ci` が通る
+- [x] ドキュメント（必要な場合）を更新済み
 - [ ] コードレビュー完了
