@@ -3,6 +3,8 @@
 - 日付: 2026-12-18
 - 対象リポジトリ: `pdfukei`（Rust CLI + Tauri GUI）
 - 状態: ブレスト承認済み（セクション 1〜3 を個別承認）
+- 詳細設計書: [2026-12-18-scan-cleanup-speculative-detailed-design.md](2026-12-18-scan-cleanup-speculative-detailed-design.md)
+- バックログ台帳: [2026-12-18-00-backlog-scan-cleanup-speculative.md](../../../pbi/2026-12-18-00-backlog-scan-cleanup-speculative.md)
 
 ## 背景と目的
 
@@ -177,8 +179,8 @@ GUI の全機能は CLI フラグから 100% 到達可能とし、`README.md` �
 | Phase 1 | `--crop-border` | `false` | 外周黒枠・ノド影を除外し版面クリップ |
 | Phase 1 | `--unify-margins` | `false` | 統一ページサイズ＋中央配置 |
 | Phase 1 | `--margin-mode <keep-size\|trim\|a4\|b5>` | `keep-size` | 余白・ページサイズ統一方式 |
-| Phase 1 | `--rotate-pages <P:DEG,...>` | 空 | 指定 **入力ページ**（1-based）に 90/180/270 度回転を強制（例: `1:90,4:270`） |
-| Phase 1 | `--content-box <P:X0,Y0,X1,Y1,...>` | 空 | 指定 **出力ページ**（1-based）の版面正規化矩形 `[0..1]` を手動指定 |
+| Phase 1 | `--rotate-pages <P:DEG,...>` | 空 | 指定 **入力ページ**（1-based）へ時計回りの追加回転（90 の倍数）を適用（例: `1:90,4:-90`） |
+| Phase 1 | `--content-box <P:X0,Y0,X1,Y1;...>` | 空 | 指定 **出力ページ**（1-based）の版面正規化矩形 `[0..1]` を手動指定（`;` 区切りまたは複数回指定） |
 | Phase 1 | `--no-clean-pages <P,...>` | 空 | 指定 **出力ページ**（1-based）で Layer 1 清書をスキップ |
 | Phase 2 | `--whiten` | `false` | オプトイン背景白地化・周辺減光/裏写り軽減（再エンコード。単独指定時は `--clean` を強制せず Step 2 出力へ適用） |
 | Phase 2 | `--whiten-strength <0.0..1.0>` | `0.5` | 白地化（白点引き上げ）の強さ |
