@@ -2305,7 +2305,8 @@ mod tests {
 
     #[test]
     fn inspect_command_does_not_repeat_file_read_or_split_parse() {
-        let source = include_str!("main.rs");
+        // Normalize CRLF so the region markers also match Windows checkouts.
+        let source = include_str!("main.rs").replace("\r\n", "\n");
         let start = source
             .find("fn inspect_pdf_impl(")
             .expect("inspect_pdf_impl must exist");
