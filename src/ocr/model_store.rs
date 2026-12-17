@@ -321,6 +321,21 @@ pub type ModelProgressFn<'a> = &'a dyn Fn(&ModelDownloadProgress);
 /// Minimum number of received bytes between two notifications of the same file.
 pub(crate) const PROGRESS_STEP_BYTES: u64 = 256 * 1024;
 
+/// Upper bound on a single model file download (512 MiB).
+///
+/// Real PP-OCRv6 medium assets total ~139 MiB, so this leaves ample headroom while
+/// preventing a broken or malicious mirror from filling the disk before SHA-256
+/// verification can run.
+pub(crate) const MAX_MODEL_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Adds `incoming` bytes to `current`, returning `None` when the result would exceed
+/// `max_bytes` or overflow `u64`.
+fn checked_download_total(current: u64, incoming: usize, max_bytes: u64) -> Option<u64> {
+    current
+        .checked_add(u64::try_from(incoming).ok()?)
+        .filter(|&total| total <= max_bytes)
+}
+
 /// Download `url` into `target` while reporting [`ModelDownloadProgress`] for the pinned asset
 /// at `file_index` of `file_count`.
 pub(crate) fn download_asset_with_progress(
@@ -349,7 +364,14 @@ pub(crate) fn download_asset_with_progress(
         }
     };
     let hook_ref: Option<&dyn Fn(u64, Option<u64>)> = progress.map(|_| &hook as _);
-    download_and_verify_atomic(agent, url, target, expected_sha256, hook_ref)
+    download_and_verify_atomic(
+        agent,
+        url,
+        target,
+        expected_sha256,
+        MAX_MODEL_DOWNLOAD_BYTES,
+        hook_ref,
+    )
 }
 
 /// Common pre-check for an explicit or environment-specified model directory:
@@ -721,6 +743,7 @@ pub(crate) fn download_and_verify_atomic(
     url: &str,
     target_path: &Path,
     expected_sha256: &str,
+    max_bytes: u64,
     on_progress: Option<&dyn Fn(u64, Option<u64>)>,
 ) -> Result<()> {
     let pid = std::process::id();
@@ -739,6 +762,15 @@ pub(crate) fn download_and_verify_atomic(
             PdfukeiError::OcrModel(format!("Failed to download OCR model from '{url}': {e}"))
         })?;
 
+        let content_length = resp.body().content_length();
+        if let Some(len) = content_length
+            && len > max_bytes
+        {
+            return Err(PdfukeiError::OcrModel(format!(
+                "Download from '{url}' exceeds maximum allowed size of {max_bytes} bytes (Content-Length: {len})"
+            )));
+        }
+
         let mut file = std::fs::File::create(&part_path).map_err(|e| {
             PdfukeiError::OcrModel(format!(
                 "Failed to create temporary download file '{}': {e}",
@@ -746,7 +778,6 @@ pub(crate) fn download_and_verify_atomic(
             ))
         })?;
 
-        let content_length = resp.body().content_length();
         let mut hasher = Sha256::new();
         let mut reader = resp.body_mut().as_reader();
         let mut buf = [0u8; 64 * 1024];
@@ -762,6 +793,11 @@ pub(crate) fn download_and_verify_atomic(
             if n == 0 {
                 break;
             }
+            let Some(next_total) = checked_download_total(total_bytes, n, max_bytes) else {
+                return Err(PdfukeiError::OcrModel(format!(
+                    "Download from '{url}' exceeds maximum allowed size of {max_bytes} bytes"
+                )));
+            };
             hasher.update(&buf[..n]);
             file.write_all(&buf[..n]).map_err(|e| {
                 PdfukeiError::OcrModel(format!(
@@ -769,7 +805,7 @@ pub(crate) fn download_and_verify_atomic(
                     part_path.display()
                 ))
             })?;
-            total_bytes += n as u64;
+            total_bytes = next_total;
             if let Some(report) = on_progress
                 && total_bytes - last_reported >= PROGRESS_STEP_BYTES
             {
@@ -1306,6 +1342,183 @@ mod tests {
         bytes_to_lower_hex(&Sha256::digest(bytes))
     }
 
+    fn assert_no_part_or_target(dir: &Path, target: &Path) {
+        assert!(!target.exists(), "target must not be created: {target:?}");
+        if dir.exists() {
+            let leftover: Vec<_> = std::fs::read_dir(dir)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            assert!(
+                leftover.is_empty(),
+                "no .part or final file may remain after failure: {leftover:?}"
+            );
+        }
+    }
+
+    /// Serves each request body without `Content-Length` and closes the connection after the body.
+    fn serve_without_content_length(
+        body: Vec<u8>,
+        max_requests: usize,
+    ) -> (std::net::SocketAddr, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            for stream in listener.incoming().take(max_requests) {
+                let Ok(mut stream) = stream else { break };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut req_line = String::new();
+                if reader.read_line(&mut req_line).is_err() {
+                    break;
+                }
+                loop {
+                    let mut h = String::new();
+                    if reader.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
+                        break;
+                    }
+                }
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+                for chunk in body.chunks(4 * 1024) {
+                    if stream.write_all(chunk).is_err() {
+                        break;
+                    }
+                }
+                let _ = stream.flush();
+            }
+        });
+        (addr, handle)
+    }
+
+    #[test]
+    fn download_rejects_oversized_content_length_before_writing() {
+        let body = vec![3u8; 4096];
+        let mut files = BTreeMap::new();
+        files.insert("oversized.bin".to_string(), body.clone());
+        let (addr, handle) = serve_bodies(files, 1);
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("oversized.bin");
+        let agent = build_http_agent(Duration::from_secs(10), true);
+
+        let err = download_and_verify_atomic(
+            &agent,
+            &format!("http://{addr}/oversized.bin"),
+            &target,
+            &sha_hex(&body),
+            1024,
+            None,
+        )
+        .unwrap_err();
+        handle.join().unwrap();
+
+        let msg = err.to_string();
+        assert!(msg.contains("exceeds maximum"), "{msg}");
+        assert!(msg.contains("1024"), "{msg}");
+        assert!(msg.contains("http://"), "URL should be included: {msg}");
+        assert_no_part_or_target(tmp.path(), &target);
+    }
+
+    #[test]
+    fn download_rejects_stream_without_content_length_when_limit_exceeded() {
+        let body = vec![5u8; 256 * 1024];
+        let (addr, handle) = serve_without_content_length(body.clone(), 1);
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("stream.bin");
+        let agent = build_http_agent(Duration::from_secs(10), true);
+
+        let limit = 16 * 1024u64;
+        let err = download_and_verify_atomic(
+            &agent,
+            &format!("http://{addr}/stream.bin"),
+            &target,
+            &sha_hex(&body),
+            limit,
+            None,
+        )
+        .unwrap_err();
+        handle.join().unwrap();
+
+        let msg = err.to_string();
+        assert!(msg.contains("exceeds maximum"), "{msg}");
+        assert!(msg.contains(&limit.to_string()), "{msg}");
+        assert_no_part_or_target(tmp.path(), &target);
+    }
+
+    #[test]
+    fn download_without_content_length_within_limit_succeeds() {
+        let body = vec![6u8; 3 * 1024];
+        let (addr, handle) = serve_without_content_length(body.clone(), 1);
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("stream_ok.bin");
+        let agent = build_http_agent(Duration::from_secs(10), true);
+
+        download_and_verify_atomic(
+            &agent,
+            &format!("http://{addr}/stream_ok.bin"),
+            &target,
+            &sha_hex(&body),
+            body.len() as u64,
+            None,
+        )
+        .unwrap();
+        handle.join().unwrap();
+
+        assert_eq!(std::fs::read(&target).unwrap(), body);
+    }
+
+    #[test]
+    fn download_limit_boundary_allows_exact_limit_and_rejects_one_over() {
+        let body = vec![8u8; 1024];
+        let expected_hex = sha_hex(&body);
+
+        let mut files = BTreeMap::new();
+        files.insert("exact.bin".to_string(), body.clone());
+        let (addr, handle) = serve_bodies(files, 1);
+        let tmp = tempfile::tempdir().unwrap();
+        let ok_target = tmp.path().join("exact.bin");
+        let agent = build_http_agent(Duration::from_secs(10), true);
+        download_and_verify_atomic(
+            &agent,
+            &format!("http://{addr}/exact.bin"),
+            &ok_target,
+            &expected_hex,
+            body.len() as u64,
+            None,
+        )
+        .unwrap();
+        handle.join().unwrap();
+        assert_eq!(std::fs::read(&ok_target).unwrap(), body);
+
+        let mut files = BTreeMap::new();
+        files.insert("too_big.bin".to_string(), body.clone());
+        let (addr, handle) = serve_bodies(files, 1);
+        let bad_dir = tmp.path().join("bad");
+        std::fs::create_dir_all(&bad_dir).unwrap();
+        let bad_target = bad_dir.join("too_big.bin");
+        let err = download_and_verify_atomic(
+            &agent,
+            &format!("http://{addr}/too_big.bin"),
+            &bad_target,
+            &expected_hex,
+            body.len() as u64 - 1,
+            None,
+        )
+        .unwrap_err();
+        handle.join().unwrap();
+        assert!(err.to_string().contains("exceeds maximum"), "{err}");
+        assert_no_part_or_target(&bad_dir, &bad_target);
+    }
+
+    #[test]
+    fn checked_download_total_enforces_limit_boundaries() {
+        assert_eq!(checked_download_total(0, 0, 1024), Some(0));
+        assert_eq!(checked_download_total(1023, 1, 1024), Some(1024));
+        assert_eq!(checked_download_total(1024, 0, 1024), Some(1024));
+        assert_eq!(checked_download_total(1024, 1, 1024), None);
+        assert_eq!(checked_download_total(0, 1025, 1024), None);
+        assert_eq!(checked_download_total(u64::MAX, 1, u64::MAX), None);
+    }
+
     #[test]
     fn download_reports_throttled_monotonic_progress_ending_at_total() {
         let body = vec![7u8; 700 * 1024];
@@ -1323,6 +1536,7 @@ mod tests {
             &format!("http://{addr}/big.bin"),
             &target,
             &sha_hex(&body),
+            MAX_MODEL_DOWNLOAD_BYTES,
             Some(&hook),
         )
         .unwrap();
