@@ -1,0 +1,218 @@
+{
+  "environment": {
+    "generated_at": "2026-12-17T13:43:21+00:00",
+    "git_commit": "3c68c2ed8381b8caa20ec62d5f0741259dd467b1",
+    "git_dirty": false,
+    "platform": "Darwin",
+    "machine": "arm64",
+    "platform_release": "27.2.0",
+    "cpu": "Apple M1",
+    "memory_gib": 16.0
+  },
+  "repeat": 3,
+  "ocr_args": [],
+  "binaries": {
+    "v0.9.7": {
+      "version": "pdfukei 0.9.7",
+      "sha256": "ea8af962b4dc775b6b0d9765ca50ffaeca0a0403b91fadf65bf69f599d5d0d2a"
+    },
+    "v0.9.8": {
+      "version": "pdfukei 0.9.8",
+      "sha256": "86f4d919d9274d40d8684f9a1804db2e8c2e8288206fca77badfbb9735c24b6d"
+    }
+  },
+  "samples": {
+    "shakai_p9.pdf": {
+      "sha256": "b3738c09426377c5ef4b144d2a1364e73913c5832349dbcecd8ba0e2a543bce7"
+    },
+    "kokugo.pdf": {
+      "sha256": "8dea14618cf4d26ba074035d71d1d833e2f849f72064af28868e1f2c94f04f17"
+    }
+  },
+  "results": {
+    "v0.9.7": {
+      "shakai_p9.pdf": {
+        "split": {
+          "runs_seconds": [
+            0.09317066700896248,
+            0.09245312502025627,
+            0.09197854198282585
+          ],
+          "median_seconds": 0.09245312502025627,
+          "min_seconds": 0.09197854198282585,
+          "max_seconds": 0.09317066700896248,
+          "runs_peak_rss_bytes": [
+            201293824,
+            201244672,
+            201146368
+          ],
+          "peak_rss_mib_median": 191.921875
+        },
+        "ocr": {
+          "runs_seconds": [
+            1.1548577079956885,
+            1.1453301250003278,
+            1.1686600829998497
+          ],
+          "median_seconds": 1.1548577079956885,
+          "min_seconds": 1.1453301250003278,
+          "max_seconds": 1.1686600829998497,
+          "runs_peak_rss_bytes": [
+            544833536,
+            544522240,
+            544948224
+          ],
+          "peak_rss_mib_median": 519.59375,
+          "ocr": {
+            "engine": "orono-tiny",
+            "model": "tiny",
+            "model_source": "cache",
+            "input_pages": 1,
+            "output_pages": 1,
+            "lines": 40,
+            "recognized_chars": 125,
+            "mean_confidence": 0.987301903963089,
+            "cer": null
+          }
+        }
+      },
+      "kokugo.pdf": {
+        "split": {
+          "runs_seconds": [
+            0.06656137498794124,
+            0.06848237500526011,
+            0.07609433299512602
+          ],
+          "median_seconds": 0.06848237500526011,
+          "min_seconds": 0.06656137498794124,
+          "max_seconds": 0.07609433299512602,
+          "runs_peak_rss_bytes": [
+            209338368,
+            205963264,
+            200982528
+          ],
+          "peak_rss_mib_median": 196.421875
+        },
+        "ocr": {
+          "runs_seconds": [
+            9.139969125011703,
+            9.3291811250092,
+            9.614536333014257
+          ],
+          "median_seconds": 9.3291811250092,
+          "min_seconds": 9.139969125011703,
+          "max_seconds": 9.614536333014257,
+          "runs_peak_rss_bytes": [
+            1221001216,
+            1201635328,
+            1198424064
+          ],
+          "peak_rss_mib_median": 1145.96875,
+          "ocr": {
+            "engine": "orono-tiny",
+            "model": "tiny",
+            "model_source": "cache",
+            "input_pages": 9,
+            "output_pages": 16,
+            "lines": 290,
+            "recognized_chars": 9471,
+            "mean_confidence": 0.9783680069035497,
+            "cer": null
+          }
+        }
+      }
+    },
+    "v0.9.8": {
+      "shakai_p9.pdf": {
+        "split": {
+          "runs_seconds": [
+            0.11596558400196955,
+            0.11939262499799952,
+            0.12061316598556004
+          ],
+          "median_seconds": 0.11939262499799952,
+          "min_seconds": 0.11596558400196955,
+          "max_seconds": 0.12061316598556004,
+          "runs_peak_rss_bytes": [
+            201457664,
+            201523200,
+            201572352
+          ],
+          "peak_rss_mib_median": 192.1875
+        },
+        "ocr": {
+          "runs_seconds": [
+            1.4180567919975147,
+            1.4006039579981007,
+            1.3861719999986235
+          ],
+          "median_seconds": 1.4006039579981007,
+          "min_seconds": 1.3861719999986235,
+          "max_seconds": 1.4180567919975147,
+          "runs_peak_rss_bytes": [
+            539213824,
+            543490048,
+            544653312
+          ],
+          "peak_rss_mib_median": 518.3125,
+          "ocr": {
+            "engine": "orono-tiny",
+            "model": "tiny",
+            "model_source": "cache",
+            "input_pages": 1,
+            "output_pages": 1,
+            "lines": 40,
+            "recognized_chars": 125,
+            "mean_confidence": 0.9889853104948998,
+            "cer": null
+          }
+        }
+      },
+      "kokugo.pdf": {
+        "split": {
+          "runs_seconds": [
+            0.0993942920176778,
+            0.0946282499935478,
+            0.09691895800642669
+          ],
+          "median_seconds": 0.09691895800642669,
+          "min_seconds": 0.0946282499935478,
+          "max_seconds": 0.0993942920176778,
+          "runs_peak_rss_bytes": [
+            206438400,
+            205783040,
+            205570048
+          ],
+          "peak_rss_mib_median": 196.25
+        },
+        "ocr": {
+          "runs_seconds": [
+            10.627552833990194,
+            10.834696457983227,
+            11.372176542005036
+          ],
+          "median_seconds": 10.834696457983227,
+          "min_seconds": 10.627552833990194,
+          "max_seconds": 11.372176542005036,
+          "runs_peak_rss_bytes": [
+            1149976576,
+            1133559808,
+            1148223488
+          ],
+          "peak_rss_mib_median": 1095.03125,
+          "ocr": {
+            "engine": "orono-tiny",
+            "model": "tiny",
+            "model_source": "cache",
+            "input_pages": 9,
+            "output_pages": 16,
+            "lines": 288,
+            "recognized_chars": 9472,
+            "mean_confidence": 0.9801888339635398,
+            "cer": null
+          }
+        }
+      }
+    }
+  }
+}

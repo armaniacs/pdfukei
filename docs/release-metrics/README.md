@@ -59,5 +59,6 @@ python3 scripts/benchmark-ocr-release.py \
 
 - [2026-12-16-v0.9.5-v0.9.6-main.md](2026-12-16-v0.9.5-v0.9.6-main.md) / [JSON](2026-12-16-v0.9.5-v0.9.6-main.json): v0.9.5（pp-ocrv6）・v0.9.6（orono-tiny 0.2.0）・計測時点の main（orono-tiny 0.2.3）の初回比較
 - [v0.9.7.md](v0.9.7.md) / [JSON](v0.9.7.json): v0.9.6 → v0.9.7（orono-tiny 0.2.4、依存更新、解答用紙判定の刷新を含む）の比較
+- [v0.9.8.md](v0.9.8.md) / [JSON](v0.9.8.json): v0.9.7 → v0.9.8（orono-tiny 0.2.4 → 0.2.6、セキュリティ・堅牢性修正を含む）の比較
 
 `scripts/benchmark-ocr-release.py` が出力する Markdown をそのまま置きます。先頭にデータセットの由来（ローカル / 合成 / 公開 URL）と、前回リリースとの比較に関する補足を必要なら追記してください。
