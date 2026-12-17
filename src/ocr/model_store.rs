@@ -122,12 +122,49 @@ impl OcrModelSource {
     }
 }
 
-/// Pinned official model file metadata for verified downloads.
+/// Pinned model file metadata shared by PP-OCRv6 and orono-tiny.
+///
+/// `repo_dir` is the directory relative to the model root; it is empty when the
+/// store places every file directly in the root (orono-tiny).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct OfficialModelAsset {
+pub struct ModelAsset {
     pub repo_dir: &'static str,
     pub file_name: &'static str,
     pub sha256_hex: &'static str,
+}
+
+/// PP-OCRv6 asset metadata alias kept for the existing public API.
+pub type OfficialModelAsset = ModelAsset;
+
+impl ModelAsset {
+    /// Path relative to the model root using `/` separators (also the test override key).
+    pub(crate) fn relative_path(&self) -> String {
+        if self.repo_dir.is_empty() {
+            self.file_name.to_string()
+        } else {
+            format!("{}/{}", self.repo_dir, self.file_name)
+        }
+    }
+
+    /// Destination path of this asset under `root`.
+    pub(crate) fn target_path(&self, root: &Path) -> PathBuf {
+        if self.repo_dir.is_empty() {
+            root.join(self.file_name)
+        } else {
+            root.join(self.repo_dir).join(self.file_name)
+        }
+    }
+
+    /// Expected SHA-256 digest, preferring a hermetic test override keyed by relative path.
+    pub(crate) fn expected_sha256<'a>(
+        &'a self,
+        expected_hashes_override: Option<&'a BTreeMap<String, String>>,
+    ) -> &'a str {
+        expected_hashes_override
+            .and_then(|m| m.get(&self.relative_path()))
+            .map(String::as_str)
+            .unwrap_or(self.sha256_hex)
+    }
 }
 
 const SMALL_OFFICIAL_ASSETS: [OfficialModelAsset; 4] = [
@@ -474,6 +511,39 @@ pub(crate) fn ensure_cached_asset(
     )
 }
 
+/// Verify or download each pinned asset under `cache_root`, sharing progress indexes
+/// (`file_index` across all assets, cached ones included) and the offline/atomic rules.
+///
+/// Engine-specific URL construction and sequential layout validation stay with the caller.
+pub(crate) fn ensure_cached_assets(
+    cache_root: &Path,
+    base_url: &str,
+    assets: &[ModelAsset],
+    allow_download: bool,
+    expected_hashes_override: Option<&BTreeMap<String, String>>,
+    progress: Option<ModelProgressFn<'_>>,
+    mut asset_url: impl FnMut(&str, &ModelAsset) -> String,
+) -> Result<()> {
+    let base_url = base_url.trim_end_matches('/');
+    let mut agent: Option<ureq::Agent> = None;
+    for (file_index, asset) in assets.iter().enumerate() {
+        let expected_sha = asset.expected_sha256(expected_hashes_override);
+        let target_path = asset.target_path(cache_root);
+        let url = asset_url(base_url, asset);
+        ensure_cached_asset(
+            &target_path,
+            &url,
+            expected_sha,
+            allow_download,
+            &mut agent,
+            file_index,
+            assets.len(),
+            progress,
+        )?;
+    }
+    Ok(())
+}
+
 /// Resolve PP-OCRv6 `det` and `rec` model directories following the strict 3-tier order.
 pub fn resolve_model_paths(
     variant: OcrModelVariant,
@@ -565,23 +635,43 @@ fn find_variant_layout_in_root(
     None
 }
 
+/// Verify every named file exists directly under `dir`, is a regular file and is non-empty.
+///
+/// `missing_context` is interpolated into `"Missing required {missing_context} model file ..."`
+/// so each store keeps its existing stage/engine-specific error wording.
+pub(crate) fn validate_nonempty_files<'a>(
+    dir: &Path,
+    file_names: impl IntoIterator<Item = &'a str>,
+    missing_context: &str,
+) -> Result<()> {
+    for file_name in file_names {
+        let path = dir.join(file_name);
+        let meta = std::fs::metadata(&path).map_err(|e| {
+            PdfukeiError::OcrModel(format!(
+                "Missing required {missing_context} model file '{}': {e}",
+                path.display()
+            ))
+        })?;
+        if !meta.is_file() || meta.len() == 0 {
+            return Err(PdfukeiError::OcrModel(format!(
+                "Model file '{}' is empty or not a regular file",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Whether every pinned asset exists as a regular file directly under `dir`.
+pub(crate) fn assets_present_in_dir(dir: &Path, assets: &[ModelAsset]) -> bool {
+    assets.iter().all(|a| dir.join(a.file_name).is_file())
+}
+
+const PP_OCR_STAGE_FILES: [&str; 2] = ["inference.onnx", "inference.yml"];
+
 fn validate_stage_files(det_dir: &Path, rec_dir: &Path) -> Result<()> {
     for (stage, dir) in [("det", det_dir), ("rec", rec_dir)] {
-        for file_name in ["inference.onnx", "inference.yml"] {
-            let path = dir.join(file_name);
-            let meta = std::fs::metadata(&path).map_err(|e| {
-                PdfukeiError::OcrModel(format!(
-                    "Missing required {stage} model file '{}': {e}",
-                    path.display()
-                ))
-            })?;
-            if !meta.is_file() || meta.len() == 0 {
-                return Err(PdfukeiError::OcrModel(format!(
-                    "Model file '{}' is empty or not a regular file",
-                    path.display()
-                )));
-            }
-        }
+        validate_nonempty_files(dir, PP_OCR_STAGE_FILES, stage)?;
     }
     Ok(())
 }
@@ -703,33 +793,20 @@ fn ensure_cached_official_model(
     ctx: &ModelStoreContext,
     progress: Option<ModelProgressFn<'_>>,
 ) -> Result<(PathBuf, PathBuf)> {
-    let base_url = ctx.download_base_url.trim_end_matches('/');
-    let mut agent: Option<ureq::Agent> = None;
-    let assets = variant.official_assets();
-
-    for (file_index, asset) in assets.iter().enumerate() {
-        let key = format!("{}/{}", asset.repo_dir, asset.file_name);
-        let expected_sha = ctx
-            .expected_hashes_override
-            .as_ref()
-            .and_then(|m| m.get(&key).map(String::as_str))
-            .unwrap_or(asset.sha256_hex);
-        let target_path = cache_root.join(asset.repo_dir).join(asset.file_name);
-        let url = format!(
-            "{base_url}/{}/resolve/main/{}",
-            asset.repo_dir, asset.file_name
-        );
-        ensure_cached_asset(
-            &target_path,
-            &url,
-            expected_sha,
-            ctx.allow_download,
-            &mut agent,
-            file_index,
-            assets.len(),
-            progress,
-        )?;
-    }
+    ensure_cached_assets(
+        cache_root,
+        &ctx.download_base_url,
+        variant.official_assets(),
+        ctx.allow_download,
+        ctx.expected_hashes_override.as_ref(),
+        progress,
+        |base_url, asset| {
+            format!(
+                "{base_url}/{}/resolve/main/{}",
+                asset.repo_dir, asset.file_name
+            )
+        },
+    )?;
 
     let det_dir = cache_root.join(variant.official_det_dir_name());
     let rec_dir = cache_root.join(variant.official_rec_dir_name());
@@ -884,11 +961,151 @@ fn bytes_to_lower_hex(bytes: &[u8]) -> String {
     out
 }
 
+/// Shared test-only helpers for PP-OCRv6 and orono-tiny model store tests.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::collections::BTreeMap;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::{SocketAddr, TcpListener};
+    use std::path::{Path, PathBuf};
+    use std::thread::JoinHandle;
+
+    use sha2::{Digest, Sha256};
+
+    use super::bytes_to_lower_hex;
+
+    enum TestHttpResponse {
+        /// `200 OK` with an optional `Content-Length` header.
+        Ok { body: Vec<u8>, content_length: bool },
+        /// `404 Not Found` with an empty body.
+        NotFound,
+    }
+
+    /// The single localhost HTTP/1.1 test server used by all model store tests.
+    fn serve_with_handler(
+        max_requests: usize,
+        handler: impl Fn(&str) -> TestHttpResponse + Send + 'static,
+    ) -> (SocketAddr, JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            for stream in listener.incoming().take(max_requests) {
+                let Ok(mut stream) = stream else { break };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut req_line = String::new();
+                if reader.read_line(&mut req_line).is_err() {
+                    break;
+                }
+                loop {
+                    let mut h = String::new();
+                    if reader.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
+                        break;
+                    }
+                }
+                let path = req_line.split_whitespace().nth(1).unwrap_or("/");
+                match handler(path) {
+                    TestHttpResponse::Ok {
+                        body,
+                        content_length: true,
+                    } => {
+                        let header = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(header.as_bytes());
+                        let _ = stream.write_all(&body);
+                    }
+                    TestHttpResponse::Ok {
+                        body,
+                        content_length: false,
+                    } => {
+                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+                        for chunk in body.chunks(4 * 1024) {
+                            if stream.write_all(chunk).is_err() {
+                                break;
+                            }
+                        }
+                        let _ = stream.flush();
+                    }
+                    TestHttpResponse::NotFound => {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                    }
+                }
+            }
+        });
+        (addr, handle)
+    }
+
+    /// Serve an in-memory map of `path without leading '/' -> body`; unknown paths return 404.
+    pub(crate) fn serve_bodies(
+        files: BTreeMap<String, Vec<u8>>,
+        max_requests: usize,
+    ) -> (SocketAddr, JoinHandle<()>) {
+        serve_with_handler(max_requests, move |path| {
+            let key = path.trim_start_matches('/');
+            match files.get(key) {
+                Some(body) => TestHttpResponse::Ok {
+                    body: body.clone(),
+                    content_length: true,
+                },
+                None => TestHttpResponse::NotFound,
+            }
+        })
+    }
+
+    /// Serve files from `<root>/<path without leading '/'>`; missing files return 404.
+    pub(crate) fn serve_files(root: PathBuf, max_requests: usize) -> (SocketAddr, JoinHandle<()>) {
+        serve_with_handler(max_requests, move |path| {
+            let name = path.trim_start_matches('/');
+            match std::fs::read(root.join(name)) {
+                Ok(body) => TestHttpResponse::Ok {
+                    body,
+                    content_length: true,
+                },
+                Err(_) => TestHttpResponse::NotFound,
+            }
+        })
+    }
+
+    /// Serve each request body without `Content-Length` and close the connection after the body.
+    pub(crate) fn serve_without_content_length(
+        body: Vec<u8>,
+        max_requests: usize,
+    ) -> (SocketAddr, JoinHandle<()>) {
+        serve_with_handler(max_requests, move |_| TestHttpResponse::Ok {
+            body: body.clone(),
+            content_length: false,
+        })
+    }
+
+    pub(crate) fn sha_hex(bytes: &[u8]) -> String {
+        bytes_to_lower_hex(&Sha256::digest(bytes))
+    }
+
+    pub(crate) fn assert_no_part_or_target(dir: &Path, target: &Path) {
+        assert!(!target.exists(), "target must not be created: {target:?}");
+        if dir.exists() {
+            let leftover: Vec<_> = std::fs::read_dir(dir)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            assert!(
+                leftover.is_empty(),
+                "no .part or final file may remain after failure: {leftover:?}"
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::test_support::{
+        assert_no_part_or_target, serve_bodies, serve_without_content_length, sha_hex,
+    };
     use super::*;
-    use std::io::{BufRead, BufReader};
-    use std::net::TcpListener;
 
     fn populate_official_layout(
         root: &Path,
@@ -1204,46 +1421,15 @@ mod tests {
         let server_files = tmp.path().join("server");
         let valid_hashes = populate_official_layout(&server_files, OcrModelVariant::Small, b"srv");
 
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let server_root = server_files.clone();
-
-        // Spawn a minimal local HTTP server serving up to 5 requests
-        let handle = std::thread::spawn(move || {
-            for stream in listener.incoming().take(5) {
-                let Ok(mut stream) = stream else { break };
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut req_line = String::new();
-                if reader.read_line(&mut req_line).is_err() {
-                    break;
-                }
-                // Drain headers
-                loop {
-                    let mut h = String::new();
-                    if reader.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
-                        break;
-                    }
-                }
-                // Path format: `GET /<repo_dir>/resolve/main/<file_name> HTTP/1.1`
-                let url_path = req_line.split_whitespace().nth(1).unwrap_or("/");
-                let segs: Vec<&str> = url_path.trim_start_matches('/').split('/').collect();
-                if segs.len() == 4 && segs[1] == "resolve" && segs[2] == "main" {
-                    let fp = server_root.join(segs[0]).join(segs[3]);
-                    if let Ok(body) = std::fs::read(&fp) {
-                        let header = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            body.len()
-                        );
-                        let _ = stream.write_all(header.as_bytes());
-                        let _ = stream.write_all(&body);
-                        continue;
-                    }
-                }
-                let _ = stream.write_all(
-                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                );
-            }
-        });
+        let mut bodies = BTreeMap::new();
+        for asset in OcrModelVariant::Small.official_assets() {
+            bodies.insert(
+                format!("{}/resolve/main/{}", asset.repo_dir, asset.file_name),
+                std::fs::read(server_files.join(asset.repo_dir).join(asset.file_name)).unwrap(),
+            );
+        }
+        // Serves up to 5 requests: case A fails on the first asset, case B downloads 4.
+        let (addr, handle) = serve_bodies(bodies, 5);
 
         // Case A: Wrong expected hash -> download must fail AND remove `.part` file
         let bad_cache = tmp.path().join("bad_cache");
@@ -1292,97 +1478,6 @@ mod tests {
         assert!(resolved.rec_dir.join("inference.yml").is_file());
 
         let _ = handle.join();
-    }
-
-    fn serve_bodies(
-        files: BTreeMap<String, Vec<u8>>,
-        max_requests: usize,
-    ) -> (std::net::SocketAddr, std::thread::JoinHandle<()>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let handle = std::thread::spawn(move || {
-            for stream in listener.incoming().take(max_requests) {
-                let Ok(mut stream) = stream else { break };
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut req_line = String::new();
-                if reader.read_line(&mut req_line).is_err() {
-                    break;
-                }
-                loop {
-                    let mut h = String::new();
-                    if reader.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
-                        break;
-                    }
-                }
-                let path = req_line.split_whitespace().nth(1).unwrap_or("/");
-                let key = path.trim_start_matches('/');
-                if let Some(body) = files.get(key) {
-                    let header = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        body.len()
-                    );
-                    let _ = stream.write_all(header.as_bytes());
-                    let _ = stream.write_all(body);
-                } else {
-                    let _ = stream.write_all(
-                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                    );
-                }
-            }
-        });
-        (addr, handle)
-    }
-
-    fn sha_hex(bytes: &[u8]) -> String {
-        bytes_to_lower_hex(&Sha256::digest(bytes))
-    }
-
-    fn assert_no_part_or_target(dir: &Path, target: &Path) {
-        assert!(!target.exists(), "target must not be created: {target:?}");
-        if dir.exists() {
-            let leftover: Vec<_> = std::fs::read_dir(dir)
-                .unwrap()
-                .filter_map(|e| e.ok())
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .collect();
-            assert!(
-                leftover.is_empty(),
-                "no .part or final file may remain after failure: {leftover:?}"
-            );
-        }
-    }
-
-    /// Serves each request body without `Content-Length` and closes the connection after the body.
-    fn serve_without_content_length(
-        body: Vec<u8>,
-        max_requests: usize,
-    ) -> (std::net::SocketAddr, std::thread::JoinHandle<()>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let handle = std::thread::spawn(move || {
-            for stream in listener.incoming().take(max_requests) {
-                let Ok(mut stream) = stream else { break };
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut req_line = String::new();
-                if reader.read_line(&mut req_line).is_err() {
-                    break;
-                }
-                loop {
-                    let mut h = String::new();
-                    if reader.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
-                        break;
-                    }
-                }
-                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
-                for chunk in body.chunks(4 * 1024) {
-                    if stream.write_all(chunk).is_err() {
-                        break;
-                    }
-                }
-                let _ = stream.flush();
-            }
-        });
-        (addr, handle)
     }
 
     #[cfg(unix)]
@@ -1671,5 +1766,203 @@ mod tests {
         };
         resolve_model_paths_with_progress(OcrModelVariant::Small, &offline, Some(&cb)).unwrap();
         assert!(events.borrow().is_empty());
+    }
+
+    #[test]
+    fn validate_nonempty_files_rejects_missing_empty_and_non_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+
+        let err = validate_nonempty_files(dir, ["inference.onnx"], "det").unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("Missing required det model file"), "{msg}");
+        assert!(msg.contains("inference.onnx"), "{msg}");
+
+        std::fs::write(dir.join("inference.onnx"), b"").unwrap();
+        let err = validate_nonempty_files(dir, ["inference.onnx"], "det").unwrap_err();
+        assert!(
+            err.to_string().contains("empty or not a regular file"),
+            "{err}"
+        );
+
+        std::fs::create_dir_all(dir.join("dir_as_file")).unwrap();
+        let err = validate_nonempty_files(dir, ["dir_as_file"], "orono-tiny").unwrap_err();
+        assert!(
+            err.to_string().contains("empty or not a regular file"),
+            "{err}"
+        );
+
+        std::fs::write(dir.join("ok.onnx"), b"payload").unwrap();
+        validate_nonempty_files(dir, ["ok.onnx"], "det").unwrap();
+    }
+
+    #[test]
+    fn model_asset_descriptor_resolves_relative_paths_and_overrides() {
+        let nested = ModelAsset {
+            repo_dir: "repo",
+            file_name: "inference.onnx",
+            sha256_hex: "aa",
+        };
+        let flat = ModelAsset {
+            repo_dir: "",
+            file_name: "vocab.json",
+            sha256_hex: "bb",
+        };
+        assert_eq!(nested.relative_path(), "repo/inference.onnx");
+        assert_eq!(flat.relative_path(), "vocab.json");
+        assert_eq!(
+            nested.target_path(Path::new("/root")),
+            PathBuf::from("/root/repo/inference.onnx")
+        );
+        assert_eq!(
+            flat.target_path(Path::new("/root")),
+            PathBuf::from("/root/vocab.json")
+        );
+        let mut overrides = BTreeMap::new();
+        overrides.insert("repo/inference.onnx".to_string(), "cc".to_string());
+        assert_eq!(nested.expected_sha256(Some(&overrides)), "cc");
+        assert_eq!(flat.expected_sha256(Some(&overrides)), "bb");
+    }
+
+    #[test]
+    fn ensure_cached_assets_reuses_verified_and_rejects_unverified_offline() {
+        let body = b"hello";
+        let sha: &'static str = Box::leak(sha_hex(body).into_boxed_str());
+        let assets = [ModelAsset {
+            repo_dir: "eng",
+            file_name: "weights.bin",
+            sha256_hex: sha,
+        }];
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("cache");
+        let target = cache.join("eng").join("weights.bin");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, body).unwrap();
+
+        ensure_cached_assets(
+            &cache,
+            "http://127.0.0.1:9",
+            &assets,
+            false,
+            None,
+            None,
+            |base_url, asset| format!("{base_url}/{}", asset.relative_path()),
+        )
+        .unwrap();
+
+        std::fs::write(&target, b"tampered").unwrap();
+        let err = ensure_cached_assets(
+            &cache,
+            "http://127.0.0.1:9",
+            &assets,
+            false,
+            None,
+            None,
+            |base_url, asset| format!("{base_url}/{}", asset.relative_path()),
+        )
+        .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("offline mode is active"), "{msg}");
+        assert!(msg.contains("weights.bin"), "{msg}");
+    }
+
+    #[test]
+    fn ensure_cached_assets_reports_progress_and_rejects_sha_mismatch() {
+        let body_a = vec![1u8; 1024];
+        let body_b = vec![2u8; 2048];
+        let sha_a: &'static str = Box::leak(sha_hex(&body_a).into_boxed_str());
+        let sha_b: &'static str = Box::leak(sha_hex(&body_b).into_boxed_str());
+        let assets = [
+            ModelAsset {
+                repo_dir: "eng",
+                file_name: "a.bin",
+                sha256_hex: sha_a,
+            },
+            ModelAsset {
+                repo_dir: "",
+                file_name: "b.bin",
+                sha256_hex: sha_b,
+            },
+        ];
+        let mut files = BTreeMap::new();
+        files.insert("eng/a.bin".to_string(), body_a.clone());
+        files.insert("b.bin".to_string(), body_b.clone());
+        let (addr, handle) = serve_bodies(files, 2);
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("cache");
+        let events = std::cell::RefCell::new(Vec::<ModelDownloadProgress>::new());
+        let cb = |p: &ModelDownloadProgress| events.borrow_mut().push(p.clone());
+        ensure_cached_assets(
+            &cache,
+            &format!("http://{addr}"),
+            &assets,
+            true,
+            None,
+            Some(&cb),
+            |base_url, asset| format!("{base_url}/{}", asset.relative_path()),
+        )
+        .unwrap();
+        handle.join().unwrap();
+
+        assert_eq!(std::fs::read(cache.join("eng/a.bin")).unwrap(), body_a);
+        assert_eq!(std::fs::read(cache.join("b.bin")).unwrap(), body_b);
+        let got = events.borrow().clone();
+        for (idx, name) in [(0, "a.bin"), (1, "b.bin")] {
+            let per_file: Vec<_> = got.iter().filter(|p| p.file_index == idx).collect();
+            assert!(!per_file.is_empty(), "{name}: {per_file:?}");
+            assert!(
+                per_file
+                    .iter()
+                    .all(|p| p.file_count == 2 && p.file_name == name)
+            );
+            assert_eq!(per_file.first().unwrap().bytes_done, 0);
+            let last = per_file.last().unwrap();
+            assert_eq!(Some(last.bytes_done), last.bytes_total);
+            assert!(
+                per_file
+                    .windows(2)
+                    .all(|w| w[0].bytes_done <= w[1].bytes_done)
+            );
+        }
+
+        let mut mismatch_files = BTreeMap::new();
+        mismatch_files.insert("eng/a.bin".to_string(), body_a.clone());
+        let (addr, handle) = serve_bodies(mismatch_files, 1);
+        let bad_cache = tmp.path().join("bad_cache");
+        let mut overrides = BTreeMap::new();
+        overrides.insert("eng/a.bin".to_string(), "f".repeat(64));
+        let err = ensure_cached_assets(
+            &bad_cache,
+            &format!("http://{addr}"),
+            &assets[..1],
+            true,
+            Some(&overrides),
+            None,
+            |base_url, asset| format!("{base_url}/{}", asset.relative_path()),
+        )
+        .unwrap_err();
+        handle.join().unwrap();
+        assert!(
+            err.to_string().contains("SHA-256 verification failed"),
+            "{err}"
+        );
+        assert_no_part_or_target(&bad_cache.join("eng"), &bad_cache.join("eng/a.bin"));
+    }
+
+    #[test]
+    fn single_test_http_server_implementation_is_shared() {
+        let needle = format!("{}{}", "TcpListener", "::bind");
+        let model_store_src = include_str!("model_store.rs");
+        let orono_store_src = include_str!("orono_model_store.rs");
+        assert_eq!(
+            model_store_src.matches(&needle).count(),
+            1,
+            "all model store tests must use the single shared test HTTP server"
+        );
+        assert_eq!(
+            orono_store_src.matches(&needle).count(),
+            0,
+            "orono-tiny tests must reuse model_store::test_support"
+        );
     }
 }
