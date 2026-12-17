@@ -10,8 +10,8 @@ use serde::Serialize;
 
 use crate::detector::{DetectedDirection, PageOverride, SplitDecision};
 use crate::json_contract::snake_case_keys;
-use crate::pdf_text::TextLayerPage;
-use crate::splitter::{SplitOptions, load_and_analyze};
+use crate::pdf_text::{TextLayerPage, has_existing_text_operations};
+use crate::splitter::{LoadedAnalysis, SplitOptions, load_and_analyze};
 use crate::{PdfukeiError, Result};
 
 /// Per-page inspection result suitable for GUI previews and tables.
@@ -58,6 +58,14 @@ pub struct RenderedPreview {
     pub height: u32,
 }
 
+/// Inspection result paired with the GUI text-layer summary, generated from a
+/// single file read and a single `load_and_analyze` pass.
+#[derive(Debug, Clone)]
+pub struct PdfInspectionWithTextLayer {
+    pub inspection: PdfInspection,
+    pub text_layer: Option<TextLayerSummaryDto>,
+}
+
 /// Inspect a PDF file and classify every page without modifying or saving any file.
 pub fn inspect_pdf_file(input: &Path, options: &SplitOptions) -> Result<PdfInspection> {
     options.validate()?;
@@ -71,8 +79,45 @@ pub fn inspect_pdf_file(input: &Path, options: &SplitOptions) -> Result<PdfInspe
 /// In-memory PDF inspection.
 pub fn inspect_pdf_bytes(raw_bytes: Vec<u8>, options: &SplitOptions) -> Result<PdfInspection> {
     let loaded = load_and_analyze(raw_bytes, options)?;
-    let analysis = loaded.analysis;
+    Ok(inspection_from_loaded(&loaded))
+}
 
+/// Inspect a PDF file and return both the inspection result and the
+/// best-effort text-layer summary for the post-split output pages.
+///
+/// Reads and analyzes the file exactly once; the text-layer summary is mapped
+/// through the same decisions as `splitter::split_pdf_bytes` without running a
+/// second parse. Keeps the previous best-effort contract: split-level failures
+/// (all pages dropped, redaction error) yield `text_layer: None`, while a
+/// per-page text-presence error yields `Some(empty summary)`.
+pub fn inspect_pdf_file_with_text_layer(
+    input: &Path,
+    options: &SplitOptions,
+) -> Result<PdfInspectionWithTextLayer> {
+    options.validate()?;
+    let raw_bytes = std::fs::read(input).map_err(|source| PdfukeiError::Io {
+        path: input.to_path_buf(),
+        source,
+    })?;
+    inspect_pdf_bytes_with_text_layer(raw_bytes, options)
+}
+
+/// In-memory variant of [`inspect_pdf_file_with_text_layer`].
+pub fn inspect_pdf_bytes_with_text_layer(
+    raw_bytes: Vec<u8>,
+    options: &SplitOptions,
+) -> Result<PdfInspectionWithTextLayer> {
+    let loaded = load_and_analyze(raw_bytes, options)?;
+    let inspection = inspection_from_loaded(&loaded);
+    let text_layer = text_layer_summary_from_loaded(loaded, options);
+    Ok(PdfInspectionWithTextLayer {
+        inspection,
+        text_layer,
+    })
+}
+
+fn inspection_from_loaded(loaded: &LoadedAnalysis) -> PdfInspection {
+    let analysis = &loaded.analysis;
     let mut split_count = 0usize;
     let mut dropped_count = 0usize;
     let mut output_pages = 0usize;
@@ -121,16 +166,96 @@ pub fn inspect_pdf_bytes(raw_bytes: Vec<u8>, options: &SplitOptions) -> Result<P
 
     let input_pages = pages.len();
 
-    Ok(PdfInspection {
+    PdfInspection {
         input_pages,
         split_count,
         dropped_count,
         output_pages,
         detected_direction: analysis.detected_direction,
         effective_rtl: analysis.effective_rtl,
-        direction_reason: analysis.direction_reason,
+        direction_reason: analysis.direction_reason.clone(),
         pages,
-    })
+    }
+}
+
+/// Map the already-loaded analysis onto the post-split output page layout and
+/// report embedded-text presence, mirroring `splitter::split_pdf_bytes` +
+/// `pdf_text::page_text_presence` without reading or parsing the PDF again.
+fn text_layer_summary_from_loaded(
+    mut loaded: LoadedAnalysis,
+    options: &SplitOptions,
+) -> Option<TextLayerSummaryDto> {
+    let mut redact_targets: Vec<crate::redact::RedactPageTarget> = Vec::new();
+    let mut output_sources: Vec<usize> = Vec::new();
+
+    for (index, (info, det)) in loaded
+        .page_infos
+        .iter()
+        .zip(loaded.analysis.detections.iter())
+        .enumerate()
+    {
+        match det.decision {
+            SplitDecision::DropPage(_) => {}
+            SplitDecision::SplitSpread(_) => {
+                output_sources.push(index);
+                output_sources.push(index);
+            }
+            SplitDecision::KeepLeftOnly(_) => {
+                if options.redact_hidden {
+                    let (left_box, _right_box) = info
+                        .effective_box
+                        .split_visual_left_right(info.rotation, options.overlap);
+                    redact_targets.push(crate::redact::RedactPageTarget {
+                        page_id: info.page_id,
+                        page_number: info.page_number,
+                        original_box: info.effective_box,
+                        kept_box: left_box,
+                    });
+                }
+                output_sources.push(index);
+            }
+            SplitDecision::KeepRightOnly(_) => {
+                if options.redact_hidden {
+                    let (_left_box, right_box) = info
+                        .effective_box
+                        .split_visual_left_right(info.rotation, options.overlap);
+                    redact_targets.push(crate::redact::RedactPageTarget {
+                        page_id: info.page_id,
+                        page_number: info.page_number,
+                        original_box: info.effective_box,
+                        kept_box: right_box,
+                    });
+                }
+                output_sources.push(index);
+            }
+            SplitDecision::KeepSingle(_) => output_sources.push(index),
+        }
+    }
+
+    if output_sources.is_empty() {
+        return None;
+    }
+
+    if !redact_targets.is_empty()
+        && crate::redact::redact_pages(&mut loaded.doc, &redact_targets).is_err()
+    {
+        return None;
+    }
+
+    let mut pages = Vec::with_capacity(output_sources.len());
+    for (offset, source_index) in output_sources.into_iter().enumerate() {
+        let info = &loaded.page_infos[source_index];
+        let has_text_layer = match has_existing_text_operations(&loaded.doc, info.page_id) {
+            Ok(has_text_layer) => has_text_layer,
+            Err(_) => return Some(TextLayerSummaryDto::from_pages(&[])),
+        };
+        pages.push(TextLayerPage {
+            output_page_number: offset + 1,
+            source_input_page: info.page_number,
+            has_text_layer,
+        });
+    }
+    Some(TextLayerSummaryDto::from_pages(&pages))
 }
 
 /// Render a 1-based page from a PDF file into a PNG image scaled to fit `max_width`.
@@ -535,5 +660,95 @@ mod tests {
         assert_eq!(cli["pages"][0]["output_page_number"], 1);
         assert_eq!(cli["pages"][0]["has_text_layer"], true);
         assert_eq!(cli["pages"].as_array().unwrap().len(), 1);
+    }
+
+    fn build_inspect_pdf(with_text: bool) -> Vec<u8> {
+        use lopdf::content::{Content, Operation};
+        use lopdf::{Document, Object, Stream, dictionary};
+
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let mut ops = Vec::new();
+        if with_text {
+            ops.push(Operation::new("BT", vec![]));
+            ops.push(Operation::new(
+                "Tj",
+                vec![Object::String(
+                    b"hello".to_vec(),
+                    lopdf::StringFormat::Literal,
+                )],
+            ));
+            ops.push(Operation::new("ET", vec![]));
+        } else {
+            ops.push(Operation::new("g", vec![Object::Real(0.1)]));
+            ops.push(Operation::new(
+                "re",
+                vec![
+                    Object::Real(40.0),
+                    Object::Real(100.0),
+                    Object::Real(320.0),
+                    Object::Real(400.0),
+                ],
+            ));
+            ops.push(Operation::new("f", vec![]));
+        }
+        let content_id = doc.add_object(Stream::new(
+            dictionary! {},
+            Content { operations: ops }.encode().unwrap(),
+        ));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 400.into(), 600.into()],
+            "Contents" => content_id,
+            "Resources" => dictionary! {},
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![Object::Reference(page_id)],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+        let mut buf = Vec::new();
+        doc.save_to(&mut buf).unwrap();
+        buf
+    }
+
+    #[test]
+    fn combined_inspect_matches_inspect_plus_split_for_text_and_scanned_pdfs() {
+        let options = SplitOptions {
+            no_visual: true,
+            ..SplitOptions::default()
+        };
+        for with_text in [true, false] {
+            let pdf = build_inspect_pdf(with_text);
+
+            let inspection = inspect_pdf_bytes(pdf.clone(), &options).unwrap();
+            let (doc, report) = crate::splitter::split_pdf_bytes(pdf.clone(), &options).unwrap();
+            let pages = crate::pdf_text::page_text_presence(&doc, &report.output_layout).unwrap();
+            let expected_text_layer = TextLayerSummaryDto::from_pages(&pages);
+
+            let combined = inspect_pdf_bytes_with_text_layer(pdf, &options).unwrap();
+            assert_eq!(
+                serde_json::to_value(InspectionDto::from(&combined.inspection)).unwrap(),
+                serde_json::to_value(InspectionDto::from(&inspection)).unwrap(),
+                "inspection DTO changed (with_text={with_text})"
+            );
+            assert_eq!(
+                serde_json::to_value(&combined.text_layer).unwrap(),
+                serde_json::to_value(&expected_text_layer).unwrap(),
+                "text-layer summary changed (with_text={with_text})"
+            );
+            let summary = combined.text_layer.expect("summary is present");
+            assert_eq!(summary.pages_with_text, usize::from(with_text));
+            assert_eq!(summary.total_output_pages, 1);
+        }
     }
 }
