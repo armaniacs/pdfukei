@@ -1,6 +1,6 @@
 # PBI: GUI の PDF 検査で二重のファイル読込・分割パースを 1 回にまとめる
 
-ステータス: READY
+ステータス: DONE
 
 優先度: 順位12 / RICE 2.5（Reach 5 × Impact 1 × Conf 1.0 / Effort 2）
 依存: なし（他と並列可）
@@ -32,11 +32,11 @@ Scenario: 検査時のファイル読込と解析が 1 回で済む
 
 ## 受け入れ基準
 
-- [ ] コア（`src/preview.rs` または `src/splitter.rs` 付近）に、検査結果とテキスト層サマリ（または解析済み Document）を 1 回の読込・解析で返す API を追加または既存 API を拡張する
-- [ ] `gui/src-tauri/src/main.rs:557-584` の `inspect_pdf_file` が二重の `std::fs::read` / `split_pdf_bytes` をやめ、その共通 API を使う
-- [ ] 既存の GUI バックエンドテストと CLI の dry-run / 検査テストが通る
-- [ ] 検査結果とテキスト層サマリの parity を固定するテストを追加する
-- [ ] `make ci` が通る
+- [x] コア（`src/preview.rs` または `src/splitter.rs` 付近）に、検査結果とテキスト層サマリ（または解析済み Document）を 1 回の読込・解析で返す API を追加または既存 API を拡張する
+- [x] `gui/src-tauri/src/main.rs:557-584` の `inspect_pdf_file` が二重の `std::fs::read` / `split_pdf_bytes` をやめ、その共通 API を使う
+- [x] 既存の GUI バックエンドテストと CLI の dry-run / 検査テストが通る
+- [x] 検査結果とテキスト層サマリの parity を固定するテストを追加する
+- [x] `make ci` が通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -92,9 +92,9 @@ sed -n '555,585p' gui/src-tauri/src/main.rs
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `make ci` が通る
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `make ci` が通る
 - [ ] コードレビュー完了
-- [ ] リファクタリング完了
-- [ ] ドキュメント更新済み（必要な場合）
+- [x] リファクタリング完了
+- [x] ドキュメント更新済み（必要な場合）

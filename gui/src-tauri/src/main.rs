@@ -24,13 +24,12 @@ use pdfukei::detector::{DirectionMode, PageOverride};
 use pdfukei::ocr::engine::DEFAULT_ENGINE_ID;
 use pdfukei::ocr::measurement::OcrMeasurement;
 use pdfukei::ocr::{ModelDownloadProgress, OcrOptions, build_backend_with_progress};
-use pdfukei::pdf_text::{TextEmbedMode, extract_document_text, page_text_presence};
+use pdfukei::pdf_text::{TextEmbedMode, extract_document_text};
 use pdfukei::pipeline::{
     apply_ai_metadata, embed_ocr_text_layer, extract_ocr_after_split, metadata_pages, save_document,
 };
 use pdfukei::preview::{
-    InspectResponseDto, TextLayerSummaryDto, inspect_pdf_file as core_inspect_pdf,
-    render_page_preview_png,
+    InspectResponseDto, inspect_pdf_file_with_text_layer, render_page_preview_png,
 };
 use pdfukei::splitter::{SplitOptions, split_pdf_bytes};
 use serde::{Deserialize, Serialize};
@@ -554,6 +553,20 @@ struct BatchResponse {
     results: Vec<FileProcessResult>,
 }
 
+/// Shared inspection path for the Tauri command and backend tests: one file
+/// read and one parse feed both the inspection DTO and the text-layer summary.
+fn inspect_pdf_impl(path: String, core_opts: &SplitOptions) -> Result<InspectResponseDto, String> {
+    let p = PathBuf::from(&path);
+    let inspected =
+        inspect_pdf_file_with_text_layer(&p, core_opts).map_err(|e| format!("{e:#}"))?;
+    Ok(InspectResponseDto::new(
+        path,
+        file_name_of(&p),
+        &inspected.inspection,
+        inspected.text_layer,
+    ))
+}
+
 #[tauri::command]
 async fn inspect_pdf_file(
     path: String,
@@ -562,25 +575,9 @@ async fn inspect_pdf_file(
 ) -> Result<InspectResponseDto, String> {
     let overrides = parse_page_overrides(page_overrides)?;
     let core_opts = options.to_core(overrides)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let p = PathBuf::from(&path);
-        let inspection = core_inspect_pdf(&p, &core_opts).map_err(|e| format!("{e:#}"))?;
-        let text_layer = std::fs::read(&p)
-            .ok()
-            .and_then(|raw| split_pdf_bytes(raw, &core_opts).ok())
-            .map(|(doc, report)| {
-                let pages = page_text_presence(&doc, &report.output_layout).unwrap_or_default();
-                TextLayerSummaryDto::from_pages(&pages)
-            });
-        Ok(InspectResponseDto::new(
-            path,
-            file_name_of(&p),
-            &inspection,
-            text_layer,
-        ))
-    })
-    .await
-    .map_err(|e| format!("Task join error: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || inspect_pdf_impl(path, &core_opts))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[tauri::command]
@@ -2145,9 +2142,195 @@ mod tests {
         );
     }
 
+    fn write_inspect_parity_pdf(path: &std::path::Path, with_text: bool) {
+        use lopdf::content::{Content, Operation};
+        use lopdf::{Document, Object, Stream, dictionary};
+
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let mut kids = Vec::new();
+        let mut add_page = |w: i64, h: i64, mut ops: Vec<Operation>| {
+            if with_text {
+                ops.insert(0, Operation::new("BT", vec![]));
+                ops.push(Operation::new(
+                    "Tj",
+                    vec![Object::String(
+                        b"sample".to_vec(),
+                        lopdf::StringFormat::Literal,
+                    )],
+                ));
+                ops.push(Operation::new("ET", vec![]));
+            }
+            let content_id = doc.add_object(Stream::new(
+                dictionary! {},
+                Content { operations: ops }.encode().unwrap(),
+            ));
+            let page_id = doc.add_object(dictionary! {
+                "Type" => "Page",
+                "Parent" => pages_id,
+                "MediaBox" => vec![0.into(), 0.into(), w.into(), h.into()],
+                "Contents" => content_id,
+                "Resources" => dictionary! {},
+            });
+            kids.push(Object::Reference(page_id));
+        };
+
+        // Page 1: portrait single page.
+        add_page(
+            400,
+            600,
+            vec![
+                Operation::new("g", vec![Object::Real(0.1)]),
+                Operation::new(
+                    "re",
+                    vec![
+                        Object::Real(40.0),
+                        Object::Real(100.0),
+                        Object::Real(320.0),
+                        Object::Real(400.0),
+                    ],
+                ),
+                Operation::new("f", vec![]),
+            ],
+        );
+        // Page 2: landscape spread split into two output pages.
+        add_page(
+            1000,
+            600,
+            vec![
+                Operation::new("g", vec![Object::Real(0.1)]),
+                Operation::new(
+                    "re",
+                    vec![
+                        Object::Real(50.0),
+                        Object::Real(100.0),
+                        Object::Real(900.0),
+                        Object::Real(400.0),
+                    ],
+                ),
+                Operation::new("f", vec![]),
+            ],
+        );
+
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => kids.clone(),
+                "Count" => kids.len() as i64,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+        let mut buf = Vec::new();
+        doc.save_to(&mut buf).unwrap();
+        std::fs::write(path, buf).unwrap();
+    }
+
+    fn legacy_inspect_response(
+        path: &std::path::Path,
+        core_opts: &SplitOptions,
+    ) -> InspectResponseDto {
+        let p = PathBuf::from(path);
+        let inspection = pdfukei::preview::inspect_pdf_file(&p, core_opts).unwrap();
+        let text_layer = std::fs::read(&p)
+            .ok()
+            .and_then(|raw| pdfukei::splitter::split_pdf_bytes(raw, core_opts).ok())
+            .map(|(doc, report)| {
+                let pages = pdfukei::pdf_text::page_text_presence(&doc, &report.output_layout)
+                    .unwrap_or_default();
+                pdfukei::preview::TextLayerSummaryDto::from_pages(&pages)
+            });
+        InspectResponseDto::new(
+            path.to_string_lossy().to_string(),
+            file_name_of(&p),
+            &inspection,
+            text_layer,
+        )
+    }
+
+    #[test]
+    fn inspect_single_parse_matches_legacy_for_text_and_scanned_pdfs() {
+        let dir = tempfile::tempdir().unwrap();
+        let opts = default_gui_options()
+            .to_core(BTreeMap::new())
+            .expect("valid GUI defaults");
+
+        for (name, with_text) in [("text.pdf", true), ("scan.pdf", false)] {
+            let input = dir.path().join(name);
+            write_inspect_parity_pdf(&input, with_text);
+
+            let expected = legacy_inspect_response(&input, &opts);
+            let actual = inspect_pdf_impl(input.to_string_lossy().to_string(), &opts)
+                .expect("combined inspection must succeed");
+
+            assert_eq!(
+                serde_json::to_value(&actual).unwrap(),
+                serde_json::to_value(&expected).unwrap(),
+                "combined path must match legacy inspect + split parity for {name}"
+            );
+
+            let json = serde_json::to_value(&actual).unwrap();
+            assert_eq!(json["inputPages"], 2);
+            assert_eq!(json["outputPages"], 3);
+            assert_eq!(json["splitCount"], 1);
+            if with_text {
+                assert_eq!(json["textLayer"]["pagesWithText"], 3);
+                assert_eq!(json["textLayer"]["totalOutputPages"], 3);
+            } else {
+                assert_eq!(json["textLayer"]["pagesWithText"], 0);
+                assert_eq!(json["textLayer"]["totalOutputPages"], 3);
+                assert!(json["textLayer"]["pages"].as_array().unwrap().is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn inspect_single_parse_keeps_legacy_error_formatting() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.pdf");
+        let opts = default_gui_options()
+            .to_core(BTreeMap::new())
+            .expect("valid GUI defaults");
+        let expected = pdfukei::preview::inspect_pdf_file(&missing, &opts)
+            .map_err(|e| format!("{e:#}"))
+            .unwrap_err();
+        let actual = inspect_pdf_impl(missing.to_string_lossy().to_string(), &opts).unwrap_err();
+        assert_eq!(actual, expected);
+        assert!(actual.contains("missing.pdf"), "{actual}");
+    }
+
+    #[test]
+    fn inspect_command_does_not_repeat_file_read_or_split_parse() {
+        let source = include_str!("main.rs");
+        let start = source
+            .find("fn inspect_pdf_impl(")
+            .expect("inspect_pdf_impl must exist");
+        let end = source[start..]
+            .find("#[tauri::command]\nasync fn render_page_preview")
+            .expect("render_page_preview must follow inspect_pdf_file")
+            + start;
+        let region = &source[start..end];
+        assert!(
+            region.contains("inspect_pdf_file_with_text_layer"),
+            "inspect command must use the single-parse core API"
+        );
+        assert!(
+            !region.contains("std::fs::read"),
+            "inspect command must not re-read the PDF file"
+        );
+        assert!(
+            !region.contains("split_pdf_bytes"),
+            "inspect command must not re-parse via split_pdf_bytes"
+        );
+    }
+
     #[test]
     fn inspect_response_carries_text_layer_summary() {
-        let dto = TextLayerSummaryDto {
+        let dto = pdfukei::preview::TextLayerSummaryDto {
             pages_with_text: 2,
             total_output_pages: 4,
             pages: vec![pdfukei::preview::TextLayerPageDto {
