@@ -772,17 +772,23 @@ impl OpenAiCompatAdvisor {
         )
     }
 
-    fn call_once(
-        &self,
-        context: &str,
-    ) -> (Option<u16>, Result<(MetadataSuggestion, Option<String>)>) {
-        let body = serde_json::json!({
+    /// Build the single request body shared by the send path and the audit
+    /// log, so the logged `request_body` always matches what is transmitted.
+    fn request_body(&self, context: &str) -> serde_json::Value {
+        serde_json::json!({
             "model": self.config.model,
             "messages": [
                 {"role": "system", "content": Self::system_prompt()},
                 {"role": "user", "content": context},
             ],
-        });
+        })
+    }
+
+    fn call_once(
+        &self,
+        context: &str,
+    ) -> (Option<u16>, Result<(MetadataSuggestion, Option<String>)>) {
+        let body = self.request_body(context);
         let auth = format!("Bearer {}", self.config.api_key);
         let agent = self.http_agent();
         let response = agent
@@ -873,13 +879,7 @@ impl MetadataAdvisor for OpenAiCompatAdvisor {
             status_code: status,
             elapsed_ms,
         });
-        let request_body = serde_json::json!({
-            "model": self.config.model,
-            "messages": [
-                {"role": "system", "content": Self::system_prompt()},
-                {"role": "user", "content": context},
-            ],
-        });
+        let request_body = self.request_body(context);
         let record = CommRecord {
             timestamp: logger.now_rfc3339(),
             request_id: logger.next_request_id(),
@@ -1454,6 +1454,63 @@ mod tests {
         );
         assert!(missing.is_err());
     }
+    #[test]
+    fn request_body_contains_model_messages_and_system_prompt() {
+        let config = test_config(CommLogTarget::SingleFile(PathBuf::from("/tmp/comm.jsonl")));
+        let advisor = OpenAiCompatAdvisor::new(config, None, Arc::new(|_: AiNetworkEvent| {}));
+        let body = advisor.request_body("請求書 本文");
+        let object = body.as_object().unwrap();
+        assert_eq!(object.len(), 2);
+        assert_eq!(body["model"], "test-model");
+        let messages = body["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0]["role"], "system");
+        assert!(
+            messages[0]["content"]
+                .as_str()
+                .unwrap()
+                .contains("suggested_filename")
+        );
+        assert_eq!(messages[1]["role"], "user");
+        assert_eq!(messages[1]["content"], "請求書 本文");
+    }
+
+    #[test]
+    fn logged_request_body_matches_body_received_by_server() {
+        let (base_url, seen, handle) = serve_canned(1, |_, _| {
+            (
+                200,
+                r#"{"choices": [{"message": {"content": "{\"suggested_filename\": \"a\", \"category\": \"その他\", \"summary\": \"s\"}"}}]}"#.to_string(),
+            )
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let log_path = dir.path().join("comm.jsonl");
+        let mut config = test_config(CommLogTarget::SingleFile(log_path.clone()));
+        config.base_url = base_url.clone();
+        config.endpoint_url = format!("{base_url}/v1/chat/completions");
+        config.host = base_url.trim_start_matches("http://").to_string();
+        let advisor = OpenAiCompatAdvisor::new(
+            config,
+            Some("scan.pdf".to_string()),
+            Arc::new(|_: AiNetworkEvent| {}),
+        );
+        advisor.suggest("請求書 2026年12月9日").unwrap();
+        handle.join().unwrap();
+
+        let received: serde_json::Value = {
+            let recorded = seen.lock().unwrap();
+            assert_eq!(recorded.len(), 1);
+            serde_json::from_str(&recorded[0].2).unwrap()
+        };
+        let log = std::fs::read_to_string(&log_path).unwrap();
+        let line: serde_json::Value = serde_json::from_str(log.lines().next().unwrap()).unwrap();
+        assert_eq!(
+            line["request_body"], received,
+            "logged request_body must match the JSON received by the server"
+        );
+        assert_eq!(received["model"], "test-model");
+    }
+
     #[test]
     fn success_path_reports_events_and_masks_key_in_log() {
         let (base_url, seen, handle) = serve_canned(1, |_, headers| {

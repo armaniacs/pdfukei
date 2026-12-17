@@ -1,6 +1,6 @@
 # PBI: OpenAI 互換リクエストの送信ボディと監査ログの生成を 1 箇所にまとめる
 
-ステータス: READY
+ステータス: DONE
 
 優先度: 順位8 / RICE 4.0（Reach 4 × Impact 1 × Conf 1.0 / Effort 1）
 依存: 04・06 完了後（`src/ai/openai_compat.rs` を共有）
@@ -31,11 +31,11 @@ Scenario: 既存の成功・失敗ログの契約が保たれる
 
 ## 受け入れ基準
 
-- [ ] `OpenAiCompatAdvisor` に `request_body(&self, context: &str) -> serde_json::Value` 相当の単一生成関数を設け、`call_once` と `suggest` の両方がそれを使う
-- [ ] 送信ボディと監査ログ用ボディの二重定義がなくなる
-- [ ] 既存の通信ログ・シークレットマスク・HTTP エラーのテストがすべて通る
-- [ ] ローカルサーバ受信ボディとログの `request_body` の一致を確認する回帰テストを追加する
-- [ ] `make ci` が通る
+- [x] `OpenAiCompatAdvisor` に `request_body(&self, context: &str) -> serde_json::Value` 相当の単一生成関数を設け、`call_once` と `suggest` の両方がそれを使う
+- [x] 送信ボディと監査ログ用ボディの二重定義がなくなる
+- [x] 既存の通信ログ・シークレットマスク・HTTP エラーのテストがすべて通る
+- [x] ローカルサーバ受信ボディとログの `request_body` の一致を確認する回帰テストを追加する
+- [x] `make ci` が通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -92,9 +92,15 @@ sed -n '780,810p' src/ai/openai_compat.rs
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `make ci` が通る
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `make ci` が通る
 - [ ] コードレビュー完了
-- [ ] リファクタリング完了
-- [ ] ドキュメント更新済み（必要な場合）
+- [x] リファクタリング完了（`OpenAiCompatAdvisor::request_body` に単一化）
+- [x] ドキュメント更新済み（必要な場合: ユーザー向け仕様変更なしのためドキュメント更新は不要）
+
+## 実装メモ
+
+- `OpenAiCompatAdvisor::request_body(&self, context: &str) -> serde_json::Value` を追加し、`call_once` の送信パス（`send_json(&body)`）と `suggest` の `CommRecord.request_body` の両方をこの関数の戻り値に統一。
+- 追加テスト: 単体 `request_body_contains_model_messages_and_system_prompt`（model / system・user メッセージ / システムプロンプトの契約を固定）、統合 `logged_request_body_matches_body_received_by_server`（`serve_canned` で受信した JSON とログの `request_body` を `serde_json::Value` として比較）。
+- 既存の成功・HTTP エラーログ、マスク、URL サニタイズ、ログ権限のテストは変更なしで通過。`make ci` 全通過。
