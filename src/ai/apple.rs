@@ -56,11 +56,78 @@ impl MetadataAdvisor for AppleAdvisor {
     }
 }
 
+/// RAII owner for a non-NULL C string returned by the Swift bridge.
+///
+/// Invariant: `ptr` is non-NULL (enforced by `NonNull`), NUL-terminated, and
+/// owned exclusively by this guard. [`Drop`] frees it exactly once via `free`.
+/// NULL results are never wrapped (see [`OwnedFmString::from_raw`]), so the
+/// free function is never called with NULL and no manual free may be issued.
+#[cfg(any(pdfukei_apple_intelligence, test))]
+struct OwnedFmString {
+    ptr: std::ptr::NonNull<std::ffi::c_char>,
+    free: unsafe extern "C" fn(*mut std::ffi::c_char),
+}
+
+#[cfg(any(pdfukei_apple_intelligence, test))]
+impl OwnedFmString {
+    /// Takes ownership of a non-NULL bridge result; returns `None` for NULL.
+    ///
+    /// # Safety
+    /// If `ptr` is non-NULL it must be a valid NUL-terminated C string
+    /// allocated by the bridge and `free` must be the matching deallocator.
+    unsafe fn from_raw(
+        ptr: *mut std::ffi::c_char,
+        free: unsafe extern "C" fn(*mut std::ffi::c_char),
+    ) -> Option<Self> {
+        std::ptr::NonNull::new(ptr).map(|ptr| Self { ptr, free })
+    }
+
+    fn as_ptr(&self) -> *const std::ffi::c_char {
+        self.ptr.as_ptr()
+    }
+}
+
+#[cfg(any(pdfukei_apple_intelligence, test))]
+impl Drop for OwnedFmString {
+    fn drop(&mut self) {
+        // SAFETY: the guard exclusively owns a non-NULL pointer produced by
+        // the bridge, and this is the only place it is freed; it is freed once.
+        unsafe { (self.free)(self.ptr.as_ptr()) };
+    }
+}
+
+/// Converts a raw bridge result into a Rust `String`, freeing any non-NULL
+/// pointer exactly once via `free` on both success and error paths.
+#[cfg(any(pdfukei_apple_intelligence, test))]
+fn suggest_from_raw(
+    out: *mut std::ffi::c_char,
+    free: unsafe extern "C" fn(*mut std::ffi::c_char),
+) -> crate::Result<String> {
+    use std::ffi::CStr;
+
+    // SAFETY: `out` is either NULL or a valid NUL-terminated string returned
+    // by the bridge; `free` is the matching deallocator. Ownership moves into
+    // the guard, which frees it exactly once when dropped (success or error).
+    let guard = unsafe { OwnedFmString::from_raw(out, free) }.ok_or_else(|| {
+        crate::PdfukeiError::AiMetadata(
+            "Apple Intelligence unavailable, disabled, or timed out".to_string(),
+        )
+    })?;
+    // SAFETY: the guard guarantees a non-NULL, NUL-terminated string that
+    // remains alive until the guard is dropped at the end of this function.
+    let text = unsafe { CStr::from_ptr(guard.as_ptr()) }
+        .to_str()
+        .map_err(|e| crate::PdfukeiError::AiMetadata(format!("invalid UTF-8: {e}")))?
+        .to_string();
+    Ok(text)
+}
+
 #[cfg(pdfukei_apple_intelligence)]
 mod bridge {
-    use std::ffi::{CStr, CString};
+    use std::ffi::CString;
     use std::os::raw::c_char;
 
+    use super::suggest_from_raw;
     use crate::ai::build_metadata_instructions;
     use crate::ai::heuristic::CATEGORIES;
 
@@ -85,19 +152,11 @@ mod bridge {
         let input = CString::new(payload)
             .map_err(|e| crate::PdfukeiError::AiMetadata(format!("context contains NUL: {e}")))?;
         // SAFETY: `input` is a valid NUL-terminated string; the bridge copies
-        // or returns NULL, and a non-NULL result is freed exactly once below.
+        // it and returns NULL or a freshly allocated NUL-terminated string.
+        // Ownership of the non-NULL result is transferred to `OwnedFmString`
+        // via `suggest_from_raw`, which frees it exactly once on every path.
         let out = unsafe { pdfukei_fm_suggest(input.as_ptr()) };
-        if out.is_null() {
-            return Err(crate::PdfukeiError::AiMetadata(
-                "Apple Intelligence unavailable, disabled, or timed out".to_string(),
-            ));
-        }
-        let text = unsafe { CStr::from_ptr(out) }
-            .to_str()
-            .map_err(|e| crate::PdfukeiError::AiMetadata(format!("invalid UTF-8: {e}")))?
-            .to_string();
-        unsafe { pdfukei_fm_free(out) };
-        Ok(text)
+        suggest_from_raw(out, pdfukei_fm_free)
     }
 }
 
@@ -150,5 +209,85 @@ mod tests {
         assert!(available, "cfg on implies the bridge linked");
         #[cfg(not(pdfukei_apple_intelligence))]
         assert!(!available);
+    }
+
+    mod owned_fm_string {
+        use std::ffi::CString;
+        use std::os::raw::c_char;
+        use std::sync::Mutex;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use super::super::{OwnedFmString, suggest_from_raw};
+
+        static FREE_CALLS: AtomicUsize = AtomicUsize::new(0);
+        static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+        unsafe extern "C" fn counting_free(ptr: *mut c_char) {
+            FREE_CALLS.fetch_add(1, Ordering::SeqCst);
+            // SAFETY: the pointer was produced by `CString::into_raw` in these tests.
+            drop(unsafe { CString::from_raw(ptr) });
+        }
+
+        fn reset_calls() {
+            FREE_CALLS.store(0, Ordering::SeqCst);
+        }
+
+        fn calls() -> usize {
+            FREE_CALLS.load(Ordering::SeqCst)
+        }
+
+        #[test]
+        fn invalid_utf8_returns_error_and_frees_once() {
+            let _lock = TEST_LOCK.lock().unwrap();
+            reset_calls();
+            let raw = CString::new(vec![b'o', b'k', 0xff]).unwrap().into_raw();
+            // SAFETY: `raw` is a valid allocated C string, freed once by the guard.
+            let result = suggest_from_raw(raw, counting_free);
+            assert!(result.is_err());
+            assert_eq!(calls(), 1, "error path must still free the bridge string");
+        }
+
+        #[test]
+        fn valid_string_returns_text_and_frees_once() {
+            let _lock = TEST_LOCK.lock().unwrap();
+            reset_calls();
+            let raw = CString::new(r#"{"ok":true}"#).unwrap().into_raw();
+            // SAFETY: `raw` is a valid allocated C string, freed once by the guard.
+            let result = suggest_from_raw(raw, counting_free);
+            assert_eq!(result.unwrap(), r#"{"ok":true}"#);
+            assert_eq!(calls(), 1, "success path must free the bridge string");
+        }
+
+        #[test]
+        fn null_result_errors_without_calling_free() {
+            let _lock = TEST_LOCK.lock().unwrap();
+            reset_calls();
+            // SAFETY: NULL is explicitly permitted and must not be freed.
+            let result = suggest_from_raw(std::ptr::null_mut(), counting_free);
+            assert!(result.is_err());
+            assert_eq!(calls(), 0, "NULL must never be passed to free");
+        }
+
+        #[test]
+        fn guard_drop_frees_once_and_null_is_not_wrapped() {
+            let _lock = TEST_LOCK.lock().unwrap();
+            reset_calls();
+            // SAFETY: NULL is explicitly permitted and rejected without owning.
+            let none = unsafe { OwnedFmString::from_raw(std::ptr::null_mut(), counting_free) };
+            assert!(none.is_none());
+            assert_eq!(calls(), 0);
+
+            let raw = CString::new("owned").unwrap().into_raw();
+            {
+                // SAFETY: `raw` is a valid allocated C string owned by the guard.
+                let guard = unsafe { OwnedFmString::from_raw(raw, counting_free) };
+                assert!(guard.is_some());
+                assert_eq!(calls(), 0, "free must happen only on Drop");
+                // Dropping another Option-wrapped NULL does not free.
+                // SAFETY: NULL is rejected by `from_raw` before ownership.
+                let _ = unsafe { OwnedFmString::from_raw(std::ptr::null_mut(), counting_free) };
+            }
+            assert_eq!(calls(), 1, "guard must free exactly once on Drop");
+        }
     }
 }

@@ -1,6 +1,6 @@
 # PBI: Apple Intelligence FFI の戻り値を RAII ガードで解放し、エラー経路のメモリリークを防ぐ
 
-ステータス: READY
+ステータス: DONE
 
 優先度: 順位13 / RICE 2.0（Reach 2 × Impact 1 × Conf 1.0 / Effort 1）
 依存: なし（他と並列可）
@@ -36,11 +36,11 @@ Scenario: NULL が返ったときは解放しない
 
 ## 受け入れ基準
 
-- [ ] `src/ai/apple.rs` の `bridge::bridge_suggest` で、非 NULL の返却ポインタを `Drop` で `pdfukei_fm_free` する RAII ガードに包む
-- [ ] `CStr::from_ptr` / `to_str` の失敗経路でもガードの Drop により解放される
-- [ ] ガードの所有者・NULL 不変条件・二重解放防止を SAFETY コメントに明記する
-- [ ] ガードの Drop を検証できるテスト（テスト用フリーフックまたは同等の仕組み）を追加するか、FFI 呼び出しなしで再利用可能なガードとして単体テストする
-- [ ] 既存の Apple バックエンド関連テストと `make ci` が通る
+- [x] `src/ai/apple.rs` の `bridge::bridge_suggest` で、非 NULL の返却ポインタを `Drop` で `pdfukei_fm_free` する RAII ガードに包む
+- [x] `CStr::from_ptr` / `to_str` の失敗経路でもガードの Drop により解放される
+- [x] ガードの所有者・NULL 不変条件・二重解放防止を SAFETY コメントに明記する
+- [x] ガードの Drop を検証できるテスト（テスト用フリーフックまたは同等の仕組み）を追加するか、FFI 呼び出しなしで再利用可能なガードとして単体テストする
+- [x] 既存の Apple バックエンド関連テストと `make ci` が通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -99,9 +99,9 @@ sed -n '59,120p' src/ai/apple.rs
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `make ci` が通る
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `make ci` が通る
 - [ ] コードレビュー完了
-- [ ] リファクタリング完了
-- [ ] ドキュメント更新済み（必要な場合）
+- [x] リファクタリング完了
+- [x] ドキュメント更新済み（必要な場合）
