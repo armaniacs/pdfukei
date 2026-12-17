@@ -243,7 +243,7 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <tr>
 <td><code>--ai-base-url &lt;URL&gt;</code></td>
 <td>-</td>
-<td>OpenAI互換エンドポイントのベースURL（--ai-provider openai-compat 専用。環境変数 PDFUKEI_AI_BASE_URL も可。http(s):// のみ）</td>
+<td>OpenAI互換エンドポイントのベースURL（--ai-provider openai-compat 専用。環境変数 PDFUKEI_AI_BASE_URL も可。https:// 必須、ローカル開発用に http://localhost・http://127.0.0.1・http://[::1] のみ許可。URL の userinfo・query・fragment は使用不可）</td>
 </tr>
 <tr>
 <td><code>--ai-model &lt;MODEL&gt;</code></td>
