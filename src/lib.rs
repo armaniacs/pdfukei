@@ -42,6 +42,7 @@ pub mod pdf_text;
 pub mod pipeline;
 pub mod preview;
 mod redact;
+pub(crate) mod safe_fs;
 pub mod splitter;
 
 pub use error::{PdfukeiError, Result};

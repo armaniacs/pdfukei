@@ -540,28 +540,21 @@ impl AiCommLogger {
         }
     }
 
-    fn write_jsonl_line(&self, path: &Path, line: &str, is_new: bool) -> Result<()> {
+    fn write_jsonl_line(&self, path: &Path, line: &str) -> Result<()> {
         use std::io::Write;
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
-            std::fs::create_dir_all(parent).map_err(|source| {
+            crate::safe_fs::create_private_dir_all(parent).map_err(|source| {
                 PdfukeiError::AiMetadata(format!(
                     "cannot create log dir {}: {source}",
                     parent.display()
                 ))
             })?;
         }
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .map_err(|source| {
-                PdfukeiError::AiMetadata(format!(
-                    "cannot open log file {}: {source}",
-                    path.display()
-                ))
-            })?;
+        let mut file = crate::safe_fs::open_private_append(path).map_err(|source| {
+            PdfukeiError::AiMetadata(format!("cannot open log file {}: {source}", path.display()))
+        })?;
         file.write_all(line.as_bytes()).map_err(|source| {
             PdfukeiError::AiMetadata(format!(
                 "cannot write log file {}: {source}",
@@ -574,22 +567,6 @@ impl AiCommLogger {
                 path.display()
             ))
         })?;
-        if is_new {
-            self.restrict_permissions(path)?;
-        }
-        Ok(())
-    }
-
-    #[cfg(unix)]
-    fn restrict_permissions(&self, path: &Path) -> Result<()> {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(|source| {
-            PdfukeiError::AiMetadata(format!("cannot set 0600 on {}: {source}", path.display()))
-        })
-    }
-
-    #[cfg(not(unix))]
-    fn restrict_permissions(&self, _path: &Path) -> Result<()> {
         Ok(())
     }
 
@@ -601,8 +578,7 @@ impl AiCommLogger {
         let today = self.today_days();
         let (y, m, d) = date_stamp(today).unwrap_or((1970, 1, 1));
         let path = dir.join(format!("ai-comm-{y:04}-{m:02}-{d:02}.jsonl"));
-        let is_new = !path.exists();
-        self.write_jsonl_line(&path, &record.to_json().to_string(), is_new)?;
+        self.write_jsonl_line(&path, &record.to_json().to_string())?;
         self.purge_daily_dir(dir, today)?;
         Ok(())
     }
@@ -611,7 +587,7 @@ impl AiCommLogger {
     /// Only exact-name matches are touched; unrelated files are never deleted.
     fn purge_daily_dir(&self, dir: &Path, today: i64) -> Result<()> {
         if !dir.exists() {
-            std::fs::create_dir_all(dir).map_err(|source| {
+            crate::safe_fs::create_private_dir_all(dir).map_err(|source| {
                 PdfukeiError::AiMetadata(format!(
                     "cannot create log dir {}: {source}",
                     dir.display()
@@ -640,11 +616,10 @@ impl AiCommLogger {
 
     fn log_single(&self, path: &Path, record: &CommRecord) -> Result<()> {
         let mut kept = self.read_fresh_records(path, self.today_days())?;
-        if !path.exists()
-            && let Some(parent) = path.parent()
+        if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
-            std::fs::create_dir_all(parent).map_err(|source| {
+            crate::safe_fs::create_private_dir_all(parent).map_err(|source| {
                 PdfukeiError::AiMetadata(format!(
                     "cannot create log dir {}: {source}",
                     parent.display()
@@ -682,21 +657,34 @@ impl AiCommLogger {
 
     /// Atomically rewrite the single-file log (compaction helper).
     fn write_single_file(&self, path: &Path, lines: &[String]) -> Result<()> {
-        let tmp = path.with_extension("jsonl.tmp-pdfukei");
-        std::fs::write(&tmp, lines.join("\n") + "\n").map_err(|source| {
-            PdfukeiError::AiMetadata(format!(
-                "cannot write log file {}: {source}",
-                path.display()
-            ))
-        })?;
-        std::fs::rename(&tmp, path).map_err(|source| {
+        use std::io::Write;
+        let (tmp, mut file) = crate::safe_fs::create_unique_temp_file(path, "tmp-pdfukei")
+            .map_err(|source| {
+                PdfukeiError::AiMetadata(format!(
+                    "cannot write log file {}: {source}",
+                    path.display()
+                ))
+            })?;
+        let mut payload = lines.join("\n");
+        payload.push('\n');
+        let write_result = file
+            .write_all(payload.as_bytes())
+            .and_then(|()| file.flush());
+        drop(file);
+        if let Err(source) = write_result {
             let _ = std::fs::remove_file(&tmp);
-            PdfukeiError::AiMetadata(format!(
+            return Err(PdfukeiError::AiMetadata(format!(
                 "cannot write log file {}: {source}",
                 path.display()
-            ))
-        })?;
-        self.restrict_permissions(path)?;
+            )));
+        }
+        if let Err(source) = std::fs::rename(&tmp, path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(PdfukeiError::AiMetadata(format!(
+                "cannot write log file {}: {source}",
+                path.display()
+            )));
+        }
         Ok(())
     }
 
@@ -1347,6 +1335,96 @@ mod tests {
                 0o600
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn daily_log_is_created_private_with_private_dir() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let log_dir = root.path().join("ai-logs");
+        let logger = AiCommLogger::new(CommLogTarget::DailyDir(log_dir.clone()), test_clock);
+        let record = CommRecord {
+            timestamp: logger.now_rfc3339(),
+            request_id: "r-private".to_string(),
+            endpoint_url: "http://x/v1/chat/completions".to_string(),
+            model: "m".to_string(),
+            input_filename: None,
+            request_headers_masked: serde_json::json!({}),
+            request_body: serde_json::json!({}),
+            response_status: Some(200),
+            response_body: Some("{}".to_string()),
+            elapsed_ms: 1,
+            error: None,
+        };
+        logger.log(&record).unwrap();
+
+        let today = logger.today_days();
+        let (y, m, d) = date_stamp(today).unwrap();
+        let path = log_dir.join(format!("ai-comm-{y:04}-{m:02}-{d:02}.jsonl"));
+        assert!(path.is_file(), "daily log must exist");
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600,
+            "new daily log must be created with 0600 from the start"
+        );
+        assert_eq!(
+            std::fs::metadata(&log_dir).unwrap().permissions().mode() & 0o777,
+            0o700,
+            "new log directory must be created with 0700"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn single_file_log_ignores_legacy_fixed_temp_symlink() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("custom.jsonl");
+        let victim = dir.path().join("victim.txt");
+        std::fs::write(&victim, b"untouched").unwrap();
+        // Old implementation used this exact fixed temp name; an attacker can
+        // pre-create it as a symlink.
+        let legacy_tmp = dir.path().join("custom.jsonl.tmp-pdfukei");
+        symlink(&victim, &legacy_tmp).unwrap();
+
+        let logger = AiCommLogger::new(CommLogTarget::SingleFile(path.clone()), test_clock);
+        let record = CommRecord {
+            timestamp: logger.now_rfc3339(),
+            request_id: "r-symlink".to_string(),
+            endpoint_url: "http://x/v1/chat/completions".to_string(),
+            model: "m".to_string(),
+            input_filename: None,
+            request_headers_masked: serde_json::json!({}),
+            request_body: serde_json::json!({}),
+            response_status: Some(200),
+            response_body: Some("{}".to_string()),
+            elapsed_ms: 1,
+            error: None,
+        };
+        logger.log(&record).unwrap();
+
+        assert_eq!(
+            std::fs::read(&victim).unwrap(),
+            b"untouched",
+            "single-file log rewrite must not follow a fixed-name symlink"
+        );
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert!(content.contains("r-symlink"), "record must be persisted");
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600,
+            "single-file log must be 0600 after atomic rename"
+        );
+        assert!(
+            std::fs::symlink_metadata(&legacy_tmp)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "legacy temp symlink must be left untouched"
+        );
     }
 
     #[test]

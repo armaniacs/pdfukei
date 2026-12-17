@@ -746,16 +746,7 @@ pub(crate) fn download_and_verify_atomic(
     max_bytes: u64,
     on_progress: Option<&dyn Fn(u64, Option<u64>)>,
 ) -> Result<()> {
-    let pid = std::process::id();
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0);
-    let file_name = target_path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("model");
-    let part_path = target_path.with_file_name(format!(".{file_name}.part.{pid}.{nanos}"));
+    let mut created_part: Option<PathBuf> = None;
 
     let result: Result<()> = (|| {
         let mut resp = agent.get(url).call().map_err(|e| {
@@ -771,12 +762,14 @@ pub(crate) fn download_and_verify_atomic(
             )));
         }
 
-        let mut file = std::fs::File::create(&part_path).map_err(|e| {
-            PdfukeiError::OcrModel(format!(
-                "Failed to create temporary download file '{}': {e}",
-                part_path.display()
-            ))
-        })?;
+        let (part_path, mut file) = crate::safe_fs::create_unique_temp_file(target_path, "part")
+            .map_err(|e| {
+                PdfukeiError::OcrModel(format!(
+                    "Failed to create temporary download file for '{}': {e}",
+                    target_path.display()
+                ))
+            })?;
+        created_part = Some(part_path.clone());
 
         let mut hasher = Sha256::new();
         let mut reader = resp.body_mut().as_reader();
@@ -849,7 +842,9 @@ pub(crate) fn download_and_verify_atomic(
         Ok(())
     })();
 
-    if result.is_err() {
+    if result.is_err()
+        && let Some(part_path) = created_part
+    {
         let _ = std::fs::remove_file(&part_path);
     }
     result
@@ -1388,6 +1383,67 @@ mod tests {
             }
         });
         (addr, handle)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn download_creates_private_part_and_ignores_part_symlink() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let body = vec![9u8; 8 * 1024];
+        let mut files = BTreeMap::new();
+        files.insert("secure.bin".to_string(), body.clone());
+        let (addr, handle) = serve_bodies(files, 1);
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("secure.bin");
+        let victim = tmp.path().join("victim.txt");
+        std::fs::write(&victim, b"untouched").unwrap();
+        // Predictable part-style symlink in the cache directory.
+        let part_symlink = tmp
+            .path()
+            .join(format!(".secure.bin.part.{}", std::process::id()));
+        symlink(&victim, &part_symlink).unwrap();
+        let agent = build_http_agent(Duration::from_secs(10), true);
+
+        let seen_modes = std::cell::RefCell::new(Vec::new());
+        let hook = |_done: u64, _total: Option<u64>| {
+            for entry in std::fs::read_dir(tmp.path()).unwrap().flatten() {
+                let entry_path = entry.path();
+                if entry_path == part_symlink {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.contains(".part") {
+                    let meta = std::fs::symlink_metadata(&entry_path).unwrap();
+                    seen_modes
+                        .borrow_mut()
+                        .push(meta.permissions().mode() & 0o777);
+                }
+            }
+        };
+        download_and_verify_atomic(
+            &agent,
+            &format!("http://{addr}/secure.bin"),
+            &target,
+            &sha_hex(&body),
+            body.len() as u64,
+            Some(&hook),
+        )
+        .unwrap();
+        handle.join().unwrap();
+
+        assert_eq!(std::fs::read(&target).unwrap(), body);
+        assert_eq!(
+            std::fs::read(&victim).unwrap(),
+            b"untouched",
+            "download must not follow a pre-existing .part symlink"
+        );
+        let modes = seen_modes.into_inner();
+        assert!(!modes.is_empty(), "expected to observe a .part file");
+        assert!(
+            modes.iter().all(|m| *m == 0o600),
+            ".part temp file must be created with 0600: {modes:?}"
+        );
     }
 
     #[test]

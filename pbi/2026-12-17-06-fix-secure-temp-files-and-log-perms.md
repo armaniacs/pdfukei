@@ -1,6 +1,6 @@
 # PBI: 一時ファイルと通信ログを安全に作成し、権限競合と予測可能パスをなくす
 
-ステータス: READY
+ステータス: DONE
 
 優先度: 順位6 / RICE 6.3（Reach 7 × Impact 2 × Conf 0.9 / Effort 2）
 依存: 01・04・05 完了後（`src/ocr/model_store.rs` / `src/ai/openai_compat.rs` を共有）
@@ -39,12 +39,12 @@ Scenario: ダウンロード一時ファイルが安全に作成される
 
 ## 受け入れ基準
 
-- [ ] `src/splitter.rs` の `tmp_sibling_path` / `save_split_document` が固定 PID 名ではなく `OpenOptions::create_new(true)` とランダムまたは一意な接尾辞で一時ファイルを作る（`lopdf::Document::save_to` を使い所有 `File` に書く）
-- [ ] `src/ai/openai_compat.rs` の日次ログ追記が Unix で `OpenOptionsExt::mode(0o600)` を使い、作成時から 0600 にする（`exists()` の事前確認に依存しない）
-- [ ] 単一ファイルログの一時ファイルは一意名で `0600` 作成し、rename 後に権限を後付けしない（既存ファイルの権限も必要なら調整）
-- [ ] `src/ocr/model_store.rs` の `.part` 作成が `create_new(true)` を使い、symlink を追従しない。失敗時は削除される
-- [ ] Unix 権限テスト（mode 0600）と一時ファイル衝突・symlink の回帰テストを追加する
-- [ ] `make ci` が通る
+- [x] `src/splitter.rs` の `tmp_sibling_path` / `save_split_document` が固定 PID 名ではなく `OpenOptions::create_new(true)` とランダムまたは一意な接尾辞で一時ファイルを作る（`lopdf::Document::save_to` を使い所有 `File` に書く）
+- [x] `src/ai/openai_compat.rs` の日次ログ追記が Unix で `OpenOptionsExt::mode(0o600)` を使い、作成時から 0600 にする（`exists()` の事前確認に依存しない）
+- [x] 単一ファイルログの一時ファイルは一意名で `0600` 作成し、rename 後に権限を後付けしない（既存ファイルの権限も必要なら調整）
+- [x] `src/ocr/model_store.rs` の `.part` 作成が `create_new(true)` を使い、symlink を追従しない。失敗時は削除される
+- [x] Unix 権限テスト（mode 0600）と一時ファイル衝突・symlink の回帰テストを追加する
+- [x] `make ci` が通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -109,9 +109,18 @@ rg -n "part_path|File::create" src/ocr/model_store.rs
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `make ci` が通る
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `make ci` が通る
 - [ ] コードレビュー完了
-- [ ] リファクタリング完了
-- [ ] ドキュメント更新済み（必要な場合）
+- [x] リファクタリング完了（`src/safe_fs.rs` に一時ファイル・権限ヘルパーを集約）
+- [x] ドキュメント更新済み（必要な場合: ユーザー向け仕様変更なしのためドキュメント更新は不要）
+
+## 実装メモ
+
+- `src/safe_fs.rs` を新設: `unique_token`（PID + 原子カウンタ + 時刻 nanos）、`unique_temp_path`、`open_private_create_new`（`create_new(true)` + Unix `0o600`）、`open_private_append`（Unix `0o600` + `O_NOFOLLOW`）、`create_unique_temp_file(_with)`（衝突時は最大 64 回リトライ）、`create_private_dir_all`（Unix `0o700`）。
+- `src/splitter.rs`: 一意な隠し一時ファイルへ `doc.save_to(&mut file)` で書き込み、drop 後に rename。失敗時は一時ファイル削除。
+- `src/ai/openai_compat.rs`: 日次ログは作成時から `0o600`、ログディレクトリは `0o700`、単一ファイルログは一意な一時ファイル (`0o600`) に書いて rename（後付け chmod なし）。`exists()` の TOCTOU を除去。
+- `src/ocr/model_store.rs`: `.part` を一意名 + `create_new(true)` + `0o600` で作成し、失敗時に削除。シンボリックリンクを追従しない。
+- 追加テスト: `safe_fs` の一意名/0600/0700/symlink 回帰、splitter の PID symlink 回帰と一意パス、openai_compat の日次ログ mode/ディレクトリ mode と固定名 symlink 回帰、model_store の `.part` mode と symlink 回帰。
+- `tempfile` は dev-dependency のまま（本体依存追加なし、Cargo.lock 変更なし）。

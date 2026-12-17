@@ -225,8 +225,16 @@ pub fn save_split_document(input: &Path, output: &Path, doc: &mut Document) -> R
             source,
         })?;
     }
-    let tmp = tmp_sibling_path(output);
-    if let Err(source) = doc.save(&tmp) {
+    let (tmp, mut file) = crate::safe_fs::create_unique_temp_file_with(|| tmp_sibling_path(output))
+        .map_err(|source| PdfukeiError::PdfSave {
+            path: output.to_path_buf(),
+            source,
+        })?;
+    let write_result = doc
+        .save_to(&mut file)
+        .and_then(|()| std::io::Write::flush(&mut file));
+    drop(file);
+    if let Err(source) = write_result {
         let _ = std::fs::remove_file(&tmp);
         return Err(PdfukeiError::PdfSave {
             path: output.to_path_buf(),
@@ -246,17 +254,9 @@ pub fn save_split_document(input: &Path, output: &Path, doc: &mut Document) -> R
 
 /// Temporary sibling of `output` used by [`save_split_document`].
 /// Lives in the same directory so the final rename is atomic, and is hidden
-/// (dot-prefixed) plus PID-tagged so concurrent runs never collide.
+/// (dot-prefixed) with a unique suffix so concurrent runs never collide.
 fn tmp_sibling_path(output: &Path) -> PathBuf {
-    let file_name = output
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "output.pdf".to_string());
-    let tmp_name = format!(".{file_name}.tmp-pdfukei-{}", std::process::id());
-    match output.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
-        _ => PathBuf::from(tmp_name),
-    }
+    crate::safe_fs::unique_temp_path(output, "tmp-pdfukei")
 }
 
 /// Read `input` PDF, detect spreads, split them losslessly by rewriting `CropBox`,
@@ -639,6 +639,47 @@ mod tests {
             "no temp files may remain: {leftovers:?}"
         );
         // Reload the saved document to prove it is complete, not truncated.
+        let reloaded = Document::load(&output).unwrap();
+        assert_eq!(reloaded.get_pages().len(), 0);
+    }
+
+    #[test]
+    fn tmp_sibling_path_is_unique_per_call() {
+        let output = Path::new("/tmp/pdfukei-unique-output.pdf");
+        assert_ne!(
+            tmp_sibling_path(output),
+            tmp_sibling_path(output),
+            "each temp path must be unique so concurrent saves never collide"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_ignores_predictable_pid_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("in.pdf");
+        std::fs::write(&input, b"%PDF-1.7 dummy").unwrap();
+        let output = dir.path().join("out.pdf");
+        let victim = dir.path().join("victim.txt");
+        std::fs::write(&victim, b"untouched").unwrap();
+        // Simulate an attacker pre-creating the old predictable PID-based temp
+        // path as a symlink to a victim file.
+        let legacy_tmp = dir
+            .path()
+            .join(format!(".out.pdf.tmp-pdfukei-{}", std::process::id()));
+        symlink(&victim, &legacy_tmp).unwrap();
+
+        let mut doc = tiny_doc();
+        save_split_document(&input, &output, &mut doc).unwrap();
+
+        assert_eq!(
+            std::fs::read(&victim).unwrap(),
+            b"untouched",
+            "temp file creation must not follow a pre-existing symlink"
+        );
+        assert!(output.is_file(), "output must exist after save");
         let reloaded = Document::load(&output).unwrap();
         assert_eq!(reloaded.get_pages().len(), 0);
     }
