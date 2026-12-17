@@ -139,4 +139,42 @@ pub enum PdfukeiError {
     /// Hidden-side image data could not be removed (`--redact-hidden`).
     #[error("Cannot remove hidden-side image data: {0}")]
     Redact(String),
+
+    /// `--whiten-strength` is non-finite or outside `[0.0, 1.0]`.
+    #[error("--whiten-strength must be in the range [0.0, 1.0] (got {0})")]
+    InvalidWhitenStrength(f64),
+
+    /// `--clean-dpi` is non-finite or outside `[72.0, 600.0]`.
+    #[error("--clean-dpi must be in the range [72.0, 600.0] (got {0})")]
+    InvalidCleanDpi(f32),
+
+    /// Unrecognized `--margin-mode` value.
+    #[error("Invalid margin mode '{0}' (expected keep-size, trim, a4, or b5)")]
+    InvalidMarginMode(String),
+
+    /// Unrecognized `--clean-mode` value.
+    #[error("Invalid clean mode '{0}' (expected auto, gray, or mono)")]
+    InvalidCleanMode(String),
+
+    /// Malformed `--rotate-pages` specification.
+    #[error(
+        "Invalid --rotate-pages specification '{0}' (expected <1-based page>:<multiple-of-90 deg>)"
+    )]
+    InvalidRotatePageSpec(String),
+
+    /// Malformed `--content-box` specification.
+    #[error("Invalid --content-box specification '{0}'")]
+    InvalidContentBoxSpec(String),
+
+    /// Malformed `--clean-mode-pages` specification.
+    #[error("Invalid --clean-mode-pages specification '{0}'")]
+    InvalidCleanModePageSpec(String),
+
+    /// Cooperative cancellation of background/speculative cleanup.
+    #[error("Scan cleanup was cancelled")]
+    CleanCancelled,
+
+    /// Layer 2 re-encoding failed.
+    #[error("Failed to encode cleaned page image: {0}")]
+    CleanEncode(String),
 }

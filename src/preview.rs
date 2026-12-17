@@ -202,9 +202,11 @@ fn text_layer_summary_from_loaded(
             }
             SplitDecision::KeepLeftOnly(_) => {
                 if options.redact_hidden {
-                    let (left_box, _right_box) = info
-                        .effective_box
-                        .split_visual_left_right(info.rotation, options.overlap);
+                    let (left_box, _right_box) = info.effective_box.split_visual_left_right_at(
+                        info.rotation,
+                        det.split_frac.unwrap_or(0.5),
+                        options.overlap,
+                    );
                     redact_targets.push(crate::redact::RedactPageTarget {
                         page_id: info.page_id,
                         page_number: info.page_number,
@@ -216,9 +218,11 @@ fn text_layer_summary_from_loaded(
             }
             SplitDecision::KeepRightOnly(_) => {
                 if options.redact_hidden {
-                    let (_left_box, right_box) = info
-                        .effective_box
-                        .split_visual_left_right(info.rotation, options.overlap);
+                    let (_left_box, right_box) = info.effective_box.split_visual_left_right_at(
+                        info.rotation,
+                        det.split_frac.unwrap_or(0.5),
+                        options.overlap,
+                    );
                     redact_targets.push(crate::redact::RedactPageTarget {
                         page_id: info.page_id,
                         page_number: info.page_number,

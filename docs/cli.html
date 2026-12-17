@@ -176,6 +176,21 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <td>左のみ／右のみにしたページの非表示側の画像データをPDFから除去する。可逆再符号化（JPEGは境界ブロックのみ非可逆再エンコード）を行う。未対応の画像形式・配置・既存テキスト層・注釈などは理由つきエラーになる</td>
 </tr>
 <tr>
+<td><code>--auto-rotate</code></td>
+<td><code>false</code></td>
+<td>見開き判定の前に、90°/270° 横倒しの孤立ページを多数派の向き・文字方向に合わせて自動回転する（180° 自動反転なし）</td>
+</tr>
+<tr>
+<td><code>--rotate-pages &lt;P:DEG,...&gt;</code></td>
+<td>-</td>
+<td>1 始まり入力ページ番号の既存 /Rotate へ 90 の倍数の時計回り追加回転を適用（例: 1:90,3:-90）。--auto-rotate より優先</td>
+</tr>
+<tr>
+<td><code>--adaptive-gutter</code></td>
+<td><code>false</code></td>
+<td>分割位置を中央 0.50 固定ではなく中央 ±5%（0.45..0.55）から最小分散ノド位置へ自動調整する</td>
+</tr>
+<tr>
 <td><code>--no-split</code></td>
 <td>-</td>
 <td>見開きの自動分割を行わず単ページ維持（単ページスキャンの OCR 用）</td>

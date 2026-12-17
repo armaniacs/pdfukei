@@ -915,3 +915,185 @@ fn drop_blank_pages_keeps_sparse_cover_half_when_whole_page_stddev_is_low() {
         PdfRect::new(500.0, 0.0, 1000.0, 600.0),
     );
 }
+
+fn decompressed_content_stream(doc: &Document, page_id: lopdf::ObjectId) -> Vec<u8> {
+    let cid = doc
+        .get_dictionary(page_id)
+        .unwrap()
+        .get(b"Contents")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    doc.get_object(cid)
+        .unwrap()
+        .as_stream()
+        .unwrap()
+        .decompressed_content()
+        .unwrap()
+}
+
+fn build_shifted_gutter_rotated_pdf(rotation: Rotation) -> Vec<u8> {
+    // Visual spread is 1000x600 with clean white gutter centered at visual X=470 (462..478)
+    // and ink crossing visual X=500 so fixed-center splitting would fail without adaptive gutter.
+    let (w, h) = match rotation {
+        Rotation::Deg0 | Rotation::Deg180 => (1000i64, 600i64),
+        Rotation::Deg90 | Rotation::Deg270 => (600i64, 1000i64),
+    };
+    let mut ops = Vec::new();
+    let visual_rect_to_user = |vx0: f32, vy0: f32, vx1: f32, vy1: f32| -> (f32, f32, f32, f32) {
+        match rotation {
+            Rotation::Deg0 => (vx0, 600.0 - vy1, vx1 - vx0, vy1 - vy0),
+            Rotation::Deg180 => (1000.0 - vx1, vy0, vx1 - vx0, vy1 - vy0),
+            Rotation::Deg90 => (600.0 - vy1, vx0, vy1 - vy0, vx1 - vx0),
+            Rotation::Deg270 => (vy0, 1000.0 - vx1, vy1 - vy0, vx1 - vx0),
+        }
+    };
+    for row in 0..8 {
+        let vy0 = 80.0 + (row as f32) * 56.0;
+        let vy1 = vy0 + 22.0;
+        for (vx0, vx1) in [(60.0f32, 458.0f32), (482.0f32, 940.0f32)] {
+            let (ux, uy, uw, uh) = visual_rect_to_user(vx0, vy0, vx1, vy1);
+            push_gray_rect(&mut ops, 0.1, ux, uy, uw, uh);
+        }
+    }
+
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let content_bytes = Content { operations: ops }.encode().unwrap();
+    let content_id = doc.add_object(Stream::new(dictionary! {}, content_bytes));
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), w.into(), h.into()],
+        "Rotate" => rotation.degrees(),
+        "Contents" => content_id,
+        "Resources" => dictionary! {},
+    });
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(page_id)],
+            "Count" => 1,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    let mut buf = Vec::new();
+    doc.save_to(&mut buf).unwrap();
+    buf
+}
+
+#[test]
+fn adaptive_gutter_handles_all_four_rotations_losslessly() {
+    for rot in [
+        Rotation::Deg0,
+        Rotation::Deg90,
+        Rotation::Deg180,
+        Rotation::Deg270,
+    ] {
+        let pdf_bytes = build_shifted_gutter_rotated_pdf(rot);
+        let in_doc = Document::load_mem(&pdf_bytes).unwrap();
+        let in_stream =
+            decompressed_content_stream(&in_doc, *in_doc.get_pages().values().next().unwrap());
+
+        let opts = SplitOptions {
+            direction_mode: pdfukei::detector::DirectionMode::Ltr,
+            clean: pdfukei::clean::CleanOptions {
+                adaptive_gutter: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let (out_doc, report) = split_pdf_bytes(pdf_bytes, &opts).unwrap();
+        assert_eq!(report.split_count, 1, "rot={rot:?} must split");
+        assert_eq!(report.output_pages, 2, "rot={rot:?}");
+
+        let out_pages: Vec<_> = out_doc.get_pages().into_values().collect();
+        let left_box = read_page_effective_box(&out_doc, out_pages[0]).unwrap();
+        let right_box = read_page_effective_box(&out_doc, out_pages[1]).unwrap();
+        let (lw, _) = left_box.display_size(rot);
+        let (rw, _) = right_box.display_size(rot);
+        assert!(
+            (462.0..=478.0).contains(&lw) && (522.0..=538.0).contains(&rw),
+            "rot={rot:?}: expected visual left ~470, right ~530; got lw={lw}, rw={rw}"
+        );
+        assert_eq!(
+            decompressed_content_stream(&out_doc, out_pages[0]),
+            in_stream
+        );
+        assert_eq!(
+            decompressed_content_stream(&out_doc, out_pages[1]),
+            in_stream
+        );
+    }
+}
+
+#[test]
+fn default_split_options_remains_deterministic_and_manual_rotate_overrides_auto() {
+    let mixed = build_mixed_dummy_pdf();
+    let (mut doc1, rep1) = split_pdf_bytes(mixed.clone(), &SplitOptions::default()).unwrap();
+    let (mut doc2, rep2) = split_pdf_bytes(mixed, &SplitOptions::default()).unwrap();
+    assert_eq!(rep1.output_layout, rep2.output_layout);
+    let mut b1 = Vec::new();
+    let mut b2 = Vec::new();
+    doc1.save_to(&mut b1).unwrap();
+    doc2.save_to(&mut b2).unwrap();
+    assert_eq!(b1, b2);
+
+    // Build 3-page PDF: all 1000x600 /Rotate 0.
+    // With --auto-rotate AND --rotate-pages 2:90, page 2 becomes 0+90=90 sideways
+    // and --auto-rotate must NOT undo the manual override back to 0.
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let mut kids = Vec::new();
+    for rot in [0i64, 0, 0] {
+        let mut ops = Vec::new();
+        for row in 0..8 {
+            let y = 90.0 + (row as f32) * 52.0;
+            push_gray_rect(&mut ops, 0.1, 50.0, y, 380.0, 22.0);
+            push_gray_rect(&mut ops, 0.1, 570.0, y, 380.0, 22.0);
+        }
+        let cid = doc.add_object(Stream::new(
+            dictionary! {},
+            Content { operations: ops }.encode().unwrap(),
+        ));
+        let pid = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 1000.into(), 600.into()],
+            "Rotate" => rot,
+            "Contents" => cid,
+            "Resources" => dictionary! {},
+        });
+        kids.push(Object::Reference(pid));
+    }
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => kids.clone(),
+            "Count" => kids.len() as i64,
+        }),
+    );
+    let cid = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", cid);
+    let mut raw = Vec::new();
+    doc.save_to(&mut raw).unwrap();
+
+    let mut opts = SplitOptions::default();
+    opts.clean.auto_rotate = true;
+    opts.clean.rotate_pages.insert(2, Rotation::Deg90);
+    let (out_doc, report) = split_pdf_bytes(raw, &opts).unwrap();
+    let out_pages: Vec<_> = out_doc.get_pages().into_values().collect();
+    assert_eq!(report.output_pages, 5);
+    assert_eq!(report.output_layout[2].source_input_page, 2);
+    assert_eq!(
+        read_page_rotation(&out_doc, out_pages[2]).unwrap(),
+        Rotation::Deg90
+    );
+}

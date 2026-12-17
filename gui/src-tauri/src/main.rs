@@ -358,6 +358,23 @@ fn format_gui_error(err: PdfukeiError) -> String {
             format!("AIメタデータの生成に失敗しました: {msg}")
         }
         PdfukeiError::Redact(msg) => format!("非表示側のデータを除去できません: {msg}"),
+        PdfukeiError::InvalidWhitenStrength(v) => {
+            format!("背景白地化の強さは 0.0〜1.0 の範囲で指定してください ({v})")
+        }
+        PdfukeiError::InvalidCleanDpi(v) => {
+            format!("清書の解像度は 72〜600 DPI の範囲で指定してください ({v})")
+        }
+        PdfukeiError::InvalidMarginMode(raw) => format!("不正な余白モードです: {raw}"),
+        PdfukeiError::InvalidCleanMode(raw) => format!("不正な清書モードです: {raw}"),
+        PdfukeiError::InvalidRotatePageSpec(raw) => format!("不正なページ回転指定です: {raw}"),
+        PdfukeiError::InvalidContentBoxSpec(raw) => format!("不正な版面範囲の指定です: {raw}"),
+        PdfukeiError::InvalidCleanModePageSpec(raw) => {
+            format!("不正なページ別清書モード指定です: {raw}")
+        }
+        PdfukeiError::CleanCancelled => "清書処理がキャンセルされました".to_string(),
+        PdfukeiError::CleanEncode(msg) => {
+            format!("清書画像の出力エンコードに失敗しました: {msg}")
+        }
     }
 }
 
@@ -2048,6 +2065,33 @@ mod tests {
             (
                 PdfukeiError::Redact("page 1: unsupported image".to_string()),
                 "非表示側",
+            ),
+            (PdfukeiError::InvalidWhitenStrength(1.5), "背景白地化の強さ"),
+            (PdfukeiError::InvalidCleanDpi(36.0), "清書の解像度"),
+            (
+                PdfukeiError::InvalidMarginMode("letter".to_string()),
+                "余白モード",
+            ),
+            (
+                PdfukeiError::InvalidCleanMode("sepia".to_string()),
+                "清書モード",
+            ),
+            (
+                PdfukeiError::InvalidRotatePageSpec("1:45".to_string()),
+                "ページ回転指定",
+            ),
+            (
+                PdfukeiError::InvalidContentBoxSpec("1:bad".to_string()),
+                "版面範囲",
+            ),
+            (
+                PdfukeiError::InvalidCleanModePageSpec("1:bad".to_string()),
+                "ページ別清書モード",
+            ),
+            (PdfukeiError::CleanCancelled, "キャンセル"),
+            (
+                PdfukeiError::CleanEncode("jpeg failure".to_string()),
+                "エンコード",
             ),
         ];
         for (err, expected) in cases {

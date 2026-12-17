@@ -33,6 +33,37 @@ pub fn analyze_grayscale_gutter(
     height: usize,
     gutter_threshold: f64,
 ) -> SplitDecision {
+    analyze_grayscale_gutter_in_band(gray, width, height, gutter_threshold, false)
+}
+
+/// Adaptive-band variant of [`analyze_grayscale_gutter`]: scans the `[0.45..0.55]`
+/// (`±5%`) center band for a contiguous low-variance gutter valley.
+pub(crate) fn analyze_grayscale_gutter_adaptive(
+    gray: &[f64],
+    width: usize,
+    height: usize,
+    gutter_threshold: f64,
+) -> SplitDecision {
+    analyze_grayscale_gutter_in_band(gray, width, height, gutter_threshold, true)
+}
+
+fn gutter_y_range(height: usize) -> (usize, usize) {
+    let y_start = ((height as f64) * 0.10).round() as usize;
+    let y_end = (((height as f64) * 0.90).round() as usize).min(height);
+    if y_end > y_start {
+        (y_start, y_end)
+    } else {
+        (0, height)
+    }
+}
+
+fn analyze_grayscale_gutter_in_band(
+    gray: &[f64],
+    width: usize,
+    height: usize,
+    gutter_threshold: f64,
+    adaptive_band: bool,
+) -> SplitDecision {
     if width == 0 || height == 0 || gray.len() < width * height {
         return SplitDecision::KeepSingle(KeepReason::RenderError {
             message: "empty rasterized image".to_string(),
@@ -51,21 +82,20 @@ pub fn analyze_grayscale_gutter(
         }
     }
 
-    // Exclude top 10% and bottom 10% (headers / page numbers).
-    let y_start = ((height as f64) * 0.10).round() as usize;
-    let y_end = (((height as f64) * 0.90).round() as usize).min(height);
-    let (y_start, y_end) = if y_end > y_start {
-        (y_start, y_end)
+    let (y_start, y_end) = gutter_y_range(height);
+    let (x_start, x_end, band_width) = if adaptive_band {
+        let x_start = ((width as f64) * 0.45).round() as usize;
+        let x_end = (((width as f64) * 0.55).round() as usize).min(width);
+        let bw = x_end.saturating_sub(x_start).max(1);
+        (x_start, x_end, bw)
     } else {
-        (0, height)
+        // Extract center vertical band (~4% of total width, at least 1 column).
+        let bw = ((width as f64) * 0.04).round().max(1.0) as usize;
+        let half_band = bw / 2;
+        let x_start = (width / 2).saturating_sub(half_band);
+        let x_end = (x_start + bw).min(width);
+        (x_start, x_end, bw)
     };
-
-    // Extract center vertical band (~4% of total width, at least 1 column).
-    let band_width = ((width as f64) * 0.04).round().max(1.0) as usize;
-    let half_band = band_width / 2;
-    let x_center = width / 2;
-    let x_start = x_center.saturating_sub(half_band);
-    let x_end = (x_start + band_width).min(width);
 
     let mut min_col_stddev = f64::INFINITY;
     let mut cur_run = 0usize;
@@ -119,6 +149,108 @@ pub fn analyze_grayscale_gutter(
         min_col_stddev,
         page_stddev,
     })
+}
+
+/// Search the `±5%` (`0.45..0.55`) center band for a contiguous low-variance
+/// gutter valley and return its normalized X split coordinate (`None` if no
+/// qualifying valley is found so callers fall back to `0.5`).
+pub fn find_adaptive_gutter_split(
+    gray: &[f64],
+    width: usize,
+    height: usize,
+    gutter_threshold: f64,
+) -> Option<f64> {
+    if width == 0
+        || height == 0
+        || gray.len() < width * height
+        || !gutter_threshold.is_finite()
+        || gutter_threshold < 0.0
+    {
+        return None;
+    }
+
+    let (y_start, y_end) = gutter_y_range(height);
+    let x_start = ((width as f64) * 0.45).round() as usize;
+    let x_end = (((width as f64) * 0.55).round() as usize).min(width);
+    if x_end <= x_start {
+        return None;
+    }
+
+    let band_len = x_end - x_start;
+    let required_cols = (((width as f64) * 0.01).floor() as usize)
+        .max(2)
+        .min(band_len);
+
+    let col_stds: Vec<f64> = (x_start..x_end)
+        .map(|x| column_stddev(gray, width, x, y_start, y_end))
+        .collect();
+
+    let center_x = (width as f64) * 0.5;
+    let mut best_run: Option<(usize, usize, f64)> = None;
+    let mut i = 0;
+    while i < band_len {
+        if col_stds[i] > gutter_threshold {
+            i += 1;
+            continue;
+        }
+        let s = i;
+        let mut run_min = col_stds[i];
+        while i < band_len && col_stds[i] <= gutter_threshold {
+            run_min = run_min.min(col_stds[i]);
+            i += 1;
+        }
+        let e = i;
+        if e - s < required_cols {
+            continue;
+        }
+        let run_len = e - s;
+        let run_dist = (((s + e) as f64 * 0.5 + x_start as f64) - center_x).abs();
+        let replace = match best_run {
+            None => true,
+            Some((bs, be, bmin)) => {
+                let blen = be - bs;
+                let bdist = (((bs + be) as f64 * 0.5 + x_start as f64) - center_x).abs();
+                run_len > blen
+                    || (run_len == blen && run_min + 1e-6 < bmin)
+                    || (run_len == blen && (run_min - bmin).abs() <= 1e-6 && run_dist < bdist)
+            }
+        };
+        if replace {
+            best_run = Some((s, e, run_min));
+        }
+    }
+
+    let (rs, re, min_std) = best_run?;
+    let mut best_plateau: Option<(usize, usize)> = None;
+    let mut j = rs;
+    while j < re {
+        if col_stds[j] > min_std + 1e-6 {
+            j += 1;
+            continue;
+        }
+        let ps = j;
+        while j < re && col_stds[j] <= min_std + 1e-6 {
+            j += 1;
+        }
+        let pe = j;
+        let plen = pe - ps;
+        let pdist = (((ps + pe) as f64 * 0.5 + x_start as f64) - center_x).abs();
+        let replace = match best_plateau {
+            None => true,
+            Some((bps, bpe)) => {
+                let bplen = bpe - bps;
+                let bpdist = (((bps + bpe) as f64 * 0.5 + x_start as f64) - center_x).abs();
+                plen > bplen || (plen == bplen && pdist < bpdist)
+            }
+        };
+        if replace {
+            best_plateau = Some((ps, pe));
+        }
+    }
+
+    let (ps, pe) = best_plateau?;
+    let mid_x = (x_start as f64) + ((ps + pe) as f64) * 0.5;
+    Some(mid_x / (width as f64))
 }
 
 /// Evaluate whether a normalized sub-region (`x0..x1`, `y0..y1` in `[0.0, 1.0]`) is nearly blank.
@@ -199,8 +331,26 @@ pub fn analyze_spread_halves_blankness(
     width: usize,
     height: usize,
 ) -> (RegionBlankness, RegionBlankness) {
-    let left = analyze_region_blankness(gray, width, height, 0.04, 0.46, 0.04, 0.96);
-    let right = analyze_region_blankness(gray, width, height, 0.54, 0.96, 0.04, 0.96);
+    analyze_spread_halves_blankness_at(gray, width, height, 0.5)
+}
+
+/// Adaptive-split variant of [`analyze_spread_halves_blankness`], evaluating each
+/// side relative to `split_frac` while preserving the 4% outer/gutter margins.
+pub(crate) fn analyze_spread_halves_blankness_at(
+    gray: &[f64],
+    width: usize,
+    height: usize,
+    split_frac: f64,
+) -> (RegionBlankness, RegionBlankness) {
+    let split = if split_frac.is_finite() {
+        split_frac.clamp(0.1, 0.9)
+    } else {
+        0.5
+    };
+    let left_end = (split - 0.04).max(0.05);
+    let right_start = (split + 0.04).min(0.95);
+    let left = analyze_region_blankness(gray, width, height, 0.04, left_end, 0.04, 0.96);
+    let right = analyze_region_blankness(gray, width, height, right_start, 0.96, 0.04, 0.96);
     (left, right)
 }
 
@@ -720,5 +870,77 @@ mod tests {
         }
         let dusty_res = analyze_region_blankness(&dusty, w, h, 0.04, 0.96, 0.04, 0.96);
         assert!(dusty_res.is_blank, "dusty blank paper must remain blank");
+    }
+
+    #[test]
+    fn find_adaptive_gutter_split_detects_shifted_valley_and_ignores_outside_band() {
+        let w = 400;
+        let h = 200;
+
+        // Place ink lines across [160..240] EXCEPT a clean 8px white valley at x=184..192 (center=0.47).
+        let mut left_shifted = vec![255.0; w * h];
+        for y in 20..180 {
+            if (y / 4) % 2 == 0 {
+                for x in 150..250 {
+                    if !(184..192).contains(&x) {
+                        left_shifted[y * w + x] = 20.0;
+                    }
+                }
+            }
+        }
+        // Standard ±2% detector rejects it (center=200 has ink), while adaptive detects SplitSpread.
+        assert!(matches!(
+            analyze_grayscale_gutter(&left_shifted, w, h, 18.0),
+            SplitDecision::KeepSingle(KeepReason::ContentAcrossCenter { .. })
+        ));
+        assert!(matches!(
+            analyze_grayscale_gutter_adaptive(&left_shifted, w, h, 18.0),
+            SplitDecision::SplitSpread(SplitReason::VisualGutter { .. })
+        ));
+        let frac = find_adaptive_gutter_split(&left_shifted, w, h, 18.0).unwrap();
+        assert!((frac - 0.47).abs() < 0.005, "expected ~0.47, got {frac}");
+
+        // Shifted right to x=210..218 (center=214/400 = 0.535).
+        let mut right_shifted = vec![255.0; w * h];
+        for y in 20..180 {
+            if (y / 4) % 2 == 0 {
+                for x in 150..250 {
+                    if !(210..218).contains(&x) {
+                        right_shifted[y * w + x] = 20.0;
+                    }
+                }
+            }
+        }
+        let r_frac = find_adaptive_gutter_split(&right_shifted, w, h, 18.0).unwrap();
+        assert!(
+            (r_frac - 0.535).abs() < 0.005,
+            "expected ~0.535, got {r_frac}"
+        );
+
+        // Valley completely outside ±5% (at x=140, i.e. 0.35) while [180..220] has ink -> None.
+        let mut outside = vec![255.0; w * h];
+        for y in 20..180 {
+            if (y / 4) % 2 == 0 {
+                for x in 170..230 {
+                    outside[y * w + x] = 20.0;
+                }
+            }
+        }
+        assert_eq!(find_adaptive_gutter_split(&outside, w, h, 18.0), None);
+
+        // Narrow 1px slit inside ±5% must not be returned (required_cols = 4).
+        let mut narrow = outside.clone();
+        for y in 0..h {
+            narrow[y * w + 188] = 255.0;
+        }
+        assert_eq!(find_adaptive_gutter_split(&narrow, w, h, 18.0), None);
+
+        // All white band centers cleanly at 0.50.
+        let blank = vec![255.0; w * h];
+        assert!((find_adaptive_gutter_split(&blank, w, h, 18.0).unwrap() - 0.5).abs() < 1e-6);
+
+        // Empty or invalid inputs return None.
+        assert_eq!(find_adaptive_gutter_split(&[], 0, h, 18.0), None);
+        assert_eq!(find_adaptive_gutter_split(&blank, w, h, -1.0), None);
     }
 }

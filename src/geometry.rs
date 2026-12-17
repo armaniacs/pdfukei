@@ -65,43 +65,60 @@ impl PdfRect {
     /// assert_eq!(right, PdfRect::new(480.0, 0.0, 1000.0, 700.0));
     /// ```
     pub fn split_visual_left_right(self, rotation: Rotation, overlap: f64) -> (PdfRect, PdfRect) {
+        self.split_visual_left_right_at(rotation, 0.5, overlap)
+    }
+
+    /// Split this rectangle into visual `(left_page, right_page)` CropBoxes at
+    /// `split_frac` (measured from the visual left edge, clamped to `[0.001, 0.999]`),
+    /// accounting for clockwise `/Rotate` and center `overlap`.
+    pub fn split_visual_left_right_at(
+        self,
+        rotation: Rotation,
+        split_frac: f64,
+        overlap: f64,
+    ) -> (PdfRect, PdfRect) {
+        let split_frac = if split_frac.is_finite() {
+            split_frac.clamp(0.001, 0.999)
+        } else {
+            0.5
+        };
         let overlap = overlap.clamp(0.0, 0.499);
         match rotation {
             Rotation::Deg0 => {
                 let w = self.width();
-                let mid = self.x0 + w * 0.5;
+                let cut = self.x0 + w * split_frac;
                 let ov = w * overlap;
-                let left = PdfRect::new(self.x0, self.y0, (mid + ov).min(self.x1), self.y1);
-                let right = PdfRect::new((mid - ov).max(self.x0), self.y0, self.x1, self.y1);
+                let left = PdfRect::new(self.x0, self.y0, (cut + ov).min(self.x1), self.y1);
+                let right = PdfRect::new((cut - ov).max(self.x0), self.y0, self.x1, self.y1);
                 (left, right)
             }
             Rotation::Deg180 => {
                 // Rotated 180 deg: user-space +X is visual left, -X is visual right.
                 let w = self.width();
-                let mid = self.x0 + w * 0.5;
+                let cut = self.x1 - w * split_frac;
                 let ov = w * overlap;
-                let left = PdfRect::new((mid - ov).max(self.x0), self.y0, self.x1, self.y1);
-                let right = PdfRect::new(self.x0, self.y0, (mid + ov).min(self.x1), self.y1);
+                let left = PdfRect::new((cut - ov).max(self.x0), self.y0, self.x1, self.y1);
+                let right = PdfRect::new(self.x0, self.y0, (cut + ov).min(self.x1), self.y1);
                 (left, right)
             }
             Rotation::Deg90 => {
                 // Rotated 90 deg clockwise: user-space +Y maps to visual right,
                 // so smaller Y is visual left and larger Y is visual right.
                 let h = self.height();
-                let mid = self.y0 + h * 0.5;
+                let cut = self.y0 + h * split_frac;
                 let ov = h * overlap;
-                let left = PdfRect::new(self.x0, self.y0, self.x1, (mid + ov).min(self.y1));
-                let right = PdfRect::new(self.x0, (mid - ov).max(self.y0), self.x1, self.y1);
+                let left = PdfRect::new(self.x0, self.y0, self.x1, (cut + ov).min(self.y1));
+                let right = PdfRect::new(self.x0, (cut - ov).max(self.y0), self.x1, self.y1);
                 (left, right)
             }
             Rotation::Deg270 => {
                 // Rotated 270 deg clockwise (90 deg CCW): user-space +Y maps to visual left,
                 // so larger Y is visual left and smaller Y is visual right.
                 let h = self.height();
-                let mid = self.y0 + h * 0.5;
+                let cut = self.y1 - h * split_frac;
                 let ov = h * overlap;
-                let left = PdfRect::new(self.x0, (mid - ov).max(self.y0), self.x1, self.y1);
-                let right = PdfRect::new(self.x0, self.y0, self.x1, (mid + ov).min(self.y1));
+                let left = PdfRect::new(self.x0, (cut - ov).max(self.y0), self.x1, self.y1);
+                let right = PdfRect::new(self.x0, self.y0, self.x1, (cut + ov).min(self.y1));
                 (left, right)
             }
         }
@@ -208,5 +225,60 @@ mod tests {
         assert_eq!(Rotation::from_degrees(-90), Rotation::Deg270);
         assert_eq!(Rotation::from_degrees(450), Rotation::Deg90);
         assert_eq!(Rotation::from_degrees(360), Rotation::Deg0);
+    }
+
+    #[test]
+    fn split_at_asymmetric_frac_all_rotations_with_nonzero_origin_and_overlap() {
+        let landscape = PdfRect::new(10.0, 20.0, 1010.0, 720.0);
+        let portrait = PdfRect::new(10.0, 20.0, 710.0, 1020.0);
+
+        // Deg0: visual width = 1000, split at 0.47 => x = 10 + 470 = 480
+        let (l0, r0) = landscape.split_visual_left_right_at(Rotation::Deg0, 0.47, 0.0);
+        assert_eq!(l0, PdfRect::new(10.0, 20.0, 480.0, 720.0));
+        assert_eq!(r0, PdfRect::new(480.0, 20.0, 1010.0, 720.0));
+        assert!((l0.display_size(Rotation::Deg0).0 - 470.0).abs() < 1e-6);
+
+        let (l0_ov, r0_ov) = landscape.split_visual_left_right_at(Rotation::Deg0, 0.47, 0.02);
+        assert_eq!(l0_ov, PdfRect::new(10.0, 20.0, 500.0, 720.0));
+        assert_eq!(r0_ov, PdfRect::new(460.0, 20.0, 1010.0, 720.0));
+
+        // Deg180: +X is visual left -> cut = 1010 - 470 = 540
+        let (l180, r180) = landscape.split_visual_left_right_at(Rotation::Deg180, 0.47, 0.0);
+        assert_eq!(l180, PdfRect::new(540.0, 20.0, 1010.0, 720.0));
+        assert_eq!(r180, PdfRect::new(10.0, 20.0, 540.0, 720.0));
+        assert!((l180.display_size(Rotation::Deg180).0 - 470.0).abs() < 1e-6);
+
+        let (l180_ov, r180_ov) = landscape.split_visual_left_right_at(Rotation::Deg180, 0.47, 0.02);
+        assert_eq!(l180_ov, PdfRect::new(520.0, 20.0, 1010.0, 720.0));
+        assert_eq!(r180_ov, PdfRect::new(10.0, 20.0, 560.0, 720.0));
+
+        // Deg90: smaller Y is visual left -> cut = 20 + 530 = 550
+        let (l90, r90) = portrait.split_visual_left_right_at(Rotation::Deg90, 0.53, 0.0);
+        assert_eq!(l90, PdfRect::new(10.0, 20.0, 710.0, 550.0));
+        assert_eq!(r90, PdfRect::new(10.0, 550.0, 710.0, 1020.0));
+        assert!((l90.display_size(Rotation::Deg90).0 - 530.0).abs() < 1e-6);
+
+        let (l90_ov, r90_ov) = portrait.split_visual_left_right_at(Rotation::Deg90, 0.53, 0.02);
+        assert_eq!(l90_ov, PdfRect::new(10.0, 20.0, 710.0, 570.0));
+        assert_eq!(r90_ov, PdfRect::new(10.0, 530.0, 710.0, 1020.0));
+
+        // Deg270: larger Y is visual left -> cut = 1020 - 530 = 490
+        let (l270, r270) = portrait.split_visual_left_right_at(Rotation::Deg270, 0.53, 0.0);
+        assert_eq!(l270, PdfRect::new(10.0, 490.0, 710.0, 1020.0));
+        assert_eq!(r270, PdfRect::new(10.0, 20.0, 710.0, 490.0));
+        assert!((l270.display_size(Rotation::Deg270).0 - 530.0).abs() < 1e-6);
+
+        let (l270_ov, r270_ov) = portrait.split_visual_left_right_at(Rotation::Deg270, 0.53, 0.02);
+        assert_eq!(l270_ov, PdfRect::new(10.0, 470.0, 710.0, 1020.0));
+        assert_eq!(r270_ov, PdfRect::new(10.0, 20.0, 710.0, 510.0));
+
+        // NaN split_frac falls back to 0.5 and out-of-range values clamp safely.
+        assert_eq!(
+            landscape.split_visual_left_right_at(Rotation::Deg0, f64::NAN, 0.0),
+            landscape.split_visual_left_right(Rotation::Deg0, 0.0)
+        );
+        let (l_clamp, r_clamp) = landscape.split_visual_left_right_at(Rotation::Deg0, 0.0, 0.0);
+        assert_eq!(l_clamp, PdfRect::new(10.0, 20.0, 11.0, 720.0));
+        assert_eq!(r_clamp, PdfRect::new(11.0, 20.0, 1010.0, 720.0));
     }
 }

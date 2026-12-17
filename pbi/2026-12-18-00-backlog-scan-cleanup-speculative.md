@@ -23,7 +23,7 @@
 | 順位 | PBI | Reach | Impact | Conf. | Effort | RICE | 依存 |
 |---|---|---:|---:|---:|---:|---:|---|
 | 1 | [2026-12-18-01-feat-scan-cleanup-spike.md](archive/2026-12-18-01-feat-scan-cleanup-spike.md)（DONE・[調査メモ](2026-12-18-01-scan-cleanup-spike-results.md)） | 10（全後続 PBI の閾値・メモリ上限の土台） | 2（大：手戻り・誤切除防止） | 0.95 | 1 | **19.0** | なし（先頭必須） |
-| 2 | [2026-12-18-02-feat-orientation-and-adaptive-gutter.md](2026-12-18-02-feat-orientation-and-adaptive-gutter.md) | 7（回転混在・ノドずれ PDF 利用者） | 2（大：前段向き統一＋ノド切れ解消） | 0.90 | 2 | **6.3** | PBI-01 |
+| 2 | [2026-12-18-02-feat-orientation-and-adaptive-gutter.md](archive/2026-12-18-02-feat-orientation-and-adaptive-gutter.md)（DONE） | 7（回転混在・ノドずれ PDF 利用者） | 2（大：前段向き統一＋ノド切れ解消） | 0.90 | 2 | **6.3** | PBI-01 |
 | 3 | [2026-12-18-03-feat-lossless-deskew-border-margins.md](2026-12-18-03-feat-lossless-deskew-border-margins.md) | 9（黒枠・傾き・余白不揃いに悩むほぼ全員） | 3（最大：完全無劣化 Layer 1 中核価値） | 0.85 | 4 | **5.7** | PBI-01, PBI-02 |
 | 4 | [2026-12-18-04-feat-background-whitening-color-gray.md](2026-12-18-04-feat-background-whitening-color-gray.md) | 9（印刷・iPad 向け白地化を求めるほぼ全員） | 3（最大：地図・赤字保護付き白地化） | 0.80 | 4 | **5.4** | PBI-03 |
 | 5 | [2026-12-18-05-feat-mono-ccitt-despeckle-overrides.md](2026-12-18-05-feat-mono-ccitt-despeckle-overrides.md) | 6（白黒軽量化・ゴミ除去・ページ個別指定） | 2（大：CCITT G4 超軽量化＋精密制御） | 0.85 | 2 | **5.1** | PBI-04 |
@@ -32,7 +32,7 @@
 
 ## 実行順（最終）
 
-**01（DONE） → 02 → 03 → 04 → 05 → 06 → 07**
+**01（DONE） → 02（DONE） → 03 → 04 → 05 → 06 → 07**
 
 - 純 RICE 降順そのものが依存関係とも一致している（PBI-05 と PBI-06 は同点 `5.1` だが、`tests/architecture_guard.rs` の CLI-first パリティ不変条件 I5/I6 により CLI フラグとコア実装を先に確定させるため `05 → 06` とする）。
 - いずれの PBI も前段の型定義・パイプライン境界・CLI 契約の上に積み上がるため、原則直列 1 本ずつ実装し、各 PBI 完了ごとに `make ci`（`fmt` / `clippy -D warnings` / 全テスト / `cli_help_parity` / `docs_site` / `architecture_guard` / E2E）を全緑にして PR マージする。

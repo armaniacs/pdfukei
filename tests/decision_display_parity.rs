@@ -19,6 +19,7 @@ fn detection(decision: SplitDecision) -> PageDetection {
         whole_page_blank: false,
         left_half_blank: false,
         right_half_blank: false,
+        split_frac: None,
     }
 }
 
