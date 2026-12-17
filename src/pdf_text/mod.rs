@@ -618,7 +618,7 @@ fn decode_text_bytes(bytes: &[u8]) -> String {
 
 /// Build one overlay content stream for a page: `q BT ... ET Q` with invisible
 /// (`3 Tr`) glyph runs placed at user-space line boxes.
-fn build_overlay_stream(page: &OcrPageResult, font_cids: &BTreeMap<char, u32>) -> Vec<u8> {
+fn build_overlay_stream(page: &OcrPageResult, font_cids: &BTreeMap<char, u32>) -> Result<Vec<u8>> {
     let rotation = Rotation::from_degrees(page.rotation_degrees);
     let mut out = String::from("q\n");
     for line in &page.lines {
@@ -637,10 +637,12 @@ fn build_overlay_stream(page: &OcrPageResult, font_cids: &BTreeMap<char, u32>) -
         );
         let mut cid_bytes: Vec<u8> = Vec::with_capacity(char_count * 2);
         for ch in line.text.chars() {
-            let cid = font_cids
-                .get(&ch)
-                .copied()
-                .expect("overlay font is built from the same page text");
+            let cid = font_cids.get(&ch).copied().ok_or_else(|| {
+                PdfukeiError::PdfStructure(format!(
+                    "Overlay font is missing glyph mapping for {ch:?} on output page {}",
+                    page.output_page_number
+                ))
+            })?;
             cid_bytes.extend_from_slice(&(cid as u16).to_be_bytes());
         }
         let hex: String = cid_bytes.iter().map(|b| format!("{b:02X}")).collect();
@@ -655,7 +657,7 @@ fn build_overlay_stream(page: &OcrPageResult, font_cids: &BTreeMap<char, u32>) -
         ));
     }
     out.push_str("Q\n");
-    out.into_bytes()
+    Ok(out.into_bytes())
 }
 
 /// How [`embed_transparent_text_layer`] treats pages that already carry text.
@@ -726,8 +728,11 @@ fn rewrite_resources_with_overlay_font(
     page_id: ObjectId,
     type0_id: ObjectId,
 ) -> Result<ObjectId> {
-    let base_dict = match doc.get_dictionary(page_id).unwrap().get(b"Resources") {
-        Ok(obj) => deref_dict(doc, &obj.clone())?,
+    let page_dict = doc.get_dictionary(page_id).map_err(|_| {
+        PdfukeiError::PdfStructure(format!("Missing page dictionary for page {page_id:?}"))
+    })?;
+    let base_dict = match page_dict.get(b"Resources") {
+        Ok(obj) => deref_dict(doc, obj)?,
         Err(_) => dictionary! {},
     };
     let mut fonts_dict = match base_dict.get(b"Font") {
@@ -771,9 +776,11 @@ pub fn embed_transparent_text_layer(
                     layout.output_page_number
                 ))
             })?;
-        let ocr = ocr_by_page.get(&layout.output_page_number).copied();
-        let has_lines = ocr.is_some_and(|p| !p.lines.is_empty());
-        if !has_lines {
+        let Some(ocr) = ocr_by_page.get(&layout.output_page_number).copied() else {
+            skipped_pages += 1;
+            continue;
+        };
+        if ocr.lines.is_empty() {
             skipped_pages += 1;
             continue;
         }
@@ -789,7 +796,7 @@ pub fn embed_transparent_text_layer(
                 stripped_pages += 1;
             }
         }
-        plan.push((*layout, ocr.expect("checked above")));
+        plan.push((*layout, ocr));
     }
     if plan.is_empty() {
         return Ok(EmbedSummary {
@@ -866,29 +873,34 @@ pub fn embed_transparent_text_layer(
     let mut resources_cache: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
     let mut embedded_pages = 0usize;
     for (layout, ocr_page) in &plan {
-        let page_id = page_map[&(layout.output_page_number as u32)];
+        let page_id = *page_map
+            .get(&(layout.output_page_number as u32))
+            .ok_or_else(|| {
+                PdfukeiError::PdfStructure(format!(
+                    "Output page {} missing from document page tree",
+                    layout.output_page_number
+                ))
+            })?;
 
-        let overlay_id = doc.add_object(Stream::new(
-            dictionary! {},
-            build_overlay_stream(ocr_page, &font_cids),
-        ));
+        let overlay_stream = build_overlay_stream(ocr_page, &font_cids)?;
+        let overlay_id = doc.add_object(Stream::new(dictionary! {}, overlay_stream));
         {
             let page_dict = doc.get_dictionary_mut(page_id).map_err(|_| {
                 PdfukeiError::PdfStructure(format!("Missing page dictionary {page_id:?}"))
             })?;
-            match page_dict.get(b"Contents") {
-                Ok(Object::Reference(_)) => {
-                    let old = page_dict.get(b"Contents").unwrap().clone();
+            match page_dict.get_mut(b"Contents") {
+                Ok(Object::Reference(old)) => {
+                    let old_id = *old;
                     page_dict.set(
                         "Contents",
-                        Object::Array(vec![old, Object::Reference(overlay_id)]),
+                        Object::Array(vec![
+                            Object::Reference(old_id),
+                            Object::Reference(overlay_id),
+                        ]),
                     );
                 }
-                Ok(Object::Array(_)) => {
-                    let arr = page_dict.get_mut(b"Contents").unwrap();
-                    if let Object::Array(items) = arr {
-                        items.push(Object::Reference(overlay_id));
-                    }
+                Ok(Object::Array(items)) => {
+                    items.push(Object::Reference(overlay_id));
                 }
                 _ => {
                     page_dict.set(
@@ -899,8 +911,15 @@ pub fn embed_transparent_text_layer(
             }
         }
 
-        let new_resources_id = match doc.get_dictionary(page_id).unwrap().get(b"Resources") {
-            Ok(Object::Reference(id)) => match resources_cache.entry(*id) {
+        let resources_obj = doc
+            .get_dictionary(page_id)
+            .map_err(|_| {
+                PdfukeiError::PdfStructure(format!("Missing page dictionary {page_id:?}"))
+            })?
+            .get(b"Resources")
+            .cloned();
+        let new_resources_id = match resources_obj {
+            Ok(Object::Reference(id)) => match resources_cache.entry(id) {
                 std::collections::btree_map::Entry::Occupied(occupied) => *occupied.get(),
                 std::collections::btree_map::Entry::Vacant(vacant) => {
                     let new_id = rewrite_resources_with_overlay_font(doc, page_id, type0_id)?;
@@ -912,7 +931,9 @@ pub fn embed_transparent_text_layer(
             _ => rewrite_resources_with_overlay_font(doc, page_id, type0_id)?,
         };
         doc.get_dictionary_mut(page_id)
-            .unwrap()
+            .map_err(|_| {
+                PdfukeiError::PdfStructure(format!("Missing page dictionary {page_id:?}"))
+            })?
             .set("Resources", Object::Reference(new_resources_id));
         embedded_pages += 1;
     }
@@ -1240,6 +1261,195 @@ mod tests {
                     has_text_layer: false
                 },
             ]
+        );
+    }
+
+    fn single_page_layout() -> Vec<OutputPageLayout> {
+        vec![OutputPageLayout {
+            output_page_number: 1,
+            source_input_page: 1,
+            crop_box: PdfRect::new(0.0, 0.0, 600.0, 800.0),
+            rotation: Rotation::Deg0,
+        }]
+    }
+
+    fn single_page_ocr() -> Vec<OcrPageResult> {
+        vec![OcrPageResult {
+            output_page_number: 1,
+            source_input_page: 1,
+            image_width_px: 600,
+            image_height_px: 800,
+            crop_box: PdfRect::new(0.0, 0.0, 600.0, 800.0),
+            rotation_degrees: 0,
+            vertical_layout: false,
+            lines: vec![OcrTextLine {
+                text: "OCR".to_string(),
+                confidence: 0.9,
+                quad: [[10.0, 20.0], [120.0, 20.0], [120.0, 45.0], [10.0, 45.0]],
+                polygon: vec![[10.0, 20.0], [120.0, 20.0], [120.0, 45.0], [10.0, 45.0]],
+                vertical: false,
+            }],
+        }]
+    }
+
+    fn doc_with_single_page_object(page_object: Object) -> Document {
+        let mut doc = Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let page_id = doc.add_object(page_object);
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![Object::Reference(page_id)],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+        doc
+    }
+
+    #[test]
+    fn embed_rejects_missing_page_dictionary_without_panic() {
+        let mut doc = Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let missing_page_id = (999u32, 0u16);
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![Object::Reference(missing_page_id)],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+
+        let err = embed_transparent_text_layer(
+            &mut doc,
+            &single_page_layout(),
+            &single_page_ocr(),
+            TextEmbedMode::KeepExisting,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, PdfukeiError::PdfStructure(_)),
+            "expected PdfStructure, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn embed_rejects_invalid_contents_shape_without_panic() {
+        let mut doc = doc_with_single_page_object(Object::Dictionary(dictionary! {
+            "Type" => "Page",
+            "Contents" => Object::Integer(42),
+            "Resources" => dictionary! {},
+        }));
+        let err = embed_transparent_text_layer(
+            &mut doc,
+            &single_page_layout(),
+            &single_page_ocr(),
+            TextEmbedMode::KeepExisting,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, PdfukeiError::PdfStructure(_)),
+            "expected PdfStructure, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn embed_rejects_unresolved_resources_without_panic() {
+        let mut doc = Document::with_version("1.7");
+        let content_id = doc.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
+        let missing_resources_id = (999u32, 1u16);
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Contents" => content_id,
+            "Resources" => Object::Reference(missing_resources_id),
+        });
+        let pages_id = doc.add_object(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(page_id)],
+            "Count" => 1,
+        });
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+
+        let err = embed_transparent_text_layer(
+            &mut doc,
+            &single_page_layout(),
+            &single_page_ocr(),
+            TextEmbedMode::KeepExisting,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, PdfukeiError::PdfStructure(_)),
+            "expected PdfStructure, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn embed_rejects_non_dictionary_resources_without_panic() {
+        let mut doc = Document::with_version("1.7");
+        let content_id = doc.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Contents" => content_id,
+            "Resources" => Object::Integer(7),
+        });
+        let pages_id = doc.add_object(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(page_id)],
+            "Count" => 1,
+        });
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+
+        let err = embed_transparent_text_layer(
+            &mut doc,
+            &single_page_layout(),
+            &single_page_ocr(),
+            TextEmbedMode::KeepExisting,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, PdfukeiError::PdfStructure(_)),
+            "expected PdfStructure, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn rewrite_resources_rejects_missing_page_dictionary() {
+        let mut doc = Document::with_version("1.7");
+        let type0_id = doc.add_object(Object::Dictionary(dictionary! {}));
+        let err =
+            rewrite_resources_with_overlay_font(&mut doc, (999u32, 0u16), type0_id).unwrap_err();
+        assert!(
+            matches!(err, PdfukeiError::PdfStructure(_)),
+            "expected PdfStructure, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn build_overlay_stream_rejects_unmapped_glyph_without_panic() {
+        let page = single_page_ocr().remove(0);
+        let err = build_overlay_stream(&page, &BTreeMap::new()).unwrap_err();
+        assert!(
+            matches!(err, PdfukeiError::PdfStructure(_)),
+            "expected PdfStructure, got {err:?}"
         );
     }
 
