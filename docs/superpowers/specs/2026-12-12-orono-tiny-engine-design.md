@@ -2,7 +2,7 @@
 
 ## 目的
 
-[orono-tiny](https://crates.io/crates/orono-tiny)（縦書き・横書き混在向けの軽量日本語 OCR、v0.2.0）を OCR エンジンとして追加し、既定かつ推奨エンジンにする。既存の `pp-ocrv6` は選択肢として残す。
+[orono-tiny](https://crates.io/crates/orono-tiny)（縦書き・横書き混在向けの軽量日本語 OCR、v0.2.6）を OCR エンジンとして追加し、既定かつ推奨エンジンにする。既存の `pp-ocrv6` は選択肢として残す。
 
 ## エンジン
 
@@ -23,7 +23,7 @@
 
 ## 依存
 
-- `orono-tiny = "=0.2.0"`（crates.io、既定の `tract` のみ）を通常依存に置く。モデルの digest を pdfukei 側にも持つため、バージョンは完全固定し、更新時に再確認する。
+- `orono-tiny = "=0.2.6"`（crates.io、既定の `tract` のみ）を通常依存に置く。モデルの digest を pdfukei 側にも持つため、バージョンは完全固定し、更新時に再確認する。
 - `ort` / `download` feature は有効にしない。`tests/architecture_guard.rs` のネイティブ推論ランタイム禁止とピュア Rust の不変条件を守る。
 - 上流のモデルマニフェストは非公開で、進捗通知付きの取得 API も無い。このため取得は自前の実装を使う。
 
