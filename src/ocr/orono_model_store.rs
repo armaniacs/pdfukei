@@ -14,10 +14,13 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 #[cfg(test)]
-use crate::ocr::model_store::{ModelDownloadProgress, compute_file_sha256_hex};
 use crate::ocr::model_store::{
-    ModelProgressFn, ModelStoreContext, OcrModelSource, ensure_cached_asset,
-    ensure_explicit_dir_root, resolve_tiered_source, verify_optional_sha256_manifest,
+    ModelDownloadProgress, compute_file_sha256_hex, test_support::serve_files,
+};
+use crate::ocr::model_store::{
+    ModelProgressFn, ModelStoreContext, OcrModelSource, assets_present_in_dir,
+    ensure_cached_assets, ensure_explicit_dir_root, resolve_tiered_source, validate_nonempty_files,
+    verify_optional_sha256_manifest,
 };
 use crate::{PdfukeiError, Result};
 
@@ -33,28 +36,28 @@ pub const DEFAULT_ORONO_DOWNLOAD_BASE_URL: &str = "https://huggingface.co/Mori-k
 /// Subdirectory name used inside bundled, cache and explicit roots.
 pub const ORONO_SUBDIR: &str = "orono-tiny";
 
-/// Pinned Orono Tiny model file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct OronoAsset {
-    pub file_name: &'static str,
-    pub sha256_hex: &'static str,
-}
+/// Pinned Orono Tiny model file (shared descriptor; `repo_dir` is empty).
+pub use crate::ocr::model_store::ModelAsset as OronoAsset;
 
 /// The four files `OronoOcr::from_dir` requires, with the digests of [`ORONO_HF_REVISION`].
 pub const ORONO_ASSETS: [OronoAsset; 4] = [
     OronoAsset {
+        repo_dir: "",
         file_name: "koume_int8_light.onnx",
         sha256_hex: "a4ff316e1589d714961e9cab3c95c884ecc2a5765f5fad72c517ceaf92b6750e",
     },
     OronoAsset {
+        repo_dir: "",
         file_name: "kibinago_v_int8.onnx",
         sha256_hex: "fbfe4b4e2830350772d9c169083cddb530f8343672651c5fde6d7fea45d0ef94",
     },
     OronoAsset {
+        repo_dir: "",
         file_name: "kibinago_h_int8.onnx",
         sha256_hex: "f64c19aed6794bbdde06f903adea7f34d7ea82177d957d68275e6237f7ae7cb6",
     },
     OronoAsset {
+        repo_dir: "",
         file_name: "vocab.json",
         sha256_hex: "14e1a00790f8665b46f05ed118340a22baa266490b63f48f75a1d9f311c4815e",
     },
@@ -101,7 +104,7 @@ pub struct ResolvedOronoModel {
 }
 
 fn has_all_assets(dir: &Path) -> bool {
-    ORONO_ASSETS.iter().all(|a| dir.join(a.file_name).is_file())
+    assets_present_in_dir(dir, &ORONO_ASSETS)
 }
 
 /// `root` itself, or `root/orono-tiny`, whichever holds the four files.
@@ -114,22 +117,11 @@ fn find_layout(root: &Path) -> Option<PathBuf> {
 }
 
 fn validate_files(dir: &Path) -> Result<()> {
-    for asset in &ORONO_ASSETS {
-        let path = dir.join(asset.file_name);
-        let meta = std::fs::metadata(&path).map_err(|e| {
-            PdfukeiError::OcrModel(format!(
-                "Missing required orono-tiny model file '{}': {e}",
-                path.display()
-            ))
-        })?;
-        if !meta.is_file() || meta.len() == 0 {
-            return Err(PdfukeiError::OcrModel(format!(
-                "Model file '{}' is empty or not a regular file",
-                path.display()
-            )));
-        }
-    }
-    Ok(())
+    validate_nonempty_files(
+        dir,
+        ORONO_ASSETS.iter().map(|asset| asset.file_name),
+        "orono-tiny",
+    )
 }
 
 fn validate_explicit_or_env_dir(root: &Path, label: &str) -> Result<PathBuf> {
@@ -156,28 +148,15 @@ fn ensure_cached(
     progress: Option<ModelProgressFn<'_>>,
 ) -> Result<PathBuf> {
     let dir = cache_root.join(ORONO_SUBDIR);
-    let base_url = ctx.download_base_url.trim_end_matches('/');
-    let mut agent: Option<ureq::Agent> = None;
-
-    for (file_index, asset) in ORONO_ASSETS.iter().enumerate() {
-        let expected_sha = ctx
-            .expected_hashes_override
-            .as_ref()
-            .and_then(|m| m.get(asset.file_name).map(String::as_str))
-            .unwrap_or(asset.sha256_hex);
-        let target = dir.join(asset.file_name);
-        let url = format!("{base_url}/{}", asset.file_name);
-        ensure_cached_asset(
-            &target,
-            &url,
-            expected_sha,
-            ctx.allow_download,
-            &mut agent,
-            file_index,
-            ORONO_ASSETS.len(),
-            progress,
-        )?;
-    }
+    ensure_cached_assets(
+        &dir,
+        &ctx.download_base_url,
+        &ORONO_ASSETS,
+        ctx.allow_download,
+        ctx.expected_hashes_override.as_ref(),
+        progress,
+        |base_url, asset| format!("{base_url}/{}", asset.file_name),
+    )?;
 
     validate_files(&dir)?;
     Ok(dir)
@@ -211,9 +190,6 @@ pub fn resolve_orono_model_dir_with_progress(
 
 #[cfg(test)]
 mod tests {
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpListener;
-
     use super::*;
 
     /// Write the four files with distinct payloads; return `file_name -> sha256`.
@@ -394,56 +370,13 @@ mod tests {
         assert!(err.to_string().contains("offline mode is active"), "{err}");
     }
 
-    /// Serve `<root>/<file>` for `GET /<file>`, handling at most `max_requests` connections.
-    fn serve(
-        root: PathBuf,
-        max_requests: usize,
-    ) -> (std::net::SocketAddr, std::thread::JoinHandle<()>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let handle = std::thread::spawn(move || {
-            for stream in listener.incoming().take(max_requests) {
-                let Ok(mut stream) = stream else { break };
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut req_line = String::new();
-                if reader.read_line(&mut req_line).is_err() {
-                    break;
-                }
-                loop {
-                    let mut h = String::new();
-                    if reader.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
-                        break;
-                    }
-                }
-                let path = req_line.split_whitespace().nth(1).unwrap_or("/");
-                let name = path.trim_start_matches('/');
-                match std::fs::read(root.join(name)) {
-                    Ok(body) => {
-                        let header = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            body.len()
-                        );
-                        let _ = stream.write_all(header.as_bytes());
-                        let _ = stream.write_all(&body);
-                    }
-                    Err(_) => {
-                        let _ = stream.write_all(
-                            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                        );
-                    }
-                }
-            }
-        });
-        (addr, handle)
-    }
-
     #[test]
     fn download_verifies_sha256_purges_on_mismatch_then_succeeds() {
         let tmp = tempfile::tempdir().unwrap();
         let server_root = tmp.path().join("server");
         let valid = populate(&server_root, b"srv");
         // Case A fails on the first asset (1 request); case B downloads all four (4 requests).
-        let (addr, handle) = serve(server_root, 5);
+        let (addr, handle) = serve_files(server_root, 5);
 
         // Case A: a wrong expected digest fails and leaves nothing behind.
         let bad_cache = tmp.path().join("bad_cache");
@@ -515,7 +448,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let server_root = tmp.path().join("server");
         let valid = populate(&server_root, b"srv");
-        let (addr, handle) = serve(server_root, 4);
+        let (addr, handle) = serve_files(server_root, 4);
 
         let mut c = ctx(tmp.path());
         c.download_base_url = format!("http://{addr}");
