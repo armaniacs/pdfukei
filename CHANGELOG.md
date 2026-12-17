@@ -11,11 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `orono-tiny` を 0.2.5 に更新（公開 API・出力・CER は変更なし。ページ RGB 変換の共有、ランタイム能力定義の集約、tract plan 事前構築のキャッシュ残容量制限の修正を取り込み。固定モデルダイジェストは 0.2.4 と同一）
 - `fax` を 0.3.0 に更新（CCITT の幅・高さが `u32` 化された API 変更に追従）
 - 推移的依存を更新（`brotli` 9.1.6、`ctor` 1.0.15、`inventory` 0.3.26、`jobserver` 0.1.36、`link-section` 0.19.5、`zune-jpeg` 0.5.17）
+- OpenAI 互換エンドポイントの `--ai-base-url` は `https://` を必須にし、`http://` はローカル開発用（`localhost` / `127.0.0.1` / `[::1]`）のみ許可するようにした。URL に userinfo・query・fragment を含む場合は拒否し、通信ログやデバッグ出力へ資格情報が出ないよう保護した
 
 ### Added
 - `--redact-hidden` と GUI の「左のみ／右のみで外した側の画像データを除去」を追加。`--left-pages` / `--right-pages` や白紙片面の自動削除で外した側の画像データを出力 PDF から除去する（既定オフ）。Flate / CCITT G4 / JPEG baseline（ページ全体の単一画像と SMask/Mask）に対応し、未対応の形式・配置・既存テキスト層・注釈は成功扱いにせず理由つきエラーにする
 
 ### Fixed
+- OpenAI 互換プロバイダの HTTPS 通信が rustls の provider 未設定で panic する問題を修正し、モデルダウンロードと共通の HTTP エージェント設定を使うようにした
+- AI メタデータ応答の JSON 抽出が閉じ括弧→開き括弧の順序の出力で panic する問題を修正した
+- モデルディレクトリの `SHA256SUMS` がディレクトリ外のパスを指す場合に拒否し、不一致エラーに実ファイルのハッシュ値を含めないようにした。モデルダウンロードにはサイズ上限を追加した
+- PDF 分割の一時ファイル、通信ログ、モデルダウンロードの `.part` を `create_new` と一意な名前で安全に作成し、通信ログを Unix では作成時点から `0600` にした
+- `--redact-hidden` で極端な画像寸法・非有限値・演算オーバーフローを含む PDF が panic や過大なメモリ確保を起こさないよう検査を追加した
+- OCR 透明テキスト埋め込みの本番 `unwrap` を除去し、壊れた PDF でも panic せずエラーを返すようにした。Apple Intelligence ブリッジのエラー経路のメモリリークも修正した
+- GUI の PDF 検査が同じファイルを二重に読み込み・解析していたのを 1 回にまとめた
 - GUI のエラー表示のうち英語のままだったもの（I/O・PDF 解析・保存・OCR エンジン/モデル・重複入力など）を日本語化した
 - GUI の OCR 計測記録が、バッチ後の AI 提案プレビューで OCR を実行すると件数が混ざる問題を修正し、直近のバッチ分だけを集計するようにした
 
