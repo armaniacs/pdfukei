@@ -103,8 +103,10 @@ pdfukei [OPTIONS] <INPUT>...
 | `--no-clean-pages <PAGES>` | (なし) | カンマ区切り 1 始まりの出力ページ番号で `--clean` 等の Form XObject 清書をスキップする（例: `1,3`） |
 | `--whiten` | `false` | オプトインの Layer 2 背景白地化（周辺減光・ノド影・グレー地色を純白へ平坦化。ページ画像を純 Rust JPEG で再エンコードし、旧画像・未到達オブジェクトは除去。単独指定時は Step 2 分割結果へ適用） |
 | `--whiten-strength <FLOAT>` | `0.5` | `--whiten` の白点引き上げの強さ（範囲 `0.0..=1.0`、大きいほど背景を純白へ寄せる） |
-| `--clean-mode <MODE>` | `auto` | Layer 2 出力モード（`auto`: 無彩色ページはグレースケール JPEG・カラー要素を含むページは RGB JPEG / `gray`: 全ページをグレースケール JPEG） |
+| `--clean-mode <MODE>` | `auto` | Layer 2 出力モード（`auto`: 無彩色ページはグレースケール JPEG・カラー要素を含むページは RGB JPEG / `gray`: 全ページをグレースケール JPEG / `mono`: Sauvola 局所適応二値化＋CCITT Group 4 1bit） |
 | `--clean-dpi <DPI>` | `300` | Layer 2 ラスタライズ上限 DPI（正の有限値、範囲 `72..=600`、長辺上限 4200px で過剰拡大を抑制） |
+| `--despeckle` | `false` | 300 DPI 換算で外形 3×3 px 以下の完全孤立した黒点ゴミのみを除去する保守的デスペックル（句読点・濁点・ルビは近傍に字画があるため保護） |
+| `--clean-mode-pages <P:MODE,...>` | (なし) | カンマ区切り 1 始まりの出力ページ番号ごとの Layer 2 モード上書き（`auto` / `gray` / `mono` / `off`。`off` はそのページのみ Layer 2 をスキップし、`--redact-hidden` 併用時は Step 2 で非表示側を除去） |
 | `--no-split` | `false` | 見開きの自動分割を行わず単ページ維持（単ページスキャンの OCR 用） |
 | `--ocr` | `false` | オンデバイス日本語 OCR を各出力ページに実行（エンジンは `--ocr-engine`。`--dry-run --format json` で抽出結果を確認可） |
 | `--ocr-engine <ID>` | `orono-tiny`（推奨） | OCR エンジン ID。`orono-tiny` は縦書き・横書き混在向けの既定エンジン（環境変数 `PDFUKEI_OCR_ENGINE` でも指定可。一覧は `--list-ocr-engines`） |

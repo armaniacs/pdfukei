@@ -17,7 +17,7 @@ use crate::{PdfukeiError, Result};
 
 use super::compose::page_has_non_empty_annots;
 use super::encode::{
-    EncodedPageImage, dict_image_dimension, encode_jpeg_gray, encode_jpeg_rgb,
+    EncodedPageImage, dict_image_dimension, encode_ccitt_g4, encode_jpeg_gray, encode_jpeg_rgb,
     replace_page_with_image,
 };
 use super::{
@@ -131,6 +131,9 @@ pub(crate) fn apply_layer2_whiten(
                 clean.whiten_strength,
             );
         }
+        if clean.despeckle {
+            despeckle_rgb_in_place(&mut rgb, width as usize, height as usize, target_dpi);
+        }
 
         let color_class = classify_color(&rgb);
         let mode = effective_mode_for_page(clean, out_num);
@@ -147,9 +150,8 @@ pub(crate) fn apply_layer2_whiten(
                 CleanMode::Gray,
             ),
             CleanMode::Mono => {
-                return Err(PdfukeiError::CleanEncode(format!(
-                    "output page {out_num}: mono mode is not supported yet"
-                )));
+                let dark = sauvola_dark_mask(&rgb, width as usize, height as usize, target_dpi);
+                (encode_ccitt_g4(&dark, width, height)?, CleanMode::Mono)
             }
         };
 
@@ -329,6 +331,181 @@ pub(crate) fn classify_color(rgb: &[u8]) -> ColorClass {
         ColorClass::Color
     } else {
         ColorClass::Gray
+    }
+}
+
+/// Sauvola local adaptive binarization returning `true` for dark pixels.
+///
+/// Uses sliding-window sums equivalent to integral images in `O(W x H)` time
+/// and `O(W)` memory: window radius `(15 * target_dpi / 300).max(5)`, `k = 0.25`,
+/// `R = 128`: `T = mean * (1 + k * (stddev / R - 1))`; pixel is dark when `luma < T`.
+pub(crate) fn sauvola_dark_mask(
+    rgb: &[u8],
+    width: usize,
+    height: usize,
+    target_dpi: f64,
+) -> Vec<bool> {
+    let mut dark = vec![false; width * height];
+    if width == 0 || height == 0 {
+        return dark;
+    }
+    let luma = rgb_to_luma(rgb);
+    let win_r = (15.0 * target_dpi / 300.0).round().max(5.0) as usize;
+    let mut col_sum = vec![0u64; width];
+    let mut col_sq = vec![0u64; width];
+
+    let add_row = |row: usize, col_sum: &mut [u64], col_sq: &mut [u64]| {
+        let base = row * width;
+        for x in 0..width {
+            let v = u64::from(luma[base + x]);
+            col_sum[x] += v;
+            col_sq[x] += v * v;
+        }
+    };
+    let sub_row = |row: usize, col_sum: &mut [u64], col_sq: &mut [u64]| {
+        let base = row * width;
+        for x in 0..width {
+            let v = u64::from(luma[base + x]);
+            col_sum[x] -= v;
+            col_sq[x] -= v * v;
+        }
+    };
+
+    for row in 0..=win_r.min(height - 1) {
+        add_row(row, &mut col_sum, &mut col_sq);
+    }
+    let mut pref_sum = vec![0u64; width + 1];
+    let mut pref_sq = vec![0u64; width + 1];
+    for y in 0..height {
+        if y > 0 {
+            let add_y = y + win_r;
+            if add_y < height {
+                add_row(add_y, &mut col_sum, &mut col_sq);
+            }
+            if y > win_r {
+                sub_row(y - win_r - 1, &mut col_sum, &mut col_sq);
+            }
+        }
+        pref_sum[0] = 0;
+        pref_sq[0] = 0;
+        for x in 0..width {
+            pref_sum[x + 1] = pref_sum[x] + col_sum[x];
+            pref_sq[x + 1] = pref_sq[x] + col_sq[x];
+        }
+        let y0 = y.saturating_sub(win_r);
+        let y1 = (y + win_r).min(height - 1);
+        let rows = (y1 - y0 + 1) as f64;
+        for x in 0..width {
+            let x0 = x.saturating_sub(win_r);
+            let x1 = (x + win_r).min(width - 1);
+            let count = rows * ((x1 - x0 + 1) as f64);
+            let sum = (pref_sum[x1 + 1] - pref_sum[x0]) as f64;
+            let sq = (pref_sq[x1 + 1] - pref_sq[x0]) as f64;
+            let mean = sum / count;
+            let variance = (sq / count - mean * mean).max(0.0);
+            let stddev = variance.sqrt();
+            let threshold = mean * (1.0 + 0.25 * (stddev / 128.0 - 1.0));
+            let lum = f64::from(luma[y * width + x]);
+            // Sauvola's local threshold falls below the mean in flat regions;
+            // keep thick dark stroke interiors (uniform dark, low variance) black.
+            let flat_dark_region = stddev < 12.0 && mean < 128.0;
+            dark[y * width + x] = lum < threshold || flat_dark_region;
+        }
+    }
+    dark
+}
+
+/// Remove only completely isolated small dark components (bounding box at most
+/// `3 x 3 px` at 300 DPI scaled) with no other dark pixel in a surrounding ring
+/// of radius `max(round(8 * scale), 4)`. Punctuation, dakuten, and ruby dots near
+/// strokes fall inside that ring and are preserved.
+pub(crate) fn despeckle_rgb_in_place(rgb: &mut [u8], width: usize, height: usize, target_dpi: f64) {
+    if width == 0 || height == 0 {
+        return;
+    }
+    let mut dark = sauvola_dark_mask(rgb, width, height, target_dpi);
+    let scale = (target_dpi / 300.0).max(0.5);
+    let max_dim = (3.0 * scale).round() as usize;
+    let ring = ((8.0 * scale).round() as usize).max(4);
+
+    let mut visited = vec![false; width * height];
+    let mut to_remove: Vec<usize> = Vec::new();
+    let mut stack: Vec<usize> = Vec::new();
+    for start in 0..width * height {
+        if !dark[start] || visited[start] {
+            continue;
+        }
+        let mut component = Vec::new();
+        let (mut min_x, mut min_y, mut max_x, mut max_y) = (width, height, 0, 0);
+        visited[start] = true;
+        stack.push(start);
+        while let Some(idx) = stack.pop() {
+            component.push(idx);
+            let (x, y) = (idx % width, idx / width);
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+            if x > 0 {
+                let n = idx - 1;
+                if dark[n] && !visited[n] {
+                    visited[n] = true;
+                    stack.push(n);
+                }
+            }
+            if x + 1 < width {
+                let n = idx + 1;
+                if dark[n] && !visited[n] {
+                    visited[n] = true;
+                    stack.push(n);
+                }
+            }
+            if y > 0 {
+                let n = idx - width;
+                if dark[n] && !visited[n] {
+                    visited[n] = true;
+                    stack.push(n);
+                }
+            }
+            if y + 1 < height {
+                let n = idx + width;
+                if dark[n] && !visited[n] {
+                    visited[n] = true;
+                    stack.push(n);
+                }
+            }
+        }
+        let bw = max_x - min_x + 1;
+        let bh = max_y - min_y + 1;
+        if bw > max_dim || bh > max_dim {
+            continue;
+        }
+        let rx0 = min_x.saturating_sub(ring);
+        let rx1 = (max_x + ring).min(width - 1);
+        let ry0 = min_y.saturating_sub(ring);
+        let ry1 = (max_y + ring).min(height - 1);
+        let mut isolated = true;
+        'ring: for ry in ry0..=ry1 {
+            for rx in rx0..=rx1 {
+                if rx >= min_x && rx <= max_x && ry >= min_y && ry <= max_y {
+                    continue;
+                }
+                if dark[ry * width + rx] {
+                    isolated = false;
+                    break 'ring;
+                }
+            }
+        }
+        if isolated {
+            to_remove.extend(component);
+        }
+    }
+    for idx in to_remove {
+        dark[idx] = false;
+        let base = idx * 3;
+        rgb[base] = 255;
+        rgb[base + 1] = 255;
+        rgb[base + 2] = 255;
     }
 }
 
@@ -804,5 +981,110 @@ mod tests {
         assert!((sample_bilinear(&map, w8, h8, 12, 12) - 52.5).abs() < 1e-4);
         assert!((sample_bilinear(&map, w8, h8, 0, 0) - 10.0).abs() < 1e-6);
         assert!((sample_bilinear(&map, w8, h8, 400, 400) - 90.0).abs() < 1e-6);
+    }
+
+    fn set_gray(rgb: &mut [u8], w: usize, x: usize, y: usize, v: u8) {
+        let base = (y * w + x) * 3;
+        rgb[base] = v;
+        rgb[base + 1] = v;
+        rgb[base + 2] = v;
+    }
+
+    #[test]
+    fn sauvola_uniform_background_is_not_marked_dark() {
+        let (w, h) = (100usize, 80usize);
+        let rgb = vec![235u8; w * h * 3];
+        let dark = sauvola_dark_mask(&rgb, w, h, 300.0);
+        assert!(
+            dark.iter().all(|&d| !d),
+            "uniform paper must never be binarized as dark ink"
+        );
+    }
+
+    #[test]
+    fn sauvola_preserves_dark_text_under_illumination_gradient() {
+        let (w, h) = (160usize, 120usize);
+        let mut rgb = vec![0u8; w * h * 3];
+        for y in 0..h {
+            for x in 0..w {
+                let v = (140.0 + 100.0 * (x as f64 / (w - 1) as f64)).round() as u8;
+                set_gray(&mut rgb, w, x, y, v);
+            }
+        }
+        for y in 30..36 {
+            for x in 40..120 {
+                set_gray(&mut rgb, w, x, y, 25);
+            }
+        }
+        // Also add a thick dark stroke to verify interiors do not hollow out.
+        for y in 60..80 {
+            for x in 20..60 {
+                set_gray(&mut rgb, w, x, y, 25);
+            }
+        }
+        let dark = sauvola_dark_mask(&rgb, w, h, 300.0);
+        for y in 31..35 {
+            for x in 45..115 {
+                assert!(dark[y * w + x], "text stroke must be dark at ({x},{y})");
+            }
+        }
+        for y in 65..75 {
+            for x in 30..50 {
+                assert!(
+                    dark[y * w + x],
+                    "thick dark stroke interior must stay dark at ({x},{y})"
+                );
+            }
+        }
+        for (x, y) in [(5, 5), (155, 5), (5, 115), (155, 115), (80, 90)] {
+            assert!(!dark[y * w + x], "paper must stay light at ({x},{y})");
+        }
+    }
+
+    #[test]
+    fn despeckle_removes_isolated_dust_but_protects_punctuation_near_strokes() {
+        let (w, h) = (120usize, 80usize);
+        let mut rgb = vec![235u8; w * h * 3];
+        // Isolated 2x2 dust speck.
+        for y in 10..12 {
+            for x in 10..12 {
+                set_gray(&mut rgb, w, x, y, 20);
+            }
+        }
+        // Text stroke at x=60..62, y=20..60.
+        for y in 20..60 {
+            for x in 60..62 {
+                set_gray(&mut rgb, w, x, y, 20);
+            }
+        }
+        // Punctuation / dakuten-like 2x2 dot 4px away from the stroke edge.
+        for y in 30..32 {
+            for x in 55..57 {
+                set_gray(&mut rgb, w, x, y, 20);
+            }
+        }
+        despeckle_rgb_in_place(&mut rgb, w, h, 300.0);
+
+        for y in 10..12 {
+            for x in 10..12 {
+                let base = (y * w + x) * 3;
+                assert_eq!(
+                    &rgb[base..base + 3],
+                    &[255, 255, 255],
+                    "isolated dust speck must be whitened"
+                );
+            }
+        }
+        for y in 30..32 {
+            for x in 55..57 {
+                let base = (y * w + x) * 3;
+                assert!(
+                    rgb[base] < 100,
+                    "punctuation dot near stroke must be kept at ({x},{y})"
+                );
+            }
+        }
+        let stroke_base = (40 * w + 60) * 3;
+        assert!(rgb[stroke_base] < 100, "text stroke must be kept");
     }
 }

@@ -453,6 +453,44 @@ pub fn parse_content_boxes(raw: &[String]) -> Result<BTreeMap<usize, NormalizedR
     Ok(map)
 }
 
+/// Parse `--clean-mode-pages` items (`"<1-based page>:<auto|gray|mono|off>"`).
+///
+/// Duplicate entries for the same page are accepted only when they agree;
+/// conflicting modes for the same page are rejected.
+pub fn parse_clean_mode_pages(raw: &[String]) -> Result<BTreeMap<usize, PageCleanModeOverride>> {
+    let mut map = BTreeMap::new();
+    for entry in raw {
+        for token in entry.split(',') {
+            let token = token.trim();
+            if token.is_empty() {
+                return Err(PdfukeiError::InvalidCleanModePageSpec(entry.clone()));
+            }
+            let Some((page_str, mode_str)) = token.split_once(':') else {
+                return Err(PdfukeiError::InvalidCleanModePageSpec(token.to_string()));
+            };
+            let page: usize = page_str
+                .trim()
+                .parse()
+                .map_err(|_| PdfukeiError::InvalidCleanModePageSpec(token.to_string()))?;
+            if page == 0 {
+                return Err(PdfukeiError::ZeroPageNumber {
+                    flag: "--clean-mode-pages",
+                });
+            }
+            let mode = mode_str
+                .trim()
+                .parse::<PageCleanModeOverride>()
+                .map_err(|_| PdfukeiError::InvalidCleanModePageSpec(token.to_string()))?;
+            if let Some(prev) = map.insert(page, mode)
+                && prev != mode
+            {
+                return Err(PdfukeiError::InvalidCleanModePageSpec(token.to_string()));
+            }
+        }
+    }
+    Ok(map)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -605,6 +643,39 @@ mod tests {
                     Err(PdfukeiError::InvalidContentBoxSpec(_))
                 ),
                 "expected InvalidContentBoxSpec for `{bad}`"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_clean_mode_pages_accepts_modes_and_rejects_invalid_specs() {
+        let map =
+            parse_clean_mode_pages(&["1:mono,2:auto".to_string(), "3:off,4:gray".to_string()])
+                .unwrap();
+        assert_eq!(map.get(&1), Some(&PageCleanModeOverride::Mono));
+        assert_eq!(map.get(&2), Some(&PageCleanModeOverride::Auto));
+        assert_eq!(map.get(&3), Some(&PageCleanModeOverride::Off));
+        assert_eq!(map.get(&4), Some(&PageCleanModeOverride::Gray));
+
+        // Identical duplicate is allowed; conflicting duplicate is rejected.
+        assert!(parse_clean_mode_pages(&["1:mono".to_string(), "1:mono".to_string()]).is_ok());
+        assert!(matches!(
+            parse_clean_mode_pages(&["1:mono".to_string(), "1:gray".to_string()]),
+            Err(PdfukeiError::InvalidCleanModePageSpec(_))
+        ));
+        assert!(matches!(
+            parse_clean_mode_pages(&["0:mono".to_string()]),
+            Err(PdfukeiError::ZeroPageNumber {
+                flag: "--clean-mode-pages"
+            })
+        ));
+        for bad in ["1:invalid", "1", "abc:mono", ""] {
+            assert!(
+                matches!(
+                    parse_clean_mode_pages(&[bad.to_string()]),
+                    Err(PdfukeiError::InvalidCleanModePageSpec(_))
+                ),
+                "expected InvalidCleanModePageSpec for `{bad}`"
             );
         }
     }

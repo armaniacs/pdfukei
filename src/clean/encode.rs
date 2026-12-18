@@ -19,6 +19,7 @@ pub(crate) struct EncodedPageImage {
     pub height_px: u32,
     pub color_space: &'static str,
     pub filter: &'static str,
+    pub bits_per_component: u8,
     /// Optional extra dictionary entries (e.g. CCITT `/DecodeParms`).
     pub extra_dict: Option<Dictionary>,
 }
@@ -31,7 +32,7 @@ impl EncodedPageImage {
             "Width" => i64::from(self.width_px),
             "Height" => i64::from(self.height_px),
             "ColorSpace" => self.color_space,
-            "BitsPerComponent" => 8i64,
+            "BitsPerComponent" => i64::from(self.bits_per_component),
             "Filter" => self.filter,
         };
         if let Some(extra) = &self.extra_dict {
@@ -67,6 +68,7 @@ pub(crate) fn encode_jpeg_rgb(rgb: &[u8], width: u32, height: u32) -> Result<Enc
         height_px: height,
         color_space: "DeviceRGB",
         filter: "DCTDecode",
+        bits_per_component: 8,
         extra_dict: None,
     })
 }
@@ -94,7 +96,58 @@ pub(crate) fn encode_jpeg_gray(gray: &[u8], width: u32, height: u32) -> Result<E
         height_px: height,
         color_space: "DeviceGray",
         filter: "DCTDecode",
+        bits_per_component: 8,
         extra_dict: None,
+    })
+}
+
+/// Encode a 1-bit dark-pixel map (`true` = black) as CCITT Group 4 with
+/// `/BlackIs1 false` (PDF default 1-bit convention: 0 = black, 1 = white).
+pub(crate) fn encode_ccitt_g4(dark: &[bool], width: u32, height: u32) -> Result<EncodedPageImage> {
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or_else(|| PdfukeiError::CleanEncode("image dimensions overflow".to_string()))?;
+    if dark.len() != expected {
+        return Err(PdfukeiError::CleanEncode(format!(
+            "1-bit map length {} does not match {}x{}",
+            dark.len(),
+            width,
+            height
+        )));
+    }
+    let mut encoder = fax::encoder::Encoder::new(fax::VecWriter::new());
+    for row in dark.chunks(width as usize) {
+        let pels = row.iter().map(|&black| {
+            if black {
+                fax::Color::Black
+            } else {
+                fax::Color::White
+            }
+        });
+        encoder.encode_line(pels, width).map_err(|_| {
+            PdfukeiError::CleanEncode("cannot encode CCITT G4 image data".to_string())
+        })?;
+    }
+    let writer = encoder
+        .finish()
+        .map_err(|_| PdfukeiError::CleanEncode("cannot finish CCITT G4 encoding".to_string()))?;
+    let bytes = writer.finish();
+    let extra = dictionary! {
+        "DecodeParms" => dictionary! {
+            "K" => -1i64,
+            "Columns" => i64::from(width),
+            "Rows" => i64::from(height),
+            "BlackIs1" => Object::Boolean(false),
+        },
+    };
+    Ok(EncodedPageImage {
+        bytes,
+        width_px: width,
+        height_px: height,
+        color_space: "DeviceGray",
+        filter: "CCITTFaxDecode",
+        bits_per_component: 1,
+        extra_dict: Some(extra),
     })
 }
 
@@ -183,6 +236,55 @@ mod tests {
         ));
         assert!(matches!(
             encode_jpeg_gray(&[0u8; 3], 2, 2),
+            Err(PdfukeiError::CleanEncode(_))
+        ));
+    }
+
+    #[test]
+    fn ccitt_g4_roundtrips_dark_mask_bit_exactly() {
+        let (w, h) = (37usize, 23usize);
+        let mut dark = vec![false; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                dark[y * w + x] = (x * 7 + y * 5) % 11 < 3;
+            }
+        }
+        let img = encode_ccitt_g4(&dark, w as u32, h as u32).unwrap();
+        assert_eq!(img.filter, "CCITTFaxDecode");
+        assert_eq!(img.color_space, "DeviceGray");
+        assert_eq!(img.bits_per_component, 1);
+        let dict = img.stream_dictionary();
+        assert_eq!(dict.get(b"BitsPerComponent").unwrap().as_i64().unwrap(), 1);
+        let parms = dict.get(b"DecodeParms").unwrap().as_dict().unwrap();
+        assert_eq!(parms.get(b"K").unwrap().as_i64().unwrap(), -1);
+        assert_eq!(parms.get(b"Columns").unwrap().as_i64().unwrap(), w as i64);
+        assert_eq!(parms.get(b"Rows").unwrap().as_i64().unwrap(), h as i64);
+        assert_eq!(parms.get(b"BlackIs1").unwrap(), &Object::Boolean(false));
+
+        let mut rows: Vec<Vec<bool>> = Vec::new();
+        let ok = fax::decoder::decode_g4(
+            img.bytes.iter().copied(),
+            w as u32,
+            Some(h as u32),
+            |transitions| {
+                rows.push(
+                    fax::decoder::pels(transitions, w as u32)
+                        .map(|c| matches!(c, fax::Color::Black))
+                        .collect(),
+                );
+            },
+        );
+        assert!(ok.is_some());
+        assert_eq!(rows.len(), h);
+        for y in 0..h {
+            assert_eq!(rows[y], dark[y * w..(y + 1) * w], "row {y} mismatch");
+        }
+    }
+
+    #[test]
+    fn ccitt_g4_rejects_mismatched_map_length() {
+        assert!(matches!(
+            encode_ccitt_g4(&[true; 3], 2, 2),
             Err(PdfukeiError::CleanEncode(_))
         ));
     }
