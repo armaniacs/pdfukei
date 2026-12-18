@@ -85,6 +85,8 @@ pub(crate) fn m_place(scale: f64, ox: f64, oy: f64) -> Affine2D {
 struct PlannedPage {
     page_id: ObjectId,
     output_page_number: usize,
+    /// Output page comes from an input page kept as a single page (`KeepSingle`).
+    single_kept: bool,
     orig_crop: PdfRect,
     orig_rot: Rotation,
     w_disp: f64,
@@ -100,6 +102,7 @@ pub(crate) fn apply_layer1_clean(
     doc: &mut Document,
     output_layout: &mut [OutputPageLayout],
     clean: &CleanOptions,
+    single_kept: &[bool],
     cancel: Option<&AtomicBool>,
 ) -> Result<CleanReport> {
     check_compose_cancel(cancel)?;
@@ -108,6 +111,13 @@ pub(crate) fn apply_layer1_clean(
         return Err(PdfukeiError::PdfStructure(format!(
             "Layer 1 page count mismatch (doc={}, layout={})",
             ordered_page_ids.len(),
+            output_layout.len()
+        )));
+    }
+    if single_kept.len() != output_layout.len() {
+        return Err(PdfukeiError::PdfStructure(format!(
+            "Layer 1 single-page flag count mismatch (flags={}, layout={})",
+            single_kept.len(),
             output_layout.len()
         )));
     }
@@ -153,6 +163,7 @@ pub(crate) fn apply_layer1_clean(
         plans.push(PlannedPage {
             page_id,
             output_page_number: out_num,
+            single_kept: single_kept[idx],
             orig_crop: layout.crop_box,
             orig_rot: layout.rotation,
             w_disp,
@@ -240,7 +251,14 @@ fn compose_planned_page(
         if clean.margin_mode == MarginMode::Trim {
             (cw, ch, 1.0, -bx0, -by0, 0.0, 0.0, cw, ch)
         } else if clean.unify_margins {
-            let (tw, th) = unified_canvas;
+            // Default `keep-size` unification aligns split-derived pages with
+            // each other, but must not resize single-page keeps (answer sheets
+            // and other non-spread pages) to the spread-half canvas.
+            let (tw, th) = if plan.single_kept && clean.margin_mode == MarginMode::KeepSize {
+                (plan.w_disp, plan.h_disp)
+            } else {
+                unified_canvas
+            };
             let scale = if cw > tw || ch > th {
                 (tw / cw).min(th / ch)
             } else {
@@ -287,6 +305,7 @@ pub(crate) fn apply_layer1_preview_page(
     doc: &mut Document,
     output_layout: &mut [OutputPageLayout],
     idx: usize,
+    single_kept: &[bool],
     clean: &CleanOptions,
 ) -> Result<Option<CleanSkipReason>> {
     let ordered_page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
@@ -324,6 +343,7 @@ pub(crate) fn apply_layer1_preview_page(
     let mut plan = PlannedPage {
         page_id,
         output_page_number: out_num,
+        single_kept: single_kept.get(idx).copied().unwrap_or(false),
         orig_crop: layout.crop_box,
         orig_rot: layout.rotation,
         w_disp,
@@ -335,10 +355,21 @@ pub(crate) fn apply_layer1_preview_page(
     if clean.deskew || (clean.crop_border && manual_box.is_none()) {
         analyze_single_page_150dpi(doc, idx, &mut plan, clean)?;
     }
-    let dims: Vec<(f64, f64)> = output_layout
+    let mut dims: Vec<(f64, f64)> = output_layout
         .iter()
-        .map(|l| l.crop_box.display_size(l.rotation))
+        .enumerate()
+        .filter(|(i, _)| {
+            !(clean.margin_mode == MarginMode::KeepSize
+                && single_kept.get(*i).copied().unwrap_or(false))
+        })
+        .map(|(_, l)| l.crop_box.display_size(l.rotation))
         .collect();
+    if dims.is_empty() {
+        dims = output_layout
+            .iter()
+            .map(|l| l.crop_box.display_size(l.rotation))
+            .collect();
+    }
     let unified_canvas = unified_target_size_for_dims(&dims, clean.margin_mode);
     let layout_mut = &mut output_layout[idx];
     compose_planned_page(doc, layout_mut, &plan, unified_canvas, clean)?;
@@ -470,7 +501,14 @@ fn analyze_rendered_page<'a>(
 }
 
 fn unified_target_size(plans: &[PlannedPage], mode: MarginMode) -> (f64, f64) {
-    let dims: Vec<(f64, f64)> = plans.iter().map(|p| (p.w_disp, p.h_disp)).collect();
+    let mut dims: Vec<(f64, f64)> = plans
+        .iter()
+        .filter(|p| !(mode == MarginMode::KeepSize && p.single_kept))
+        .map(|p| (p.w_disp, p.h_disp))
+        .collect();
+    if dims.is_empty() {
+        dims = plans.iter().map(|p| (p.w_disp, p.h_disp)).collect();
+    }
     unified_target_size_for_dims(&dims, mode)
 }
 

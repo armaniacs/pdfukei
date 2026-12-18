@@ -340,6 +340,8 @@ pub fn render_cleaned_page_preview_png_bytes(
     };
     base_opts.redact_hidden = false;
     let (mut doc, report) = crate::splitter::split_pdf_bytes(raw_bytes, &base_opts)?;
+    let single_kept =
+        crate::splitter::single_kept_flags_for_layout(&report.output_layout, &report.detections);
     let mut layout = report.output_layout;
     let idx = output_page_number - 1;
     if idx >= layout.len() {
@@ -353,6 +355,7 @@ pub fn render_cleaned_page_preview_png_bytes(
             &mut doc,
             &mut layout,
             idx,
+            &single_kept,
             &options.clean,
         )?;
     }

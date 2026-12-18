@@ -97,7 +97,7 @@ pdfukei [OPTIONS] <INPUT>...
 | `--clean` | `false` | Layer 1 無劣化清書を一括有効化する（`--deskew` + `--crop-border` + `--unify-margins` の短縮指定） |
 | `--deskew` | `false` | 150 DPI 解析でページの傾きを自動検出し、Form XObject の CTM で画像を再圧縮せず水平・垂直に補正する |
 | `--crop-border` | `false` | 外周の黒いスキャナ枠・ノド縦筋を版面外へ無劣化クリップする（解答用紙の大きな外枠罫線は保護） |
-| `--unify-margins` | `false` | 出力ページの寸法を `--margin-mode` の基準サイズへ揃え、版面を実寸 1:1（超過時のみ縮小）で中央配置する |
+| `--unify-margins` | `false` | 出力ページの寸法を `--margin-mode` の基準サイズへ揃え、版面を実寸 1:1（超過時のみ縮小）で中央配置する。既定 `keep-size` では単ページ維持（`KeepSingle`）のページは元のサイズを保持し、分割由来ページのみ中央値サイズへ揃える |
 | `--margin-mode <MODE>` | `keep-size` | Layer 1 余白統一の基準サイズ方式（`keep-size`: 分割後ページ中央値 / `trim`: 版面周囲へトリム / `a4`: A4 / `b5`: JIS B5） |
 | `--content-box <P:X0,Y0,X1,Y1>` | (なし) | 1 始まりの出力ページ番号に対する表示空間の版面正規化矩形 `[0..1]`（`;` 区切りまたは複数回指定、自動検出より優先） |
 | `--no-clean-pages <PAGES>` | (なし) | カンマ区切り 1 始まりの出力ページ番号で `--clean` 等の Form XObject 清書をスキップする（例: `1,3`） |

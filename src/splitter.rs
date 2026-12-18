@@ -520,11 +520,13 @@ pub fn split_pdf_bytes_with_cancel(
     }
 
     check_split_cancel(cancel)?;
+    let single_kept_flags = single_kept_flags_for_layout(&output_layout, &analysis.detections);
     let layer1 = if options.clean.is_layer1_enabled() {
         Some(crate::clean::compose::apply_layer1_clean(
             &mut doc,
             &mut output_layout,
             &options.clean,
+            &single_kept_flags,
             cancel,
         )?)
     } else {
@@ -577,6 +579,23 @@ pub fn split_pdf_bytes_with_cancel(
     };
 
     Ok((doc, report))
+}
+
+/// Mark output pages that came from input pages kept as single pages
+/// (`SplitDecision::KeepSingle`), as opposed to split-derived or half-kept pages.
+pub(crate) fn single_kept_flags_for_layout(
+    output_layout: &[OutputPageLayout],
+    detections: &[PageDetection],
+) -> Vec<bool> {
+    output_layout
+        .iter()
+        .map(|layout| {
+            detections.iter().any(|det| {
+                det.page_number == layout.source_input_page
+                    && matches!(det.decision, SplitDecision::KeepSingle(_))
+            })
+        })
+        .collect()
 }
 
 /// Return `true` when Layer 2 will physically replace the given output page
