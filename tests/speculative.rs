@@ -571,19 +571,29 @@ fn cancelled_old_job_result_does_not_pollute_cache() {
 fn panicking_speculative_job_fails_join_without_hanging_and_allows_next_job() {
     let manager = Arc::new(SpeculativeManager::new());
     let key = key_for(40);
+    let (started_tx, started_rx) = mpsc::channel::<()>();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
     assert_eq!(
-        manager.schedule(key.clone(), |_| {
+        manager.schedule(key.clone(), move |_| {
+            started_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
             panic!("intentional speculative panic");
         }),
         ScheduleOutcome::Started
     );
+    started_rx.recv().unwrap();
 
     let mgr = Arc::clone(&manager);
     let join_key = key.clone();
+    let (join_started_tx, join_started_rx) = mpsc::channel::<()>();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
+        join_started_tx.send(()).unwrap();
         tx.send(mgr.take_or_join(&join_key)).unwrap();
     });
+    join_started_rx.recv().unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    release_tx.send(()).unwrap();
     let joined = rx
         .recv_timeout(Duration::from_secs(5))
         .expect("join must wake after job panic")
@@ -698,6 +708,62 @@ fn local_speculative_stage_never_writes_to_output_dir_and_skips_missing_models()
 
 fn raw_key_bytes() -> Vec<u8> {
     tiny_pdf_bytes()
+}
+
+#[test]
+fn preview_lookup_reuses_ocr_enabled_result_without_consuming_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("ocr-preview.pdf");
+    std::fs::write(&input, tiny_pdf_bytes()).unwrap();
+    let opts = SplitOptions::default();
+    let mut opts_changed = opts.clone();
+    opts_changed.clean.whiten = true;
+    let ocr = OcrOptions {
+        engine: "orono-tiny".to_string(),
+        ..Default::default()
+    };
+    let key_ocr = SpeculativeKey::new(&input, &opts, Some(&ocr)).unwrap();
+    let key_preview = SpeculativeKey::new(&input, &opts, None).unwrap();
+    assert_eq!(key_ocr.preview_digest, key_preview.preview_digest);
+    assert_ne!(key_ocr.options_digest, key_preview.options_digest);
+    assert_eq!(
+        key_ocr.preview_digest,
+        pdfukei::speculative::compute_preview_digest(&opts)
+    );
+
+    let result =
+        run_local_speculative_stage(tiny_pdf_bytes(), &opts, None, &AtomicBool::new(false))
+            .unwrap();
+    let manager = SpeculativeManager::new();
+    manager.insert_cached(key_ocr.clone(), result);
+
+    let preview = manager
+        .render_cached_preview(&key_preview, 1, 480.0)
+        .expect("OCR-enabled cache hit via OCR-independent preview key")
+        .expect("renders png");
+    assert!(preview.png_bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+    assert_eq!(manager.status(&key_ocr), SpeculativeStatus::Ready);
+
+    // Split/clean option changes invalidate the preview lookup.
+    let key_changed = SpeculativeKey::new(&input, &opts_changed, None).unwrap();
+    assert_ne!(key_changed.preview_digest, key_preview.preview_digest);
+    assert!(
+        manager
+            .render_cached_preview(&key_changed, 1, 480.0)
+            .is_none()
+    );
+
+    // File mtime changes invalidate the preview lookup too.
+    let file = std::fs::File::options().write(true).open(&input).unwrap();
+    file.set_modified(std::time::SystemTime::now() + Duration::from_secs(10))
+        .unwrap();
+    let key_mtime = SpeculativeKey::new(&input, &opts, None).unwrap();
+    assert_ne!(key_mtime.modified_ns, key_preview.modified_ns);
+    assert!(
+        manager
+            .render_cached_preview(&key_mtime, 1, 480.0)
+            .is_none()
+    );
 }
 
 #[test]

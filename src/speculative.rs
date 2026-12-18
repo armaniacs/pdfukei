@@ -22,6 +22,9 @@ use crate::ocr::{OcrDocumentResult, OcrOptions};
 use crate::preview::RenderedPreview;
 use crate::splitter::{SplitOptions, SplitReport};
 
+#[cfg(test)]
+static PREVIEW_SERIALIZE_HOOK: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
+
 /// Maximum number of cached speculative results.
 pub const SPECULATIVE_MAX_ENTRIES: usize = 2;
 /// Maximum approximate memory retained by the speculative cache (256 MiB).
@@ -37,7 +40,10 @@ pub struct SpeculativeKey {
     pub canonical_input_path: PathBuf,
     pub file_size: u64,
     pub modified_ns: u128,
+    /// Full digest including local-OCR options (used for exact execution reuse).
     pub options_digest: [u8; 32],
+    /// Split/clean-only digest excluding OCR options (used by After previews).
+    pub preview_digest: [u8; 32],
 }
 
 impl SpeculativeKey {
@@ -63,6 +69,7 @@ impl SpeculativeKey {
             file_size: metadata.len(),
             modified_ns,
             options_digest: compute_options_digest(options, ocr_options),
+            preview_digest: compute_preview_digest(options),
         })
     }
 
@@ -78,7 +85,17 @@ impl SpeculativeKey {
             file_size,
             modified_ns,
             options_digest,
+            preview_digest: options_digest,
         }
+    }
+
+    /// True when both keys refer to the same file snapshot and split/clean
+    /// options, regardless of local-OCR engine/model options.
+    fn preview_matches(&self, query: &Self) -> bool {
+        self.canonical_input_path == query.canonical_input_path
+            && self.file_size == query.file_size
+            && self.modified_ns == query.modified_ns
+            && self.preview_digest == query.preview_digest
     }
 
     /// Canonical input path used to cancel jobs when a file is removed.
@@ -97,30 +114,48 @@ fn digest_f64(h: &mut Sha256, v: f64) {
     h.update(norm.to_bits().to_le_bytes());
 }
 
+fn digest_split_clean_options(h: &mut Sha256, options: &SplitOptions) {
+    digest_str(h, "split-v1");
+    h.update([u8::from(options.rtl)]);
+    digest_str(h, direction_mode_code(options.direction_mode));
+    digest_f64(h, options.ratio);
+    digest_f64(h, options.overlap);
+    h.update([u8::from(options.no_visual)]);
+    h.update([u8::from(options.no_split)]);
+    digest_f64(h, options.gutter_threshold);
+    h.update([u8::from(options.drop_blank_pages)]);
+    h.update([u8::from(options.prune_dropped_pages)]);
+    h.update([u8::from(options.redact_hidden)]);
+    for (&page, ov) in &options.page_overrides {
+        h.update((page as u64).to_le_bytes());
+        digest_str(h, ov.as_code());
+    }
+
+    digest_str(h, "clean-v1");
+    digest_clean_options(h, &options.clean);
+}
+
+fn finalize_digest(h: Sha256) -> [u8; 32] {
+    let digest = h.finalize();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&digest);
+    out
+}
+
+/// Digest of split/clean options only (stable across OCR option changes).
+pub fn compute_preview_digest(options: &SplitOptions) -> [u8; 32] {
+    let mut h = Sha256::new();
+    digest_split_clean_options(&mut h, options);
+    finalize_digest(h)
+}
+
 /// Digest of all content-affecting split/clean/local-OCR options.
 pub fn compute_options_digest(
     options: &SplitOptions,
     ocr_options: Option<&OcrOptions>,
 ) -> [u8; 32] {
     let mut h = Sha256::new();
-    digest_str(&mut h, "split-v1");
-    h.update([u8::from(options.rtl)]);
-    digest_str(&mut h, direction_mode_code(options.direction_mode));
-    digest_f64(&mut h, options.ratio);
-    digest_f64(&mut h, options.overlap);
-    h.update([u8::from(options.no_visual)]);
-    h.update([u8::from(options.no_split)]);
-    digest_f64(&mut h, options.gutter_threshold);
-    h.update([u8::from(options.drop_blank_pages)]);
-    h.update([u8::from(options.prune_dropped_pages)]);
-    h.update([u8::from(options.redact_hidden)]);
-    for (&page, ov) in &options.page_overrides {
-        h.update((page as u64).to_le_bytes());
-        digest_str(&mut h, ov.as_code());
-    }
-
-    digest_str(&mut h, "clean-v1");
-    digest_clean_options(&mut h, &options.clean);
+    digest_split_clean_options(&mut h, options);
 
     match ocr_options {
         Some(ocr) => {
@@ -146,10 +181,7 @@ pub fn compute_options_digest(
         None => digest_str(&mut h, "ocr-none"),
     }
 
-    let digest = h.finalize();
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&digest);
-    out
+    finalize_digest(h)
 }
 
 fn direction_mode_code(mode: DirectionMode) -> &'static str {
@@ -376,6 +408,28 @@ impl SpeculativeCache {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take()
+    }
+
+    /// Find a cached result for preview lookup and mark it most-recently used.
+    /// Exact key matches win; otherwise match on the OCR-independent preview
+    /// fingerprint.
+    fn find_cell_for_preview(
+        &mut self,
+        query: &SpeculativeKey,
+    ) -> Option<Arc<Mutex<Option<SpeculativeResult>>>> {
+        let pos = self
+            .entries
+            .iter()
+            .position(|e| &e.key == query)
+            .or_else(|| {
+                self.entries
+                    .iter()
+                    .rposition(|e| e.key.preview_matches(query))
+            })?;
+        let entry = self.entries.remove(pos)?;
+        let cell = Arc::clone(&entry.result);
+        self.entries.push_back(entry);
+        Some(cell)
     }
 
     /// Run `f` with a cached result and mark it most-recently used.
@@ -744,18 +798,40 @@ impl SpeculativeManager {
                 flag: "output_page_number",
             }));
         }
-        let bytes = {
+        let cell = {
             let mut inner = self.lock_inner();
-            inner.cache.with_cached_mut(key, |cached| {
-                let mut bytes = Vec::new();
-                cached.document.save_to(&mut bytes).ok().map(|()| bytes)
-            })?
-        }?;
+            inner.cache.find_cell_for_preview(key)?
+        };
+        #[cfg(test)]
+        {
+            let hook = PREVIEW_SERIALIZE_HOOK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+            if let Some(hook) = hook {
+                hook();
+            }
+        }
+        let mut bytes = Vec::new();
+        {
+            let mut guard = cell.lock().unwrap_or_else(|e| e.into_inner());
+            let cached = guard.as_mut()?;
+            if cached.document.save_to(&mut bytes).is_err() {
+                return None;
+            }
+        }
         Some(crate::preview::render_pdf_bytes_to_preview(
             bytes,
             output_page_number,
             max_width,
         ))
+    }
+
+    /// Put a previously consumed result back into the cache (respecting LRU
+    /// limits). Used by GUI batch processing when a later validation/AI step
+    /// fails before the result is committed to disk.
+    pub fn restore_cached(&self, key: SpeculativeKey, result: SpeculativeResult) {
+        self.lock_inner().cache.insert(key, result);
     }
 
     /// Test/diagnostic helper: insert a ready result directly into the cache.
@@ -941,6 +1017,7 @@ pub fn empty_split_report() -> SplitReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lopdf::dictionary;
 
     #[test]
     fn estimate_result_bytes_does_not_overcount_pages() {
@@ -949,5 +1026,69 @@ mod tests {
         let est = estimate_result_bytes(1024 * 1024, &Document::new(), &report, None);
         assert!(est < SPECULATIVE_MAX_BYTES);
         assert!(est < 70 * 4 * 1024 * 1024);
+    }
+
+    #[test]
+    fn preview_serialization_does_not_hold_manager_lock() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let manager = Arc::new(SpeculativeManager::new());
+        let key = SpeculativeKey::from_parts(PathBuf::from("/tmp/lock.pdf"), 10, 1, [7; 32]);
+        let (input_tx, input_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        *PREVIEW_SERIALIZE_HOOK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Box::new(move || {
+            input_tx.send(()).unwrap();
+            release_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        }));
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let page_id = doc.add_object(lopdf::dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 100.into(), 100.into()],
+        });
+        doc.objects.insert(
+            pages_id,
+            lopdf::Object::Dictionary(lopdf::dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![lopdf::Object::Reference(page_id)],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id =
+            doc.add_object(lopdf::dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", catalog_id);
+        manager.insert_cached(
+            key.clone(),
+            SpeculativeResult::with_approx_bytes(doc, empty_split_report(), None, 1024),
+        );
+
+        let mgr = Arc::clone(&manager);
+        let preview_key = key.clone();
+        let preview = std::thread::spawn(move || mgr.render_cached_preview(&preview_key, 1, 100.0));
+        input_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("preview reached serialization");
+
+        let mgr = Arc::clone(&manager);
+        let status_key = key.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            tx.send(mgr.status(&status_key)).unwrap();
+        });
+        let status = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("status must not block during preview serialization");
+        assert_eq!(status, SpeculativeStatus::Ready);
+        release_tx.send(()).unwrap();
+        let rendered = preview
+            .join()
+            .unwrap()
+            .expect("preview result")
+            .expect("png");
+        assert!(rendered.png_bytes.starts_with(&[0x89, b'P', b'N', b'G']));
     }
 }

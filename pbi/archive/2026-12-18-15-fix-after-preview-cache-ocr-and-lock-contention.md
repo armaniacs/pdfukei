@@ -31,12 +31,12 @@ Scenario: プレビュー描画中も別の投機スケジュールがブロッ�
 
 ## 受け入れ基準
 
-- [ ] After プレビュー用のキャッシュ参照キーが OCR オプション有無に依存せず、入力ファイル指紋・分割/清書オプション・ページ上書き・バージョンにだけ敏感なプレビュー用指紋（または描画済みプレビュー PNG キャッシュ）を定義する。OCR オプション変更でプレビューが不要に再計算されず、清書/分割系の変更では無効化される
-- [ ] `SpeculativeManager::render_cached_preview` がマネージャの Mutex を保持したまま `Document::save_to` / レンダリングを行わない（必要なスナップショット取得や参照を短いロック区間で済ませ、重い処理をロック外へ出す）
-- [ ] `gui/src-tauri/src/main.rs` の `render_cleaned_page_preview` が OCR 有効時もキャッシュヒットし、キャッシュミス時は既存の単一ページフォールバックを使う
-- [ ] OCR 有効 Ready 状態での After プレビューキャッシュヒット、および描画中の別キー schedule/status 非ブロックを検証するテストが追加されている
-- [ ] 既存の投機実行テスト・GUI バックエンドテスト・`make ci` が全パスする
-- [ ] `CHANGELOG.md` に修正を記載する
+- [x] After プレビュー用のキャッシュ参照キーが OCR オプション有無に依存せず、入力ファイル指紋・分割/清書オプション・ページ上書き・バージョンにだけ敏感なプレビュー用指紋（または描画済みプレビュー PNG キャッシュ）を定義する。OCR オプション変更でプレビューが不要に再計算されず、清書/分割系の変更では無効化される
+- [x] `SpeculativeManager::render_cached_preview` がマネージャの Mutex を保持したまま `Document::save_to` / レンダリングを行わない（必要なスナップショット取得や参照を短いロック区間で済ませ、重い処理をロック外へ出す）
+- [x] `gui/src-tauri/src/main.rs` の `render_cleaned_page_preview` が OCR 有効時もキャッシュヒットし、キャッシュミス時は既存の単一ページフォールバックを使う
+- [x] OCR 有効 Ready 状態での After プレビューキャッシュヒット、および描画中の別キー schedule/status 非ブロックを検証するテストが追加されている
+- [x] 既存の投機実行テスト・GUI バックエンドテスト・`make ci` が全パスする
+- [x] `CHANGELOG.md` に修正を記載する
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -95,9 +95,9 @@ grep -n "render_cached_preview\|SpeculativeKey::new(&p\|render_cleaned_page_prev
 
 ## Definition of Done
 
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `RUSTC_WRAPPER="" make ci` が通る
-- [ ] コードレビュー完了
-- [ ] リファクタリング完了（グリーン後）
-- [ ] ドキュメント更新済み（`CHANGELOG.md`）
+- [x] 全BDDシナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `RUSTC_WRAPPER="" make ci` が通る
+- [x] コードレビュー完了
+- [x] リファクタリング完了（グリーン後）
+- [x] ドキュメント更新済み（`CHANGELOG.md`）

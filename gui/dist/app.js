@@ -13,8 +13,9 @@ import {
   getCleanModePage,
   getContentBox,
   getPageRotation,
-  inputPageToOutputPage,
   isNoCleanPage,
+  normalizeSelectedOutputPage,
+  outputPagesForInputPage,
   pruneCleanState,
   removeFileCleanState,
   resetContentBox,
@@ -107,6 +108,8 @@ const state = {
   previewMode: "before",
   /** Per-file scan-cleanup page overrides (pure state module `clean_controls.js`). */
   cleanControls: createCleanState(),
+  /** Per-input-page selected output page for After preview (`${path}::${inputPage}`). */
+  selectedOutputPages: {},
 };
 
 // DOM references
@@ -190,6 +193,8 @@ const el = {
   cleanRotationLabel: document.getElementById("clean-rotation-label"),
   optCleanPageDisable: document.getElementById("opt-clean-page-disable"),
   optCleanPageMode: document.getElementById("opt-clean-page-mode"),
+  outputPageSelectRow: document.getElementById("output-page-select-row"),
+  outputPageSelect: document.getElementById("output-page-select"),
   btnCleanBoxReset: document.getElementById("btn-clean-box-reset"),
   cleanBoxOverlay: document.getElementById("clean-box-overlay"),
   cleanBoxRect: document.getElementById("clean-box-rect"),
@@ -582,6 +587,9 @@ function removeFile(path) {
   for (const key of [...state.previewCache.keys()]) {
     if (key.startsWith(`${path}::`)) state.previewCache.delete(key);
   }
+  for (const key of Object.keys(state.selectedOutputPages)) {
+    if (key.startsWith(`${path}::`)) delete state.selectedOutputPages[key];
+  }
   if (state.selectedPath === path) {
     state.selectedPath = state.queue[0]?.path ?? null;
     state.currentPage = 1;
@@ -607,6 +615,7 @@ function clearPreview() {
   el.btnPrevPage.disabled = true;
   el.btnNextPage.disabled = true;
   if (el.cleanPageControls) el.cleanPageControls.hidden = true;
+  if (el.outputPageSelectRow) el.outputPageSelectRow.hidden = true;
   if (el.cleanBoxOverlay) el.cleanBoxOverlay.hidden = true;
   const badge = document.getElementById("page-text-badge");
   if (badge) badge.hidden = true;
@@ -649,6 +658,9 @@ async function inspectItem(item) {
       inputPages: res.inputPages,
       outputPages: res.outputPages,
     });
+    for (const key of Object.keys(state.selectedOutputPages)) {
+      if (key.startsWith(`${item.path}::`)) delete state.selectedOutputPages[key];
+    }
     item.status = item.outputPath ? "done" : "ready";
   } catch (err) {
     item.status = "error";
@@ -869,6 +881,13 @@ function updateCleanBoxOverlay(item, outputPageNumber) {
   el.cleanBoxRect.style.height = `${(box.y1 - box.y0) * 100}%`;
 }
 
+function selectedOutputPageFor(item, pageInfo) {
+  if (!item || !pageInfo) return null;
+  const pages = outputPagesForInputPage(item.inspection, pageInfo.pageNumber);
+  const key = `${item.path}::${pageInfo.pageNumber}`;
+  return normalizeSelectedOutputPage(pages, state.selectedOutputPages[key]);
+}
+
 function updateCleanPageControls(item, pageInfo) {
   if (!el.cleanPageControls) return;
   if (!item || !pageInfo || !item.inspection) {
@@ -878,7 +897,25 @@ function updateCleanPageControls(item, pageInfo) {
   }
   el.cleanPageControls.hidden = false;
   const inputPage = pageInfo.pageNumber;
-  const outputPage = inputPageToOutputPage(item.inspection, inputPage);
+  const outputPages = outputPagesForInputPage(item.inspection, inputPage);
+  const outputPage = selectedOutputPageFor(item, pageInfo);
+  if (el.outputPageSelect && el.outputPageSelectRow) {
+    const show = state.previewMode === "after" && outputPages.length > 1;
+    el.outputPageSelectRow.hidden = !show;
+    el.outputPageSelect.disabled = !show;
+    el.outputPageSelect.replaceChildren(
+      ...outputPages.map((entry) => {
+        const opt = document.createElement("option");
+        opt.value = String(entry.outputPageNumber);
+        const half = entry.half === "left" ? "前半" : entry.half === "right" ? "後半" : "";
+        opt.textContent = half
+          ? `出力 ${entry.outputPageNumber}（${half}）`
+          : `出力 ${entry.outputPageNumber}`;
+        return opt;
+      })
+    );
+    if (outputPage != null) el.outputPageSelect.value = String(outputPage);
+  }
   const rotation = getPageRotation(state.cleanControls, item.path, inputPage);
   if (el.cleanRotationLabel) el.cleanRotationLabel.textContent = `${rotation}°`;
   if (el.optCleanPageDisable) {
@@ -912,7 +949,7 @@ async function loadCurrentPagePreview() {
   const pageInfo = filtered.find((p) => p.pageNumber === state.currentPage);
   if (!pageInfo) return;
 
-  const outputPageNumber = inputPageToOutputPage(item.inspection, pageInfo.pageNumber);
+  const outputPageNumber = selectedOutputPageFor(item, pageInfo);
   const modeAtRequest = state.previewMode;
   const effectiveMode = modeAtRequest === "after" && outputPageNumber != null ? "after" : "before";
   const cacheKey =
@@ -1694,7 +1731,7 @@ function wireEvents() {
     if (!item?.inspection) return null;
     const pageInfo = item.inspection.pages.find((p) => p.pageNumber === state.currentPage);
     if (!pageInfo) return null;
-    const outputPage = inputPageToOutputPage(item.inspection, state.currentPage);
+    const outputPage = selectedOutputPageFor(item, pageInfo);
     return { item, pageInfo, outputPage };
   };
 
@@ -1706,6 +1743,17 @@ function wireEvents() {
     loadCurrentPagePreview();
     scheduleSpeculativeJob();
   };
+
+  el.outputPageSelect?.addEventListener("change", () => {
+    const ctx = selectedCleanContext();
+    if (!ctx) return;
+    const value = Number(el.outputPageSelect.value);
+    if (Number.isInteger(value) && value >= 1) {
+      state.selectedOutputPages[`${ctx.item.path}::${ctx.pageInfo.pageNumber}`] = value;
+    }
+    updateCleanPageControls(ctx.item, ctx.pageInfo);
+    loadCurrentPagePreview();
+  });
 
   el.btnCleanRotateLeft?.addEventListener("click", () => {
     const ctx = selectedCleanContext();

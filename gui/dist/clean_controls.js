@@ -310,20 +310,46 @@ export function pruneCleanState(state, filePath, { inputPages, outputPages } = {
   return next;
 }
 
-/** Map a 1-based input page number to its first 1-based output page (or null if dropped). */
-export function inputPageToOutputPage(inspection, inputPageNumber) {
+/** List all 1-based output pages produced by one input page (empty if dropped). */
+export function outputPagesForInputPage(inspection, inputPageNumber) {
   const pages = inspection?.pages;
-  if (!Array.isArray(pages)) return null;
+  if (!Array.isArray(pages)) return [];
   let outputPage = 1;
   for (const pg of pages) {
     const action = pg?.action ?? pg?.autoAction ?? "keep";
     const count = action === "split" ? 2 : action === "drop" ? 0 : 1;
     if (pg?.pageNumber === inputPageNumber) {
-      return count === 0 ? null : outputPage;
+      if (count === 0) return [];
+      if (action === "split") {
+        return [
+          { outputPageNumber: outputPage, half: "left" },
+          { outputPageNumber: outputPage + 1, half: "right" },
+        ];
+      }
+      return [
+        {
+          outputPageNumber: outputPage,
+          half: action === "left" ? "left" : action === "right" ? "right" : "single",
+        },
+      ];
     }
     outputPage += count;
   }
-  return null;
+  return [];
+}
+
+/** Clamp a selected output page to one of the input page's valid outputs. */
+export function normalizeSelectedOutputPage(pages, selected) {
+  if (!Array.isArray(pages) || pages.length === 0) return null;
+  const n = Number(selected);
+  if (Number.isInteger(n) && pages.some((p) => p.outputPageNumber === n)) return n;
+  return pages[0].outputPageNumber;
+}
+
+/** Map a 1-based input page number to its first 1-based output page (or null if dropped). */
+export function inputPageToOutputPage(inspection, inputPageNumber) {
+  const pages = outputPagesForInputPage(inspection, inputPageNumber);
+  return pages.length > 0 ? pages[0].outputPageNumber : null;
 }
 
 /** Map clean setting values to the equivalent non-default CLI flags. */
