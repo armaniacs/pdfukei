@@ -141,6 +141,7 @@ pub struct SplitReport {
     pub direction_reason: String,
     pub detections: Vec<PageDetection>,
     pub output_layout: Vec<OutputPageLayout>,
+    pub clean: Option<crate::clean::CleanReport>,
 }
 
 /// Resolved inheritable attributes for a single PDF page.
@@ -482,6 +483,20 @@ pub fn split_pdf_bytes(
         crate::redact::redact_pages(&mut doc, &redact_targets)?;
     }
 
+    let clean = if options.clean.is_layer1_enabled() {
+        Some(crate::clean::compose::apply_layer1_clean(
+            &mut doc,
+            &mut output_layout,
+            &options.clean,
+        )?)
+    } else if options.clean.is_any_enabled() {
+        Some(crate::clean::build_pass_through_clean_report(
+            &output_layout,
+        ))
+    } else {
+        None
+    };
+
     stamp_pdfukei_producer(&mut doc);
 
     if options.prune_dropped_pages && !dropped_page_ids.is_empty() {
@@ -504,6 +519,7 @@ pub fn split_pdf_bytes(
         direction_reason: analysis.direction_reason,
         detections: analysis.detections,
         output_layout,
+        clean,
     };
 
     Ok((doc, report))

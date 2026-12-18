@@ -1009,3 +1009,201 @@ fn e2e_cli_rotate_pages_rejects_invalid_specs() {
         "input PDF must remain untouched"
     );
 }
+
+fn build_clean_e2e_pdf() -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+
+    // Page 1: 580x820 portrait with 8px black U-border and centered content.
+    let mut ops1 = Vec::new();
+    push_gray_rect(&mut ops1, 0.0, 0.0, 812.0, 580.0, 8.0);
+    push_gray_rect(&mut ops1, 0.0, 0.0, 0.0, 580.0, 8.0);
+    push_gray_rect(&mut ops1, 0.0, 572.0, 0.0, 8.0, 820.0);
+    for row in 0..14 {
+        let y = 120.0 + (row as f32) * 40.0;
+        push_gray_rect(&mut ops1, 0.1, 80.0, y, 400.0, 14.0);
+    }
+    let c1 = doc.add_object(Stream::new(
+        dictionary! {},
+        Content { operations: ops1 }.encode().unwrap(),
+    ));
+    let p1 = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 580.into(), 820.into()],
+        "Contents" => c1,
+        "Resources" => dictionary! {},
+    });
+
+    // Page 2: 600x842 portrait with /Annots (must be skipped safely when --clean runs).
+    let annot_id = doc.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Highlight",
+        "Rect" => vec![50.into(), 50.into(), 200.into(), 80.into()],
+    });
+    let mut ops2 = Vec::new();
+    push_gray_rect(&mut ops2, 0.1, 80.0, 120.0, 440.0, 560.0);
+    let c2 = doc.add_object(Stream::new(
+        dictionary! {},
+        Content { operations: ops2 }.encode().unwrap(),
+    ));
+    let p2 = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 600.into(), 842.into()],
+        "Contents" => c2,
+        "Resources" => dictionary! {},
+        "Annots" => vec![Object::Reference(annot_id)],
+    });
+
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(p1), Object::Reference(p2)],
+            "Count" => 2,
+        }),
+    );
+    let cid = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", cid);
+    let mut buf = Vec::new();
+    doc.save_to(&mut buf).unwrap();
+    buf
+}
+
+#[test]
+fn e2e_cli_clean_dry_run_json_and_lossless_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("clean_in.pdf");
+    std::fs::write(&input, build_clean_e2e_pdf()).unwrap();
+
+    // Without --clean, JSON must NOT contain a top-level `clean` key.
+    let bare = Command::new(pdfukei_bin())
+        .args(["--dry-run", "--format", "json", input.to_str().unwrap()])
+        .output()
+        .expect("run bare dry-run");
+    assert!(bare.status.success());
+    let bare_json: serde_json::Value = serde_json::from_slice(&bare.stdout).unwrap();
+    assert!(bare_json.get("clean").is_none());
+
+    // With --clean, JSON exposes `clean` with per-page box and `/Annots` skip reason.
+    let dry_clean = Command::new(pdfukei_bin())
+        .args([
+            "--clean",
+            "--dry-run",
+            "--format",
+            "json",
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run clean dry-run");
+    assert!(
+        dry_clean.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&dry_clean.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&dry_clean.stdout).unwrap();
+    assert_eq!(json["clean"]["layer1_enabled"], true);
+    assert_eq!(json["clean"]["layer2_enabled"], false);
+    assert_eq!(
+        json["clean"]["pages"][0]["skipped_reason"],
+        serde_json::Value::Null
+    );
+    assert!(json["clean"]["pages"][0]["content_box"].is_array());
+    assert_eq!(json["clean"]["pages"][1]["skipped_reason"], "annotations");
+
+    // Real execution unifies Page 1 to A4 while preserving /Annots on Page 2.
+    let output = dir.path().join("clean_out.pdf");
+    let real = Command::new(pdfukei_bin())
+        .args([
+            "--clean",
+            "--margin-mode",
+            "a4",
+            "-o",
+            output.to_str().unwrap(),
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run real clean");
+    assert!(
+        real.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&real.stderr)
+    );
+    let doc = Document::load(&output).unwrap();
+    let pages: Vec<_> = doc.get_pages().into_values().collect();
+    assert_eq!(pages.len(), 2);
+    assert_rect_approx(
+        read_page_effective_box(&doc, pages[0]).unwrap(),
+        PdfRect::new(0.0, 0.0, 595.0, 842.0),
+    );
+    assert_eq!(read_page_rotation(&doc, pages[0]).unwrap(), Rotation::Deg0);
+    assert!(doc.get_dictionary(pages[1]).unwrap().has(b"Annots"));
+}
+
+#[test]
+fn e2e_cli_content_box_and_no_clean_pages_overrides() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("override_in.pdf");
+    std::fs::write(&input, build_clean_e2e_pdf()).unwrap();
+
+    let dry = Command::new(pdfukei_bin())
+        .args([
+            "--clean",
+            "--content-box",
+            "1:0.1,0.15,0.9,0.85;2:0.05,0.05,0.95,0.95",
+            "--no-clean-pages",
+            "1",
+            "--dry-run",
+            "--format",
+            "json",
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run override dry-run");
+    assert!(dry.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+    assert_eq!(json["clean"]["pages"][0]["skipped_reason"], "user_override");
+    assert_eq!(json["clean"]["pages"][1]["skipped_reason"], "annotations");
+
+    // Trim Page 1 cleanly with explicit --content-box on a 580x820 page -> 0.5*580 x 0.5*820 = 290x410.
+    let output = dir.path().join("trimmed.pdf");
+    let trim_out = Command::new(pdfukei_bin())
+        .args([
+            "--clean",
+            "--content-box",
+            "1:0.25,0.25,0.75,0.75",
+            "--margin-mode",
+            "trim",
+            "-o",
+            output.to_str().unwrap(),
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run trim clean");
+    assert!(trim_out.status.success());
+    let doc = Document::load(&output).unwrap();
+    let p1 = *doc.get_pages().values().next().unwrap();
+    assert_rect_approx(
+        read_page_effective_box(&doc, p1).unwrap(),
+        PdfRect::new(0.0, 0.0, 290.0, 410.0),
+    );
+
+    // Invalid overrides must fail before writing output.
+    for (idx, args) in [
+        vec!["--content-box", "0:0.1,0.1,0.9,0.9"],
+        vec!["--content-box", "1:0.8,0.1,0.2,0.9"],
+        vec!["--content-box", "1:bad"],
+        vec!["--no-clean-pages", "0"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let bad_out = dir.path().join(format!("bad_{idx}.pdf"));
+        let mut cmd_args = args;
+        cmd_args.extend(["-o", bad_out.to_str().unwrap(), input.to_str().unwrap()]);
+        let out = Command::new(pdfukei_bin()).args(cmd_args).output().unwrap();
+        assert!(!out.status.success());
+        assert!(!bad_out.exists());
+    }
+}

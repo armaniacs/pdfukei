@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 無劣化 Layer 1 清書を追加（`--clean` / `--deskew` / `--crop-border` / `--unify-margins` / `--margin-mode <keep-size|trim|a4|b5>` / `--content-box <P:X0,Y0,X1,Y1>` / `--no-clean-pages <PAGES>`。元画像ストリームを再圧縮せず Form XObject + CTM + クリップパスで傾き補正・外周黒枠除去・解答外枠保護・余白サイズ統一を実行し、`/Annots` を含むページは安全スキップして `--dry-run --format json` の `clean` フィールドへ記録）
 - 入力ページ向き補正・適応ノド分割を追加（`--auto-rotate` で 90°/270° 横倒し孤立ページの向きを多数派・文字方向へ自動統一、`--rotate-pages <P:DEG,...>` で既存 `/Rotate` への時計回り追加回転を手動指定、`--adaptive-gutter` で中央 ±5% 範囲の最小分散ノド位置へ分割を微調整。無劣化クロップ分割を維持し、オプション未指定時は従来動作と完全互換）
 
 ## [0.9.8] - 2026-12-17

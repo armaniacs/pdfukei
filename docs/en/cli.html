@@ -191,6 +191,41 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <td>Adaptively detect the lowest-variance center gutter valley within ±5% (0.45..0.55) instead of fixing splits at 0.50</td>
 </tr>
 <tr>
+<td><code>--clean</code></td>
+<td><code>false</code></td>
+<td>Enable lossless Layer 1 scan cleanup (shorthand for --deskew + --crop-border + --unify-margins; never recompresses image streams)</td>
+</tr>
+<tr>
+<td><code>--deskew</code></td>
+<td><code>false</code></td>
+<td>Auto-detect page skew at 150 DPI and straighten losslessly via Form XObject coordinate matrix</td>
+</tr>
+<tr>
+<td><code>--crop-border</code></td>
+<td><code>false</code></td>
+<td>Losslessly clip outer black scanner borders and spine streaks while protecting answer-sheet grids</td>
+</tr>
+<tr>
+<td><code>--unify-margins</code></td>
+<td><code>false</code></td>
+<td>Unify output page dimensions according to --margin-mode and center content at 1:1 scale (shrinking only on overflow)</td>
+</tr>
+<tr>
+<td><code>--margin-mode &lt;MODE&gt;</code></td>
+<td><code>keep-size</code></td>
+<td>Layer 1 margin/page-size mode (keep-size / trim / a4 / b5)</td>
+</tr>
+<tr>
+<td><code>--content-box &lt;P:X0,Y0,X1,Y1&gt;</code></td>
+<td>-</td>
+<td>Manual normalized content box for 1-based output pages (;-separated or repeated; overrides automatic border detection)</td>
+</tr>
+<tr>
+<td><code>--no-clean-pages &lt;PAGES&gt;</code></td>
+<td>-</td>
+<td>Comma-separated 1-based output page numbers to skip clean composition (e.g. 1,3)</td>
+</tr>
+<tr>
 <td><code>--no-split</code></td>
 <td>-</td>
 <td>Keep pages single without spread splitting (for OCR on single-page scans)</td>
