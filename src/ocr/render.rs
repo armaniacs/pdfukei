@@ -1,6 +1,7 @@
 //! `CropBox`- and `/Rotate`-aware rasterization of post-split PDF pages via `hayro`.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
@@ -33,13 +34,31 @@ pub fn render_split_document_pages(
     output_layout: &[OutputPageLayout],
     dpi: f32,
 ) -> Result<Vec<RenderedOcrPage>> {
+    render_split_document_pages_with_cancel(split_doc, output_layout, dpi, None)
+}
+
+/// [`render_split_document_pages`] with page-boundary cooperative cancellation.
+pub fn render_split_document_pages_with_cancel(
+    split_doc: &mut Document,
+    output_layout: &[OutputPageLayout],
+    dpi: f32,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<RenderedOcrPage>> {
+    check_cancel(cancel)?;
     let mut pdf_bytes = Vec::new();
     split_doc.save_to(&mut pdf_bytes).map_err(|e| {
         PdfukeiError::VisualRender(format!(
             "Failed to serialize split PDF for OCR rendering: {e}"
         ))
     })?;
-    render_split_pdf_bytes(pdf_bytes, output_layout, dpi)
+    render_split_pdf_bytes_with_cancel(pdf_bytes, output_layout, dpi, cancel)
+}
+
+fn check_cancel(cancel: Option<&AtomicBool>) -> Result<()> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(PdfukeiError::CleanCancelled);
+    }
+    Ok(())
 }
 
 /// Rasterize every page of serialized post-split PDF bytes using `hayro`.
@@ -48,6 +67,17 @@ pub fn render_split_pdf_bytes(
     output_layout: &[OutputPageLayout],
     dpi: f32,
 ) -> Result<Vec<RenderedOcrPage>> {
+    render_split_pdf_bytes_with_cancel(split_pdf_bytes, output_layout, dpi, None)
+}
+
+/// [`render_split_pdf_bytes`] with page-boundary cooperative cancellation.
+pub fn render_split_pdf_bytes_with_cancel(
+    split_pdf_bytes: Vec<u8>,
+    output_layout: &[OutputPageLayout],
+    dpi: f32,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<RenderedOcrPage>> {
+    check_cancel(cancel)?;
     let pdf = Pdf::new(Arc::new(split_pdf_bytes)).map_err(|e| {
         PdfukeiError::VisualRender(format!(
             "Failed to parse split PDF with hayro for OCR: {e:?}"
@@ -69,6 +99,7 @@ pub fn render_split_pdf_bytes(
 
     let mut rendered = Vec::with_capacity(output_layout.len());
     for (idx, layout) in output_layout.iter().copied().enumerate() {
+        check_cancel(cancel)?;
         let page = pages.get(idx).ok_or(PdfukeiError::PageOutOfRange {
             page: idx + 1,
             total: pages.len(),

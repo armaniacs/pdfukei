@@ -23,6 +23,8 @@ pub struct EngineDescriptor {
     pub variants: &'static [&'static str],
     pub default_variant: &'static str,
     pub build: BackendFactory,
+    /// Build a backend using only locally present models (never downloads).
+    pub build_local: BackendFactory,
 }
 
 /// Engines compiled into this build. Optional engines are appended behind `#[cfg(feature = ...)]`.
@@ -94,6 +96,14 @@ pub fn build_backend_with_progress(
     progress: Option<ModelProgressFn<'_>>,
 ) -> Result<Box<dyn OcrBackend>> {
     build_backend_in_with_progress(&registry(), options, progress)
+}
+
+/// Build the selected backend without any possibility of network download.
+pub fn build_local_backend(options: &OcrOptions) -> Result<Box<dyn OcrBackend>> {
+    options.validate_bounds()?;
+    let registry = registry();
+    let (desc, variant) = resolve_engine(&registry, &options.engine, options.model.as_deref())?;
+    (desc.build_local)(options, variant, None)
 }
 
 /// Human-readable engine list printed by `--list-ocr-engines`.
@@ -173,6 +183,7 @@ pub(crate) mod test_support {
         variants: &["tiny", "big"],
         default_variant: "tiny",
         build: build_dummy,
+        build_local: build_dummy,
     };
 }
 

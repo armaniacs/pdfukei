@@ -3,6 +3,7 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
@@ -37,9 +38,10 @@ pub(crate) fn apply_layer2_whiten(
     doc: &mut Document,
     output_layout: &mut [OutputPageLayout],
     clean: &CleanOptions,
+    cancel: Option<&AtomicBool>,
 ) -> Result<CleanReport> {
     let indices: Vec<usize> = (0..output_layout.len()).collect();
-    apply_layer2_pages(doc, output_layout, &indices, clean)
+    apply_layer2_pages(doc, output_layout, &indices, clean, cancel)
 }
 
 /// Apply Layer 2 processing to a single output page for previews without
@@ -56,7 +58,14 @@ pub(crate) fn apply_layer2_preview_page(
             total: output_layout.len(),
         });
     }
-    apply_layer2_pages(doc, output_layout, &[idx], clean)?;
+    apply_layer2_pages(doc, output_layout, &[idx], clean, None)?;
+    Ok(())
+}
+
+fn check_layer2_cancel(cancel: Option<&AtomicBool>) -> Result<()> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(PdfukeiError::CleanCancelled);
+    }
     Ok(())
 }
 
@@ -65,7 +74,9 @@ fn apply_layer2_pages(
     output_layout: &mut [OutputPageLayout],
     indices: &[usize],
     clean: &CleanOptions,
+    cancel: Option<&AtomicBool>,
 ) -> Result<CleanReport> {
+    check_layer2_cancel(cancel)?;
     let ordered_page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
     if ordered_page_ids.len() != output_layout.len() {
         return Err(PdfukeiError::PdfStructure(format!(
@@ -97,6 +108,7 @@ fn apply_layer2_pages(
     let render_settings = RenderSettings::default();
 
     for &idx in indices {
+        check_layer2_cancel(cancel)?;
         let layout = &mut output_layout[idx];
         let out_num = layout.output_page_number;
         let page_id = ordered_page_ids[idx];
@@ -184,6 +196,7 @@ fn apply_layer2_pages(
             }
         };
 
+        check_layer2_cancel(cancel)?;
         replace_page_with_image(doc, page_id, disp_w, disp_h, &encoded)?;
         layout.crop_box = PdfRect::new(0.0, 0.0, disp_w, disp_h);
         layout.rotation = Rotation::Deg0;

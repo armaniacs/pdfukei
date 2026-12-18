@@ -291,7 +291,7 @@ pub fn render_page_preview_png_bytes(
             flag: "page_number",
         });
     }
-    render_pdf_page_to_preview(raw_bytes, page_number, max_width)
+    render_pdf_bytes_to_preview(raw_bytes, page_number, max_width)
 }
 
 /// Render the cleaned (Layer 1 + Layer 2) form of one 1-based output page to
@@ -368,10 +368,10 @@ pub fn render_cleaned_page_preview_png_bytes(
     doc.save_to(&mut bytes).map_err(|e| {
         PdfukeiError::VisualRender(format!("Failed to serialize cleaned preview PDF: {e}"))
     })?;
-    render_pdf_page_to_preview(bytes, output_page_number, max_width)
+    render_pdf_bytes_to_preview(bytes, output_page_number, max_width)
 }
 
-fn render_pdf_page_to_preview(
+pub(crate) fn render_pdf_bytes_to_preview(
     raw_bytes: Vec<u8>,
     page_number: usize,
     max_width: f32,

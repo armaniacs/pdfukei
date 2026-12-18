@@ -34,13 +34,13 @@ Scenario: 設定変更や削除・外部通信設定時の安全なキャンセ�
 ```
 
 ## 受け入れ基準
-- [ ] `src/speculative.rs`（コア層）に `SpeculativeKey`（正規化パス・ファイルサイズ・更新時刻 mtime・オプション SHA-256 指紋）、`SpeculativeCache`（最大 2 ファイル / 推定メモリ 256MB の LRU 上限）、`AtomicBool` 協調キャンセル、および `take_or_join` 合流機構を実装する
-- [ ] `src/splitter.rs`・`src/clean/mod.rs`・ローカル OCR 呼び出しがページ境界で `cancel: Option<&AtomicBool>` を検査し、キャンセル時は `PdfukeiError::CleanCancelled` で速やかに終了して一時データを破棄する
-- [ ] 投機ワーカーは専用 `rayon::ThreadPool`（スレッド数 = `(論理コア数 / 2).max(1)`）上で実行し、UI 操作とプレビュー描画の応答性を妨げない
-- [ ] 外部ネットワーク通信（`openai-compat` 呼び出し、およびローカルキャッシュにモデルが揃っていない状態の OCR ダウンロード）は一切投機実行しない
-- [ ] 投機実行完了前またはキャンセル時に出力先ディレクトリへファイルを一切生成せず、ファイル削除・ウィンドウ終了時にキャッシュを即解放する
-- [ ] PBI-06 の「After プレビュー表示」が `SpeculativeCache` のキャッシュ済みページ結果／描画画像を再利用し、二重計算を行わない
-- [ ] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` を更新し、`make ci`（`e2e-gui` 含む）が全緑で通る
+- [x] `src/speculative.rs`（コア層）に `SpeculativeKey`（正規化パス・ファイルサイズ・更新時刻 mtime・オプション SHA-256 指紋）、`SpeculativeCache`（最大 2 ファイル / 推定メモリ 256MB の LRU 上限）、`AtomicBool` 協調キャンセル、および `take_or_join` 合流機構を実装する
+- [x] `src/splitter.rs`・`src/clean/mod.rs`・ローカル OCR 呼び出しがページ境界で `cancel: Option<&AtomicBool>` を検査し、キャンセル時は `PdfukeiError::CleanCancelled` で速やかに終了して一時データを破棄する
+- [x] 投機ワーカーは専用 `rayon::ThreadPool`（スレッド数 = `(論理コア数 / 2).max(1)`）上で実行し、UI 操作とプレビュー描画の応答性を妨げない
+- [x] 外部ネットワーク通信（`openai-compat` 呼び出し、およびローカルキャッシュにモデルが揃っていない状態の OCR ダウンロード）は一切投機実行しない
+- [x] 投機実行完了前またはキャンセル時に出力先ディレクトリへファイルを一切生成せず、ファイル削除・ウィンドウ終了時にキャッシュを即解放する
+- [x] PBI-06 の「After プレビュー表示」が `SpeculativeCache` のキャッシュ済みページ結果／描画画像を再利用し、二重計算を行わない
+- [x] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` を更新し、`make ci`（`e2e-gui` 含む）が全緑で通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -92,8 +92,8 @@ grep -rn "process_single_file\|build_backend_with_progress\|spawn_blocking" gui/
 - OCR モデルがローカル未取得（`!ocr_model_ready_locally`）のときに投機実行でモデルダウンロードを走らせないよう、必ずローカル存在チェックを先に行うこと
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 投機実行の 4 不変条件（出力副作用ゼロ・外部通信ゼロ・キャンセル＆途中合流・LRU リソース上限）がすべて自動テストで検証されている
-- [ ] `make ci`（`e2e-gui` 含む）が全パスする
-- [ ] コードレビュー・リファクタリング完了
-- [ ] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` 更新済み
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 投機実行の 4 不変条件（出力副作用ゼロ・外部通信ゼロ・キャンセル＆途中合流・LRU リソース上限）がすべて自動テストで検証されている
+- [x] `make ci`（`e2e-gui` 含む）が全パスする
+- [x] コードレビュー・リファクタリング完了
+- [x] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` 更新済み

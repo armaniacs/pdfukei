@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -35,9 +36,13 @@ use pdfukei::pipeline::{
 use pdfukei::preview::{
     InspectResponseDto, inspect_pdf_file_with_text_layer, render_page_preview_png,
 };
+use pdfukei::speculative::{
+    ScheduleOutcome, SpeculativeKey, SpeculativeManager, SpeculativeStatus,
+    run_local_speculative_stage,
+};
 use pdfukei::splitter::{SplitOptions, split_pdf_bytes};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_opener::OpenerExt;
 
 /// Fixed destination for issue reports. The frontend cannot override this:
@@ -572,6 +577,9 @@ fn format_gui_error(err: PdfukeiError) -> String {
         PdfukeiError::CleanEncode(msg) => {
             format!("清書画像の出力エンコードに失敗しました: {msg}")
         }
+        PdfukeiError::Speculative(msg) => {
+            format!("バックグラウンド処理に失敗しました: {msg}")
+        }
     }
 }
 
@@ -824,8 +832,141 @@ async fn render_page_preview(
     .map_err(|e| format!("Task join error: {e}"))?
 }
 
+#[derive(Clone)]
+struct SpeculativeState {
+    manager: Arc<SpeculativeManager>,
+}
+
+fn build_speculative_inputs(
+    options: GuiSplitOptions,
+    page_overrides: Option<BTreeMap<usize, String>>,
+    clean_overrides: Option<GuiCleanFileOverrides>,
+    ocr: Option<GuiOcrOptions>,
+) -> Result<(SplitOptions, Option<OcrOptions>), String> {
+    let overrides = parse_page_overrides(page_overrides)?;
+    let mut core_opts = options.to_core(overrides)?;
+    if let Some(clean_overrides) = clean_overrides {
+        clean_overrides.apply_to(&mut core_opts.clean)?;
+    }
+    let local_ocr = match ocr {
+        Some(gui_ocr) => {
+            let core = gui_ocr.to_core()?;
+            core_opts.no_split = gui_ocr.no_split;
+            Some(core)
+        }
+        None => None,
+    };
+    Ok((core_opts, local_ocr))
+}
+
+fn schedule_speculative_impl(
+    manager: &SpeculativeManager,
+    path: String,
+    options: GuiSplitOptions,
+    page_overrides: Option<BTreeMap<usize, String>>,
+    clean_overrides: Option<GuiCleanFileOverrides>,
+    ocr: Option<GuiOcrOptions>,
+    ai: Option<GuiAiOptions>,
+) -> Result<String, String> {
+    // AI provider settings are validated for parity but never used here:
+    // speculative work is strictly local (no network / no model downloads).
+    if let Some(ai_opts) = ai {
+        let _ = parse_gui_ai_provider(&ai_opts.provider)?;
+    }
+    let (core_opts, local_ocr) =
+        build_speculative_inputs(options, page_overrides, clean_overrides, ocr)?;
+    let path_buf = PathBuf::from(&path);
+    let key =
+        SpeculativeKey::new(&path_buf, &core_opts, local_ocr.as_ref()).map_err(format_gui_error)?;
+    let outcome = manager.schedule(key, move |cancel| {
+        let raw = std::fs::read(&path_buf).map_err(|source| PdfukeiError::Io {
+            path: path_buf.clone(),
+            source,
+        })?;
+        run_local_speculative_stage(raw, &core_opts, local_ocr.as_ref(), cancel)
+    });
+    Ok(match outcome {
+        ScheduleOutcome::Started => "started",
+        ScheduleOutcome::AlreadyRunning => "running",
+        ScheduleOutcome::AlreadyCached => "ready",
+    }
+    .to_string())
+}
+
+fn speculative_status_impl(
+    manager: &SpeculativeManager,
+    path: String,
+    options: GuiSplitOptions,
+    page_overrides: Option<BTreeMap<usize, String>>,
+    clean_overrides: Option<GuiCleanFileOverrides>,
+    ocr: Option<GuiOcrOptions>,
+) -> Result<String, String> {
+    let (core_opts, local_ocr) =
+        build_speculative_inputs(options, page_overrides, clean_overrides, ocr)?;
+    let path_buf = PathBuf::from(&path);
+    let key =
+        SpeculativeKey::new(&path_buf, &core_opts, local_ocr.as_ref()).map_err(format_gui_error)?;
+    Ok(match manager.status(&key) {
+        SpeculativeStatus::Missing => "missing",
+        SpeculativeStatus::Running => "running",
+        SpeculativeStatus::Ready => "ready",
+    }
+    .to_string())
+}
+
+#[tauri::command]
+fn schedule_speculative_job(
+    speculative: State<'_, SpeculativeState>,
+    path: String,
+    options: GuiSplitOptions,
+    page_overrides: Option<BTreeMap<usize, String>>,
+    clean_overrides: Option<GuiCleanFileOverrides>,
+    ocr: Option<GuiOcrOptions>,
+    ai: Option<GuiAiOptions>,
+) -> Result<String, String> {
+    schedule_speculative_impl(
+        &speculative.manager,
+        path,
+        options,
+        page_overrides,
+        clean_overrides,
+        ocr,
+        ai,
+    )
+}
+
+#[tauri::command]
+fn get_speculative_status(
+    speculative: State<'_, SpeculativeState>,
+    path: String,
+    options: GuiSplitOptions,
+    page_overrides: Option<BTreeMap<usize, String>>,
+    clean_overrides: Option<GuiCleanFileOverrides>,
+    ocr: Option<GuiOcrOptions>,
+) -> Result<String, String> {
+    speculative_status_impl(
+        &speculative.manager,
+        path,
+        options,
+        page_overrides,
+        clean_overrides,
+        ocr,
+    )
+}
+
+#[tauri::command]
+fn cancel_speculative_job(speculative: State<'_, SpeculativeState>, path: String) -> usize {
+    speculative.manager.cancel_and_remove_file(Path::new(&path))
+}
+
+#[tauri::command]
+fn cancel_speculative_job_all(speculative: State<'_, SpeculativeState>) {
+    speculative.manager.cancel_all_and_clear();
+}
+
 #[tauri::command]
 async fn render_cleaned_page_preview(
+    speculative: State<'_, SpeculativeState>,
     path: String,
     output_page_number: usize,
     options: GuiSplitOptions,
@@ -834,6 +975,7 @@ async fn render_cleaned_page_preview(
     max_width: Option<f32>,
 ) -> Result<PreviewResponse, String> {
     let target_w = max_width.unwrap_or(960.0);
+    let manager = Arc::clone(&speculative.manager);
     tauri::async_runtime::spawn_blocking(move || {
         let overrides = parse_page_overrides(page_overrides)?;
         let mut core_opts = options.to_core(overrides)?;
@@ -841,13 +983,21 @@ async fn render_cleaned_page_preview(
             clean_overrides.apply_to(&mut core_opts.clean)?;
         }
         let p = PathBuf::from(&path);
-        let rendered = pdfukei::preview::render_cleaned_page_preview_png(
-            &p,
-            output_page_number,
-            &core_opts,
-            target_w,
-        )
-        .map_err(|e| format!("{:#}", format_gui_error(e)))?;
+        // Reuse the speculative cache when a ready local result matches this
+        // split/clean configuration; otherwise compute just this one page.
+        let rendered = if let Ok(key) = SpeculativeKey::new(&p, &core_opts, None)
+            && let Some(cached) = manager.render_cached_preview(&key, output_page_number, target_w)
+        {
+            cached.map_err(|e| format!("{:#}", format_gui_error(e)))?
+        } else {
+            pdfukei::preview::render_cleaned_page_preview_png(
+                &p,
+                output_page_number,
+                &core_opts,
+                target_w,
+            )
+            .map_err(|e| format!("{:#}", format_gui_error(e)))?
+        };
         let b64 = BASE64.encode(&rendered.png_bytes);
         Ok(PreviewResponse {
             page_number: output_page_number,
@@ -874,6 +1024,7 @@ fn validate_batch_inputs(files: &[String]) -> Result<(), String> {
 #[tauri::command]
 async fn process_batch(
     app: AppHandle,
+    speculative: State<'_, SpeculativeState>,
     files: Vec<String>,
     output_dir: Option<String>,
     options: GuiSplitOptions,
@@ -899,6 +1050,7 @@ async fn process_batch(
         .map(PathBuf::from);
     let all_overrides = file_overrides.unwrap_or_default();
     let all_clean_overrides = clean_file_overrides.unwrap_or_default();
+    let speculative_manager = Arc::clone(&speculative.manager);
 
     tauri::async_runtime::spawn_blocking(move || {
         let total_files = files.len();
@@ -966,6 +1118,7 @@ async fn process_batch(
 
             match process_single_file(
                 &app,
+                &speculative_manager,
                 &input_path,
                 &file_str,
                 &file_name,
@@ -1140,6 +1293,7 @@ fn resolve_text_mode(
 #[allow(clippy::too_many_arguments)]
 fn process_single_file(
     app: &AppHandle,
+    speculative: &SpeculativeManager,
     input_path: &Path,
     file_str: &str,
     file_name: &str,
@@ -1155,9 +1309,13 @@ fn process_single_file(
     ocr_measurement: &mut Option<OcrMeasurement>,
 ) -> Result<FileSuccess, String> {
     let mut core_opts = core_opts;
-    if let Some(ocr_opts_gui) = ocr {
-        core_opts.no_split = ocr_opts_gui.no_split;
-    }
+    let local_ocr_options = match ocr {
+        Some(ocr_opts_gui) => {
+            core_opts.no_split = ocr_opts_gui.no_split;
+            Some(ocr_opts_gui.to_core()?)
+        }
+        None => None,
+    };
     let default_output = resolve_batch_output_path(input_path, out_dir);
 
     emit_progress(
@@ -1170,64 +1328,86 @@ fn process_single_file(
         format!("処理中 ({}/{}): {}", idx + 1, total_files, file_name),
     );
 
-    let raw = std::fs::read(input_path)
-        .map_err(|e| format!("入力ファイルを読み込めませんでした: {e}"))?;
+    // Reuse a ready speculative result or join an in-progress job for the
+    // same fingerprint; otherwise run the normal in-memory split.
+    let mut precomputed_ocr = None;
     let (mut doc, report) =
-        split_pdf_bytes(raw, &core_opts).map_err(|e| format!("{:#}", format_gui_error(e)))?;
+        match SpeculativeKey::new(input_path, &core_opts, local_ocr_options.as_ref())
+            .ok()
+            .and_then(|key| speculative.take_or_join(&key))
+        {
+            Some(Ok(result)) => {
+                precomputed_ocr = result.ocr;
+                (result.document, result.report)
+            }
+            _ => {
+                let raw = std::fs::read(input_path)
+                    .map_err(|e| format!("入力ファイルを読み込めませんでした: {e}"))?;
+                split_pdf_bytes(raw, &core_opts)
+                    .map_err(|e| format!("{:#}", format_gui_error(e)))?
+            }
+        };
 
     // OCR extraction + transparent-text embedding.
     let mut ocr_result = None;
-    if let Some(ocr_opts_gui) = ocr {
-        let ocr_options = ocr_opts_gui.to_core()?;
-        let app_handle = app.clone();
-        let file_label = file_name.to_string();
-        let mut backend = build_backend_with_progress(
-            &ocr_options,
-            Some(&|p: &ModelDownloadProgress| {
+    if ocr.is_some() {
+        let ocr_options = local_ocr_options
+            .as_ref()
+            .cloned()
+            .ok_or_else(|| "OCR options were not initialized".to_string())?;
+        let extracted = if let Some(precomputed) = precomputed_ocr.take() {
+            precomputed
+        } else {
+            let app_handle = app.clone();
+            let file_label = file_name.to_string();
+            let mut backend = build_backend_with_progress(
+                &ocr_options,
+                Some(&|p: &ModelDownloadProgress| {
+                    emit_progress_with_pages(
+                        &app_handle,
+                        idx,
+                        total_files,
+                        Some(model_download_units(p)),
+                        Some(MODEL_PROGRESS_UNITS),
+                        file_str,
+                        &file_label,
+                        "model",
+                        format_model_download_message(idx, total_files, p),
+                    );
+                }),
+            )
+            .map_err(format_gui_error)?;
+            let progress = |done: usize, total: usize| {
+                let message = if total_files > 1 {
+                    format!(
+                        "OCR処理中 ({}/{total_files}件・{done}/{total}ページ): {file_label}",
+                        idx + 1
+                    )
+                } else {
+                    format!("OCR処理中 ({done}/{total}ページ): {file_label}")
+                };
                 emit_progress_with_pages(
                     &app_handle,
                     idx,
                     total_files,
-                    Some(model_download_units(p)),
-                    Some(MODEL_PROGRESS_UNITS),
+                    Some(done),
+                    Some(total),
                     file_str,
                     &file_label,
-                    "model",
-                    format_model_download_message(idx, total_files, p),
+                    "ocr",
+                    message,
                 );
-            }),
-        )
-        .map_err(format_gui_error)?;
-        let progress = |done: usize, total: usize| {
-            let message = if total_files > 1 {
-                format!(
-                    "OCR処理中 ({}/{total_files}件・{done}/{total}ページ): {file_label}",
-                    idx + 1
-                )
-            } else {
-                format!("OCR処理中 ({done}/{total}ページ): {file_label}")
             };
-            emit_progress_with_pages(
-                &app_handle,
-                idx,
-                total_files,
-                Some(done),
-                Some(total),
-                file_str,
-                &file_label,
-                "ocr",
-                message,
-            );
+            extract_ocr_after_split(
+                &mut doc,
+                &report.output_layout,
+                &ocr_options,
+                &mut *backend,
+                Some(&progress),
+                ocr_measurement,
+            )
+            .map_err(|e| format!("{:#}", format_gui_error(e)))?
         };
-        let extracted = extract_ocr_after_split(
-            &mut doc,
-            &report.output_layout,
-            &ocr_options,
-            &mut *backend,
-            Some(&progress),
-            ocr_measurement,
-        )
-        .map_err(|e| format!("{:#}", format_gui_error(e)))?;
         embed_ocr_text_layer(
             &mut doc,
             &report.output_layout,
@@ -1702,6 +1882,9 @@ fn reveal_in_finder(path: &str) -> Result<(), String> {
 
 fn main() {
     tauri::Builder::default()
+        .manage(SpeculativeState {
+            manager: Arc::new(SpeculativeManager::new()),
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
@@ -1711,6 +1894,10 @@ fn main() {
             inspect_pdf_file,
             render_page_preview,
             render_cleaned_page_preview,
+            schedule_speculative_job,
+            get_speculative_status,
+            cancel_speculative_job,
+            cancel_speculative_job_all,
             process_batch,
             list_ocr_engines,
             suggest_metadata,
@@ -2993,5 +3180,162 @@ mod tests {
         let preview2 =
             pdfukei::preview::render_cleaned_page_preview_png(&input, 2, &core, 320.0).unwrap();
         assert!(preview2.png_bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+    }
+
+    #[test]
+    fn speculative_schedule_runs_locally_and_reuses_cache_for_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("spec.pdf");
+        write_inspect_parity_pdf(&input, false);
+        let manager = SpeculativeManager::new();
+        let path_str = input.to_string_lossy().to_string();
+        let options = GuiSplitOptions {
+            clean: GuiCleanOptions {
+                whiten: true,
+                clean_dpi: 72.0,
+                ..GuiCleanOptions::default()
+            },
+            ..default_gui_options()
+        };
+        let status = schedule_speculative_impl(
+            &manager,
+            path_str.clone(),
+            options.clone(),
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(status == "started" || status == "ready", "status={status}");
+
+        let mut ready = false;
+        for _ in 0..400 {
+            let st = speculative_status_impl(
+                &manager,
+                path_str.clone(),
+                options.clone(),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            if st == "ready" {
+                ready = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(ready, "speculative job must become ready");
+
+        // Cache hit returns ready immediately on re-schedule.
+        let again = schedule_speculative_impl(
+            &manager,
+            path_str.clone(),
+            options.clone(),
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(again, "ready");
+
+        // Cleaned preview path uses the cached speculative result.
+        let (core_opts, _) = build_speculative_inputs(options.clone(), None, None, None).unwrap();
+        let key = SpeculativeKey::new(&input, &core_opts, None).unwrap();
+        let preview = manager
+            .render_cached_preview(&key, 1, 400.0)
+            .expect("cached preview available")
+            .expect("png rendered");
+        assert!(preview.png_bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+
+        // Queue deletion / window close releases cached entries.
+        manager.cancel_and_remove_file(&input);
+        let st = speculative_status_impl(&manager, path_str, options, None, None, None).unwrap();
+        assert_eq!(st, "missing");
+    }
+
+    #[test]
+    fn speculative_schedule_never_connects_with_openai_compat_or_missing_ocr_model() {
+        use std::io::ErrorKind;
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("local.pdf");
+        write_inspect_parity_pdf(&input, false);
+        let manager = SpeculativeManager::new();
+        let options = default_gui_options();
+        let ocr = GuiOcrOptions {
+            engine: "orono-tiny".to_string(),
+            model: None,
+            min_score: 0.5,
+            no_split: false,
+            force_ocr: false,
+        };
+        // Point the model directory at a missing path so a download attempt
+        // would be required if the speculative job tried to fetch models.
+        let missing_dir = dir.path().join("missing-ocr-models");
+        let mut ocr_with_missing = ocr;
+        // `GuiOcrOptions` intentionally has no model_dir field (CLI-only), so
+        // verify the local readiness helper also returns false for an absent dir.
+        assert!(!pdfukei::speculative::ocr_model_ready_locally(
+            &OcrOptions {
+                engine: "orono-tiny".to_string(),
+                model_dir: Some(missing_dir),
+                ..Default::default()
+            }
+        ));
+
+        let ai = GuiAiOptions {
+            provider: "openai-compat".to_string(),
+            heuristic_refine: true,
+            apply_rename: false,
+            rename_overrides: None,
+            ai_base_url: Some(format!("http://{addr}/v1/")),
+            ai_model: Some("mock".to_string()),
+            ai_api_key_env: None,
+            ai_key_session: Some("dummy".to_string()),
+            ai_timeout_secs: Some(2),
+            ai_comm_log: None,
+        };
+        ocr_with_missing.no_split = false;
+        let path_str = input.to_string_lossy().to_string();
+        let status = schedule_speculative_impl(
+            &manager,
+            path_str.clone(),
+            options.clone(),
+            None,
+            None,
+            Some(ocr_with_missing),
+            Some(ai),
+        )
+        .unwrap();
+        assert!(status == "started" || status == "ready", "status={status}");
+        for _ in 0..400 {
+            if speculative_status_impl(
+                &manager,
+                path_str.clone(),
+                options.clone(),
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+                == "ready"
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        match listener.accept() {
+            Err(err) if err.kind() == ErrorKind::WouldBlock => {}
+            Ok((_stream, peer)) => panic!("unexpected connection from speculative job: {peer}"),
+            Err(other) => panic!("unexpected listener error: {other}"),
+        }
     }
 }

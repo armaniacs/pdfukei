@@ -20,6 +20,7 @@ pub const DESCRIPTOR: EngineDescriptor = EngineDescriptor {
     variants: &["small", "medium"],
     default_variant: "medium",
     build: build_backend,
+    build_local: build_backend_local,
 };
 
 fn build_backend(
@@ -29,6 +30,18 @@ fn build_backend(
 ) -> Result<Box<dyn OcrBackend>> {
     let variant: OcrModelVariant = variant.parse()?;
     let ctx = ModelStoreContext::from_process_env(options.model_dir.clone());
+    let resolved = resolve_model_paths_with_progress(variant, &ctx, progress)?;
+    Ok(Box::new(PureOnnxOcrBackend::from_resolved(&resolved)?))
+}
+
+fn build_backend_local(
+    options: &OcrOptions,
+    variant: &str,
+    progress: Option<ModelProgressFn<'_>>,
+) -> Result<Box<dyn OcrBackend>> {
+    let variant: OcrModelVariant = variant.parse()?;
+    let mut ctx = ModelStoreContext::from_process_env(options.model_dir.clone());
+    ctx.allow_download = false;
     let resolved = resolve_model_paths_with_progress(variant, &ctx, progress)?;
     Ok(Box::new(PureOnnxOcrBackend::from_resolved(&resolved)?))
 }

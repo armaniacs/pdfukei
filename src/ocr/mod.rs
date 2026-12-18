@@ -25,7 +25,10 @@ pub use model_store::{
     ResolvedModelPaths, resolve_model_paths,
 };
 pub use reading_order::{OcrRawLine, OcrTextLine, filter_and_sort_lines};
-pub use render::{DEFAULT_OCR_DPI, RenderedOcrPage, render_split_document_pages};
+pub use render::{
+    DEFAULT_OCR_DPI, RenderedOcrPage, render_split_document_pages,
+    render_split_document_pages_with_cancel,
+};
 pub use text_normalize::normalize_ocr_text;
 
 /// Default minimum CTC token confidence threshold (`[0.0, 1.0]`).
@@ -245,9 +248,44 @@ pub fn extract_ocr_on_split_document_with_progress<B: OcrBackend + ?Sized>(
     backend: &mut B,
     progress: Option<&dyn Fn(usize, usize)>,
 ) -> Result<OcrDocumentResult> {
+    extract_ocr_on_split_document_with_progress_and_cancel(
+        split_doc,
+        output_layout,
+        ocr_options,
+        backend,
+        progress,
+        None,
+    )
+}
+
+/// [`extract_ocr_on_split_document_with_progress`] with cooperative cancellation
+/// checked at page boundaries (rendering and per-page inference).
+pub fn extract_ocr_on_split_document_with_progress_and_cancel<B: OcrBackend + ?Sized>(
+    split_doc: &mut Document,
+    output_layout: &[OutputPageLayout],
+    ocr_options: &OcrOptions,
+    backend: &mut B,
+    progress: Option<&dyn Fn(usize, usize)>,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<OcrDocumentResult> {
     ocr_options.validate()?;
-    let rendered_pages = render_split_document_pages(split_doc, output_layout, ocr_options.dpi)?;
-    extract_ocr_on_rendered_pages(&rendered_pages, ocr_options, backend, progress)
+    check_ocr_cancel(cancel)?;
+    let rendered_pages =
+        render_split_document_pages_with_cancel(split_doc, output_layout, ocr_options.dpi, cancel)?;
+    extract_ocr_on_rendered_pages_with_cancel(
+        &rendered_pages,
+        ocr_options,
+        backend,
+        progress,
+        cancel,
+    )
+}
+
+fn check_ocr_cancel(cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<()> {
+    if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+        return Err(PdfukeiError::CleanCancelled);
+    }
+    Ok(())
 }
 
 fn push_ocr_page_result(
@@ -278,11 +316,25 @@ pub fn extract_ocr_on_rendered_pages<B: OcrBackend + ?Sized>(
     backend: &mut B,
     progress: Option<&dyn Fn(usize, usize)>,
 ) -> Result<OcrDocumentResult> {
+    extract_ocr_on_rendered_pages_with_cancel(rendered_pages, ocr_options, backend, progress, None)
+}
+
+/// [`extract_ocr_on_rendered_pages`] with cooperative cancellation checked at
+/// page boundaries.
+pub fn extract_ocr_on_rendered_pages_with_cancel<B: OcrBackend + ?Sized>(
+    rendered_pages: &[RenderedOcrPage],
+    ocr_options: &OcrOptions,
+    backend: &mut B,
+    progress: Option<&dyn Fn(usize, usize)>,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<OcrDocumentResult> {
     ocr_options.validate()?;
+    check_ocr_cancel(cancel)?;
 
     if let Some(first) = rendered_pages.first() {
         backend.warmup_once(first.width_px, first.height_px)?;
     }
+    check_ocr_cancel(cancel)?;
 
     let total = rendered_pages.len();
     let mut pages = Vec::with_capacity(total);
@@ -295,6 +347,7 @@ pub fn extract_ocr_on_rendered_pages<B: OcrBackend + ?Sized>(
         }
     });
     if let Some(batch) = batch {
+        check_ocr_cancel(cancel)?;
         let raw_pages = batch?;
         if raw_pages.len() != total {
             return Err(PdfukeiError::OcrInference(format!(
@@ -303,6 +356,7 @@ pub fn extract_ocr_on_rendered_pages<B: OcrBackend + ?Sized>(
             )));
         }
         for (page, raw_lines) in rendered_pages.iter().zip(raw_pages) {
+            check_ocr_cancel(cancel)?;
             push_ocr_page_result(
                 &mut pages,
                 &mut total_lines,
@@ -313,7 +367,9 @@ pub fn extract_ocr_on_rendered_pages<B: OcrBackend + ?Sized>(
         }
     } else {
         for (idx, page) in rendered_pages.iter().enumerate() {
+            check_ocr_cancel(cancel)?;
             let raw_lines = backend.recognize_image(&page.image)?;
+            check_ocr_cancel(cancel)?;
             push_ocr_page_result(
                 &mut pages,
                 &mut total_lines,

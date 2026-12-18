@@ -277,6 +277,10 @@ scoop install pdfukei/pdfukei-gui</code></pre>
             <h3>Before / After preview and per-page adjustments</h3>
             <p>Use the <strong>Before / After</strong> toggle above the preview to compare the original input page with the cleaned output page. In After view you can rotate just that page by 90° left or right, drag the four edges of the content box to adjust <code>content_box</code> in normalized top-left coordinates (minimum size 0.05), disable lossless cleanup for that page, or override its whitening mode (default / auto / gray / mono / off). Each change updates both the preview and the output PDF, and maps one-to-one to the CLI flags <code>--rotate-pages</code>, <code>--content-box</code>, <code>--no-clean-pages</code>, and <code>--clean-mode-pages</code>.</p>
           </div>
+          <div id="speculative-execution">
+            <h3>Background pre-computation (speculative execution)</h3>
+            <p>About 300ms after a PDF is inspected, and while settings stay unchanged, the app pre-computes local split and scan cleanup (plus local OCR when its model is already available) in the background and caches the result. Clicking 「分割を実行」 (Split) reuses a ready cache entry for an immediate atomic save, or joins an in-progress job instead of computing twice. Changing settings, page overrides, or removing a file from the queue cancels and discards the in-flight job immediately, then re-schedules after the debounce. External communication (OpenAI-compatible API or first-time OCR model downloads) is never speculated, and no files are created in the output folder before you press the run button. The cache is LRU-limited to 2 files / about 256MB and is released on file removal or window close. After previews also reuse the speculative cache.</p>
+          </div>
 </section>
 <section id="batch-metadata" class="guide-section">
 <h2>5. Batch and output</h2>

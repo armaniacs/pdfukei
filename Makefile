@@ -57,6 +57,7 @@ check: ## Run fmt check, clippy, JS, shell, Python and JSON syntax checks
 	node --test gui/tests/report.test.mjs
 	node --test gui/tests/settings.test.mjs
 	node --test gui/tests/clean_controls.test.mjs
+	node --test gui/tests/speculative.test.mjs
 	node --test gui/tests/ai_metadata.test.mjs
 	node --test gui/tests/queue.test.mjs
 	node --test gui/tests/overwrite.test.mjs
