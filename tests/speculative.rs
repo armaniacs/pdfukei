@@ -11,9 +11,9 @@ use lopdf::{Document, Object, Stream, dictionary};
 use pdfukei::clean::{CleanMode, CleanOptions, NormalizedRect, PageCleanOverride};
 use pdfukei::ocr::OcrOptions;
 use pdfukei::speculative::{
-    ScheduleOutcome, SpeculativeCache, SpeculativeKey, SpeculativeManager, SpeculativeResult,
-    SpeculativeStatus, compute_options_digest, empty_split_report, ocr_model_ready_locally,
-    run_local_speculative_stage, speculative_thread_count,
+    SPECULATIVE_MAX_BYTES, ScheduleOutcome, SpeculativeCache, SpeculativeKey, SpeculativeManager,
+    SpeculativeResult, SpeculativeStatus, compute_options_digest, empty_split_report,
+    ocr_model_ready_locally, run_local_speculative_stage, speculative_thread_count,
 };
 use pdfukei::splitter::{SplitOptions, split_pdf_bytes_with_cancel};
 
@@ -72,6 +72,123 @@ fn key_for(tag: u8) -> SpeculativeKey {
         1,
         [tag; 32],
     )
+}
+
+fn multi_page_pdf(pages: usize) -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let mut kids = Vec::new();
+    let ops = vec![
+        Operation::new("g", vec![Object::Real(0.1)]),
+        Operation::new(
+            "re",
+            vec![
+                Object::Real(40.0),
+                Object::Real(100.0),
+                Object::Real(200.0),
+                Object::Real(300.0),
+            ],
+        ),
+        Operation::new("f", vec![]),
+    ];
+    let content = Content { operations: ops }.encode().unwrap();
+    for _ in 0..pages {
+        let content_id = doc.add_object(Stream::new(dictionary! {}, content.clone()));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 400.into(), 600.into()],
+            "Contents" => content_id,
+            "Resources" => dictionary! {},
+        });
+        kids.push(Object::Reference(page_id));
+    }
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => kids,
+            "Count" => pages as i64,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog_id);
+    let mut out = Vec::new();
+    doc.save_to(&mut out).unwrap();
+    out
+}
+
+#[test]
+fn large_document_result_stays_cached_and_joinable_beyond_64_pages() {
+    let opts = SplitOptions {
+        no_split: true,
+        no_visual: true,
+        ..Default::default()
+    };
+    let result =
+        run_local_speculative_stage(multi_page_pdf(70), &opts, None, &AtomicBool::new(false))
+            .unwrap();
+    assert!(result.report.output_pages > 64);
+    assert!(
+        result.approx_bytes < SPECULATIVE_MAX_BYTES,
+        "realistic 70-page estimate must fit cache: {}",
+        result.approx_bytes
+    );
+    assert!(
+        result.approx_bytes < 70 * 4 * 1024 * 1024,
+        "estimate must not use flat 4MiB/page: {}",
+        result.approx_bytes
+    );
+
+    let manager = SpeculativeManager::new();
+    let key = key_for(30);
+    let outcome = manager.schedule(key.clone(), move |_| Ok(result));
+    assert_eq!(outcome, ScheduleOutcome::Started);
+    let joined = manager
+        .take_or_join(&key)
+        .expect("join large speculative job")
+        .expect("large result must not be evicted before join");
+    assert!(joined.report.output_pages > 64);
+    assert!(joined.approx_bytes < SPECULATIVE_MAX_BYTES);
+}
+
+#[test]
+fn oversized_single_result_is_returned_to_inflight_joiner_without_caching() {
+    let manager = Arc::new(SpeculativeManager::new());
+    let key = key_for(31);
+    let (started_tx, started_rx) = mpsc::channel::<()>();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let oversized = SPECULATIVE_MAX_BYTES + 1;
+    assert_eq!(
+        manager.schedule(key.clone(), move |_| {
+            started_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            Ok(dummy_result(oversized))
+        }),
+        ScheduleOutcome::Started
+    );
+    started_rx.recv().unwrap();
+
+    let mgr = Arc::clone(&manager);
+    let join_key = key.clone();
+    let (join_started_tx, join_started_rx) = mpsc::channel::<()>();
+    let joiner = std::thread::spawn(move || {
+        join_started_tx.send(()).unwrap();
+        mgr.take_or_join(&join_key)
+    });
+    join_started_rx.recv().unwrap();
+    std::thread::sleep(Duration::from_millis(30));
+    release_tx.send(()).unwrap();
+
+    let result = joiner
+        .join()
+        .unwrap()
+        .expect("joined oversized job")
+        .expect("oversized result must still reach joiner");
+    assert_eq!(result.approx_bytes, oversized);
+    assert_eq!(manager.cached_len(), 0);
+    assert!(manager.cached_bytes() <= SPECULATIVE_MAX_BYTES);
+    assert_eq!(manager.status(&key), SpeculativeStatus::Missing);
 }
 
 #[test]
@@ -273,8 +390,19 @@ fn manager_cancel_stops_running_job_and_removes_cached_entry() {
     });
     assert_eq!(outcome, ScheduleOutcome::Started);
     started_rx.recv().unwrap();
+    // Join while the job is still running so cancellation cannot race with
+    // the worker removing its running-map entry before take_or_join starts.
+    let mgr = Arc::clone(&manager);
+    let join_key = key.clone();
+    let (join_started_tx, join_started_rx) = mpsc::channel::<()>();
+    let joiner = std::thread::spawn(move || {
+        join_started_tx.send(()).unwrap();
+        mgr.take_or_join(&join_key)
+    });
+    join_started_rx.recv().unwrap();
+    std::thread::sleep(Duration::from_millis(30));
     assert!(manager.cancel(&key));
-    let joined = manager.take_or_join(&key).expect("join cancelled job");
+    let joined = joiner.join().unwrap().expect("join cancelled job");
     assert!(matches!(joined, Err(pdfukei::PdfukeiError::CleanCancelled)));
     assert_eq!(manager.cached_len(), 0);
 
