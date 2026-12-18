@@ -188,30 +188,43 @@ class TestMultiArchFormula(unittest.TestCase):
             self.assertEqual(cli["architecture"]["64bit"]["hash"], DIGESTS["windows-cli"])
 
 
+def _extract_job_block(text: str, job_name: str) -> str:
+    """Extract a top-level job YAML block indented by 2 spaces under `jobs:`."""
+    match = re.search(
+        rf"^  {re.escape(job_name)}:\n((?:(?:    .*|\s*)\n)*)",
+        text,
+        re.MULTILINE,
+    )
+    if not match:
+        raise AssertionError(f"job '{job_name}' not found in release workflow")
+    return match.group(1)
+
+
+def _parse_needs(job_block: str) -> list[str]:
+    match = re.search(r"^\s+needs:\s*\[([^\]]+)\]", job_block, re.MULTILINE)
+    if not match:
+        raise AssertionError("needs list not found in job block")
+    return [item.strip().strip("'\"") for item in match.group(1).split(",") if item.strip()]
+
+
 class TestReleaseWorkflowWiring(unittest.TestCase):
     def test_linux_and_intel_jobs_wired(self):
-        import yaml
+        workflow_text = RELEASE_YML.read_text(encoding="utf-8")
 
-        workflow = yaml.safe_load(RELEASE_YML.read_text(encoding="utf-8"))
-        jobs = workflow["jobs"]
-        self.assertIn("build-linux", jobs)
-
-        linux = jobs["build-linux"]
-        matrix = linux["strategy"]["matrix"]["include"]
-        targets = {entry["target"] for entry in matrix}
+        linux_block = _extract_job_block(workflow_text, "build-linux")
+        targets = set(re.findall(r"^\s+target:\s*(\S+)\s*$", linux_block, re.MULTILINE))
         self.assertIn("x86_64-unknown-linux-gnu", targets)
         self.assertIn("aarch64-unknown-linux-gnu", targets)
-        archives = {entry["archive"] for entry in matrix}
+        archives = set(re.findall(r"^\s+archive:\s*(\S+)\s*$", linux_block, re.MULTILINE))
         self.assertIn("pdfukei-cli-linux-x86_64.tar.gz", archives)
         self.assertIn("pdfukei-cli-linux-aarch64.tar.gz", archives)
 
-        macos_steps = " ".join(
-            str(step.get("run", "")) for step in jobs["build-macos"]["steps"]
-        )
-        self.assertIn("x86_64-apple-darwin", macos_steps)
-        self.assertIn("pdfukei-cli-macos-x86_64.tar.gz", macos_steps)
+        macos_block = _extract_job_block(workflow_text, "build-macos")
+        self.assertIn("x86_64-apple-darwin", macos_block)
+        self.assertIn("pdfukei-cli-macos-x86_64.tar.gz", macos_block)
 
-        publish_needs = jobs["publish-release"]["needs"]
+        publish_block = _extract_job_block(workflow_text, "publish-release")
+        publish_needs = _parse_needs(publish_block)
         self.assertIn("build-linux", publish_needs)
         self.assertIn("build-macos", publish_needs)
         self.assertIn("build-windows", publish_needs)
