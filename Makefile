@@ -5,12 +5,25 @@ BIN_DIR ?= $(HOME)/.local/bin
 APP_DIR ?= /Applications
 APP_NAME := pdfukei.app
 
-# Honor CARGO_TARGET_DIR / build.target-dir (e.g. shared ~/.cache/cargo-target); fall back to ./target
-TARGET_DIR := $(shell $(CARGO) metadata --format-version 1 --no-deps 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' 2>/dev/null)
-TARGET_DIR := $(if $(TARGET_DIR),$(TARGET_DIR),target)
+# Honor CARGO_TARGET_DIR / build.target-dir (lazily evaluated so check/test skip cargo metadata)
+TARGET_DIR = $(if $(_TARGET_DIR),$(_TARGET_DIR),target)
+_TARGET_DIR = $(shell $(CARGO) metadata --format-version 1 --no-deps 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' 2>/dev/null)
+
+TEST_RUNNER ?= auto
+RUN_NEXTEST_CHECK = $(CARGO) nextest --version >/dev/null 2>&1
+ifeq ($(TEST_RUNNER),nextest)
+  RUN_WORKSPACE_TESTS = $(CARGO) nextest run --workspace
+  RUN_E2E_CLI = $(CARGO) nextest run -p pdfukei --test e2e
+else ifeq ($(TEST_RUNNER),cargo-test)
+  RUN_WORKSPACE_TESTS = $(CARGO) test --workspace
+  RUN_E2E_CLI = $(CARGO) test -p pdfukei --test e2e
+else
+  RUN_WORKSPACE_TESTS = @if $(RUN_NEXTEST_CHECK); then $(CARGO) nextest run --workspace; else $(CARGO) test --workspace; fi
+  RUN_E2E_CLI = @if $(RUN_NEXTEST_CHECK); then $(CARGO) nextest run -p pdfukei --test e2e; else $(CARGO) test -p pdfukei --test e2e; fi
+endif
 
 .PHONY: help build build-cli build-gui release release-cli release-gui \
-	app run-gui icon fmt check test e2e e2e-cli e2e-gui e2e-real-apple ci \
+	app run-gui icon fmt check test e2e e2e-cli e2e-app e2e-gui e2e-real-apple ci \
 	install install-cli install-app uninstall clean
 
 help: ## Show available make targets
@@ -45,52 +58,34 @@ icon: ## Regenerate icon.png and icon.icns
 fmt: ## Format all Rust source files
 	$(CARGO) fmt --all
 
-check: ## Run fmt check, clippy, JS, shell, Python and JSON syntax checks
+check: ## Run fmt check, clippy, JS, shell, Python and JSON checks (no duplicates)
 	$(CARGO) fmt --all -- --check
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
-	node --check gui/dist/app.js
-	node --check gui/dist/report.js
-	node --check gui/dist/settings.js
-	node --check gui/dist/clean_controls.js
-	node --check gui/dist/ai_metadata.js
-	node --check gui/dist/queue.js
-	node --test gui/tests/report.test.mjs
-	node --test gui/tests/settings.test.mjs
-	node --test gui/tests/clean_controls.test.mjs
-	node --test gui/tests/speculative.test.mjs
-	node --test gui/tests/ai_metadata.test.mjs
-	node --test gui/tests/queue.test.mjs
-	node --test gui/tests/overwrite.test.mjs
-	node --test gui/tests/beta.test.mjs
-	node --test gui/tests/prune.test.mjs
-	node --test gui/tests/redact_hidden.test.mjs
-	node --test gui/tests/sidebar_ux.test.mjs
-	bash -n scripts/build-macos-app.sh
-	bash -n scripts/e2e-gui.sh
-	python3 -m py_compile scripts/render-package-manifests.py
-	python3 -m py_compile scripts/benchmark-ocr-release.py
-	python3 scripts/tests/test_render_package_manifests.py
-	python3 scripts/tests/test_stage_ocr_models.py
-	python3 scripts/tests/test_benchmark_ocr_release.py
-	python3 -m json.tool bucket/pdfukei.json >/dev/null
-	python3 -m json.tool bucket/pdfukei-gui.json >/dev/null
+	@for f in gui/dist/*.js; do node --check "$$f" || exit 1; done
+	node --test gui/tests/*.test.mjs
+	bash -n scripts/build-macos-app.sh scripts/e2e-gui.sh
+	python3 -m py_compile scripts/render-package-manifests.py scripts/benchmark-ocr-release.py
+	python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+	python3 -c 'import json; [json.load(open(p, encoding="utf-8")) for p in ("bucket/pdfukei.json", "bucket/pdfukei-gui.json")]'
 
-test: ## Run unit and integration tests across the workspace
-	$(CARGO) test --workspace
+test: ## Run all unit, integration, guard, E2E, and GUI backend tests once
+	$(RUN_WORKSPACE_TESTS)
 
-e2e: e2e-cli e2e-gui ## Run all E2E tests (CLI binary + GUI bundle)
+e2e: e2e-cli e2e-app ## Run CLI E2E harness and release macOS .app bundle verification
 
-e2e-cli: ## Run CLI binary E2E tests
-	$(CARGO) test -p pdfukei --test e2e_cli
+e2e-cli: ## Run CLI binary E2E harness alone
+	$(RUN_E2E_CLI)
 
-e2e-gui: ## Run GUI backend tests and verify macOS .app bundle
+e2e-app: ## Build release macOS .app bundle and verify bundle integrity
 	./scripts/e2e-gui.sh
 
-e2e-real-apple: ## Run opt-in Apple Intelligence E2E tests (macOS 26+ with Apple Intelligence)
-	PDFUKEI_TEST_REAL_APPLE=1 $(CARGO) test -p pdfukei --test e2e_ai_metadata e2e_explicit_apple_never_silently_falls_back
-	PDFUKEI_TEST_REAL_APPLE=1 $(CARGO) test -p pdfukei --test e2e_ai_provider e2e_auto_never_touches_the_network
+e2e-gui: e2e-app ## Alias for e2e-app
 
-ci: check test e2e ## Run full local CI pipeline
+e2e-real-apple: ## Run opt-in Apple Intelligence E2E tests (macOS 26+ with Apple Intelligence)
+	PDFUKEI_TEST_REAL_APPLE=1 $(CARGO) test -p pdfukei --test e2e e2e_ai_metadata::e2e_explicit_apple_never_silently_falls_back
+	PDFUKEI_TEST_REAL_APPLE=1 $(CARGO) test -p pdfukei --test e2e e2e_ai_provider::e2e_auto_never_touches_the_network
+
+ci: check test ## Run fast, zero-duplication local CI gate (use `make e2e-app` for release .app bundling)
 
 install: install-cli install-app ## Install CLI to BIN_DIR and .app to APP_DIR
 

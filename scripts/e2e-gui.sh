@@ -4,29 +4,18 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_BUNDLE="$ROOT_DIR/dist/pdfukei.app"
 
-echo "==> [GUI E2E 1/4] Checking frontend assets..."
+echo "==> [GUI Bundle 1/3] Checking frontend assets exist..."
 for f in index.html styles.css app.js settings.js clean_controls.js ai_metadata.js; do
   if [[ ! -s "$ROOT_DIR/gui/dist/$f" ]]; then
     echo "FAIL: missing or empty gui/dist/$f" >&2
     exit 1
   fi
 done
-node --check "$ROOT_DIR/gui/dist/app.js"
-node --check "$ROOT_DIR/gui/dist/settings.js"
-node --check "$ROOT_DIR/gui/dist/clean_controls.js"
-node --check "$ROOT_DIR/gui/dist/ai_metadata.js"
-node --test "$ROOT_DIR/gui/tests/settings.test.mjs"
-node --test "$ROOT_DIR/gui/tests/clean_controls.test.mjs"
-node --test "$ROOT_DIR/gui/tests/speculative.test.mjs"
-node --test "$ROOT_DIR/gui/tests/ai_metadata.test.mjs"
 
-echo "==> [GUI E2E 2/4] Running pdfukei-gui backend tests..."
-cargo test -p pdfukei-gui --manifest-path "$ROOT_DIR/Cargo.toml"
-
-echo "==> [GUI E2E 3/4] Building macOS .app bundle..."
+echo "==> [GUI Bundle 2/3] Building macOS .app bundle (release)..."
 "$ROOT_DIR/scripts/build-macos-app.sh"
 
-echo "==> [GUI E2E 4/4] Verifying .app bundle integrity..."
+echo "==> [GUI Bundle 3/3] Verifying .app bundle integrity..."
 PLIST="$APP_BUNDLE/Contents/Info.plist"
 EXEC_BIN="$APP_BUNDLE/Contents/MacOS/pdfukei"
 ICON_FILE="$APP_BUNDLE/Contents/Resources/icon.icns"
