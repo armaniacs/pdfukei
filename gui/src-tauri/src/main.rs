@@ -16,11 +16,15 @@ use pdfukei::ai::{
     AiProvider, MetadataSuggestion, OpenAiCompatRequest, SuggestionRequest, metadata_context,
     suggest_for_request,
 };
+use pdfukei::clean::{
+    CleanMode, CleanOptions, MarginMode, NormalizedRect, PageCleanModeOverride, PageCleanOverride,
+};
 use pdfukei::cli::{
     build_split_options, ensure_writable_output, file_name_of, find_duplicate_input,
     resolve_batch_output_path, resolve_renamed_output,
 };
 use pdfukei::detector::{DirectionMode, PageOverride};
+use pdfukei::geometry::Rotation;
 use pdfukei::ocr::engine::DEFAULT_ENGINE_ID;
 use pdfukei::ocr::measurement::OcrMeasurement;
 use pdfukei::ocr::{ModelDownloadProgress, OcrOptions, build_backend_with_progress};
@@ -89,6 +93,197 @@ struct OpenIssueResult {
     reason: Option<String>,
 }
 
+/// Per-output-page clean override sent from the GUI (`--content-box`,
+/// `--no-clean-pages`, `--clean-mode-pages` equivalents).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GuiCleanPageOverride {
+    #[serde(default)]
+    content_box: Option<[f64; 4]>,
+    #[serde(default)]
+    no_clean: bool,
+    #[serde(default)]
+    mode: Option<String>,
+}
+
+impl GuiCleanPageOverride {
+    fn to_core(&self, page: usize) -> Result<PageCleanOverride, String> {
+        if page == 0 {
+            return Err(format_gui_error(PdfukeiError::ZeroPageNumber {
+                flag: "clean_page_overrides",
+            }));
+        }
+        let content_box = match self.content_box {
+            Some([x0, y0, x1, y1]) => {
+                let rect = NormalizedRect { x0, y0, x1, y1 };
+                rect.validate().map_err(format_gui_error)?;
+                Some(rect)
+            }
+            None => None,
+        };
+        let mode = match self.mode.as_deref().map(str::trim) {
+            Some(s) if !s.is_empty() => {
+                Some(PageCleanModeOverride::from_str(s).map_err(format_gui_error)?)
+            }
+            _ => None,
+        };
+        Ok(PageCleanOverride {
+            content_box,
+            no_clean: self.no_clean,
+            mode,
+        })
+    }
+}
+
+/// Scan-cleanup settings sent from the GUI (CLI `--clean` family parity).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GuiCleanOptions {
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default)]
+    auto_rotate: bool,
+    #[serde(default)]
+    adaptive_gutter: bool,
+    #[serde(default = "default_margin_mode")]
+    margin_mode: String,
+    #[serde(default)]
+    whiten: bool,
+    #[serde(default = "default_whiten_strength")]
+    whiten_strength: f64,
+    #[serde(default)]
+    despeckle: bool,
+    #[serde(default = "default_clean_mode")]
+    clean_mode: String,
+    #[serde(default = "default_clean_dpi")]
+    clean_dpi: f32,
+    #[serde(default)]
+    rotate_pages: BTreeMap<usize, i64>,
+    #[serde(default)]
+    page_overrides: BTreeMap<usize, GuiCleanPageOverride>,
+}
+
+fn default_margin_mode() -> String {
+    "keep-size".to_string()
+}
+
+fn default_whiten_strength() -> f64 {
+    0.5
+}
+
+fn default_clean_mode() -> String {
+    "auto".to_string()
+}
+
+fn default_clean_dpi() -> f32 {
+    300.0
+}
+
+impl Default for GuiCleanOptions {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            auto_rotate: false,
+            adaptive_gutter: false,
+            margin_mode: default_margin_mode(),
+            whiten: false,
+            whiten_strength: default_whiten_strength(),
+            despeckle: false,
+            clean_mode: default_clean_mode(),
+            clean_dpi: default_clean_dpi(),
+            rotate_pages: BTreeMap::new(),
+            page_overrides: BTreeMap::new(),
+        }
+    }
+}
+
+impl GuiCleanOptions {
+    fn to_core(&self) -> Result<CleanOptions, String> {
+        let margin_mode =
+            MarginMode::from_str(self.margin_mode.trim()).map_err(format_gui_error)?;
+        let mode = CleanMode::from_str(self.clean_mode.trim()).map_err(format_gui_error)?;
+        let mut rotate_pages = BTreeMap::new();
+        for (&page, &deg) in &self.rotate_pages {
+            if page == 0 {
+                return Err(format_gui_error(PdfukeiError::ZeroPageNumber {
+                    flag: "--rotate-pages",
+                }));
+            }
+            if deg.rem_euclid(90) != 0 {
+                return Err(format_gui_error(PdfukeiError::InvalidRotatePageSpec(
+                    format!("{page}:{deg}"),
+                )));
+            }
+            rotate_pages.insert(page, Rotation::from_degrees(deg));
+        }
+        let mut page_overrides = BTreeMap::new();
+        for (&page, ov) in &self.page_overrides {
+            page_overrides.insert(page, ov.to_core(page)?);
+        }
+        let clean = CleanOptions {
+            auto_rotate: self.auto_rotate,
+            adaptive_gutter: self.adaptive_gutter,
+            // GUI `enabled` mirrors the CLI `--clean` shorthand.
+            deskew: self.enabled,
+            crop_border: self.enabled,
+            unify_margins: self.enabled,
+            margin_mode,
+            whiten: self.whiten,
+            whiten_strength: self.whiten_strength,
+            despeckle: self.despeckle,
+            mode,
+            dpi: self.clean_dpi,
+            rotate_pages,
+            page_overrides,
+        };
+        clean.validate().map_err(format_gui_error)?;
+        Ok(clean)
+    }
+}
+
+/// Per-file clean overrides (page rotations and per-output-page overrides).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GuiCleanFileOverrides {
+    #[serde(default)]
+    rotate_pages: BTreeMap<usize, i64>,
+    #[serde(default)]
+    page_overrides: BTreeMap<usize, GuiCleanPageOverride>,
+}
+
+impl GuiCleanFileOverrides {
+    fn apply_to(&self, clean: &mut CleanOptions) -> Result<(), String> {
+        for (&page, &deg) in &self.rotate_pages {
+            if page == 0 {
+                return Err(format_gui_error(PdfukeiError::ZeroPageNumber {
+                    flag: "--rotate-pages",
+                }));
+            }
+            if deg.rem_euclid(90) != 0 {
+                return Err(format_gui_error(PdfukeiError::InvalidRotatePageSpec(
+                    format!("{page}:{deg}"),
+                )));
+            }
+            clean.rotate_pages.insert(page, Rotation::from_degrees(deg));
+        }
+        for (&page, ov) in &self.page_overrides {
+            let core = ov.to_core(page)?;
+            let entry = clean.page_overrides.entry(page).or_default();
+            if core.content_box.is_some() {
+                entry.content_box = core.content_box;
+            }
+            if core.no_clean {
+                entry.no_clean = true;
+            }
+            if core.mode.is_some() {
+                entry.mode = core.mode;
+            }
+        }
+        clean.validate().map_err(format_gui_error)?;
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GuiSplitOptions {
@@ -104,6 +299,8 @@ struct GuiSplitOptions {
     prune_dropped_pages: bool,
     #[serde(default)]
     redact_hidden: bool,
+    #[serde(default)]
+    clean: GuiCleanOptions,
 }
 
 fn default_direction_mode() -> String {
@@ -412,7 +609,7 @@ impl GuiSplitOptions {
     ) -> Result<SplitOptions, String> {
         let direction_mode =
             DirectionMode::from_str(&self.direction_mode).map_err(format_gui_error)?;
-        build_split_options(
+        let mut options = build_split_options(
             direction_mode,
             self.ratio,
             self.overlap,
@@ -423,7 +620,10 @@ impl GuiSplitOptions {
             self.redact_hidden,
             page_overrides,
         )
-        .map_err(format_gui_error)
+        .map_err(format_gui_error)?;
+        options.clean = self.clean.to_core()?;
+        options.validate().map_err(format_gui_error)?;
+        Ok(options)
     }
 }
 
@@ -589,9 +789,13 @@ async fn inspect_pdf_file(
     path: String,
     options: GuiSplitOptions,
     page_overrides: Option<BTreeMap<usize, String>>,
+    clean_overrides: Option<GuiCleanFileOverrides>,
 ) -> Result<InspectResponseDto, String> {
     let overrides = parse_page_overrides(page_overrides)?;
-    let core_opts = options.to_core(overrides)?;
+    let mut core_opts = options.to_core(overrides)?;
+    if let Some(clean_overrides) = clean_overrides {
+        clean_overrides.apply_to(&mut core_opts.clean)?;
+    }
     tauri::async_runtime::spawn_blocking(move || inspect_pdf_impl(path, &core_opts))
         .await
         .map_err(|e| format!("Task join error: {e}"))?
@@ -620,6 +824,42 @@ async fn render_page_preview(
     .map_err(|e| format!("Task join error: {e}"))?
 }
 
+#[tauri::command]
+async fn render_cleaned_page_preview(
+    path: String,
+    output_page_number: usize,
+    options: GuiSplitOptions,
+    page_overrides: Option<BTreeMap<usize, String>>,
+    clean_overrides: Option<GuiCleanFileOverrides>,
+    max_width: Option<f32>,
+) -> Result<PreviewResponse, String> {
+    let target_w = max_width.unwrap_or(960.0);
+    tauri::async_runtime::spawn_blocking(move || {
+        let overrides = parse_page_overrides(page_overrides)?;
+        let mut core_opts = options.to_core(overrides)?;
+        if let Some(clean_overrides) = clean_overrides {
+            clean_overrides.apply_to(&mut core_opts.clean)?;
+        }
+        let p = PathBuf::from(&path);
+        let rendered = pdfukei::preview::render_cleaned_page_preview_png(
+            &p,
+            output_page_number,
+            &core_opts,
+            target_w,
+        )
+        .map_err(|e| format!("{:#}", format_gui_error(e)))?;
+        let b64 = BASE64.encode(&rendered.png_bytes);
+        Ok(PreviewResponse {
+            page_number: output_page_number,
+            width: rendered.width,
+            height: rendered.height,
+            data_url: format!("data:image/png;base64,{b64}"),
+        })
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
 /// Reject duplicate batch inputs with the same identity rule as the CLI
 /// (exact, relative/absolute, and symlink duplicates).
 fn validate_batch_inputs(files: &[String]) -> Result<(), String> {
@@ -638,6 +878,7 @@ async fn process_batch(
     output_dir: Option<String>,
     options: GuiSplitOptions,
     file_overrides: Option<BTreeMap<String, BTreeMap<usize, String>>>,
+    clean_file_overrides: Option<BTreeMap<String, GuiCleanFileOverrides>>,
     force: Option<bool>,
     ocr: Option<GuiOcrOptions>,
     ai: Option<GuiAiOptions>,
@@ -657,6 +898,7 @@ async fn process_batch(
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from);
     let all_overrides = file_overrides.unwrap_or_default();
+    let all_clean_overrides = clean_file_overrides.unwrap_or_default();
 
     tauri::async_runtime::spawn_blocking(move || {
         let total_files = files.len();
@@ -688,7 +930,7 @@ async fn process_batch(
                 }
             };
 
-            let core_opts = match options.to_core(per_file_ov) {
+            let mut core_opts = match options.to_core(per_file_ov) {
                 Ok(o) => o,
                 Err(err_msg) => {
                     failed += 1;
@@ -705,6 +947,22 @@ async fn process_batch(
                     continue;
                 }
             };
+            if let Some(clean_ov) = all_clean_overrides.get(&file_str)
+                && let Err(err_msg) = clean_ov.apply_to(&mut core_opts.clean)
+            {
+                failed += 1;
+                emit_progress(
+                    &app,
+                    idx,
+                    total_files,
+                    &file_str,
+                    &file_name,
+                    "error",
+                    format!("失敗: {file_name}: {err_msg}"),
+                );
+                results.push(FileProcessResult::failed(file_str, file_name, err_msg));
+                continue;
+            }
 
             match process_single_file(
                 &app,
@@ -1452,6 +1710,7 @@ fn main() {
             directory_exists,
             inspect_pdf_file,
             render_page_preview,
+            render_cleaned_page_preview,
             process_batch,
             list_ocr_engines,
             suggest_metadata,
@@ -1480,6 +1739,7 @@ mod tests {
             drop_blank_pages: true,
             prune_dropped_pages: false,
             redact_hidden: false,
+            clean: GuiCleanOptions::default(),
         };
         let core = valid
             .to_core(BTreeMap::new())
@@ -1547,6 +1807,7 @@ mod tests {
             drop_blank_pages: true,
             prune_dropped_pages: true,
             redact_hidden: true,
+            clean: GuiCleanOptions::default(),
         };
         let via_gui = gui.to_core(BTreeMap::new()).expect("valid options");
         let via_core = build_split_options(
@@ -1739,6 +2000,7 @@ mod tests {
             drop_blank_pages: true,
             prune_dropped_pages: false,
             redact_hidden: false,
+            clean: GuiCleanOptions::default(),
         }
     }
 
@@ -2541,5 +2803,195 @@ mod tests {
     #[test]
     fn homepage_url_pins_github_pages_destination() {
         assert_eq!(HOMEPAGE_URL, "https://armaniacs.github.io/pdfukei/");
+    }
+
+    #[test]
+    fn gui_clean_options_convert_to_core_clean_options_parity() {
+        let gui: GuiCleanOptions = serde_json::from_value(serde_json::json!({
+            "enabled": true,
+            "autoRotate": true,
+            "adaptiveGutter": true,
+            "marginMode": "a4",
+            "whiten": true,
+            "whitenStrength": 0.7,
+            "despeckle": true,
+            "cleanMode": "mono",
+            "cleanDpi": 200,
+            "rotatePages": { "1": 90, "3": -90 },
+            "pageOverrides": {
+                "2": {
+                    "contentBox": [0.1, 0.2, 0.9, 0.8],
+                    "noClean": false,
+                    "mode": "off"
+                }
+            }
+        }))
+        .expect("valid camelCase GuiCleanOptions");
+        let core = gui.to_core().expect("valid GUI clean options");
+        assert!(core.deskew && core.crop_border && core.unify_margins);
+        assert!(core.auto_rotate && core.adaptive_gutter);
+        assert_eq!(core.margin_mode, MarginMode::A4);
+        assert!(core.whiten && core.despeckle);
+        assert!((core.whiten_strength - 0.7).abs() < 1e-12);
+        assert_eq!(core.mode, CleanMode::Mono);
+        assert_eq!(core.dpi, 200.0);
+        assert_eq!(core.rotate_pages.get(&1), Some(&Rotation::Deg90));
+        assert_eq!(core.rotate_pages.get(&3), Some(&Rotation::Deg270));
+        let ov = core.page_overrides.get(&2).expect("page 2 override");
+        assert_eq!(
+            ov.content_box,
+            Some(NormalizedRect {
+                x0: 0.1,
+                y0: 0.2,
+                x1: 0.9,
+                y1: 0.8
+            })
+        );
+        assert!(!ov.no_clean);
+        assert_eq!(ov.mode, Some(PageCleanModeOverride::Off));
+    }
+
+    #[test]
+    fn gui_clean_options_reject_invalid_parameters() {
+        let base = GuiCleanOptions::default();
+        for bad in [
+            GuiCleanOptions {
+                whiten_strength: 1.5,
+                ..base.clone()
+            },
+            GuiCleanOptions {
+                whiten_strength: f64::NAN,
+                ..base.clone()
+            },
+            GuiCleanOptions {
+                clean_dpi: 20.0,
+                ..base.clone()
+            },
+            GuiCleanOptions {
+                clean_dpi: 700.0,
+                ..base.clone()
+            },
+            GuiCleanOptions {
+                margin_mode: "letter".to_string(),
+                ..base.clone()
+            },
+            GuiCleanOptions {
+                clean_mode: "color".to_string(),
+                ..base.clone()
+            },
+        ] {
+            assert!(bad.to_core().is_err());
+        }
+
+        let mut bad_rot = base.clone();
+        bad_rot.rotate_pages.insert(1, 45);
+        assert!(bad_rot.to_core().is_err());
+
+        let mut zero_rot = base.clone();
+        zero_rot.rotate_pages.insert(0, 90);
+        assert!(zero_rot.to_core().is_err());
+
+        let mut bad_box = base.clone();
+        bad_box.page_overrides.insert(
+            1,
+            GuiCleanPageOverride {
+                content_box: Some([0.8, 0.1, 0.2, 0.9]),
+                no_clean: false,
+                mode: None,
+            },
+        );
+        assert!(bad_box.to_core().is_err());
+
+        let mut zero_page = base;
+        zero_page
+            .page_overrides
+            .insert(0, GuiCleanPageOverride::default());
+        assert!(zero_page.to_core().is_err());
+    }
+
+    #[test]
+    fn gui_clean_file_overrides_apply_rotations_and_page_overrides() {
+        let mut core = GuiCleanOptions::default().to_core().unwrap();
+        let file_ov: GuiCleanFileOverrides = serde_json::from_value(serde_json::json!({
+            "rotatePages": { "2": 90 },
+            "pageOverrides": {
+                "1": { "noClean": true, "mode": "mono" },
+                "3": { "contentBox": [0.05, 0.05, 0.95, 0.95] }
+            }
+        }))
+        .unwrap();
+        file_ov.apply_to(&mut core).unwrap();
+        assert_eq!(core.rotate_pages.get(&2), Some(&Rotation::Deg90));
+        let p1 = core.page_overrides.get(&1).unwrap();
+        assert!(p1.no_clean);
+        assert_eq!(p1.mode, Some(PageCleanModeOverride::Mono));
+        let p3 = core.page_overrides.get(&3).unwrap();
+        assert!(p3.content_box.is_some());
+
+        let invalid: GuiCleanFileOverrides = serde_json::from_value(serde_json::json!({
+            "rotatePages": { "1": 30 }
+        }))
+        .unwrap();
+        assert!(invalid.apply_to(&mut core).is_err());
+    }
+
+    #[test]
+    fn render_cleaned_page_preview_returns_after_png_for_synthetic_pdf() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("synthetic.pdf");
+        write_inspect_parity_pdf(&input, false);
+
+        let options = GuiSplitOptions {
+            clean: GuiCleanOptions {
+                enabled: true,
+                whiten: false,
+                despeckle: false,
+                clean_dpi: 72.0,
+                ..GuiCleanOptions::default()
+            },
+            ..default_gui_options()
+        };
+        let mut core = options.to_core(BTreeMap::new()).unwrap();
+        let before = pdfukei::preview::render_page_preview_png(&input, 1, 480.0).unwrap();
+        let after =
+            pdfukei::preview::render_cleaned_page_preview_png(&input, 1, &core, 480.0).unwrap();
+        assert!(after.png_bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+        assert!(after.width > 0 && after.height > 0);
+        assert!(after.width <= 480);
+        assert_ne!(
+            before.png_bytes, after.png_bytes,
+            "After preview must reflect Layer 1 cleanup"
+        );
+
+        // Output page 2 (from split spread) is renderable too; out-of-range errors.
+        let out2 =
+            pdfukei::preview::render_cleaned_page_preview_png(&input, 2, &core, 480.0).unwrap();
+        assert!(out2.png_bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+        assert!(matches!(
+            pdfukei::preview::render_cleaned_page_preview_png(&input, 0, &core, 480.0),
+            Err(PdfukeiError::ZeroPageNumber { .. })
+        ));
+        assert!(matches!(
+            pdfukei::preview::render_cleaned_page_preview_png(&input, 99, &core, 480.0),
+            Err(PdfukeiError::PageOutOfRange { .. })
+        ));
+
+        // Layer 2 whitening + per-file page override also flows through.
+        core.clean.whiten = true;
+        core.clean.mode = CleanMode::Gray;
+        let file_ov = GuiCleanFileOverrides {
+            rotate_pages: BTreeMap::new(),
+            page_overrides: BTreeMap::from([(
+                2,
+                GuiCleanPageOverride {
+                    mode: Some("off".to_string()),
+                    ..Default::default()
+                },
+            )]),
+        };
+        file_ov.apply_to(&mut core.clean).unwrap();
+        let preview2 =
+            pdfukei::preview::render_cleaned_page_preview_png(&input, 2, &core, 320.0).unwrap();
+        assert!(preview2.png_bytes.starts_with(&[0x89, b'P', b'N', b'G']));
     }
 }

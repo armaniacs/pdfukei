@@ -27,12 +27,12 @@
 | 3 | [2026-12-18-03-feat-lossless-deskew-border-margins.md](archive/2026-12-18-03-feat-lossless-deskew-border-margins.md)（DONE） | 9（黒枠・傾き・余白不揃いに悩むほぼ全員） | 3（最大：完全無劣化 Layer 1 中核価値） | 0.85 | 4 | **5.7** | PBI-01, PBI-02 |
 | 4 | [2026-12-18-04-feat-background-whitening-color-gray.md](archive/2026-12-18-04-feat-background-whitening-color-gray.md)（DONE） | 9（印刷・iPad 向け白地化を求めるほぼ全員） | 3（最大：地図・赤字保護付き白地化） | 0.80 | 4 | **5.4** | PBI-03 |
 | 5 | [2026-12-18-05-feat-mono-ccitt-despeckle-overrides.md](archive/2026-12-18-05-feat-mono-ccitt-despeckle-overrides.md)（DONE） | 6（白黒軽量化・ゴミ除去・ページ個別指定） | 2（大：CCITT G4 超軽量化＋精密制御） | 0.85 | 2 | **5.1** | PBI-04 |
-| 6 | [2026-12-18-06-feat-gui-scan-cleanup-preview-overrides.md](2026-12-18-06-feat-gui-scan-cleanup-preview-overrides.md) | 8（デスクトップ GUI 利用者全般） | 3（最大：目視確認＋失敗ページ手直し） | 0.85 | 4 | **5.1** | PBI-03, PBI-04, PBI-05 |
+| 6 | [2026-12-18-06-feat-gui-scan-cleanup-preview-overrides.md](archive/2026-12-18-06-feat-gui-scan-cleanup-preview-overrides.md)（DONE） | 8（デスクトップ GUI 利用者全般） | 3（最大：目視確認＋失敗ページ手直し） | 0.85 | 4 | **5.1** | PBI-03, PBI-04, PBI-05 |
 | 7 | [2026-12-18-07-feat-gui-speculative-execution.md](2026-12-18-07-feat-gui-speculative-execution.md) | 8（GUI で AUTO 即実行する利用者） | 2（大：実行待ち時間短縮・プレビュー高速化） | 0.85 | 3 | **4.5** | PBI-06 |
 
 ## 実行順（最終）
 
-**01（DONE） → 02（DONE） → 03（DONE） → 04（DONE） → 05（DONE） → 06 → 07**
+**01（DONE） → 02（DONE） → 03（DONE） → 04（DONE） → 05（DONE） → 06（DONE） → 07**
 
 - 純 RICE 降順そのものが依存関係とも一致している（PBI-05 と PBI-06 は同点 `5.1` だが、`tests/architecture_guard.rs` の CLI-first パリティ不変条件 I5/I6 により CLI フラグとコア実装を先に確定させるため `05 → 06` とする）。
 - いずれの PBI も前段の型定義・パイプライン境界・CLI 契約の上に積み上がるため、原則直列 1 本ずつ実装し、各 PBI 完了ごとに `make ci`（`fmt` / `clippy -D warnings` / 全テスト / `cli_help_parity` / `docs_site` / `architecture_guard` / E2E）を全緑にして PR マージする。

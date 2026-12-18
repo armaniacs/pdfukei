@@ -270,8 +270,16 @@ scoop install pdfukei/pdfukei-gui</code></pre>
           </figure>
         </div>
 </section>
+<section id="scan-cleanup" class="guide-section">
+<h2>4. Scan cleanup (lossless cleanup and background whitening)</h2>
+          <p>The sidebar's <strong>スキャン清書</strong> (Scan cleanup) section lets you enable <strong>黒枠・傾き・余白を整える（無劣化）</strong> (fix black borders, skew, and margins losslessly) and <strong>背景を白地化する</strong> (whiten the background to reduce vignetting, spine shadows, gray paper, and bleed-through) independently. Under <strong>清書詳細設定</strong> (Detailed cleanup settings) you can adjust auto orientation (90°/270°), adaptive gutter detection, margin mode (keep-size / trim / a4 / b5), output color mode (auto / gray / mono), isolated-dust removal (--despeckle), whitening strength (0.0–1.0), and resolution (72–600 DPI).</p>
+          <div id="clean-preview">
+            <h3>Before / After preview and per-page adjustments</h3>
+            <p>Use the <strong>Before / After</strong> toggle above the preview to compare the original input page with the cleaned output page. In After view you can rotate just that page by 90° left or right, drag the four edges of the content box to adjust <code>content_box</code> in normalized top-left coordinates (minimum size 0.05), disable lossless cleanup for that page, or override its whitening mode (default / auto / gray / mono / off). Each change updates both the preview and the output PDF, and maps one-to-one to the CLI flags <code>--rotate-pages</code>, <code>--content-box</code>, <code>--no-clean-pages</code>, and <code>--clean-mode-pages</code>.</p>
+          </div>
+</section>
 <section id="batch-metadata" class="guide-section">
-<h2>4. Batch and output</h2>
+<h2>5. Batch and output</h2>
 
           <p>Queue multiple PDFs and click 「分割を実行」 (Split) to process them in one pass. While running, the bottom-left progress bar tracks per-file and per-page OCR progress (such as <code>OCR処理中 (8/16ページ)</code>) as well as AI metadata generation stages. Switch to the 「判定ログ」 (Logs) tab to inspect reading-order verdicts, per-page actions, OCR status, and AI proposals.</p>
 
@@ -299,7 +307,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 <p>If a same-named file already exists in the output folder, that file fails instead of being overwritten, to protect existing files. To replace it on purpose, turn on 「既存の出力ファイルを上書きする」 (Overwrite existing output files) before running (writing onto the input file itself is always refused). The overwrite switch is never saved and starts off at every launch.</p>
 </section>
 <section id="ocr-ai-metadata" class="guide-section">
-<h2>5. OCR &amp; AI assistance (Beta)</h2>
+<h2>6. OCR &amp; AI assistance (Beta)</h2>
 <p>The 「OCR・AI ベータ」 sidebar section adds offline Japanese transparent-text OCR and content-based filename, category, and summary proposals. Because these features are in beta, review recognized text and suggested metadata before finalizing.</p>
 
           <figure class="guide-shot">
@@ -453,7 +461,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
           </div>
 </section>
 <section id="troubleshooting" class="guide-section">
-<h2>6. Troubleshooting</h2>
+<h2>7. Troubleshooting</h2>
 <div class="spec-table-wrap"><table class="spec-table"><thead><tr>
 <th>Symptom</th>
 <th>What to do</th>

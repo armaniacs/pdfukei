@@ -162,6 +162,71 @@
           </form>
         </section>
 
+        <section class="sidebar-section options-section" id="scan-cleanup-section">
+          <div class="section-header">
+            <h2>スキャン清書</h2>
+            <button type="button" id="btn-reset-clean" class="text-action">初期値に戻す</button>
+          </div>
+
+          <label class="checkbox-row" for="opt-clean-enabled">
+            <input type="checkbox" id="opt-clean-enabled" />
+            <span>黒枠・傾き・余白を整える（無劣化）</span>
+          </label>
+
+          <label class="checkbox-row" for="opt-clean-whiten">
+            <input type="checkbox" id="opt-clean-whiten" />
+            <span>背景を白地化する（周辺減光・裏写り軽減）</span>
+          </label>
+
+          <details id="clean-advanced-options" class="advanced-options">
+            <summary class="advanced-options-summary">
+              <span class="advanced-options-title">清書詳細設定</span>
+            </summary>
+            <div class="advanced-options-body">
+              <label class="checkbox-row" for="opt-clean-auto-rotate">
+                <input type="checkbox" id="opt-clean-auto-rotate" />
+                <span>向きを自動統一（90°/270°）</span>
+              </label>
+              <label class="checkbox-row" for="opt-clean-adaptive-gutter">
+                <input type="checkbox" id="opt-clean-adaptive-gutter" />
+                <span>ノド位置を自動微調整</span>
+              </label>
+              <div class="field-row">
+                <label for="opt-clean-margin-mode">余白揃えモード</label>
+                <select id="opt-clean-margin-mode" class="text-input">
+                  <option value="keep-size" selected>keep-size（分割後サイズ中央値）</option>
+                  <option value="trim">trim（版面周囲へトリム）</option>
+                  <option value="a4">a4</option>
+                  <option value="b5">b5</option>
+                </select>
+              </div>
+              <div class="field-row">
+                <label for="opt-clean-mode">出力色モード</label>
+                <select id="opt-clean-mode" class="text-input">
+                  <option value="auto" selected>auto（無彩色はグレー・カラーはRGB）</option>
+                  <option value="gray">gray（グレースケール）</option>
+                  <option value="mono">mono（白黒CCITT G4）</option>
+                </select>
+              </div>
+              <label class="checkbox-row" for="opt-clean-despeckle">
+                <input type="checkbox" id="opt-clean-despeckle" />
+                <span>孤立したゴミを除去（句読点・濁点を保護）</span>
+              </label>
+              <div class="slider-row">
+                <div class="slider-label">
+                  <label for="opt-clean-whiten-strength">白地化の強さ</label>
+                  <output id="val-clean-whiten-strength" class="tabular-num" for="opt-clean-whiten-strength">0.50</output>
+                </div>
+                <input type="range" id="opt-clean-whiten-strength" min="0" max="1" step="0.05" value="0.5" />
+              </div>
+              <div class="field-row">
+                <label for="opt-clean-dpi">解像度（DPI）</label>
+                <input type="number" id="opt-clean-dpi" class="text-input" min="72" max="600" step="1" value="300" />
+              </div>
+            </div>
+          </details>
+        </section>
+
         <section class="sidebar-section options-section">
           <div class="section-header">
             <h2>OCR・AI <span class="beta-badge">ベータ</span></h2>
@@ -341,6 +406,42 @@
                 <span>単ページ</span>
               </label>
             </fieldset>
+
+            <fieldset id="preview-mode-group" class="segmented-control" aria-label="プレビュー表示">
+              <legend class="sr-only">プレビュー表示</legend>
+              <label>
+                <input type="radio" name="preview-mode" value="before" checked />
+                <span>Before</span>
+              </label>
+              <label>
+                <input type="radio" name="preview-mode" value="after" />
+                <span>After</span>
+              </label>
+            </fieldset>
+          </div>
+
+          <div id="clean-page-controls" class="clean-page-controls" hidden>
+            <div class="clean-page-rotate">
+              <span class="field-caption">このページの回転</span>
+              <button type="button" id="btn-clean-rotate-left" class="text-action">⟲ 90° 左</button>
+              <button type="button" id="btn-clean-rotate-right" class="text-action">⟳ 90° 右</button>
+              <span id="clean-rotation-label" class="clean-rotation-label tabular-num">0°</span>
+            </div>
+            <label class="checkbox-row" for="opt-clean-page-disable">
+              <input type="checkbox" id="opt-clean-page-disable" />
+              <span>このページの無劣化清書を無効化</span>
+            </label>
+            <div class="field-row">
+              <label for="opt-clean-page-mode">このページの白地化モード</label>
+              <select id="opt-clean-page-mode" class="text-input">
+                <option value="" selected>既定</option>
+                <option value="auto">auto</option>
+                <option value="gray">gray</option>
+                <option value="mono">mono</option>
+                <option value="off">オフ</option>
+              </select>
+            </div>
+            <button type="button" id="btn-clean-box-reset" class="text-action">版面枠をリセット</button>
           </div>
 
           <div id="page-verdict-banner" class="verdict-bar" hidden>
@@ -410,6 +511,14 @@
                 <div id="crop-mark-bottom" class="crop-mark crop-mark-bottom" aria-hidden="true"></div>
                 <span id="badge-left" class="side-label side-left tabular-num">出力 1・左</span>
                 <span id="badge-right" class="side-label side-right tabular-num">出力 2・右</span>
+              </div>
+              <div id="clean-box-overlay" class="clean-box-overlay" hidden>
+                <div id="clean-box-rect" class="clean-box-rect">
+                  <button type="button" class="clean-box-handle handle-top" data-edge="top" aria-label="版面枠の上辺をドラッグ"></button>
+                  <button type="button" class="clean-box-handle handle-bottom" data-edge="bottom" aria-label="版面枠の下辺をドラッグ"></button>
+                  <button type="button" class="clean-box-handle handle-left" data-edge="left" aria-label="版面枠の左辺をドラッグ"></button>
+                  <button type="button" class="clean-box-handle handle-right" data-edge="right" aria-label="版面枠の右辺をドラッグ"></button>
+                </div>
               </div>
             </div>
           </div>
