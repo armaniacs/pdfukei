@@ -107,8 +107,10 @@ pdfukei [OPTIONS] <INPUT>...
 | `--clean-dpi <DPI>` | `300` | Layer 2 ラスタライズ上限 DPI（正の有限値、範囲 `72..=600`、長辺上限 4200px で過剰拡大を抑制） |
 | `--despeckle` | `false` | 300 DPI 換算で外形 3×3 px 以下の完全孤立した黒点ゴミのみを除去する保守的デスペックル（句読点・濁点・ルビは近傍に字画があるため保護） |
 | `--clean-mode-pages <P:MODE,...>` | (なし) | カンマ区切り 1 始まりの出力ページ番号ごとの Layer 2 モード上書き（`auto` / `gray` / `mono` / `off`。`off` はそのページのみ Layer 2 をスキップし、`--redact-hidden` 併用時は Step 2 で非表示側を除去） |
+| `--dewarp` | `false` | 150 DPI 解析画像からページ上下端エッジ追跡および縦書き/横書き日本語文字行曲線トレースによりノド湾曲・カメラ台形パースを自動推定して平坦化（曲率・パースがしきい値未満の平坦ページ・解答枠ページ・白紙ページは再エンコードせず無劣化保持。`--dry-run --format json` で推定メッシュと `dewarp_status` / `dewarp_curvature` / `dewarp_mesh` を出力） |
+| `--dewarp-pages <P:MODE,...>` | (なし) | カンマ区切り 1 始まりの出力ページ番号ごとの自動湾曲補正上書き（`auto` / `off`。手動 `--dewarp-mesh` は `auto` より優先、`off` はそのページの湾曲補正のみスキップ） |
 | `--dewarp-mesh <P:SPEC>` | (なし) | 出力ページ単位の手動円筒曲面メッシュ指定（`<P:top x0,y0,...|bot x0,y0,...[|depth]>`、左上原点正規化座標 `[0,1]^2`、`;` 区切りまたは複数回指定可。対象ページのみ純 Rust Catmull-Rom で湾曲補正し、対象外ページは無劣化維持） |
-| `--dewarp-depth <FLOAT>` | `2.0` | `--dewarp-mesh` でページ個別の `depth` を省略した際に使う円筒曲面の奥行き係数（範囲 `0.5..=5.0`） |
+| `--dewarp-depth <FLOAT>` | `2.0` | `--dewarp` および `--dewarp-mesh`（ページ個別の `depth` 省略時）で使う円筒曲面の奥行き係数（範囲 `0.5..=5.0`） |
 | `--no-split` | `false` | 見開きの自動分割を行わず単ページ維持（単ページスキャンの OCR 用） |
 | `--ocr` | `false` | オンデバイス日本語 OCR を各出力ページに実行（エンジンは `--ocr-engine`。`--dry-run --format json` で抽出結果を確認可） |
 | `--ocr-engine <ID>` | `orono-tiny`（推奨） | OCR エンジン ID。`orono-tiny` は縦書き・横書き混在向けの既定エンジン（環境変数 `PDFUKEI_OCR_ENGINE` でも指定可。一覧は `--list-ocr-engines`） |

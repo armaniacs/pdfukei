@@ -1284,3 +1284,129 @@ fn cli_dewarp_mesh_dry_run_json_writes_output_and_rejects_invalid_specs() {
         assert!(!bad_out.exists());
     }
 }
+
+#[test]
+fn cli_auto_dewarp_json_overrides_pipeline_and_invalid_specs() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("in.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    // 1. --dewarp --dry-run --format json exposes dewarp telemetry fields.
+    let dry = Command::new(pdfukei_bin())
+        .args([
+            "--dewarp",
+            "--clean-dpi",
+            "100",
+            "--dry-run",
+            "--format",
+            "json",
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run auto dewarp dry-run json");
+    assert!(
+        dry.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&dry.stdout).expect("valid dry-run json");
+    assert_eq!(json["clean"]["layer2_enabled"], true);
+    let pages = json["clean"]["pages"].as_array().unwrap();
+    assert_eq!(pages.len(), 4);
+    for page in pages {
+        assert!(
+            matches!(
+                page["dewarp_status"].as_str(),
+                Some("applied" | "flat_skipped")
+            ),
+            "unexpected dewarp_status: {page}"
+        );
+        assert!(
+            page["dewarp_curvature"].is_number(),
+            "missing curvature: {page}"
+        );
+        let mesh = page["dewarp_mesh"]
+            .as_object()
+            .expect("missing dewarp_mesh");
+        assert!(mesh.contains_key("top_pts"));
+        assert!(mesh.contains_key("bottom_pts"));
+        assert!(mesh.contains_key("depth_perception"));
+    }
+
+    // 2. --dewarp --dewarp-pages 2:off skips page 2 explicitly.
+    let dry_off = Command::new(pdfukei_bin())
+        .args([
+            "--dewarp",
+            "--dewarp-pages",
+            "2:off",
+            "--clean-dpi",
+            "100",
+            "--dry-run",
+            "--format",
+            "json",
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run auto dewarp page-off dry-run json");
+    assert!(
+        dry_off.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&dry_off.stderr)
+    );
+    let json_off: serde_json::Value =
+        serde_json::from_slice(&dry_off.stdout).expect("valid dry-run json");
+    assert_eq!(json_off["clean"]["pages"][1]["dewarp_status"], "skipped");
+    assert!(json_off["clean"]["pages"][1].get("dewarp_mesh").is_none());
+
+    // 3. Full pipeline: --dewarp --clean --whiten --ocr with synthetic offline model.
+    let model_dir = dir.path().join("ppocrv6_small");
+    crate::common::ocr_model::write_synthetic_ppocrv6_dir(&model_dir);
+    let out_pdf = dir.path().join("out_auto_dewarp_ocr.pdf");
+    let run = Command::new(pdfukei_bin())
+        .env_remove("PDFUKEI_OCR_ENGINE")
+        .args([
+            "--dewarp",
+            "--clean",
+            "--whiten",
+            "--clean-dpi",
+            "100",
+            "--ocr",
+            "--ocr-engine",
+            "pp-ocrv6",
+            "--ocr-model",
+            "small",
+            "--ocr-model-dir",
+            model_dir.to_str().unwrap(),
+            "-o",
+            out_pdf.to_str().unwrap(),
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run auto dewarp + clean + whiten + ocr");
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(out_pdf.exists());
+    let doc = Document::load(&out_pdf).unwrap();
+    assert_eq!(doc.get_pages().len(), 4);
+
+    // 4. Invalid --dewarp-pages specs fail cleanly without creating output.
+    for (idx, bad_spec) in ["0:off", "1:bad", "1:auto,1:off"].iter().enumerate() {
+        let bad_out = dir.path().join(format!("bad_dewarp_page_{idx}.pdf"));
+        let out = Command::new(pdfukei_bin())
+            .args([
+                "--dewarp",
+                "--dewarp-pages",
+                bad_spec,
+                "-o",
+                bad_out.to_str().unwrap(),
+                input.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "expected failure for `{bad_spec}`");
+        assert!(!bad_out.exists());
+    }
+}

@@ -11,7 +11,9 @@ use hayro::hayro_syntax::Pdf;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, ObjectId, Stream, dictionary};
-use pdfukei::clean::{CleanOptions, DewarpMesh, DewarpStatus, MarginMode, PageCleanOverride};
+use pdfukei::clean::{
+    CleanOptions, DewarpMesh, DewarpStatus, MarginMode, PageCleanOverride, PageDewarpOverride,
+};
 use pdfukei::error::PdfukeiError;
 use pdfukei::geometry::{PdfRect, Rotation};
 use pdfukei::ocr::render::rgba_premul_to_rgb_on_white;
@@ -144,9 +146,29 @@ fn first_image_xobject_id(doc: &Document, page_id: ObjectId) -> ObjectId {
 }
 
 fn first_image_xobject_sha256(doc: &Document, page_id: ObjectId) -> Vec<u8> {
-    let img_id = first_image_xobject_id(doc, page_id);
-    let stream = doc.get_object(img_id).unwrap().as_stream().unwrap();
-    Sha256::digest(&stream.content).to_vec()
+    let mut obj_id = first_image_xobject_id(doc, page_id);
+    loop {
+        let stream = doc.get_object(obj_id).unwrap().as_stream().unwrap();
+        let is_form = stream
+            .dict
+            .get(b"Subtype")
+            .and_then(|o| o.as_name())
+            .is_ok_and(|n| n == b"Form");
+        if !is_form {
+            return Sha256::digest(&stream.content).to_vec();
+        }
+        let res = match stream.dict.get(b"Resources").unwrap() {
+            Object::Reference(id) => doc.get_dictionary(*id).unwrap(),
+            Object::Dictionary(d) => d,
+            other => panic!("unexpected Form Resources: {other:?}"),
+        };
+        let xobjs = match res.get(b"XObject").unwrap() {
+            Object::Reference(id) => doc.get_dictionary(*id).unwrap(),
+            Object::Dictionary(d) => d,
+            other => panic!("unexpected Form XObject: {other:?}"),
+        };
+        obj_id = xobjs.iter().next().unwrap().1.as_reference().unwrap();
+    }
 }
 
 /// Independent 3D pinhole projection of a cylindrical book page bent away into
@@ -787,4 +809,561 @@ fn clean_options_rejects_invalid_dewarp_depth_and_mesh() {
         bad_depth.validate(),
         Err(PdfukeiError::InvalidDewarpDepth(_))
     ));
+}
+
+// ---------------------------------------------------------------------------
+// PBI-32: Automatic curve estimation, safety guards & lossless fallback tests
+// ---------------------------------------------------------------------------
+
+/// 3D pinhole projection helper matching PBI-30 spike recipes.
+/// `curl_deg`: max spine bending angle (0 = flat).
+/// `right_gutter`: true bends the right edge away (vertical Japanese books).
+/// `pitch_deg` / `yaw_deg` / `roll_deg`: camera perspective angles.
+#[derive(Clone, Copy)]
+struct SheetProjection {
+    curl_deg: f64,
+    decay: f64,
+    right_gutter: bool,
+    pitch_deg: f64,
+    yaw_deg: f64,
+    roll_deg: f64,
+    scale: f64,
+}
+
+fn project_3d_sheet(u: f64, v: f64, p: SheetProjection) -> (f64, f64) {
+    let steps = 200usize;
+    let uu = if p.right_gutter { 1.0 - u } else { u };
+    let ds = 1.0 / (steps as f64);
+    let mut x = -0.5;
+    let mut z = 0.0;
+    let target_i = (uu.clamp(0.0, 1.0) * steps as f64).round() as usize;
+    for i in 0..target_i {
+        let s = (i as f64) * ds;
+        let rad = (p.curl_deg * (-s / p.decay).exp()).to_radians();
+        x += rad.cos() * ds;
+        z += rad.sin() * ds;
+    }
+    if p.right_gutter {
+        x = -x;
+    }
+    let y = v - 0.5;
+    // Rotate by roll (Z), yaw (Y), pitch (X).
+    let (sr, cr) = p.roll_deg.to_radians().sin_cos();
+    let xr = x * cr - y * sr;
+    let yr = x * sr + y * cr;
+    let (sy, cy) = p.yaw_deg.to_radians().sin_cos();
+    let xy = xr * cy + z * sy;
+    let zy = -xr * sy + z * cy;
+    let (sp, cp) = p.pitch_deg.to_radians().sin_cos();
+    let yp = yr * cp - zy * sp;
+    let zp = yr * sp + zy * cp;
+
+    let z_cam = 2.6 + zp;
+    let f = 2.6 * p.scale;
+    let px = 0.5 + (xy * f) / z_cam;
+    let py = 0.5 + (yp * f) / z_cam;
+    (px, py)
+}
+
+fn paint_dot_rgb(rgb: &mut [u8], w: u32, h: u32, cx: f64, cy: f64, r: f64, color: [u8; 3]) {
+    let x0 = (cx - r).floor().max(0.0) as isize;
+    let x1 = (cx + r).ceil().min(f64::from(w - 1)) as isize;
+    let y0 = (cy - r).floor().max(0.0) as isize;
+    let y1 = (cy + r).ceil().min(f64::from(h - 1)) as isize;
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let dx = x as f64 - cx;
+            let dy = y as f64 - cy;
+            if dx * dx + dy * dy <= r * r {
+                let i = (y as usize * w as usize + x as usize) * 3;
+                rgb[i] = rgb[i].min(color[0]);
+                rgb[i + 1] = rgb[i + 1].min(color[1]);
+                rgb[i + 2] = rgb[i + 2].min(color[2]);
+            }
+        }
+    }
+}
+
+/// Case 1: Horizontal left-gutter curl with interior ruled lines + ticks.
+fn synthesize_case1_horizontal_gutter(w: u32, h: u32, curl_deg: f64, roll_deg: f64) -> Vec<u8> {
+    let mut rgb = vec![248u8; (w * h * 3) as usize];
+    for row in 0..16 {
+        let v = 0.08 + (row as f64) * 0.056;
+        for step in 0..=480 {
+            let u = 0.06 + 0.88 * (step as f64 / 480.0);
+            if row % 2 == 1 && (step / 6) % 4 == 3 {
+                continue;
+            }
+            let (px, py) = project_3d_sheet(
+                u,
+                v,
+                SheetProjection {
+                    curl_deg,
+                    decay: 0.24,
+                    right_gutter: false,
+                    pitch_deg: 16.0,
+                    yaw_deg: 0.0,
+                    roll_deg,
+                    scale: 0.94,
+                },
+            );
+            paint_dot_rgb(
+                &mut rgb,
+                w,
+                h,
+                px * f64::from(w),
+                py * f64::from(h),
+                1.4,
+                [24, 24, 24],
+            );
+        }
+    }
+    rgb
+}
+
+/// Case 2b: Vertical Japanese right-gutter curl with NO horizontal frame rules.
+fn synthesize_case2b_vertical_no_rules(w: u32, h: u32) -> Vec<u8> {
+    let mut rgb = vec![248u8; (w * h * 3) as usize];
+    for col in 0..14 {
+        let u = 0.09 + (col as f64) * 0.062;
+        for step in 0..=140 {
+            if step % 4 == 3 {
+                continue;
+            }
+            let v = 0.12 + 0.76 * (step as f64 / 140.0);
+            let (px, py) = project_3d_sheet(
+                u,
+                v,
+                SheetProjection {
+                    curl_deg: 55.0,
+                    decay: 0.24,
+                    right_gutter: true,
+                    pitch_deg: 16.0,
+                    yaw_deg: 0.0,
+                    roll_deg: 0.0,
+                    scale: 0.94,
+                },
+            );
+            paint_dot_rgb(
+                &mut rgb,
+                w,
+                h,
+                px * f64::from(w),
+                py * f64::from(h),
+                1.9,
+                [24, 24, 24],
+            );
+        }
+    }
+    rgb
+}
+
+/// Case 3: Smartphone-photographed dark-surround trapezoid + cylindrical curl.
+fn synthesize_case3_photo_trapezoid_curl(w: u32, h: u32) -> Vec<u8> {
+    let mut rgb = vec![34u8; (w * h * 3) as usize];
+    let grid = 80usize;
+    // Project dense sheet points to fill paper interior cleanly (inverse lookup via bounding scan).
+    // Here we directly map normalized paper quad bounds using the exact same projection curve.
+    for y in 0..h {
+        let yn = f64::from(y) / f64::from(h);
+        let xl = 0.13 - 0.04 * yn;
+        let xr = 0.87 + 0.04 * yn;
+        for x in 0..w {
+            let xn = f64::from(x) / f64::from(w);
+            if xn >= xl && xn <= xr {
+                let s = (xn - xl) / (xr - xl);
+                let arch = 0.032 * (std::f64::consts::PI * s).sin();
+                let yt = 0.09 - arch;
+                let yb = 0.91 + arch;
+                if yn >= yt && yn <= yb {
+                    let i = ((y * w + x) * 3) as usize;
+                    rgb[i] = 242;
+                    rgb[i + 1] = 242;
+                    rgb[i + 2] = 240;
+                }
+            }
+        }
+    }
+    // Draw horizontal ruled lines following the exact same warped paper surface.
+    for &rv in &[0.15, 0.32, 0.50, 0.68, 0.85] {
+        for step in 0..=(grid * 6) {
+            let s = 0.05 + 0.90 * (step as f64 / (grid * 6) as f64);
+            let arch = 0.032 * (std::f64::consts::PI * s).sin();
+            let yt = 0.09 - arch;
+            let yb = 0.91 + arch;
+            let yn = yt + rv * (yb - yt);
+            let xl = 0.13 - 0.04 * yn;
+            let xr = 0.87 + 0.04 * yn;
+            let xn = xl + s * (xr - xl);
+            paint_dot_rgb(
+                &mut rgb,
+                w,
+                h,
+                xn * f64::from(w),
+                yn * f64::from(h),
+                1.4,
+                [22, 22, 22],
+            );
+        }
+    }
+    rgb
+}
+
+/// Case 5: Flat exam answer sheet with outer border and 5x6 grid.
+fn synthesize_case5_exam_grid(w: u32, h: u32) -> Vec<u8> {
+    let mut rgb = vec![250u8; (w * h * 3) as usize];
+    let x0 = (f64::from(w) * 0.08) as usize;
+    let x1 = (f64::from(w) * 0.92) as usize;
+    let y0 = (f64::from(h) * 0.08) as usize;
+    let y1 = (f64::from(h) * 0.92) as usize;
+    for row in 0..=6 {
+        let y = y0 + (y1 - y0) * row / 6;
+        for dy in 0..3 {
+            for x in x0..=x1 {
+                let i = (((y + dy).min(h as usize - 1)) * w as usize + x) * 3;
+                rgb[i] = 20;
+                rgb[i + 1] = 20;
+                rgb[i + 2] = 20;
+            }
+        }
+    }
+    for col in 0..=5 {
+        let x = x0 + (x1 - x0) * col / 5;
+        for dx in 0..3 {
+            for y in y0..=y1 {
+                let i = (y * w as usize + (x + dx).min(w as usize - 1)) * 3;
+                rgb[i] = 20;
+                rgb[i + 1] = 20;
+                rgb[i + 2] = 20;
+            }
+        }
+    }
+    rgb
+}
+
+/// Case 6: Blank page with smooth radial vignette gradient.
+fn synthesize_case6_blank_gradient(w: u32, h: u32) -> Vec<u8> {
+    let mut rgb = vec![245u8; (w * h * 3) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let dx = f64::from(x) / f64::from(w) - 0.5;
+            let dy = f64::from(y) / f64::from(h) - 0.5;
+            let v = (248.0 - 45.0 * (dx * dx + dy * dy).sqrt()).clamp(0.0, 255.0) as u8;
+            let i = ((y * w + x) * 3) as usize;
+            rgb[i] = v;
+            rgb[i + 1] = v;
+            rgb[i + 2] = v;
+        }
+    }
+    rgb
+}
+
+#[test]
+fn auto_dewarp_mixed_horizontal_vertical_and_flat_preserves_flat_sha256() {
+    let (w, h) = (500u32, 700u32);
+    let p1_horiz = synthesize_case1_horizontal_gutter(w, h, 55.0, 0.0);
+    let p2_vert = synthesize_case2b_vertical_no_rules(w, h);
+    let p3_flat = synthesize_case1_horizontal_gutter(w, h, 0.0, 0.0);
+
+    let pdf_bytes = two_image_pages_pdf(
+        &[
+            (w, h, &p1_horiz, 250.0, 350.0),
+            (w, h, &p2_vert, 250.0, 350.0),
+            (w, h, &p3_flat, 250.0, 350.0),
+        ],
+        Rotation::Deg0,
+    );
+    let orig_doc = Document::load_mem(&pdf_bytes).unwrap();
+    let orig_pages: Vec<ObjectId> = orig_doc.get_pages().into_values().collect();
+    let orig_p3_sha = first_image_xobject_sha256(&orig_doc, orig_pages[2]);
+
+    let opts = SplitOptions {
+        no_split: true,
+        clean: CleanOptions {
+            dewarp: true,
+            dpi: 120.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let (mut out_doc, report) = split_pdf_bytes_with_cancel(pdf_bytes, &opts, None).unwrap();
+    let clean = report.clean.expect("clean report");
+    assert_eq!(
+        clean.summary.pages[0].dewarp_status,
+        Some(DewarpStatus::Applied)
+    );
+    assert_eq!(
+        clean.summary.pages[1].dewarp_status,
+        Some(DewarpStatus::Applied)
+    );
+    assert_eq!(
+        clean.summary.pages[2].dewarp_status,
+        Some(DewarpStatus::FlatSkipped)
+    );
+    assert!(clean.summary.pages[0].dewarp_curvature.unwrap() >= 0.0045);
+    assert!(clean.summary.pages[1].dewarp_curvature.unwrap() >= 0.0045);
+    assert!(clean.summary.pages[0].dewarp_mesh.is_some());
+    assert!(clean.summary.pages[1].dewarp_mesh.is_some());
+
+    let out_pages: Vec<ObjectId> = out_doc.get_pages().into_values().collect();
+    assert_eq!(
+        first_image_xobject_sha256(&out_doc, out_pages[2]),
+        orig_p3_sha,
+        "flat page 3 must keep byte-identical image XObject SHA-256"
+    );
+
+    let trace_line_rms = |rgb: &[u8], rw: u32, rh: u32, target_v: f64| -> f64 {
+        let w_us = rw as usize;
+        let h_us = rh as usize;
+        // Find the dark row centroid closest to target_v at center column x = 0.55 * w.
+        let cx = (f64::from(rw) * 0.55) as usize;
+        let y_lo = (f64::from(rh) * (target_v - 0.05)).max(0.0) as usize;
+        let y_hi = (f64::from(rh) * (target_v + 0.05)).min(h_us as f64) as usize;
+        let mut best_y = None;
+        let mut best_dist = usize::MAX;
+        let target_px = (f64::from(rh) * target_v) as usize;
+        let mut y = y_lo;
+        while y < y_hi {
+            let i = (y * w_us + cx) * 3;
+            let lum = 0.299 * f64::from(rgb[i])
+                + 0.587 * f64::from(rgb[i + 1])
+                + 0.114 * f64::from(rgb[i + 2]);
+            if lum < 160.0 {
+                let start = y;
+                while y < y_hi {
+                    let j = (y * w_us + cx) * 3;
+                    let l2 = 0.299 * f64::from(rgb[j])
+                        + 0.587 * f64::from(rgb[j + 1])
+                        + 0.114 * f64::from(rgb[j + 2]);
+                    if l2 >= 160.0 {
+                        break;
+                    }
+                    y += 1;
+                }
+                let mid = (start + y) / 2;
+                let dist = mid.abs_diff(target_px);
+                if dist < best_dist {
+                    best_dist = dist;
+                    best_y = Some(mid as f64);
+                }
+            } else {
+                y += 1;
+            }
+        }
+        let mut cy = best_y.expect("expected a dark horizontal line near center");
+        let mut ys = Vec::new();
+        let track_r = ((f64::from(rh) * 0.018).round() as usize).max(6);
+        let x_mid = cx;
+        let mut walk = |step_dir: isize, start_y: f64| {
+            let mut cur_y = start_y;
+            let mut x = x_mid as isize;
+            let x_min = (f64::from(rw) * 0.14) as isize;
+            let x_max = (f64::from(rw) * 0.86) as isize;
+            while x >= x_min && x <= x_max {
+                let y0 = (cur_y.round() as isize - track_r as isize).max(0) as usize;
+                let y1 =
+                    (cur_y.round() as isize + track_r as isize).min(h_us as isize - 1) as usize;
+                let mut sw = 0.0f64;
+                let mut swy = 0.0f64;
+                for yy in y0..=y1 {
+                    let i = (yy * w_us + x as usize) * 3;
+                    let lum = 0.299 * f64::from(rgb[i])
+                        + 0.587 * f64::from(rgb[i + 1])
+                        + 0.114 * f64::from(rgb[i + 2]);
+                    let wt = (190.0 - lum).max(0.0);
+                    if wt > 0.0 {
+                        sw += wt;
+                        swy += wt * yy as f64;
+                    }
+                }
+                if sw > 20.0 {
+                    cur_y = swy / sw;
+                    ys.push(cur_y);
+                }
+                x += step_dir;
+            }
+        };
+        walk(1, cy);
+        cy = best_y.unwrap();
+        walk(-1, cy);
+        assert!(ys.len() > 40, "tracked too few samples: {}", ys.len());
+        let mean = ys.iter().sum::<f64>() / ys.len() as f64;
+        (ys.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / ys.len() as f64).sqrt()
+    };
+
+    let raw_rms = trace_line_rms(&p1_horiz, w, h, 0.15);
+    let mut out_bytes = Vec::new();
+    out_doc.save_to(&mut out_bytes).unwrap();
+    let (out_w, out_h, out_rgb) = render_pdf_page_rgb(&out_bytes, 0, 2.0);
+    let out_rms = trace_line_rms(&out_rgb, out_w, out_h, 0.15);
+    assert!(
+        out_rms < raw_rms * 0.65 && out_rms < 4.5,
+        "expected horizontal curl RMS improvement (raw={raw_rms:.2}, out={out_rms:.2}, mesh={:?})",
+        clean.summary.pages[0].dewarp_mesh
+    );
+}
+
+#[test]
+fn auto_dewarp_photo_trapezoid_and_curl_is_flattened() {
+    let (w, h) = (500u32, 700u32);
+    let rgb = synthesize_case3_photo_trapezoid_curl(w, h);
+    let pdf_bytes = image_page_pdf(w, h, &rgb, 250.0, 350.0);
+
+    let opts = SplitOptions {
+        no_split: true,
+        clean: CleanOptions {
+            dewarp: true,
+            dpi: 150.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let (mut out_doc, report) = split_pdf_bytes_with_cancel(pdf_bytes, &opts, None).unwrap();
+    let p0 = &report.clean.expect("clean report").summary.pages[0];
+    assert_eq!(p0.dewarp_status, Some(DewarpStatus::Applied));
+    assert!(p0.dewarp_curvature.unwrap() >= 0.0045);
+    let mesh = p0.dewarp_mesh.as_ref().expect("estimated mesh");
+    assert_eq!(mesh.top_pts.len(), 5);
+    assert_eq!(mesh.bottom_pts.len(), 5);
+
+    let mut out_bytes = Vec::new();
+    out_doc.save_to(&mut out_bytes).unwrap();
+    let (out_w, out_h, out_rgb) = render_pdf_page_rgb(&out_bytes, 0, 2.0);
+    let out_rms = measure_rule_rms_px(&out_rgb, out_w, out_h, 0.45, 0.55);
+    assert!(
+        out_rms < 4.0,
+        "expected flattened middle rule RMS < 4.0 px, got {out_rms:.2} px"
+    );
+}
+
+#[test]
+fn auto_dewarp_skips_skewed_exam_grid_and_blank_pages_losslessly() {
+    let (w, h) = (450u32, 630u32);
+    let p1_skew = synthesize_case1_horizontal_gutter(w, h, 0.0, 0.8);
+    let p2_exam = synthesize_case5_exam_grid(w, h);
+    let p3_blank = synthesize_case6_blank_gradient(w, h);
+    let pdf_bytes = two_image_pages_pdf(
+        &[
+            (w, h, &p1_skew, 225.0, 315.0),
+            (w, h, &p2_exam, 225.0, 315.0),
+            (w, h, &p3_blank, 225.0, 315.0),
+        ],
+        Rotation::Deg0,
+    );
+
+    let orig_doc = Document::load_mem(&pdf_bytes).unwrap();
+    let orig_pages: Vec<ObjectId> = orig_doc.get_pages().into_values().collect();
+    let orig_shas: Vec<Vec<u8>> = orig_pages
+        .iter()
+        .map(|&id| first_image_xobject_sha256(&orig_doc, id))
+        .collect();
+
+    let opts = SplitOptions {
+        no_split: true,
+        clean: CleanOptions {
+            dewarp: true,
+            dpi: 120.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let (out_doc, report) = split_pdf_bytes_with_cancel(pdf_bytes, &opts, None).unwrap();
+    let pages = &report.clean.expect("clean report").summary.pages;
+    let out_pages: Vec<ObjectId> = out_doc.get_pages().into_values().collect();
+    for i in 0..3 {
+        assert_eq!(
+            pages[i].dewarp_status,
+            Some(DewarpStatus::FlatSkipped),
+            "page {} should be FlatSkipped",
+            i + 1
+        );
+        assert_eq!(
+            first_image_xobject_sha256(&out_doc, out_pages[i]),
+            orig_shas[i],
+            "page {} image XObject SHA-256 must stay unchanged",
+            i + 1
+        );
+    }
+}
+
+#[test]
+fn auto_dewarp_respects_cancel_manual_override_page_off_and_layer1_clean() {
+    let (w, h) = (450u32, 630u32);
+    let curved = synthesize_case1_horizontal_gutter(w, h, 55.0, 0.0);
+    let flat_skew = synthesize_case1_horizontal_gutter(w, h, 0.0, 0.8);
+    let pdf_bytes = two_image_pages_pdf(
+        &[
+            (w, h, &curved, 225.0, 315.0),
+            (w, h, &flat_skew, 225.0, 315.0),
+            (w, h, &curved, 225.0, 315.0),
+        ],
+        Rotation::Deg0,
+    );
+    let orig_doc = Document::load_mem(&pdf_bytes).unwrap();
+    let orig_pages: Vec<ObjectId> = orig_doc.get_pages().into_values().collect();
+    let orig_p3_sha = first_image_xobject_sha256(&orig_doc, orig_pages[2]);
+
+    // 1. Cooperative cancel flag returns CleanCancelled.
+    let cancel = std::sync::atomic::AtomicBool::new(true);
+    let cancel_opts = SplitOptions {
+        no_split: true,
+        clean: CleanOptions {
+            dewarp: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert!(matches!(
+        split_pdf_bytes_with_cancel(pdf_bytes.clone(), &cancel_opts, Some(&cancel)),
+        Err(PdfukeiError::CleanCancelled)
+    ));
+
+    // 2. Manual --dewarp-mesh overrides --dewarp on page 1; page 2 FlatSkipped still gets Layer 1;
+    //    page 3 --dewarp-pages 3:off is Skipped with SHA-256 untouched.
+    let manual_mesh = DewarpMesh {
+        top_pts: vec![[0.0, 0.01], [0.5, 0.0], [1.0, 0.01]],
+        bottom_pts: vec![[0.0, 0.99], [0.5, 1.0], [1.0, 0.99]],
+        depth_perception: 3.5,
+    };
+    let mut page_overrides = BTreeMap::new();
+    page_overrides.insert(
+        1,
+        PageCleanOverride {
+            dewarp_mesh: Some(manual_mesh.clone()),
+            ..Default::default()
+        },
+    );
+    page_overrides.insert(
+        3,
+        PageCleanOverride {
+            dewarp_mode: Some(PageDewarpOverride::Off),
+            ..Default::default()
+        },
+    );
+    let opts = SplitOptions {
+        no_split: true,
+        clean: CleanOptions {
+            dewarp: true,
+            deskew: true,
+            dpi: 120.0,
+            page_overrides,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let (out_doc, report) = split_pdf_bytes_with_cancel(pdf_bytes, &opts, None).unwrap();
+    let pages = &report.clean.expect("clean report").summary.pages;
+    assert_eq!(pages[0].dewarp_status, Some(DewarpStatus::Applied));
+    assert_eq!(pages[0].dewarp_mesh.as_ref(), Some(&manual_mesh));
+    assert_eq!(pages[1].dewarp_status, Some(DewarpStatus::FlatSkipped));
+    // Layer 1 ran on FlatSkipped page 2 (content_box is set).
+    assert!(pages[1].content_box.is_some());
+    assert_eq!(pages[2].dewarp_status, Some(DewarpStatus::Skipped));
+
+    let out_pages: Vec<ObjectId> = out_doc.get_pages().into_values().collect();
+    assert_eq!(
+        first_image_xobject_sha256(&out_doc, out_pages[2]),
+        orig_p3_sha
+    );
 }

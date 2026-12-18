@@ -1,5 +1,6 @@
 //! Lossless Form XObject composition, CTM straightening, border clipping, and margin unification (Layer 1).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -16,6 +17,7 @@ use crate::{PdfukeiError, Result};
 
 use super::border::detect_content_box;
 use super::deskew::{detect_skew_deg, rotate_gray_upright};
+use super::dewarp::{DewarpStatus, ResolvedPageDewarp};
 use super::{
     CleanOptions, CleanPageDto, CleanReport, CleanSkipReason, CleanSummaryDto, MarginMode,
     NormalizedRect,
@@ -25,7 +27,7 @@ use super::{
 /// `x' = a*x + c*y + e`, `y' = b*x + d*y + f`.
 pub(crate) type Affine2D = [f64; 6];
 
-const ANALYSIS_DPI: f32 = 150.0;
+pub(crate) const ANALYSIS_DPI: f32 = 150.0;
 const MAX_ANALYSIS_DIM_PX: f32 = 2048.0;
 pub(crate) const SKEW_APPLY_MIN_ABS_DEG: f64 = 0.20;
 /// Upper bound for a single decompressed page content stream (memory/DoS guard).
@@ -105,6 +107,7 @@ pub(crate) fn apply_layer1_clean(
     output_layout: &mut [OutputPageLayout],
     clean: &CleanOptions,
     single_kept: &[bool],
+    resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
     cancel: Option<&AtomicBool>,
 ) -> Result<CleanReport> {
     check_compose_cancel(cancel)?;
@@ -164,8 +167,11 @@ pub(crate) fn apply_layer1_clean(
             None
         };
 
+        let dewarp_applied = resolved_dewarp
+            .get(&out_num)
+            .is_some_and(|d| d.status == DewarpStatus::Applied);
         if skipped.is_none()
-            && !clean.has_page_dewarp(out_num)
+            && !dewarp_applied
             && (clean.deskew || (clean.crop_border && manual_box.is_none()))
         {
             need_render_indices.push(idx);
@@ -205,10 +211,15 @@ pub(crate) fn apply_layer1_clean(
                 effective_clean_mode: None,
                 skipped_reason: Some(reason),
                 dewarp_status: None,
+                dewarp_curvature: None,
+                dewarp_mesh: None,
             });
             continue;
         }
-        if clean.has_page_dewarp(plan.output_page_number) {
+        if resolved_dewarp
+            .get(&plan.output_page_number)
+            .is_some_and(|d| d.status == DewarpStatus::Applied)
+        {
             // Dewarped pages run Layer 1 geometry (deskew/crop/unify) after unrolling in Layer 2.
             dto_pages.push(CleanPageDto {
                 output_page_number: layout.output_page_number,
@@ -219,6 +230,8 @@ pub(crate) fn apply_layer1_clean(
                 effective_clean_mode: None,
                 skipped_reason: None,
                 dewarp_status: None,
+                dewarp_curvature: None,
+                dewarp_mesh: None,
             });
             continue;
         }
@@ -255,6 +268,8 @@ fn clean_page_dto(
         effective_clean_mode: None,
         skipped_reason,
         dewarp_status: None,
+        dewarp_curvature: None,
+        dewarp_mesh: None,
     }
 }
 
@@ -334,6 +349,7 @@ pub(crate) fn apply_layer1_preview_page(
     idx: usize,
     single_kept: &[bool],
     clean: &CleanOptions,
+    resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
 ) -> Result<Option<CleanSkipReason>> {
     let ordered_page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
     if ordered_page_ids.len() != output_layout.len() {
@@ -370,7 +386,10 @@ pub(crate) fn apply_layer1_preview_page(
     if page_has_non_default_user_unit(doc, page_id)? {
         return Ok(Some(CleanSkipReason::UserUnit));
     }
-    if clean.has_page_dewarp(out_num) {
+    if resolved_dewarp
+        .get(&out_num)
+        .is_some_and(|d| d.status == DewarpStatus::Applied)
+    {
         return Ok(None);
     }
     let mut plan = PlannedPage {
@@ -515,7 +534,7 @@ fn analyze_rendered_page<'a>(
     Ok(())
 }
 
-fn analysis_render_scale(max_side_pt: f32, base_scale: f32) -> f32 {
+pub(crate) fn analysis_render_scale(max_side_pt: f32, base_scale: f32) -> f32 {
     let max_side_pt = f64::from(max_side_pt);
     if !max_side_pt.is_finite() || max_side_pt <= 0.0 {
         return base_scale;

@@ -12,7 +12,7 @@ pub use border::detect_content_box;
 pub use deskew::detect_skew_deg;
 pub use dewarp::{
     DEFAULT_DEWARP_DEPTH, DewarpEstimate, DewarpEstimator, DewarpMesh, DewarpMode, DewarpStatus,
-    parse_dewarp_meshes, validate_dewarp_depth,
+    GeometricDewarpEstimator, mesh_max_curvature, parse_dewarp_meshes, validate_dewarp_depth,
 };
 
 use std::collections::BTreeMap;
@@ -104,6 +104,26 @@ impl FromStr for PageCleanModeOverride {
     }
 }
 
+/// Per-output-page override mode for automatic dewarping (`--dewarp-pages`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PageDewarpOverride {
+    Auto,
+    Off,
+}
+
+impl FromStr for PageDewarpOverride {
+    type Err = PdfukeiError;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "auto" => Ok(Self::Auto),
+            "off" => Ok(Self::Off),
+            other => Err(PdfukeiError::InvalidDewarpPageSpec(other.to_string())),
+        }
+    }
+}
+
 /// Display-space normalized content rectangle (`top-left origin`, `[0.0, 1.0]`).
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct NormalizedRect {
@@ -143,6 +163,7 @@ pub struct PageCleanOverride {
     pub no_clean: bool,
     pub mode: Option<PageCleanModeOverride>,
     pub dewarp_mesh: Option<DewarpMesh>,
+    pub dewarp_mode: Option<PageDewarpOverride>,
 }
 
 /// Scan-cleanup options attached to [`crate::splitter::SplitOptions`].
@@ -159,6 +180,7 @@ pub struct CleanOptions {
     pub despeckle: bool,
     pub mode: CleanMode,
     pub dpi: f32,
+    pub dewarp: bool,
     pub dewarp_depth: f64,
     /// 1-based input page -> additional clockwise `/Rotate` delta (multiple of 90°).
     pub rotate_pages: BTreeMap<usize, Rotation>,
@@ -180,6 +202,7 @@ impl Default for CleanOptions {
             despeckle: false,
             mode: CleanMode::default(),
             dpi: 300.0,
+            dewarp: false,
             dewarp_depth: DEFAULT_DEWARP_DEPTH,
             rotate_pages: BTreeMap::new(),
             page_overrides: BTreeMap::new(),
@@ -218,30 +241,58 @@ impl CleanOptions {
         Ok(())
     }
 
-    /// Return `true` when page `out_num` (1-based) has an active dewarp override.
+    /// Resolve the effective dewarping mode for 1-based output page `out_num`.
+    ///
+    /// Precedence: `no_clean` / `clean-mode-pages P:off` > `dewarp-pages P:off` >
+    /// manual `--dewarp-mesh P:...` > auto `--dewarp` / `dewarp-pages P:auto`.
+    pub fn effective_dewarp_mode(&self, out_num: usize) -> DewarpMode {
+        let ov = self.page_overrides.get(&out_num);
+        if ov.is_some_and(|o| o.no_clean || matches!(o.mode, Some(PageCleanModeOverride::Off))) {
+            return DewarpMode::Off;
+        }
+        if ov.is_some_and(|o| matches!(o.dewarp_mode, Some(PageDewarpOverride::Off))) {
+            return DewarpMode::Off;
+        }
+        if ov.is_some_and(|o| o.dewarp_mesh.is_some()) {
+            return DewarpMode::Manual;
+        }
+        if self.dewarp
+            || ov.is_some_and(|o| matches!(o.dewarp_mode, Some(PageDewarpOverride::Auto)))
+        {
+            return DewarpMode::Auto;
+        }
+        DewarpMode::Off
+    }
+
+    /// Return `true` when page `out_num` (1-based) has an active dewarp mode (`Auto` or `Manual`).
     pub fn has_page_dewarp(&self, out_num: usize) -> bool {
-        self.page_overrides.get(&out_num).is_some_and(|ov| {
-            !ov.no_clean
-                && ov.dewarp_mesh.is_some()
-                && !matches!(ov.mode, Some(PageCleanModeOverride::Off))
-        })
+        self.effective_dewarp_mode(out_num) != DewarpMode::Off
     }
 
-    /// Return `true` when any output page requests dewarping.
+    /// Return `true` when page `out_num` (1-based) was explicitly targeted by any dewarp option
+    /// (`--dewarp`, `--dewarp-mesh P:...`, or `--dewarp-pages P:...`).
+    pub fn has_explicit_dewarp_intent(&self, out_num: usize) -> bool {
+        self.dewarp
+            || self
+                .page_overrides
+                .get(&out_num)
+                .is_some_and(|o| o.dewarp_mesh.is_some() || o.dewarp_mode.is_some())
+    }
+
+    /// Return `true` when any document-level or per-page dewarp setting is active.
     pub fn is_dewarp_enabled(&self) -> bool {
-        self.page_overrides
-            .values()
-            .any(|ov| ov.dewarp_mesh.is_some())
+        self.dewarp
+            || self
+                .page_overrides
+                .values()
+                .any(|ov| ov.dewarp_mesh.is_some() || ov.dewarp_mode.is_some())
     }
 
-    /// Return `true` when page `out_num` (1-based) requires Layer 2 rasterization/re-encoding.
-    pub fn page_needs_layer2(&self, out_num: usize) -> bool {
+    /// Return `true` when page `out_num` (1-based) requires Layer 2 rasterization regardless of dewarp.
+    pub fn page_needs_layer2_without_dewarp(&self, out_num: usize) -> bool {
         let ov = self.page_overrides.get(&out_num);
         if ov.is_some_and(|o| o.no_clean || matches!(o.mode, Some(PageCleanModeOverride::Off))) {
             return false;
-        }
-        if ov.is_some_and(|o| o.dewarp_mesh.is_some()) {
-            return true;
         }
         self.whiten
             || self.despeckle
@@ -255,6 +306,19 @@ impl CleanOptions {
                     )
                 )
             })
+    }
+
+    /// Return `true` when page `out_num` (1-based) is guaranteed to be replaced by Layer 2
+    /// (excludes auto dewarp, which may fall back losslessly to `FlatSkipped`).
+    pub fn page_guaranteed_layer2(&self, out_num: usize) -> bool {
+        self.page_needs_layer2_without_dewarp(out_num)
+            || matches!(self.effective_dewarp_mode(out_num), DewarpMode::Manual)
+    }
+
+    /// Return `true` when page `out_num` (1-based) may require Layer 2 rasterization/re-encoding.
+    pub fn page_needs_layer2(&self, out_num: usize) -> bool {
+        self.page_guaranteed_layer2(out_num)
+            || matches!(self.effective_dewarp_mode(out_num), DewarpMode::Auto)
     }
 
     /// Return `true` when lossless Layer 1 geometry composition is active.
@@ -321,6 +385,13 @@ fn page_mode_fingerprint_code(mode: PageCleanModeOverride) -> &'static str {
     }
 }
 
+fn page_dewarp_mode_fingerprint_code(mode: PageDewarpOverride) -> &'static str {
+    match mode {
+        PageDewarpOverride::Auto => "auto",
+        PageDewarpOverride::Off => "off",
+    }
+}
+
 impl CleanOptions {
     /// Feed the canonical split/clean fingerprint representation of these
     /// options. Exhaustive destructuring intentionally fails to compile when a
@@ -338,6 +409,7 @@ impl CleanOptions {
             despeckle,
             mode,
             dpi,
+            dewarp,
             dewarp_depth,
             rotate_pages,
             page_overrides,
@@ -350,6 +422,7 @@ impl CleanOptions {
             *unify_margins,
             *whiten,
             *despeckle,
+            *dewarp,
         ] {
             digest_bool(h, flag);
         }
@@ -398,6 +471,13 @@ impl CleanOptions {
                 }
                 None => h.update([0]),
             }
+            match ov.dewarp_mode {
+                Some(dm) => {
+                    h.update([1]);
+                    digest_str(h, page_dewarp_mode_fingerprint_code(dm));
+                }
+                None => h.update([0]),
+            }
         }
     }
 }
@@ -432,6 +512,10 @@ pub struct CleanPageDto {
     pub skipped_reason: Option<CleanSkipReason>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dewarp_status: Option<DewarpStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dewarp_curvature: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dewarp_mesh: Option<DewarpMesh>,
 }
 
 /// Document-level scan-cleanup telemetry DTO (`camelCase`; CLI converts keys to `snake_case`).
@@ -475,6 +559,8 @@ pub(crate) fn build_pass_through_clean_report(
             effective_clean_mode: None,
             skipped_reason: None,
             dewarp_status: None,
+            dewarp_curvature: None,
+            dewarp_mesh: None,
         })
         .collect();
     CleanReport {
@@ -523,6 +609,8 @@ pub(crate) fn merge_clean_reports(
                 effective_clean_mode: None,
                 skipped_reason: None,
                 dewarp_status: None,
+                dewarp_curvature: None,
+                dewarp_mesh: None,
             });
         if let Some(l2_page) = l2_pages.and_then(|pages| pages.get(idx))
             && l2_page.output_page_number == page.output_page_number
@@ -537,6 +625,11 @@ pub(crate) fn merge_clean_reports(
             page.effective_clean_mode = l2_page.effective_clean_mode;
             page.skipped_reason = page.skipped_reason.or(l2_page.skipped_reason);
             page.dewarp_status = l2_page.dewarp_status.or(page.dewarp_status);
+            page.dewarp_curvature = l2_page.dewarp_curvature.or(page.dewarp_curvature);
+            page.dewarp_mesh = l2_page
+                .dewarp_mesh
+                .clone()
+                .or_else(|| page.dewarp_mesh.clone());
         }
         pages.push(page);
     }
@@ -660,6 +753,44 @@ pub fn parse_clean_mode_pages(raw: &[String]) -> Result<BTreeMap<usize, PageClea
                 && prev != mode
             {
                 return Err(PdfukeiError::InvalidCleanModePageSpec(token.to_string()));
+            }
+        }
+    }
+    Ok(map)
+}
+
+/// Parse `--dewarp-pages` items (`"<1-based page>:<auto|off>"`).
+///
+/// Duplicate entries for the same page are accepted only when they agree;
+/// conflicting modes for the same page are rejected.
+pub fn parse_dewarp_pages(raw: &[String]) -> Result<BTreeMap<usize, PageDewarpOverride>> {
+    let mut map = BTreeMap::new();
+    for entry in raw {
+        for token in entry.split(',') {
+            let token = token.trim();
+            if token.is_empty() {
+                return Err(PdfukeiError::InvalidDewarpPageSpec(entry.clone()));
+            }
+            let Some((page_str, mode_str)) = token.split_once(':') else {
+                return Err(PdfukeiError::InvalidDewarpPageSpec(token.to_string()));
+            };
+            let page: usize = page_str
+                .trim()
+                .parse()
+                .map_err(|_| PdfukeiError::InvalidDewarpPageSpec(token.to_string()))?;
+            if page == 0 {
+                return Err(PdfukeiError::ZeroPageNumber {
+                    flag: "--dewarp-pages",
+                });
+            }
+            let mode = mode_str
+                .trim()
+                .parse::<PageDewarpOverride>()
+                .map_err(|_| PdfukeiError::InvalidDewarpPageSpec(token.to_string()))?;
+            if let Some(prev) = map.insert(page, mode)
+                && prev != mode
+            {
+                return Err(PdfukeiError::InvalidDewarpPageSpec(token.to_string()));
             }
         }
     }
@@ -869,6 +1000,8 @@ mod tests {
                 effective_clean_mode: None,
                 skipped_reason: Some(CleanSkipReason::Annotations),
                 dewarp_status: None,
+                dewarp_curvature: None,
+                dewarp_mesh: None,
             }],
         };
         let json = dto.to_json();
@@ -910,5 +1043,112 @@ mod tests {
         };
         assert_ne!(hash_of(&base), hash_of(&with_mesh));
         assert_ne!(hash_of(&diff_depth), hash_of(&with_mesh));
+
+        let with_auto = CleanOptions {
+            dewarp: true,
+            ..Default::default()
+        };
+        assert_ne!(hash_of(&base), hash_of(&with_auto));
+
+        let mut dm_overrides = BTreeMap::new();
+        dm_overrides.insert(
+            2,
+            PageCleanOverride {
+                dewarp_mode: Some(PageDewarpOverride::Off),
+                ..Default::default()
+            },
+        );
+        let with_page_off = CleanOptions {
+            dewarp: true,
+            page_overrides: dm_overrides,
+            ..Default::default()
+        };
+        assert_ne!(hash_of(&with_auto), hash_of(&with_page_off));
+    }
+
+    #[test]
+    fn parse_dewarp_pages_accepts_modes_and_rejects_invalid_specs() {
+        let map = parse_dewarp_pages(&["1:auto,2:off".to_string(), "3:off".to_string()]).unwrap();
+        assert_eq!(map.get(&1), Some(&PageDewarpOverride::Auto));
+        assert_eq!(map.get(&2), Some(&PageDewarpOverride::Off));
+        assert_eq!(map.get(&3), Some(&PageDewarpOverride::Off));
+
+        // Agreeing duplicates allowed; conflicting duplicates rejected.
+        assert!(parse_dewarp_pages(&["1:auto".to_string(), "1:auto".to_string()]).is_ok());
+        assert!(matches!(
+            parse_dewarp_pages(&["1:auto".to_string(), "1:off".to_string()]),
+            Err(PdfukeiError::InvalidDewarpPageSpec(_))
+        ));
+        assert!(matches!(
+            parse_dewarp_pages(&["0:off".to_string()]),
+            Err(PdfukeiError::ZeroPageNumber {
+                flag: "--dewarp-pages"
+            })
+        ));
+        for bad in ["1:bad", "1", "abc:auto", ""] {
+            assert!(
+                matches!(
+                    parse_dewarp_pages(&[bad.to_string()]),
+                    Err(PdfukeiError::InvalidDewarpPageSpec(_))
+                ),
+                "expected InvalidDewarpPageSpec for `{bad}`"
+            );
+        }
+    }
+
+    #[test]
+    fn effective_dewarp_mode_enforces_precedence() {
+        let mut opts = CleanOptions {
+            dewarp: true,
+            ..Default::default()
+        };
+        assert_eq!(opts.effective_dewarp_mode(1), DewarpMode::Auto);
+        assert!(opts.page_needs_layer2(1));
+        assert!(!opts.page_guaranteed_layer2(1));
+
+        // Manual mesh overrides auto.
+        opts.page_overrides.insert(
+            1,
+            PageCleanOverride {
+                dewarp_mesh: Some(DewarpMesh::identity()),
+                dewarp_mode: Some(PageDewarpOverride::Auto),
+                ..Default::default()
+            },
+        );
+        assert_eq!(opts.effective_dewarp_mode(1), DewarpMode::Manual);
+        assert!(opts.page_guaranteed_layer2(1));
+
+        // dewarp-pages P:off overrides both auto and manual mesh.
+        opts.page_overrides.insert(
+            2,
+            PageCleanOverride {
+                dewarp_mesh: Some(DewarpMesh::identity()),
+                dewarp_mode: Some(PageDewarpOverride::Off),
+                ..Default::default()
+            },
+        );
+        assert_eq!(opts.effective_dewarp_mode(2), DewarpMode::Off);
+        assert!(!opts.has_page_dewarp(2));
+        assert!(opts.has_explicit_dewarp_intent(2));
+
+        // no_clean / clean-mode-pages P:off override everything.
+        opts.page_overrides.insert(
+            3,
+            PageCleanOverride {
+                no_clean: true,
+                dewarp_mesh: Some(DewarpMesh::identity()),
+                ..Default::default()
+            },
+        );
+        opts.page_overrides.insert(
+            4,
+            PageCleanOverride {
+                mode: Some(PageCleanModeOverride::Off),
+                dewarp_mode: Some(PageDewarpOverride::Auto),
+                ..Default::default()
+            },
+        );
+        assert_eq!(opts.effective_dewarp_mode(3), DewarpMode::Off);
+        assert_eq!(opts.effective_dewarp_mode(4), DewarpMode::Off);
     }
 }
