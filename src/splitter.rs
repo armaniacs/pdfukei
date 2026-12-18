@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use lopdf::{Document, Object, ObjectId};
 
@@ -306,6 +307,24 @@ pub fn split_pdf_bytes(
     raw_bytes: Vec<u8>,
     options: &SplitOptions,
 ) -> Result<(Document, SplitReport)> {
+    split_pdf_bytes_with_cancel(raw_bytes, options, None)
+}
+
+fn check_split_cancel(cancel: Option<&AtomicBool>) -> Result<()> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(PdfukeiError::CleanCancelled);
+    }
+    Ok(())
+}
+
+/// In-memory PDF splitting with cooperative cancellation checked at page
+/// boundaries (and forwarded to Layer 1/2 cleanup loops).
+pub fn split_pdf_bytes_with_cancel(
+    raw_bytes: Vec<u8>,
+    options: &SplitOptions,
+    cancel: Option<&AtomicBool>,
+) -> Result<(Document, SplitReport)> {
+    check_split_cancel(cancel)?;
     let LoadedAnalysis {
         mut doc,
         pages_root_id,
@@ -313,6 +332,7 @@ pub fn split_pdf_bytes(
         analysis,
         ..
     } = load_and_analyze(raw_bytes, options)?;
+    check_split_cancel(cancel)?;
     let effective_rtl = analysis.effective_rtl;
 
     let mut new_kids: Vec<Object> = Vec::with_capacity(page_infos.len() * 2);
@@ -323,6 +343,7 @@ pub fn split_pdf_bytes(
     let mut redact_targets: Vec<crate::redact::RedactPageTarget> = Vec::new();
 
     for (info, detection) in page_infos.iter().zip(analysis.detections.iter()) {
+        check_split_cancel(cancel)?;
         if matches!(detection.decision, SplitDecision::DropPage(_)) {
             dropped_count += 1;
             dropped_page_ids.push(info.page_id);
@@ -494,23 +515,28 @@ pub fn split_pdf_bytes(
     }
 
     if !redact_targets.is_empty() {
+        check_split_cancel(cancel)?;
         crate::redact::redact_pages(&mut doc, &redact_targets)?;
     }
 
+    check_split_cancel(cancel)?;
     let layer1 = if options.clean.is_layer1_enabled() {
         Some(crate::clean::compose::apply_layer1_clean(
             &mut doc,
             &mut output_layout,
             &options.clean,
+            cancel,
         )?)
     } else {
         None
     };
+    check_split_cancel(cancel)?;
     let layer2 = if options.clean.is_layer2_enabled() {
         Some(crate::clean::enhance::apply_layer2_whiten(
             &mut doc,
             &mut output_layout,
             &options.clean,
+            cancel,
         )?)
     } else {
         None

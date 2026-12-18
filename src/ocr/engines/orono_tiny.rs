@@ -23,6 +23,7 @@ pub const DESCRIPTOR: EngineDescriptor = EngineDescriptor {
     variants: &[VARIANT],
     default_variant: VARIANT,
     build: build_backend,
+    build_local: build_backend_local,
 };
 
 fn build_backend(
@@ -31,6 +32,20 @@ fn build_backend(
     progress: Option<ModelProgressFn<'_>>,
 ) -> Result<Box<dyn OcrBackend>> {
     let ctx = OronoStoreContext::from_process_env(options.model_dir.clone());
+    let resolved = resolve_orono_model_dir_with_progress(&ctx, progress)?;
+    Ok(Box::new(OronoBackend::from_dir(
+        &resolved.dir,
+        resolved.source,
+    )?))
+}
+
+fn build_backend_local(
+    options: &OcrOptions,
+    _variant: &str,
+    progress: Option<ModelProgressFn<'_>>,
+) -> Result<Box<dyn OcrBackend>> {
+    let mut ctx = OronoStoreContext::from_process_env(options.model_dir.clone());
+    ctx.allow_download = false;
     let resolved = resolve_orono_model_dir_with_progress(&ctx, progress)?;
     Ok(Box::new(OronoBackend::from_dir(
         &resolved.dir,

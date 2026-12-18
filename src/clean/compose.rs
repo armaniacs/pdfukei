@@ -1,6 +1,7 @@
 //! Lossless Form XObject composition, CTM straightening, border clipping, and margin unification (Layer 1).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
@@ -99,7 +100,9 @@ pub(crate) fn apply_layer1_clean(
     doc: &mut Document,
     output_layout: &mut [OutputPageLayout],
     clean: &CleanOptions,
+    cancel: Option<&AtomicBool>,
 ) -> Result<CleanReport> {
+    check_compose_cancel(cancel)?;
     let ordered_page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
     if ordered_page_ids.len() != output_layout.len() {
         return Err(PdfukeiError::PdfStructure(format!(
@@ -125,6 +128,7 @@ pub(crate) fn apply_layer1_clean(
         .zip(ordered_page_ids.iter())
         .enumerate()
     {
+        check_compose_cancel(cancel)?;
         let out_num = layout.output_page_number;
         let (w_disp, h_disp) = layout.crop_box.display_size(layout.rotation);
         let ov = clean.page_overrides.get(&out_num);
@@ -160,13 +164,14 @@ pub(crate) fn apply_layer1_clean(
     }
 
     if !need_render_indices.is_empty() {
-        analyze_pages_150dpi(doc, &need_render_indices, &mut plans, clean)?;
+        analyze_pages_150dpi(doc, &need_render_indices, &mut plans, clean, cancel)?;
     }
 
     let unified_canvas = unified_target_size(&plans, clean.margin_mode);
 
     let mut dto_pages = Vec::with_capacity(plans.len());
     for (idx, plan) in plans.iter().enumerate() {
+        check_compose_cancel(cancel)?;
         let layout = &mut output_layout[idx];
         if let Some(reason) = plan.skipped {
             dto_pages.push(CleanPageDto {
@@ -340,11 +345,19 @@ pub(crate) fn apply_layer1_preview_page(
     Ok(None)
 }
 
+fn check_compose_cancel(cancel: Option<&AtomicBool>) -> Result<()> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(PdfukeiError::CleanCancelled);
+    }
+    Ok(())
+}
+
 fn analyze_pages_150dpi(
     doc: &mut Document,
     indices: &[usize],
     plans: &mut [PlannedPage],
     clean: &CleanOptions,
+    cancel: Option<&AtomicBool>,
 ) -> Result<()> {
     let mut pdf_bytes = Vec::new();
     doc.save_to(&mut pdf_bytes).map_err(|e| {
@@ -363,6 +376,7 @@ fn analyze_pages_150dpi(
     let render_settings = RenderSettings::default();
 
     for &idx in indices {
+        check_compose_cancel(cancel)?;
         let plan = &mut plans[idx];
         let page = pages.get(idx).ok_or(PdfukeiError::PageOutOfRange {
             page: idx + 1,

@@ -277,6 +277,10 @@ scoop install pdfukei/pdfukei-gui</code></pre>
             <h3>Before / After プレビューと失敗ページの手直し</h3>
             <p>プレビュー上部の <strong>Before / After</strong> トグルで、元の入力ページと清書後の出力ページを見比べられます。After 表示では、そのページだけ 90° 左右回転、版面枠の 4 辺ドラッグによる <code>content_box</code> 調整（左上原点の正規化座標、最小サイズ 0.05）、無劣化清書のページ単位オフ、白地化モード（既定 / auto / gray / mono / オフ）の上書きができ、結果は再プレビューと実行時の出力 PDF に反映されます。すべての操作は CLI の <code>--rotate-pages</code> / <code>--content-box</code> / <code>--no-clean-pages</code> / <code>--clean-mode-pages</code> に対応しています。</p>
           </div>
+          <div id="speculative-execution">
+            <h3>自動先読み（投機実行）</h3>
+            <p>PDF の解析完了後、設定を変更せずに約 300ms 経過すると、バックグラウンドでローカルな分割・清書（およびモデルが取得済みのローカル OCR）を先読みしてキャッシュします。「分割を実行」を押すと完了済みキャッシュを再利用して即座に保存し、実行中であれば進行中の処理へ合流して二重計算を避けます。設定変更・ページ上書き・キューからの削除時は即座にキャンセルして破棄し、デバウンス後に新しい設定で再実行します。外部通信（OpenAI 互換 API・未取得 OCR モデルのダウンロード）は一切投機実行せず、実行ボタンを押す前は出力先フォルダにファイルを作成しません。キャッシュは最大 2 ファイル・推定 256MB の LRU で、ウィンドウ終了時や削除時に解放されます。After プレビューも投機キャッシュ済みの結果を再利用します。</p>
+          </div>
 </section>
 <section id="batch-metadata" class="guide-section">
 <h2>5. 一括処理と出力先</h2>

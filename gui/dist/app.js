@@ -256,6 +256,39 @@ const staticOcrModelOptions = Array.from(el.optOcrModel?.options ?? [], (o) => [
 ]);
 
 let reinspectTimer = null;
+let speculativeTimer = null;
+
+function cancelSpeculativeJob(path = state.selectedPath) {
+  if (!invoke || !path) return;
+  invoke("cancel_speculative_job", { path }).catch(() => {});
+}
+
+function cancelAllSpeculativeJobs() {
+  if (!invoke) return;
+  invoke("cancel_speculative_job_all").catch(() => {});
+}
+
+function scheduleSpeculativeJob() {
+  if (!invoke) return;
+  clearTimeout(speculativeTimer);
+  speculativeTimer = setTimeout(() => {
+    if (state.busy) return;
+    const item = state.queue.find((q) => q.path === state.selectedPath);
+    if (!item?.inspection) return;
+    invoke("schedule_speculative_job", {
+      path: item.path,
+      options: state.options,
+      pageOverrides: item.overrides,
+      cleanOverrides: toCleanBackendPayload(state.cleanControls, item.path),
+      ocr: buildBatchOcrParams(state.aiSettings.ocr),
+      ai: buildBatchAiParams({
+        ai: state.aiSettings.ai,
+        sessionKey: getSessionApiKey(),
+        renameOverrides: {},
+      }),
+    }).catch(() => {});
+  }, 300);
+}
 
 function appendLog(text, kind = "keep") {
   if (kind === "error") {
@@ -543,6 +576,7 @@ async function addFiles(paths) {
 }
 
 function removeFile(path) {
+  cancelSpeculativeJob(path);
   state.queue = state.queue.filter((item) => item.path !== path);
   state.cleanControls = removeFileCleanState(state.cleanControls, path);
   for (const key of [...state.previewCache.keys()]) {
@@ -623,6 +657,7 @@ async function inspectItem(item) {
   }
   renderQueue();
   updateDirectionStatus();
+  scheduleSpeculativeJob();
 }
 
 function updatePreviewControls() {
@@ -944,6 +979,7 @@ async function loadCurrentPagePreview() {
 
 function scheduleReinspect() {
   clearTimeout(reinspectTimer);
+  cancelSpeculativeJob();
   reinspectTimer = setTimeout(async () => {
     const item = state.queue.find((q) => q.path === state.selectedPath);
     if (!item) return;
@@ -1204,6 +1240,7 @@ function startProgressTicker(message) {
 
 async function runBatchSplit() {
   if (state.busy || state.queue.length === 0 || !invoke) return;
+  clearTimeout(speculativeTimer);
   state.busy = true;
   stopProgressTicker();
   renderQueue();
@@ -1330,6 +1367,8 @@ function wireEvents() {
   });
 
   el.btnClearQueue.addEventListener("click", () => {
+    clearTimeout(speculativeTimer);
+    cancelAllSpeculativeJobs();
     state.queue = [];
     state.selectedPath = null;
     state.previewCache.clear();
@@ -1441,6 +1480,8 @@ function wireEvents() {
     }
     persistAiSettings();
     syncAiVisibility();
+    cancelSpeculativeJob();
+    scheduleSpeculativeJob();
   });
 
   el.optOcrEngine.addEventListener("change", () => {
@@ -1455,11 +1496,15 @@ function wireEvents() {
     );
     renderOcrEngineOptions();
     persistAiSettings();
+    cancelSpeculativeJob();
+    scheduleSpeculativeJob();
   });
 
   el.optOcrModel.addEventListener("change", () => {
     readAiSettingsFromDom();
     persistAiSettings();
+    cancelSpeculativeJob();
+    scheduleSpeculativeJob();
   });
 
   el.optForceOcr.addEventListener("change", () => {
@@ -1522,11 +1567,15 @@ function wireEvents() {
   el.optPruneDroppedPages.addEventListener("change", () => {
     state.options.pruneDroppedPages = el.optPruneDroppedPages.checked;
     persistSettings();
+    cancelSpeculativeJob();
+    scheduleSpeculativeJob();
   });
 
   el.optRedactHidden.addEventListener("change", () => {
     state.options.redactHidden = el.optRedactHidden.checked;
     persistSettings();
+    cancelSpeculativeJob();
+    scheduleSpeculativeJob();
   });
 
   // Session-only: never persisted (see `state.allowOverwrite`).
@@ -1538,6 +1587,8 @@ function wireEvents() {
     if (!(e.target instanceof HTMLInputElement) || e.target.name !== "direction-mode") return;
     state.options.directionMode = e.target.value;
     persistSettings();
+    cancelSpeculativeJob();
+    scheduleSpeculativeJob();
     updateDirectionStatus();
     renderQueue();
     const item = state.queue.find((q) => q.path === state.selectedPath);
@@ -1565,15 +1616,19 @@ function wireEvents() {
       item.overrides[state.currentPage] = mode;
     }
     recalcInspectionCounts(item);
+    cancelSpeculativeJob();
     renderQueue();
     updatePreviewControls();
     loadCurrentPagePreview();
+    scheduleSpeculativeJob();
   });
 
   el.optOverlap.addEventListener("input", () => {
     state.options.overlap = Number(el.optOverlap.value);
     syncOptionLabels();
     persistSettings();
+    cancelSpeculativeJob();
+    scheduleSpeculativeJob();
     const item = state.queue.find((q) => q.path === state.selectedPath);
     const pg = item?.inspection?.pages.find((p) => p.pageNumber === state.currentPage);
     updateSplitOverlay(item, pg);
@@ -1646,8 +1701,10 @@ function wireEvents() {
   const refreshAfterCleanOverride = () => {
     const ctx = selectedCleanContext();
     if (!ctx) return;
+    cancelSpeculativeJob();
     updateCleanPageControls(ctx.item, ctx.pageInfo);
     loadCurrentPagePreview();
+    scheduleSpeculativeJob();
   };
 
   el.btnCleanRotateLeft?.addEventListener("click", () => {
@@ -1736,7 +1793,9 @@ function wireEvents() {
       const onUp = () => {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
+        cancelSpeculativeJob();
         loadCurrentPagePreview();
+        scheduleSpeculativeJob();
       };
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
@@ -2037,3 +2096,9 @@ if (invoke) {
     })
     .catch(() => {});
 }
+
+// Release speculative cache and cancel running jobs when the window closes.
+window.addEventListener("beforeunload", () => {
+  clearTimeout(speculativeTimer);
+  cancelAllSpeculativeJobs();
+});

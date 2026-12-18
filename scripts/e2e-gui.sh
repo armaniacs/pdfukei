@@ -17,6 +17,7 @@ node --check "$ROOT_DIR/gui/dist/clean_controls.js"
 node --check "$ROOT_DIR/gui/dist/ai_metadata.js"
 node --test "$ROOT_DIR/gui/tests/settings.test.mjs"
 node --test "$ROOT_DIR/gui/tests/clean_controls.test.mjs"
+node --test "$ROOT_DIR/gui/tests/speculative.test.mjs"
 node --test "$ROOT_DIR/gui/tests/ai_metadata.test.mjs"
 
 echo "==> [GUI E2E 2/4] Running pdfukei-gui backend tests..."

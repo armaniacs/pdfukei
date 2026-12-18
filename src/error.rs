@@ -177,4 +177,8 @@ pub enum PdfukeiError {
     /// Layer 2 re-encoding failed.
     #[error("Failed to encode cleaned page image: {0}")]
     CleanEncode(String),
+
+    /// Background speculative execution failed outside a specific processing stage.
+    #[error("Speculative execution failed: {0}")]
+    Speculative(String),
 }
