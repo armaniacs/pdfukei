@@ -272,7 +272,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 </section>
 <section id="scan-cleanup" class="guide-section">
 <h2>4. スキャン清書（無劣化クリーンアップと背景白地化）</h2>
-          <p>左サイドバーの「スキャン清書」セクションでは、スキャン時の黒枠・傾き・余白の不揃いを画像を再圧縮せずに整える<strong>黒枠・傾き・余白を整える（無劣化）</strong>と、周辺減光・ノド影・グレー地色・薄い裏写りを純白へ寄せる<strong>背景を白地化する</strong>を個別に有効にできます。「清書詳細設定」には、向きの自動統一（90°/270°）、ノド位置の自動微調整、余白揃えモード（keep-size / trim / a4 / b5）、出力色モード（auto / gray / mono）、孤立ゴミ除去（--despeckle）、白地化の強さ（0.0〜1.0）、解像度（72〜600 DPI）があります。</p>
+          <p>左サイドバーの「スキャン清書」セクションでは、スキャン時の黒枠・傾き・余白の不揃いを画像を再圧縮せずに整える<strong>黒枠・傾き・余白を整える（無劣化）</strong>と、周辺減光・ノド影・グレー地色・薄い裏写りを純白へ寄せる<strong>背景を白地化する</strong>を個別に有効にできます。「清書詳細設定」には、向きの自動統一（90°/270°）、ノド位置の自動微調整、余白揃えモード（keep-size / trim / a4 / b5）、出力色モード（auto / gray / mono）、孤立ゴミ除去（--despeckle）、白地化の強さ（0.0〜1.0）、解像度（72〜600 DPI）があります。既定の keep-size では、単ページ維持になった解答用紙などのページは元のページサイズを保持し、見開きから分割したページだけを中央値サイズへ揃えます。</p>
           <div id="clean-preview">
             <h3>Before / After プレビューと失敗ページの手直し</h3>
             <p>プレビュー上部の <strong>Before / After</strong> トグルで、元の入力ページと清書後の出力ページを見比べられます。After 表示では、そのページだけ 90° 左右回転、版面枠の 4 辺ドラッグによる <code>content_box</code> 調整（左上原点の正規化座標、最小サイズ 0.05）、無劣化清書のページ単位オフ、白地化モード（既定 / auto / gray / mono / オフ）の上書きができ、結果は再プレビューと実行時の出力 PDF に反映されます。すべての操作は CLI の <code>--rotate-pages</code> / <code>--content-box</code> / <code>--no-clean-pages</code> / <code>--clean-mode-pages</code> に対応しています。</p>
