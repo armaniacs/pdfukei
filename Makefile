@@ -51,10 +51,12 @@ check: ## Run fmt check, clippy, JS, shell, Python and JSON syntax checks
 	node --check gui/dist/app.js
 	node --check gui/dist/report.js
 	node --check gui/dist/settings.js
+	node --check gui/dist/clean_controls.js
 	node --check gui/dist/ai_metadata.js
 	node --check gui/dist/queue.js
 	node --test gui/tests/report.test.mjs
 	node --test gui/tests/settings.test.mjs
+	node --test gui/tests/clean_controls.test.mjs
 	node --test gui/tests/ai_metadata.test.mjs
 	node --test gui/tests/queue.test.mjs
 	node --test gui/tests/overwrite.test.mjs

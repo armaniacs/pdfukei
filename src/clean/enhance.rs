@@ -38,6 +38,34 @@ pub(crate) fn apply_layer2_whiten(
     output_layout: &mut [OutputPageLayout],
     clean: &CleanOptions,
 ) -> Result<CleanReport> {
+    let indices: Vec<usize> = (0..output_layout.len()).collect();
+    apply_layer2_pages(doc, output_layout, &indices, clean)
+}
+
+/// Apply Layer 2 processing to a single output page for previews without
+/// encoding any other page in the document.
+pub(crate) fn apply_layer2_preview_page(
+    doc: &mut Document,
+    output_layout: &mut [OutputPageLayout],
+    idx: usize,
+    clean: &CleanOptions,
+) -> Result<()> {
+    if idx >= output_layout.len() {
+        return Err(PdfukeiError::PageOutOfRange {
+            page: idx + 1,
+            total: output_layout.len(),
+        });
+    }
+    apply_layer2_pages(doc, output_layout, &[idx], clean)?;
+    Ok(())
+}
+
+fn apply_layer2_pages(
+    doc: &mut Document,
+    output_layout: &mut [OutputPageLayout],
+    indices: &[usize],
+    clean: &CleanOptions,
+) -> Result<CleanReport> {
     let ordered_page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
     if ordered_page_ids.len() != output_layout.len() {
         return Err(PdfukeiError::PdfStructure(format!(
@@ -61,14 +89,15 @@ pub(crate) fn apply_layer2_whiten(
         ))
     })?;
 
-    let mut dto_pages = Vec::with_capacity(output_layout.len());
+    let mut dto_pages = Vec::with_capacity(indices.len());
     let mut warnings = Vec::new();
     let pages = pdf.pages();
     let cache = RenderCache::new();
     let interpreter = InterpreterSettings::default();
     let render_settings = RenderSettings::default();
 
-    for (idx, layout) in output_layout.iter_mut().enumerate() {
+    for &idx in indices {
+        let layout = &mut output_layout[idx];
         let out_num = layout.output_page_number;
         let page_id = ordered_page_ids[idx];
 

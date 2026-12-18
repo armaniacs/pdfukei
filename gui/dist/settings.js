@@ -2,6 +2,18 @@
 
 export const SETTINGS_STORAGE_KEY = "pdfukei.gui.settings.v1";
 
+export const DEFAULT_CLEAN_OPTIONS = Object.freeze({
+  enabled: false,
+  autoRotate: false,
+  adaptiveGutter: false,
+  marginMode: "keep-size",
+  whiten: false,
+  whitenStrength: 0.5,
+  despeckle: false,
+  cleanMode: "auto",
+  cleanDpi: 300,
+});
+
 export const DEFAULT_OPTIONS = Object.freeze({
   directionMode: "auto",
   ratio: 1.2,
@@ -11,6 +23,7 @@ export const DEFAULT_OPTIONS = Object.freeze({
   dropBlankPages: true,
   pruneDroppedPages: false,
   redactHidden: false,
+  clean: DEFAULT_CLEAN_OPTIONS,
 });
 
 export const DEFAULT_SETTINGS = Object.freeze({
@@ -19,9 +32,46 @@ export const DEFAULT_SETTINGS = Object.freeze({
 });
 
 const VALID_DIRECTION_MODES = new Set(["auto", "rtl", "ltr"]);
+const VALID_MARGIN_MODES = new Set(["keep-size", "trim", "a4", "b5"]);
+const VALID_CLEAN_MODES = new Set(["auto", "gray", "mono"]);
 
 function isFiniteInRange(value, min, max) {
   return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
+}
+
+function clampFinite(value, min, max, fallback) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
+}
+
+export function sanitizeCleanOptions(raw) {
+  const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  return {
+    enabled:
+      typeof src.enabled === "boolean" ? src.enabled : DEFAULT_CLEAN_OPTIONS.enabled,
+    autoRotate:
+      typeof src.autoRotate === "boolean" ? src.autoRotate : DEFAULT_CLEAN_OPTIONS.autoRotate,
+    adaptiveGutter:
+      typeof src.adaptiveGutter === "boolean"
+        ? src.adaptiveGutter
+        : DEFAULT_CLEAN_OPTIONS.adaptiveGutter,
+    marginMode: VALID_MARGIN_MODES.has(src.marginMode)
+      ? src.marginMode
+      : DEFAULT_CLEAN_OPTIONS.marginMode,
+    whiten: typeof src.whiten === "boolean" ? src.whiten : DEFAULT_CLEAN_OPTIONS.whiten,
+    whitenStrength: clampFinite(
+      src.whitenStrength,
+      0.0,
+      1.0,
+      DEFAULT_CLEAN_OPTIONS.whitenStrength
+    ),
+    despeckle:
+      typeof src.despeckle === "boolean" ? src.despeckle : DEFAULT_CLEAN_OPTIONS.despeckle,
+    cleanMode: VALID_CLEAN_MODES.has(src.cleanMode)
+      ? src.cleanMode
+      : DEFAULT_CLEAN_OPTIONS.cleanMode,
+    cleanDpi: clampFinite(src.cleanDpi, 72.0, 600.0, DEFAULT_CLEAN_OPTIONS.cleanDpi),
+  };
 }
 
 export function sanitizeOptions(raw) {
@@ -48,6 +98,14 @@ export function sanitizeOptions(raw) {
       typeof src.redactHidden === "boolean"
         ? src.redactHidden
         : DEFAULT_OPTIONS.redactHidden,
+    clean: sanitizeCleanOptions(src.clean),
+  };
+}
+
+function defaultSettings() {
+  return {
+    options: { ...DEFAULT_OPTIONS, clean: { ...DEFAULT_CLEAN_OPTIONS } },
+    outputDir: null,
   };
 }
 
@@ -64,16 +122,16 @@ export function sanitizeSettings(raw) {
 export function loadSettings(storage = globalThis.localStorage) {
   try {
     if (!storage || typeof storage.getItem !== "function") {
-      return { options: { ...DEFAULT_OPTIONS }, outputDir: null };
+      return defaultSettings();
     }
     const rawText = storage.getItem(SETTINGS_STORAGE_KEY);
     if (typeof rawText !== "string" || rawText.trim().length === 0) {
-      return { options: { ...DEFAULT_OPTIONS }, outputDir: null };
+      return defaultSettings();
     }
     const parsed = JSON.parse(rawText);
     return sanitizeSettings(parsed);
   } catch {
-    return { options: { ...DEFAULT_OPTIONS }, outputDir: null };
+    return defaultSettings();
   }
 }
 

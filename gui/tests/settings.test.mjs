@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  DEFAULT_CLEAN_OPTIONS,
   DEFAULT_OPTIONS,
   SETTINGS_STORAGE_KEY,
   loadSettings,
+  sanitizeCleanOptions,
   sanitizeOptions,
   sanitizeSettings,
   saveSettings,
@@ -37,6 +39,17 @@ test("roundtrips custom options and outputDir", () => {
       dropBlankPages: false,
       pruneDroppedPages: true,
       redactHidden: true,
+      clean: {
+        enabled: true,
+        autoRotate: true,
+        adaptiveGutter: true,
+        marginMode: "a4",
+        whiten: true,
+        whitenStrength: 0.8,
+        despeckle: true,
+        cleanMode: "mono",
+        cleanDpi: 200,
+      },
     },
     outputDir: "/Users/example/output",
   };
@@ -93,6 +106,75 @@ test("sanitizes out-of-range numbers, unknown directionMode, wrong types, and bl
   assert.equal(sanitizeOptions({}).redactHidden, false);
   assert.equal(sanitizeOptions({ redactHidden: true }).redactHidden, true);
   assert.equal(sanitizeOptions({ redactHidden: "yes" }).redactHidden, false);
+  assert.deepEqual(sanitizeOptions({}).clean, DEFAULT_CLEAN_OPTIONS);
+});
+
+test("migrates legacy settings JSON without clean key to default clean options", () => {
+  const legacy = {
+    version: 1,
+    options: {
+      directionMode: "rtl",
+      ratio: 1.5,
+      overlap: 0.03,
+      noVisual: true,
+      gutterThreshold: 22,
+      dropBlankPages: false,
+      pruneDroppedPages: true,
+      redactHidden: true,
+    },
+    outputDir: "/tmp/legacy",
+  };
+  const storage = createMemoryStorage({
+    [SETTINGS_STORAGE_KEY]: JSON.stringify(legacy),
+  });
+  const restored = loadSettings(storage);
+  assert.deepEqual(restored.options.clean, { ...DEFAULT_CLEAN_OPTIONS });
+  assert.equal(restored.options.directionMode, "rtl");
+  assert.equal(restored.options.ratio, 1.5);
+  assert.equal(restored.options.redactHidden, true);
+  assert.equal(restored.outputDir, "/tmp/legacy");
+});
+
+test("sanitizes clean options: clamps ranges and validates enums and booleans", () => {
+  assert.equal(sanitizeCleanOptions({ whitenStrength: 1.5 }).whitenStrength, 1);
+  assert.equal(sanitizeCleanOptions({ whitenStrength: -0.5 }).whitenStrength, 0);
+  assert.equal(sanitizeCleanOptions({ whitenStrength: Number.NaN }).whitenStrength, 0.5);
+  assert.equal(sanitizeCleanOptions({ whitenStrength: "0.3" }).whitenStrength, 0.5);
+  assert.equal(sanitizeCleanOptions({ cleanDpi: 20 }).cleanDpi, 72);
+  assert.equal(sanitizeCleanOptions({ cleanDpi: 999 }).cleanDpi, 600);
+  assert.equal(sanitizeCleanOptions({ cleanDpi: Number.POSITIVE_INFINITY }).cleanDpi, 300);
+  assert.equal(sanitizeCleanOptions({ marginMode: "letter" }).marginMode, "keep-size");
+  assert.equal(sanitizeCleanOptions({ marginMode: "b5" }).marginMode, "b5");
+  assert.equal(sanitizeCleanOptions({ cleanMode: "color" }).cleanMode, "auto");
+  assert.equal(sanitizeCleanOptions({ cleanMode: "mono" }).cleanMode, "mono");
+  assert.equal(sanitizeCleanOptions({ enabled: "yes" }).enabled, false);
+  assert.equal(sanitizeCleanOptions({ whiten: true }).whiten, true);
+  assert.equal(sanitizeCleanOptions({ despeckle: "yes" }).despeckle, false);
+  assert.equal(sanitizeCleanOptions({ autoRotate: true }).autoRotate, true);
+  assert.equal(sanitizeCleanOptions({ adaptiveGutter: true }).adaptiveGutter, true);
+});
+
+test("roundtrips clean settings through save and load", () => {
+  const storage = createMemoryStorage();
+  const settings = {
+    options: {
+      ...DEFAULT_OPTIONS,
+      clean: {
+        enabled: true,
+        autoRotate: true,
+        adaptiveGutter: true,
+        marginMode: "trim",
+        whiten: true,
+        whitenStrength: 0.25,
+        despeckle: true,
+        cleanMode: "gray",
+        cleanDpi: 150,
+      },
+    },
+    outputDir: "/tmp/clean",
+  };
+  assert.equal(saveSettings(settings, storage), true);
+  assert.deepEqual(loadSettings(storage), settings);
 });
 
 test("handles storage exceptions gracefully without throwing", () => {

@@ -83,6 +83,7 @@ pub(crate) fn m_place(scale: f64, ox: f64, oy: f64) -> Affine2D {
 #[derive(Debug, Clone)]
 struct PlannedPage {
     page_id: ObjectId,
+    output_page_number: usize,
     orig_crop: PdfRect,
     orig_rot: Rotation,
     w_disp: f64,
@@ -147,6 +148,7 @@ pub(crate) fn apply_layer1_clean(
 
         plans.push(PlannedPage {
             page_id,
+            output_page_number: out_num,
             orig_crop: layout.crop_box,
             orig_rot: layout.rotation,
             w_disp,
@@ -178,73 +180,8 @@ pub(crate) fn apply_layer1_clean(
             });
             continue;
         }
-
-        let (bx0, bx1, by0, by1) = (
-            plan.content_box.x0 * plan.w_disp,
-            plan.content_box.x1 * plan.w_disp,
-            (1.0 - plan.content_box.y1) * plan.h_disp,
-            (1.0 - plan.content_box.y0) * plan.h_disp,
-        );
-        let cw = (bx1 - bx0).max(1.0);
-        let ch = (by1 - by0).max(1.0);
-
-        let (out_w, out_h, scale, ox, oy, clip_x, clip_y, clip_w, clip_h) =
-            if clean.margin_mode == MarginMode::Trim {
-                (cw, ch, 1.0, -bx0, -by0, 0.0, 0.0, cw, ch)
-            } else if clean.unify_margins {
-                let (tw, th) = unified_canvas;
-                let scale = if cw > tw || ch > th {
-                    (tw / cw).min(th / ch)
-                } else {
-                    1.0
-                };
-                let drawn_w = cw * scale;
-                let drawn_h = ch * scale;
-                let cx0 = (tw - drawn_w) * 0.5;
-                let cy0 = (th - drawn_h) * 0.5;
-                let ox = cx0 - bx0 * scale;
-                let oy = cy0 - by0 * scale;
-                (tw, th, scale, ox, oy, cx0, cy0, drawn_w, drawn_h)
-            } else {
-                // Crop-border and/or deskew only: preserve original display dimensions.
-                (plan.w_disp, plan.h_disp, 1.0, 0.0, 0.0, bx0, by0, cw, ch)
-            };
-
-        let m_total = affine_mul(
-            affine_mul(
-                m_upright(plan.orig_crop, plan.orig_rot),
-                m_deskew(plan.w_disp, plan.h_disp, plan.skew_deg),
-            ),
-            m_place(scale, ox, oy),
-        );
-
-        rewrite_page_with_form_xobject(
-            doc,
-            plan.page_id,
-            plan.orig_crop,
-            [clip_x, clip_y, clip_w, clip_h],
-            m_total,
-            out_w,
-            out_h,
-        )?;
-
-        layout.crop_box = PdfRect::new(0.0, 0.0, out_w, out_h);
-        layout.rotation = Rotation::Deg0;
-
-        dto_pages.push(CleanPageDto {
-            output_page_number: layout.output_page_number,
-            source_input_page: layout.source_input_page,
-            skew_deg: (plan.skew_deg * 100.0).round() / 100.0,
-            content_box: Some([
-                plan.content_box.x0,
-                plan.content_box.y0,
-                plan.content_box.x1,
-                plan.content_box.y1,
-            ]),
-            detected_color_space: None,
-            effective_clean_mode: None,
-            skipped_reason: None,
-        });
+        compose_planned_page(doc, layout, plan, unified_canvas, clean)?;
+        dto_pages.push(clean_page_dto(layout, plan, None));
     }
 
     Ok(CleanReport {
@@ -255,6 +192,152 @@ pub(crate) fn apply_layer1_clean(
         },
         warnings,
     })
+}
+
+fn clean_page_dto(
+    layout: &OutputPageLayout,
+    plan: &PlannedPage,
+    skipped_reason: Option<CleanSkipReason>,
+) -> CleanPageDto {
+    CleanPageDto {
+        output_page_number: layout.output_page_number,
+        source_input_page: layout.source_input_page,
+        skew_deg: (plan.skew_deg * 100.0).round() / 100.0,
+        content_box: Some([
+            plan.content_box.x0,
+            plan.content_box.y0,
+            plan.content_box.x1,
+            plan.content_box.y1,
+        ]),
+        detected_color_space: None,
+        effective_clean_mode: None,
+        skipped_reason,
+    }
+}
+
+fn compose_planned_page(
+    doc: &mut Document,
+    layout: &mut OutputPageLayout,
+    plan: &PlannedPage,
+    unified_canvas: (f64, f64),
+    clean: &CleanOptions,
+) -> Result<()> {
+    let (bx0, bx1, by0, by1) = (
+        plan.content_box.x0 * plan.w_disp,
+        plan.content_box.x1 * plan.w_disp,
+        (1.0 - plan.content_box.y1) * plan.h_disp,
+        (1.0 - plan.content_box.y0) * plan.h_disp,
+    );
+    let cw = (bx1 - bx0).max(1.0);
+    let ch = (by1 - by0).max(1.0);
+
+    let (out_w, out_h, scale, ox, oy, clip_x, clip_y, clip_w, clip_h) =
+        if clean.margin_mode == MarginMode::Trim {
+            (cw, ch, 1.0, -bx0, -by0, 0.0, 0.0, cw, ch)
+        } else if clean.unify_margins {
+            let (tw, th) = unified_canvas;
+            let scale = if cw > tw || ch > th {
+                (tw / cw).min(th / ch)
+            } else {
+                1.0
+            };
+            let drawn_w = cw * scale;
+            let drawn_h = ch * scale;
+            let cx0 = (tw - drawn_w) * 0.5;
+            let cy0 = (th - drawn_h) * 0.5;
+            let ox = cx0 - bx0 * scale;
+            let oy = cy0 - by0 * scale;
+            (tw, th, scale, ox, oy, cx0, cy0, drawn_w, drawn_h)
+        } else {
+            // Crop-border and/or deskew only: preserve original display dimensions.
+            (plan.w_disp, plan.h_disp, 1.0, 0.0, 0.0, bx0, by0, cw, ch)
+        };
+
+    let m_total = affine_mul(
+        affine_mul(
+            m_upright(plan.orig_crop, plan.orig_rot),
+            m_deskew(plan.w_disp, plan.h_disp, plan.skew_deg),
+        ),
+        m_place(scale, ox, oy),
+    );
+
+    rewrite_page_with_form_xobject(
+        doc,
+        plan.page_id,
+        plan.orig_crop,
+        [clip_x, clip_y, clip_w, clip_h],
+        m_total,
+        out_w,
+        out_h,
+    )?;
+
+    layout.crop_box = PdfRect::new(0.0, 0.0, out_w, out_h);
+    layout.rotation = Rotation::Deg0;
+    Ok(())
+}
+
+/// Apply Layer 1 geometry composition to a single output page for previews
+/// without rewriting the other pages in the document.
+pub(crate) fn apply_layer1_preview_page(
+    doc: &mut Document,
+    output_layout: &mut [OutputPageLayout],
+    idx: usize,
+    clean: &CleanOptions,
+) -> Result<Option<CleanSkipReason>> {
+    let ordered_page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
+    if ordered_page_ids.len() != output_layout.len() {
+        return Err(PdfukeiError::PdfStructure(format!(
+            "Layer 1 page count mismatch (doc={}, layout={})",
+            ordered_page_ids.len(),
+            output_layout.len()
+        )));
+    }
+    if idx >= output_layout.len() {
+        return Err(PdfukeiError::PageOutOfRange {
+            page: idx + 1,
+            total: output_layout.len(),
+        });
+    }
+    let full_box = NormalizedRect {
+        x0: 0.0,
+        y0: 0.0,
+        x1: 1.0,
+        y1: 1.0,
+    };
+    let page_id = ordered_page_ids[idx];
+    let layout = &output_layout[idx];
+    let out_num = layout.output_page_number;
+    let (w_disp, h_disp) = layout.crop_box.display_size(layout.rotation);
+    let ov = clean.page_overrides.get(&out_num);
+    let manual_box = ov.and_then(|o| o.content_box);
+    if ov.is_some_and(|o| o.no_clean) {
+        return Ok(Some(CleanSkipReason::UserOverride));
+    }
+    if page_has_non_empty_annots(doc, page_id)? {
+        return Ok(Some(CleanSkipReason::Annotations));
+    }
+    let mut plan = PlannedPage {
+        page_id,
+        output_page_number: out_num,
+        orig_crop: layout.crop_box,
+        orig_rot: layout.rotation,
+        w_disp,
+        h_disp,
+        skipped: None,
+        skew_deg: 0.0,
+        content_box: manual_box.unwrap_or(full_box),
+    };
+    if clean.deskew || (clean.crop_border && manual_box.is_none()) {
+        analyze_single_page_150dpi(doc, idx, &mut plan, clean)?;
+    }
+    let dims: Vec<(f64, f64)> = output_layout
+        .iter()
+        .map(|l| l.crop_box.display_size(l.rotation))
+        .collect();
+    let unified_canvas = unified_target_size_for_dims(&dims, clean.margin_mode);
+    let layout_mut = &mut output_layout[idx];
+    compose_planned_page(doc, layout_mut, &plan, unified_canvas, clean)?;
+    Ok(None)
 }
 
 fn analyze_pages_150dpi(
@@ -285,56 +368,104 @@ fn analyze_pages_150dpi(
             page: idx + 1,
             total: pages.len(),
         })?;
-        let (disp_w, disp_h) = page.render_dimensions();
-        let base_scale = ANALYSIS_DPI / 72.0;
-        let max_side = disp_w.max(disp_h);
-        let scale = if max_side > 0.0 && max_side * base_scale > MAX_ANALYSIS_DIM_PX {
-            (MAX_ANALYSIS_DIM_PX / max_side).max(0.25)
-        } else {
-            base_scale
-        };
-        let effective_dpi = f64::from(scale) * 72.0;
-
-        let pixmap = render(
-            page,
-            &cache,
-            &interpreter,
-            &render_settings,
-            &PixmapSettings {
-                x_scale: scale,
-                y_scale: scale,
-                ..Default::default()
-            },
-        );
-        let w = pixmap.width() as usize;
-        let h = pixmap.height() as usize;
-        let gray = rgba_premul_to_grayscale_on_white(pixmap.data_as_u8_slice());
-
-        if clean.deskew {
-            plan.skew_deg = detect_skew_deg(&gray, w, h);
-        }
-
-        // Preserve manual --content-box override over automatic border detection.
-        let has_manual_box = clean
-            .page_overrides
-            .get(&(idx + 1))
-            .is_some_and(|o| o.content_box.is_some());
-        if clean.crop_border && !has_manual_box {
-            let analysis_img = if plan.skew_deg.abs() >= SKEW_APPLY_MIN_ABS_DEG {
-                std::borrow::Cow::Owned(rotate_gray_upright(&gray, w, h, plan.skew_deg))
-            } else {
-                std::borrow::Cow::Borrowed(gray.as_slice())
-            };
-            plan.content_box = detect_content_box(&analysis_img, w, h, effective_dpi);
-        }
+        analyze_rendered_page(page, plan, clean, &cache, &interpreter, &render_settings)?;
     }
 
     Ok(())
 }
 
+fn analyze_single_page_150dpi(
+    doc: &mut Document,
+    idx: usize,
+    plan: &mut PlannedPage,
+    clean: &CleanOptions,
+) -> Result<()> {
+    let mut pdf_bytes = Vec::new();
+    doc.save_to(&mut pdf_bytes).map_err(|e| {
+        PdfukeiError::VisualRender(format!(
+            "Failed to serialize split PDF for Layer 1 analysis: {e}"
+        ))
+    })?;
+    let pdf = Pdf::new(Arc::new(pdf_bytes)).map_err(|e| {
+        PdfukeiError::VisualRender(format!(
+            "Failed to parse split PDF with hayro for Layer 1 analysis: {e:?}"
+        ))
+    })?;
+    let pages = pdf.pages();
+    let cache = RenderCache::new();
+    let interpreter = InterpreterSettings::default();
+    let render_settings = RenderSettings::default();
+    let page = pages.get(idx).ok_or(PdfukeiError::PageOutOfRange {
+        page: idx + 1,
+        total: pages.len(),
+    })?;
+    analyze_rendered_page(page, plan, clean, &cache, &interpreter, &render_settings)
+}
+
+fn analyze_rendered_page<'a>(
+    page: &'a hayro::hayro_syntax::page::Page<'a>,
+    plan: &mut PlannedPage,
+    clean: &CleanOptions,
+    cache: &RenderCache<'a>,
+    interpreter: &InterpreterSettings,
+    render_settings: &RenderSettings,
+) -> Result<()> {
+    let (disp_w, disp_h) = page.render_dimensions();
+    let base_scale = ANALYSIS_DPI / 72.0;
+    let max_side = disp_w.max(disp_h);
+    let scale = if max_side > 0.0 && max_side * base_scale > MAX_ANALYSIS_DIM_PX {
+        (MAX_ANALYSIS_DIM_PX / max_side).max(0.25)
+    } else {
+        base_scale
+    };
+    let effective_dpi = f64::from(scale) * 72.0;
+
+    let pixmap = render(
+        page,
+        cache,
+        interpreter,
+        render_settings,
+        &PixmapSettings {
+            x_scale: scale,
+            y_scale: scale,
+            ..Default::default()
+        },
+    );
+    let w = pixmap.width() as usize;
+    let h = pixmap.height() as usize;
+    let gray = rgba_premul_to_grayscale_on_white(pixmap.data_as_u8_slice());
+
+    if clean.deskew {
+        plan.skew_deg = detect_skew_deg(&gray, w, h);
+    }
+
+    // Preserve manual --content-box override over automatic border detection.
+    let has_manual_box = clean
+        .page_overrides
+        .get(&plan.output_page_number)
+        .is_some_and(|o| o.content_box.is_some());
+    if clean.crop_border && !has_manual_box {
+        let analysis_img = if plan.skew_deg.abs() >= SKEW_APPLY_MIN_ABS_DEG {
+            std::borrow::Cow::Owned(rotate_gray_upright(&gray, w, h, plan.skew_deg))
+        } else {
+            std::borrow::Cow::Borrowed(gray.as_slice())
+        };
+        plan.content_box = detect_content_box(&analysis_img, w, h, effective_dpi);
+    }
+    Ok(())
+}
+
 fn unified_target_size(plans: &[PlannedPage], mode: MarginMode) -> (f64, f64) {
-    let mut ws: Vec<f64> = plans.iter().map(|p| p.w_disp).collect();
-    let mut hs: Vec<f64> = plans.iter().map(|p| p.h_disp).collect();
+    let dims: Vec<(f64, f64)> = plans.iter().map(|p| (p.w_disp, p.h_disp)).collect();
+    unified_target_size_for_dims(&dims, mode)
+}
+
+fn unified_target_size_for_dims(dims: &[(f64, f64)], mode: MarginMode) -> (f64, f64) {
+    if dims.is_empty() {
+        return (0.0, 0.0);
+    }
+    let mut ws: Vec<f64> = dims.iter().map(|(w, _)| *w).collect();
+    let mut hs: Vec<f64> = dims.iter().map(|(_, h)| *h).collect();
     ws.sort_by(f64::total_cmp);
     hs.sort_by(f64::total_cmp);
     let med_w = ws[ws.len() / 2];

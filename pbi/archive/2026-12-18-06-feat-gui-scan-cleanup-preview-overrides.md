@@ -32,14 +32,14 @@ Scenario: 旧バージョンの保存設定を読み込んでもエラーにな�
 ```
 
 ## 受け入れ基準
-- [ ] `gui/src-tauri/src/main.rs` に清書オプション DTO（`GuiCleanOptions`, `GuiCleanPageOverride`）と `render_cleaned_page_preview` IPC コマンドを追加し、`pdfukei` コアの `CleanOptions` へ変換して重複ロジックを持たない（`tests/architecture_guard.rs` I5 維持）
-- [ ] `gui/dist/settings.js` に後方互換の `clean` 設定スキーマと厳密な範囲サニタイズ（`whitenStrength ∈ [0, 1]`, `cleanDpi ∈ [72, 600]`, enum 検証）を追加する
-- [ ] `gui/dist/clean_controls.js`（純粋 ES Module）および `gui/dist/{index.html,styles.css,app.js}` に以下を実装する（バンドラ不使用・I4 維持）:
+- [x] `gui/src-tauri/src/main.rs` に清書オプション DTO（`GuiCleanOptions`, `GuiCleanPageOverride`）と `render_cleaned_page_preview` IPC コマンドを追加し、`pdfukei` コアの `CleanOptions` へ変換して重複ロジックを持たない（`tests/architecture_guard.rs` I5 維持）
+- [x] `gui/dist/settings.js` に後方互換の `clean` 設定スキーマと厳密な範囲サニタイズ（`whitenStrength ∈ [0, 1]`, `cleanDpi ∈ [72, 600]`, enum 検証）を追加する
+- [x] `gui/dist/clean_controls.js`（純粋 ES Module）および `gui/dist/{index.html,styles.css,app.js}` に以下を実装する（バンドラ不使用・I4 維持）:
   - 左サイドバー「スキャン清書」セクション（無劣化チェック・白地化チェック・展開式詳細設定：`autoRotate`, `adaptiveGutter`, `marginMode`, `whitenStrength`, `cleanMode`, `despeckle`, `cleanDpi`）
   - プレビューヘッダの Before / After 切替トグル
   - 対象ページだけの簡易上書き UI（90° 左右回転、版面枠 4 辺ドラッグ＋リセット、Layer 1 オン/オフ、Layer 2 モード `既定/auto/gray/mono/オフ`）
-- [ ] GUI の全清書操作が PBI-02〜05 の CLI フラグと 1 対 1 対応している
-- [ ] `gui/tests/` に `clean_controls.test.mjs` および `settings.test.mjs` 拡張テストを追加し、`docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` を更新して `make ci`（`e2e-gui` 含む）が全緑で通る
+- [x] GUI の全清書操作が PBI-02〜05 の CLI フラグと 1 対 1 対応している
+- [x] `gui/tests/` に `clean_controls.test.mjs` および `settings.test.mjs` 拡張テストを追加し、`docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` を更新して `make ci`（`e2e-gui` 含む）が全緑で通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -84,7 +84,7 @@ grep -rn "DEFAULT_OPTIONS\|render_page_preview" gui/
 - ドラッグ版面枠の座標系は表示画像左上原点 `[0.0, 1.0]` であり、PDF 下原点ではない。コア `NormalizedRect` の規約と一致させること
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] `Makefile` の `check` に新規 JS テストが組み込まれ、`make ci`（`e2e-gui` 含む）が全パスする
-- [ ] コードレビュー・リファクタリング完了
-- [ ] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` 更新済み
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] `Makefile` の `check` に新規 JS テストが組み込まれ、`make ci`（`e2e-gui` 含む）が全パスする
+- [x] コードレビュー・リファクタリング完了
+- [x] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` 更新済み

@@ -900,6 +900,102 @@ progress {
   white-space: nowrap;
 }
 
+.clean-page-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  font-size: var(--text-sm);
+}
+
+.clean-page-controls[hidden] {
+  display: none;
+}
+
+.clean-page-rotate {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.clean-rotation-label {
+  color: var(--text-secondary);
+  min-width: 2.5em;
+}
+
+.clean-box-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.clean-box-overlay[hidden] {
+  display: none;
+}
+
+.clean-box-rect {
+  position: absolute;
+  border: 2px dashed var(--brand);
+  box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.16);
+  pointer-events: none;
+}
+
+.clean-box-handle {
+  position: absolute;
+  pointer-events: auto;
+  border: none;
+  padding: 0;
+  background: var(--brand);
+  border-radius: 3px;
+  touch-action: none;
+}
+
+.clean-box-handle:hover,
+.clean-box-handle:focus-visible {
+  background: var(--accent, var(--brand));
+  outline: 2px solid #ffffff;
+  outline-offset: 1px;
+}
+
+.handle-top,
+.handle-bottom {
+  left: 50%;
+  width: 28px;
+  height: 10px;
+  transform: translateX(-50%);
+  cursor: ns-resize;
+}
+
+.handle-top {
+  top: -6px;
+}
+
+.handle-bottom {
+  bottom: -6px;
+}
+
+.handle-left,
+.handle-right {
+  top: 50%;
+  width: 10px;
+  height: 28px;
+  transform: translateY(-50%);
+  cursor: ew-resize;
+}
+
+.handle-left {
+  left: -6px;
+}
+
+.handle-right {
+  right: -6px;
+}
+
 /* Printmaker's Light Table Stage */
 .preview-stage {
   flex: 1;

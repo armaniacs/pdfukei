@@ -291,6 +291,91 @@ pub fn render_page_preview_png_bytes(
             flag: "page_number",
         });
     }
+    render_pdf_page_to_preview(raw_bytes, page_number, max_width)
+}
+
+/// Render the cleaned (Layer 1 + Layer 2) form of one 1-based output page to
+/// PNG. Only the requested page is analyzed/encoded; other pages are not
+/// rewritten or re-encoded.
+pub fn render_cleaned_page_preview_png(
+    input: &Path,
+    output_page_number: usize,
+    options: &SplitOptions,
+    max_width: f32,
+) -> Result<RenderedPreview> {
+    if output_page_number == 0 {
+        return Err(PdfukeiError::ZeroPageNumber {
+            flag: "output_page_number",
+        });
+    }
+    options.validate()?;
+    let raw_bytes = std::fs::read(input).map_err(|source| PdfukeiError::Io {
+        path: input.to_path_buf(),
+        source,
+    })?;
+    render_cleaned_page_preview_png_bytes(raw_bytes, output_page_number, options, max_width)
+}
+
+/// In-memory variant of [`render_cleaned_page_preview_png`].
+pub fn render_cleaned_page_preview_png_bytes(
+    raw_bytes: Vec<u8>,
+    output_page_number: usize,
+    options: &SplitOptions,
+    max_width: f32,
+) -> Result<RenderedPreview> {
+    if output_page_number == 0 {
+        return Err(PdfukeiError::ZeroPageNumber {
+            flag: "output_page_number",
+        });
+    }
+    options.validate()?;
+    // Run the split stage with only pre-layer options (orientation/gutter and
+    // splitter overrides). Layer 1/2 are applied solely to the target page.
+    let mut base_opts = options.clone();
+    base_opts.clean = crate::clean::CleanOptions {
+        auto_rotate: options.clean.auto_rotate,
+        adaptive_gutter: options.clean.adaptive_gutter,
+        rotate_pages: options.clean.rotate_pages.clone(),
+        ..Default::default()
+    };
+    base_opts.redact_hidden = false;
+    let (mut doc, report) = crate::splitter::split_pdf_bytes(raw_bytes, &base_opts)?;
+    let mut layout = report.output_layout;
+    let idx = output_page_number - 1;
+    if idx >= layout.len() {
+        return Err(PdfukeiError::PageOutOfRange {
+            page: output_page_number,
+            total: layout.len(),
+        });
+    }
+    if options.clean.is_layer1_enabled() {
+        let _ = crate::clean::compose::apply_layer1_preview_page(
+            &mut doc,
+            &mut layout,
+            idx,
+            &options.clean,
+        )?;
+    }
+    if options.clean.is_layer2_enabled() {
+        crate::clean::enhance::apply_layer2_preview_page(
+            &mut doc,
+            &mut layout,
+            idx,
+            &options.clean,
+        )?;
+    }
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).map_err(|e| {
+        PdfukeiError::VisualRender(format!("Failed to serialize cleaned preview PDF: {e}"))
+    })?;
+    render_pdf_page_to_preview(bytes, output_page_number, max_width)
+}
+
+fn render_pdf_page_to_preview(
+    raw_bytes: Vec<u8>,
+    page_number: usize,
+    max_width: f32,
+) -> Result<RenderedPreview> {
     let pdf = Pdf::new(Arc::new(raw_bytes)).map_err(|e| {
         PdfukeiError::VisualRender(format!("Failed to parse PDF for preview rendering: {e:?}"))
     })?;

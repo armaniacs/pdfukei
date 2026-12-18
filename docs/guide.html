@@ -270,8 +270,16 @@ scoop install pdfukei/pdfukei-gui</code></pre>
           </figure>
         </div>
 </section>
+<section id="scan-cleanup" class="guide-section">
+<h2>4. スキャン清書（無劣化クリーンアップと背景白地化）</h2>
+          <p>左サイドバーの「スキャン清書」セクションでは、スキャン時の黒枠・傾き・余白の不揃いを画像を再圧縮せずに整える<strong>黒枠・傾き・余白を整える（無劣化）</strong>と、周辺減光・ノド影・グレー地色・薄い裏写りを純白へ寄せる<strong>背景を白地化する</strong>を個別に有効にできます。「清書詳細設定」には、向きの自動統一（90°/270°）、ノド位置の自動微調整、余白揃えモード（keep-size / trim / a4 / b5）、出力色モード（auto / gray / mono）、孤立ゴミ除去（--despeckle）、白地化の強さ（0.0〜1.0）、解像度（72〜600 DPI）があります。</p>
+          <div id="clean-preview">
+            <h3>Before / After プレビューと失敗ページの手直し</h3>
+            <p>プレビュー上部の <strong>Before / After</strong> トグルで、元の入力ページと清書後の出力ページを見比べられます。After 表示では、そのページだけ 90° 左右回転、版面枠の 4 辺ドラッグによる <code>content_box</code> 調整（左上原点の正規化座標、最小サイズ 0.05）、無劣化清書のページ単位オフ、白地化モード（既定 / auto / gray / mono / オフ）の上書きができ、結果は再プレビューと実行時の出力 PDF に反映されます。すべての操作は CLI の <code>--rotate-pages</code> / <code>--content-box</code> / <code>--no-clean-pages</code> / <code>--clean-mode-pages</code> に対応しています。</p>
+          </div>
+</section>
 <section id="batch-metadata" class="guide-section">
-<h2>4. 一括処理と出力先</h2>
+<h2>5. 一括処理と出力先</h2>
 
           <p>対象ファイル欄に複数の PDF を入れて「分割を実行」を押すと、順番に一括処理します。実行中は左下の進捗バーにファイル単位・OCR ページ単位の進捗（例: <code>OCR処理中 (8/16ページ)</code>）と AI 提案生成ステージがリアルタイムで表示され、上部の「判定ログ」タブから方向判定・各ページの処理結果・OCR や AI 提案の履歴を確認できます。</p>
 
@@ -299,7 +307,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 <p>出力先に同名のファイルがある場合、既存ファイルは保護のため上書きされず、そのファイルは失敗になります。置き換えてよい場合は「既存の出力ファイルを上書きする」を有効にしてから実行してください（入力ファイル自体への出力は常に拒否されます）。上書き設定は保存されず、起動ごとにオフに戻ります。</p>
 </section>
 <section id="ocr-ai-metadata" class="guide-section">
-<h2>5. OCR・AI 支援（ベータ）</h2>
+<h2>6. OCR・AI 支援（ベータ）</h2>
 <p>サイドバー下部の「OCR・AI（ベータ）」欄では、スキャン PDF への透明テキスト埋め込みと、内容にもとづくファイル名・カテゴリ・要約の自動提案を行えます。ベータ機能のため、認識結果や提案内容を確認のうえご利用ください。</p>
 
           <figure class="guide-shot">
@@ -453,7 +461,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
           </div>
 </section>
 <section id="troubleshooting" class="guide-section">
-<h2>6. 困ったとき</h2>
+<h2>7. 困ったとき</h2>
 <div class="spec-table-wrap"><table class="spec-table"><thead><tr>
 <th>症状</th>
 <th>対処</th>

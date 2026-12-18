@@ -1,6 +1,28 @@
 // pdfukei Tauri v2 frontend (zero-build ES module)
 
-import { DEFAULT_OPTIONS, loadSettings, saveSettings } from "./settings.js";
+import {
+  DEFAULT_CLEAN_OPTIONS,
+  DEFAULT_OPTIONS,
+  loadSettings,
+  sanitizeCleanOptions,
+  saveSettings,
+} from "./settings.js";
+import {
+  createCleanState,
+  dragContentBoxEdge,
+  getCleanModePage,
+  getContentBox,
+  getPageRotation,
+  inputPageToOutputPage,
+  isNoCleanPage,
+  pruneCleanState,
+  removeFileCleanState,
+  resetContentBox,
+  rotatePage,
+  setCleanModePage,
+  setNoCleanPage,
+  toCleanBackendPayload,
+} from "./clean_controls.js";
 import {
   DEFAULT_AI_METADATA_SETTINGS,
   DEFAULT_OCR_SETTINGS,
@@ -79,8 +101,12 @@ const state = {
   suggestProgress: createSuggestProgressState(),
   /** Recent raw error strings for issue reports (capped, redacted at build time). */
   recentErrors: [],
-  /** Cache rendered PNG data URLs by `${path}::${pageNumber}` */
+  /** Cache rendered PNG data URLs by `${path}::${pageNumber}::${mode}...` */
   previewCache: new Map(),
+  /** Preview comparison mode: "before" (original input page) or "after" (cleaned output page). */
+  previewMode: "before",
+  /** Per-file scan-cleanup page overrides (pure state module `clean_controls.js`). */
+  cleanControls: createCleanState(),
 };
 
 // DOM references
@@ -145,6 +171,29 @@ const el = {
   valRatio: document.getElementById("val-ratio"),
   valOverlap: document.getElementById("val-overlap"),
   valGutter: document.getElementById("val-gutter"),
+
+  btnResetClean: document.getElementById("btn-reset-clean"),
+  optCleanEnabled: document.getElementById("opt-clean-enabled"),
+  optCleanWhiten: document.getElementById("opt-clean-whiten"),
+  optCleanAutoRotate: document.getElementById("opt-clean-auto-rotate"),
+  optCleanAdaptiveGutter: document.getElementById("opt-clean-adaptive-gutter"),
+  optCleanMarginMode: document.getElementById("opt-clean-margin-mode"),
+  optCleanMode: document.getElementById("opt-clean-mode"),
+  optCleanDespeckle: document.getElementById("opt-clean-despeckle"),
+  optCleanWhitenStrength: document.getElementById("opt-clean-whiten-strength"),
+  valCleanWhitenStrength: document.getElementById("val-clean-whiten-strength"),
+  optCleanDpi: document.getElementById("opt-clean-dpi"),
+
+  cleanPageControls: document.getElementById("clean-page-controls"),
+  btnCleanRotateLeft: document.getElementById("btn-clean-rotate-left"),
+  btnCleanRotateRight: document.getElementById("btn-clean-rotate-right"),
+  cleanRotationLabel: document.getElementById("clean-rotation-label"),
+  optCleanPageDisable: document.getElementById("opt-clean-page-disable"),
+  optCleanPageMode: document.getElementById("opt-clean-page-mode"),
+  btnCleanBoxReset: document.getElementById("btn-clean-box-reset"),
+  cleanBoxOverlay: document.getElementById("clean-box-overlay"),
+  cleanBoxRect: document.getElementById("clean-box-rect"),
+  previewModeGroup: document.getElementById("preview-mode-group"),
 
   progressBox: document.getElementById("progress-box"),
   progressLabel: document.getElementById("progress-label"),
@@ -255,6 +304,36 @@ function persistSettings() {
   });
 }
 
+function applyCleanOptionsToDom() {
+  const c = state.options.clean ?? DEFAULT_CLEAN_OPTIONS;
+  if (el.optCleanEnabled) el.optCleanEnabled.checked = c.enabled === true;
+  if (el.optCleanWhiten) el.optCleanWhiten.checked = c.whiten === true;
+  if (el.optCleanAutoRotate) el.optCleanAutoRotate.checked = c.autoRotate === true;
+  if (el.optCleanAdaptiveGutter) el.optCleanAdaptiveGutter.checked = c.adaptiveGutter === true;
+  if (el.optCleanMarginMode) el.optCleanMarginMode.value = c.marginMode;
+  if (el.optCleanMode) el.optCleanMode.value = c.cleanMode;
+  if (el.optCleanDespeckle) el.optCleanDespeckle.checked = c.despeckle === true;
+  if (el.optCleanWhitenStrength) el.optCleanWhitenStrength.value = String(c.whitenStrength);
+  if (el.valCleanWhitenStrength) {
+    el.valCleanWhitenStrength.textContent = Number(c.whitenStrength).toFixed(2);
+  }
+  if (el.optCleanDpi) el.optCleanDpi.value = String(c.cleanDpi);
+}
+
+function readCleanOptionsFromDom() {
+  return sanitizeCleanOptions({
+    enabled: el.optCleanEnabled?.checked === true,
+    autoRotate: el.optCleanAutoRotate?.checked === true,
+    adaptiveGutter: el.optCleanAdaptiveGutter?.checked === true,
+    marginMode: el.optCleanMarginMode?.value || DEFAULT_CLEAN_OPTIONS.marginMode,
+    whiten: el.optCleanWhiten?.checked === true,
+    whitenStrength: Number(el.optCleanWhitenStrength?.value),
+    despeckle: el.optCleanDespeckle?.checked === true,
+    cleanMode: el.optCleanMode?.value || DEFAULT_CLEAN_OPTIONS.cleanMode,
+    cleanDpi: Number(el.optCleanDpi?.value),
+  });
+}
+
 function applyOptionsToDom() {
   const dirRadio = el.directionGroup.querySelector(
     `input[name="direction-mode"][value="${state.options.directionMode}"]`
@@ -267,6 +346,7 @@ function applyOptionsToDom() {
   el.optRatio.value = String(state.options.ratio);
   el.optOverlap.value = String(state.options.overlap);
   el.optGutter.value = String(state.options.gutterThreshold);
+  applyCleanOptionsToDom();
   syncOptionLabels();
 }
 
@@ -464,6 +544,10 @@ async function addFiles(paths) {
 
 function removeFile(path) {
   state.queue = state.queue.filter((item) => item.path !== path);
+  state.cleanControls = removeFileCleanState(state.cleanControls, path);
+  for (const key of [...state.previewCache.keys()]) {
+    if (key.startsWith(`${path}::`)) state.previewCache.delete(key);
+  }
   if (state.selectedPath === path) {
     state.selectedPath = state.queue[0]?.path ?? null;
     state.currentPage = 1;
@@ -488,6 +572,8 @@ function clearPreview() {
   el.pageFilterGroup.disabled = true;
   el.btnPrevPage.disabled = true;
   el.btnNextPage.disabled = true;
+  if (el.cleanPageControls) el.cleanPageControls.hidden = true;
+  if (el.cleanBoxOverlay) el.cleanBoxOverlay.hidden = true;
   const badge = document.getElementById("page-text-badge");
   if (badge) badge.hidden = true;
 }
@@ -521,9 +607,14 @@ async function inspectItem(item) {
       path: item.path,
       options: state.options,
       pageOverrides: item.overrides,
+      cleanOverrides: toCleanBackendPayload(state.cleanControls, item.path),
     });
     item.inspection = res;
     recalcInspectionCounts(item);
+    state.cleanControls = pruneCleanState(state.cleanControls, item.path, {
+      inputPages: res.inputPages,
+      outputPages: res.outputPages,
+    });
     item.status = item.outputPath ? "done" : "ready";
   } catch (err) {
     item.status = "error";
@@ -592,6 +683,7 @@ function updatePreviewControls() {
   updateVerdictBanner(pageInfo);
   updateSplitOverlay(item, pageInfo);
   updateTextBadge(item, state.currentPage);
+  updateCleanPageControls(item, pageInfo);
 }
 
 function updateTextBadge(item, pageNumber) {
@@ -667,7 +759,7 @@ function updateVerdictBanner(pageInfo) {
 }
 
 function updateSplitOverlay(item, pageInfo) {
-  if (!pageInfo || pageInfo.action === "keep") {
+  if (state.previewMode === "after" || !pageInfo || pageInfo.action === "keep") {
     el.splitOverlay.hidden = true;
     return;
   }
@@ -726,6 +818,57 @@ function updateSplitOverlay(item, pageInfo) {
   }
 }
 
+function updateCleanBoxOverlay(item, outputPageNumber) {
+  if (!el.cleanBoxOverlay || !el.cleanBoxRect) return;
+  const visible =
+    state.previewMode === "after" &&
+    item &&
+    outputPageNumber != null &&
+    !el.previewCanvasWrap.hidden;
+  el.cleanBoxOverlay.hidden = !visible;
+  if (!visible) return;
+  const box = getContentBox(state.cleanControls, item.path, outputPageNumber);
+  el.cleanBoxRect.style.left = `${box.x0 * 100}%`;
+  el.cleanBoxRect.style.top = `${box.y0 * 100}%`;
+  el.cleanBoxRect.style.width = `${(box.x1 - box.x0) * 100}%`;
+  el.cleanBoxRect.style.height = `${(box.y1 - box.y0) * 100}%`;
+}
+
+function updateCleanPageControls(item, pageInfo) {
+  if (!el.cleanPageControls) return;
+  if (!item || !pageInfo || !item.inspection) {
+    el.cleanPageControls.hidden = true;
+    updateCleanBoxOverlay(null, null);
+    return;
+  }
+  el.cleanPageControls.hidden = false;
+  const inputPage = pageInfo.pageNumber;
+  const outputPage = inputPageToOutputPage(item.inspection, inputPage);
+  const rotation = getPageRotation(state.cleanControls, item.path, inputPage);
+  if (el.cleanRotationLabel) el.cleanRotationLabel.textContent = `${rotation}°`;
+  if (el.optCleanPageDisable) {
+    el.optCleanPageDisable.checked =
+      outputPage == null ? false : isNoCleanPage(state.cleanControls, item.path, outputPage);
+    el.optCleanPageDisable.disabled = outputPage == null;
+  }
+  if (el.optCleanPageMode) {
+    el.optCleanPageMode.value =
+      outputPage == null ? "" : getCleanModePage(state.cleanControls, item.path, outputPage);
+    el.optCleanPageMode.disabled = outputPage == null;
+  }
+  if (el.btnCleanBoxReset) el.btnCleanBoxReset.disabled = outputPage == null;
+  updateCleanBoxOverlay(item, outputPage);
+}
+
+function cleanPreviewSignature(item, outputPageNumber) {
+  return JSON.stringify({
+    options: state.options,
+    overrides: item.overrides,
+    cleanOverrides: toCleanBackendPayload(state.cleanControls, item.path),
+    outputPageNumber,
+  });
+}
+
 async function loadCurrentPagePreview() {
   const item = state.queue.find((q) => q.path === state.selectedPath);
   if (!item || !item.inspection || !invoke) return;
@@ -734,7 +877,13 @@ async function loadCurrentPagePreview() {
   const pageInfo = filtered.find((p) => p.pageNumber === state.currentPage);
   if (!pageInfo) return;
 
-  const cacheKey = `${item.path}::${pageInfo.pageNumber}`;
+  const outputPageNumber = inputPageToOutputPage(item.inspection, pageInfo.pageNumber);
+  const modeAtRequest = state.previewMode;
+  const effectiveMode = modeAtRequest === "after" && outputPageNumber != null ? "after" : "before";
+  const cacheKey =
+    effectiveMode === "after"
+      ? `${item.path}::${pageInfo.pageNumber}::after::${outputPageNumber}::${cleanPreviewSignature(item, outputPageNumber)}`
+      : `${item.path}::${pageInfo.pageNumber}::before`;
   el.previewEmpty.hidden = true;
 
   if (state.previewCache.has(cacheKey)) {
@@ -742,32 +891,52 @@ async function loadCurrentPagePreview() {
     el.previewImg.src = state.previewCache.get(cacheKey);
     el.previewCanvasWrap.hidden = false;
     updateSplitOverlay(item, pageInfo);
+    updateCleanPageControls(item, pageInfo);
     return;
   }
 
   el.previewCanvasWrap.hidden = true;
   el.previewLoading.hidden = false;
+  updateCleanBoxOverlay(null, null);
 
   const requestedPath = item.path;
   const requestedPage = pageInfo.pageNumber;
 
   try {
-    const res = await invoke("render_page_preview", {
-      path: requestedPath,
-      pageNumber: requestedPage,
-      maxWidth: 960,
-    });
+    let res;
+    if (effectiveMode === "after") {
+      res = await invoke("render_cleaned_page_preview", {
+        path: requestedPath,
+        outputPageNumber,
+        options: state.options,
+        pageOverrides: item.overrides,
+        cleanOverrides: toCleanBackendPayload(state.cleanControls, item.path),
+        maxWidth: 960,
+      });
+    } else {
+      res = await invoke("render_page_preview", {
+        path: requestedPath,
+        pageNumber: requestedPage,
+        maxWidth: 960,
+      });
+    }
     state.previewCache.set(cacheKey, res.dataUrl);
-    if (state.selectedPath === requestedPath && state.currentPage === requestedPage) {
+    if (
+      state.selectedPath === requestedPath &&
+      state.currentPage === requestedPage &&
+      state.previewMode === modeAtRequest
+    ) {
       el.previewImg.src = res.dataUrl;
       el.previewLoading.hidden = true;
       el.previewCanvasWrap.hidden = false;
       updateSplitOverlay(item, pageInfo);
+      updateCleanPageControls(item, pageInfo);
     }
   } catch (err) {
     if (state.selectedPath === requestedPath) {
       el.previewLoading.hidden = true;
       el.previewEmpty.hidden = false;
+      updateCleanBoxOverlay(null, null);
     }
     appendLog(`[プレビュー失敗] ${item.name} P.${requestedPage}: ${err}`, "error");
   }
@@ -1046,9 +1215,17 @@ async function runBatchSplit() {
 
   const files = state.queue.map((item) => item.path);
   const fileOverrides = {};
+  const cleanFileOverrides = {};
   for (const item of state.queue) {
     if (Object.keys(item.overrides).length > 0) {
       fileOverrides[item.path] = item.overrides;
+    }
+    const cleanPayload = toCleanBackendPayload(state.cleanControls, item.path);
+    if (
+      Object.keys(cleanPayload.rotatePages).length > 0 ||
+      Object.keys(cleanPayload.pageOverrides).length > 0
+    ) {
+      cleanFileOverrides[item.path] = cleanPayload;
     }
   }
 
@@ -1060,6 +1237,7 @@ async function runBatchSplit() {
       outputDir: state.outputDir,
       options: state.options,
       fileOverrides,
+      cleanFileOverrides,
       force: state.allowOverwrite === true,
       ocr: buildBatchOcrParams(state.aiSettings.ocr),
       ai: buildBatchAiParams({
@@ -1155,17 +1333,59 @@ function wireEvents() {
     state.queue = [];
     state.selectedPath = null;
     state.previewCache.clear();
+    state.cleanControls = createCleanState();
     renderQueue();
     updateDirectionStatus();
     clearPreview();
   });
 
   el.btnResetOptions.addEventListener("click", () => {
-    state.options = { ...DEFAULT_OPTIONS };
+    state.options = { ...DEFAULT_OPTIONS, clean: { ...DEFAULT_CLEAN_OPTIONS } };
     // Safety switch: always return to refuse-to-overwrite.
     state.allowOverwrite = false;
     if (el.optOverwrite) el.optOverwrite.checked = false;
     applyOptionsToDom();
+    persistSettings();
+    scheduleReinspect();
+  });
+
+  const onCleanOptionChange = () => {
+    state.options.clean = readCleanOptionsFromDom();
+    applyCleanOptionsToDom();
+    syncOptionLabels();
+    persistSettings();
+    scheduleReinspect();
+  };
+
+  for (const input of [
+    el.optCleanEnabled,
+    el.optCleanWhiten,
+    el.optCleanAutoRotate,
+    el.optCleanAdaptiveGutter,
+    el.optCleanMarginMode,
+    el.optCleanMode,
+    el.optCleanDespeckle,
+  ]) {
+    input?.addEventListener("change", onCleanOptionChange);
+  }
+
+  el.optCleanWhitenStrength?.addEventListener("input", () => {
+    state.options.clean = readCleanOptionsFromDom();
+    if (el.valCleanWhitenStrength) {
+      el.valCleanWhitenStrength.textContent = Number(
+        state.options.clean.whitenStrength
+      ).toFixed(2);
+    }
+    persistSettings();
+    scheduleReinspect();
+  });
+
+  el.optCleanDpi?.addEventListener("change", onCleanOptionChange);
+
+  el.btnResetClean?.addEventListener("click", () => {
+    state.options.clean = { ...DEFAULT_CLEAN_OPTIONS };
+    state.cleanControls = createCleanState();
+    applyCleanOptionsToDom();
     persistSettings();
     scheduleReinspect();
   });
@@ -1405,6 +1625,123 @@ function wireEvents() {
     updatePreviewControls();
     loadCurrentPagePreview();
   });
+
+  el.previewModeGroup?.addEventListener("change", (e) => {
+    if (e.target instanceof HTMLInputElement && e.target.name === "preview-mode") {
+      state.previewMode = e.target.value === "after" ? "after" : "before";
+      updatePreviewControls();
+      loadCurrentPagePreview();
+    }
+  });
+
+  const selectedCleanContext = () => {
+    const item = state.queue.find((q) => q.path === state.selectedPath);
+    if (!item?.inspection) return null;
+    const pageInfo = item.inspection.pages.find((p) => p.pageNumber === state.currentPage);
+    if (!pageInfo) return null;
+    const outputPage = inputPageToOutputPage(item.inspection, state.currentPage);
+    return { item, pageInfo, outputPage };
+  };
+
+  const refreshAfterCleanOverride = () => {
+    const ctx = selectedCleanContext();
+    if (!ctx) return;
+    updateCleanPageControls(ctx.item, ctx.pageInfo);
+    loadCurrentPagePreview();
+  };
+
+  el.btnCleanRotateLeft?.addEventListener("click", () => {
+    const ctx = selectedCleanContext();
+    if (!ctx) return;
+    state.cleanControls = rotatePage(
+      state.cleanControls,
+      ctx.item.path,
+      ctx.pageInfo.pageNumber,
+      -90
+    );
+    updateCleanPageControls(ctx.item, ctx.pageInfo);
+    scheduleReinspect();
+  });
+
+  el.btnCleanRotateRight?.addEventListener("click", () => {
+    const ctx = selectedCleanContext();
+    if (!ctx) return;
+    state.cleanControls = rotatePage(
+      state.cleanControls,
+      ctx.item.path,
+      ctx.pageInfo.pageNumber,
+      90
+    );
+    updateCleanPageControls(ctx.item, ctx.pageInfo);
+    scheduleReinspect();
+  });
+
+  el.optCleanPageDisable?.addEventListener("change", () => {
+    const ctx = selectedCleanContext();
+    if (!ctx || ctx.outputPage == null) return;
+    state.cleanControls = setNoCleanPage(
+      state.cleanControls,
+      ctx.item.path,
+      ctx.outputPage,
+      el.optCleanPageDisable.checked === true
+    );
+    refreshAfterCleanOverride();
+  });
+
+  el.optCleanPageMode?.addEventListener("change", () => {
+    const ctx = selectedCleanContext();
+    if (!ctx || ctx.outputPage == null) return;
+    state.cleanControls = setCleanModePage(
+      state.cleanControls,
+      ctx.item.path,
+      ctx.outputPage,
+      el.optCleanPageMode.value
+    );
+    refreshAfterCleanOverride();
+  });
+
+  el.btnCleanBoxReset?.addEventListener("click", () => {
+    const ctx = selectedCleanContext();
+    if (!ctx || ctx.outputPage == null) return;
+    state.cleanControls = resetContentBox(
+      state.cleanControls,
+      ctx.item.path,
+      ctx.outputPage
+    );
+    refreshAfterCleanOverride();
+  });
+
+  for (const handle of document.querySelectorAll(".clean-box-handle")) {
+    handle.addEventListener("pointerdown", (e) => {
+      const ctx = selectedCleanContext();
+      if (state.previewMode !== "after" || !ctx || ctx.outputPage == null) return;
+      e.preventDefault();
+      const edge = handle.dataset.edge;
+      if (!edge) return;
+      const onMove = (ev) => {
+        const rect = el.previewImg.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        const nx = (ev.clientX - rect.left) / rect.width;
+        const ny = (ev.clientY - rect.top) / rect.height;
+        const value = edge === "left" || edge === "right" ? nx : ny;
+        state.cleanControls = dragContentBoxEdge(
+          state.cleanControls,
+          ctx.item.path,
+          ctx.outputPage,
+          edge,
+          value
+        );
+        updateCleanBoxOverlay(ctx.item, ctx.outputPage);
+      };
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        loadCurrentPagePreview();
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+  }
 
   const stepPage = (delta) => {
     const item = state.queue.find((q) => q.path === state.selectedPath);
@@ -1648,7 +1985,10 @@ async function copyReportToClipboard(body) {
 }
 
 const restored = loadSettings();
-state.options = { ...restored.options };
+state.options = {
+  ...restored.options,
+  clean: { ...DEFAULT_CLEAN_OPTIONS, ...(restored.options.clean ?? {}) },
+};
 state.outputDir = restored.outputDir;
 state.aiSettings = loadAiSettings();
 clearSessionApiKey();

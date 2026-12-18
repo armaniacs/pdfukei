@@ -1,0 +1,223 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  DEFAULT_CONTENT_BOX,
+  MIN_CONTENT_BOX_SIZE,
+  cleanOptionsToCliArgs,
+  cleanOverridesToCliArgs,
+  clampContentBox,
+  cloneCleanState,
+  createCleanState,
+  dragContentBoxEdge,
+  getCleanModePage,
+  getContentBox,
+  getPageRotation,
+  inputPageToOutputPage,
+  isNoCleanPage,
+  normalizeRotation,
+  pruneCleanState,
+  removeFileCleanState,
+  resetContentBox,
+  rotatePage,
+  setCleanModePage,
+  setContentBox,
+  setNoCleanPage,
+  setPageRotation,
+  toCleanBackendPayload,
+} from "../dist/clean_controls.js";
+
+const FILE = "/tmp/exam.pdf";
+
+test("rotation normalizes multiples of 90 and cleans up zero entries", () => {
+  assert.equal(normalizeRotation(90), 90);
+  assert.equal(normalizeRotation(-90), 270);
+  assert.equal(normalizeRotation(450), 90);
+  assert.equal(normalizeRotation(0), 0);
+
+  let state = createCleanState();
+  state = rotatePage(state, FILE, 1, 90);
+  state = rotatePage(state, FILE, 1, 90);
+  assert.equal(getPageRotation(state, FILE, 1), 180);
+  state = rotatePage(state, FILE, 1, 180);
+  assert.equal(getPageRotation(state, FILE, 1), 0);
+  assert.equal(state.rotatePages[FILE], undefined, "zero rotation entry is removed");
+  assert.throws(() => setPageRotation(state, FILE, 0, 90), RangeError);
+});
+
+test("content box clamp enforces [0,1] bounds and minimum 0.05 size on all edges", () => {
+  assert.equal(MIN_CONTENT_BOX_SIZE, 0.05);
+  assert.deepEqual(clampContentBox({ x0: -1, y0: 0.2, x1: 2, y1: 3 }), {
+    x0: 0,
+    y0: 0.2,
+    x1: 1,
+    y1: 1,
+  });
+  // Degenerate boxes expand to the minimum size and stay inside [0, 1].
+  let rect = clampContentBox({ x0: 0.98, y0: 0.5, x1: 0.99, y1: 0.51 });
+  assert.ok(rect.x1 - rect.x0 >= MIN_CONTENT_BOX_SIZE - 1e-9);
+  assert.ok(rect.y1 - rect.y0 >= MIN_CONTENT_BOX_SIZE - 1e-9);
+  assert.ok(rect.x1 <= 1 && rect.y1 <= 1);
+  // Reversed inputs are normalized.
+  rect = clampContentBox({ x0: 0.9, y0: 0.8, x1: 0.1, y1: 0.2 });
+  assert.deepEqual(rect, { x0: 0.1, y0: 0.2, x1: 0.9, y1: 0.8 });
+
+  let state = createCleanState();
+  // left edge cannot pass right edge - minSize.
+  state = setContentBox(state, FILE, 2, { x0: 0.1, y0: 0.1, x1: 0.5, y1: 0.5 });
+  state = dragContentBoxEdge(state, FILE, 2, "left", 0.9);
+  assert.ok(Math.abs(getContentBox(state, FILE, 2).x0 - 0.45) < 1e-9);
+  // right edge cannot pass left edge + minSize.
+  state = dragContentBoxEdge(state, FILE, 2, "right", 0.2);
+  assert.ok(Math.abs(getContentBox(state, FILE, 2).x1 - 0.5) < 1e-9);
+  // top/bottom clamp to bounds.
+  state = dragContentBoxEdge(state, FILE, 2, "top", -2);
+  assert.equal(getContentBox(state, FILE, 2).y0, 0);
+  state = dragContentBoxEdge(state, FILE, 2, "bottom", 5);
+  assert.equal(getContentBox(state, FILE, 2).y1, 1);
+  // Outside range values clamp to [0,1].
+  state = dragContentBoxEdge(state, FILE, 2, "right", 9);
+  assert.equal(getContentBox(state, FILE, 2).x1, 1);
+  // Full box resets the override.
+  state = setContentBox(state, FILE, 2, { ...DEFAULT_CONTENT_BOX });
+  assert.equal(state.contentBoxes[FILE], undefined);
+  // resetContentBox removes an override.
+  state = setContentBox(state, FILE, 2, { x0: 0.2, y0: 0.2, x1: 0.8, y1: 0.8 });
+  state = resetContentBox(state, FILE, 2);
+  assert.deepEqual(getContentBox(state, FILE, 2), { ...DEFAULT_CONTENT_BOX });
+});
+
+test("page clean modes and no-clean flags set, clear, and clean up", () => {
+  let state = createCleanState();
+  state = setCleanModePage(state, FILE, 1, "mono");
+  state = setCleanModePage(state, FILE, 2, "off");
+  state = setNoCleanPage(state, FILE, 3, true);
+  assert.equal(getCleanModePage(state, FILE, 1), "mono");
+  assert.equal(getCleanModePage(state, FILE, 2), "off");
+  assert.equal(isNoCleanPage(state, FILE, 3), true);
+  state = setCleanModePage(state, FILE, 1, "");
+  assert.equal(getCleanModePage(state, FILE, 1), "");
+  state = setNoCleanPage(state, FILE, 3, false);
+  assert.equal(isNoCleanPage(state, FILE, 3), false);
+  assert.equal(state.noCleanPages[FILE], undefined);
+
+  // invalid mode is ignored rather than stored
+  state = setCleanModePage(state, FILE, 4, "bogus");
+  assert.equal(getCleanModePage(state, FILE, 4), "");
+
+  // removing a file clears every map entry.
+  state = setPageRotation(state, FILE, 1, 90);
+  state = setContentBox(state, FILE, 1, { x0: 0.1, y0: 0.1, x1: 0.9, y1: 0.9 });
+  state = removeFileCleanState(state, FILE);
+  assert.deepEqual(state, createCleanState());
+});
+
+test("pruneCleanState drops overrides for removed pages and keeps valid ones", () => {
+  let state = createCleanState();
+  state = setPageRotation(state, FILE, 1, 90);
+  state = setPageRotation(state, FILE, 4, 180);
+  state = setContentBox(state, FILE, 2, { x0: 0.1, y0: 0.1, x1: 0.9, y1: 0.9 });
+  state = setContentBox(state, FILE, 5, { x0: 0.1, y0: 0.1, x1: 0.9, y1: 0.9 });
+  state = setCleanModePage(state, FILE, 2, "gray");
+  state = setNoCleanPage(state, FILE, 5, true);
+  const pruned = pruneCleanState(state, FILE, { inputPages: 2, outputPages: 3 });
+  assert.equal(getPageRotation(pruned, FILE, 1), 90);
+  assert.equal(getPageRotation(pruned, FILE, 4), 0);
+  assert.ok(pruned.contentBoxes[FILE][2]);
+  assert.equal(pruned.contentBoxes[FILE][5], undefined);
+  assert.equal(getCleanModePage(pruned, FILE, 2), "gray");
+  assert.equal(isNoCleanPage(pruned, FILE, 5), false);
+  assert.equal(pruned.noCleanPages[FILE], undefined);
+});
+
+test("inputPageToOutputPage maps split/drop/keep pages to output page numbers", () => {
+  const inspection = {
+    pages: [
+      { pageNumber: 1, action: "keep" },
+      { pageNumber: 2, action: "split" },
+      { pageNumber: 3, action: "drop" },
+      { pageNumber: 4, action: "left" },
+    ],
+  };
+  assert.equal(inputPageToOutputPage(inspection, 1), 1);
+  assert.equal(inputPageToOutputPage(inspection, 2), 2);
+  assert.equal(inputPageToOutputPage(inspection, 3), null);
+  assert.equal(inputPageToOutputPage(inspection, 4), 4);
+  assert.equal(inputPageToOutputPage(inspection, 99), null);
+});
+
+test("clean overrides serialize to backend payload and equivalent CLI flags", () => {
+  let state = createCleanState();
+  state = setPageRotation(state, FILE, 1, 90);
+  state = setPageRotation(state, FILE, 3, -90);
+  state = setContentBox(state, FILE, 2, { x0: 0.1, y0: 0.2, x1: 0.9, y1: 0.8 });
+  state = setCleanModePage(state, FILE, 2, "auto");
+  state = setCleanModePage(state, FILE, 4, "off");
+  state = setNoCleanPage(state, FILE, 5, true);
+
+  const payload = toCleanBackendPayload(state, FILE);
+  assert.deepEqual(payload.rotatePages, { 1: 90, 3: 270 });
+  assert.deepEqual(payload.pageOverrides, {
+    2: { contentBox: [0.1, 0.2, 0.9, 0.8], noClean: false, mode: "auto" },
+    4: { contentBox: null, noClean: false, mode: "off" },
+    5: { contentBox: null, noClean: true, mode: null },
+  });
+
+  const flags = cleanOverridesToCliArgs(state, FILE);
+  assert.deepEqual(flags, [
+    "--rotate-pages",
+    "1:90,3:270",
+    "--content-box",
+    "2:0.1,0.2,0.9,0.8",
+    "--clean-mode-pages",
+    "2:auto,4:off",
+    "--no-clean-pages",
+    "5",
+  ]);
+
+  const cleanFlags = cleanOptionsToCliArgs({
+    enabled: true,
+    autoRotate: true,
+    adaptiveGutter: true,
+    marginMode: "a4",
+    whiten: true,
+    whitenStrength: 0.7,
+    despeckle: true,
+    cleanMode: "mono",
+    cleanDpi: 200,
+  });
+  assert.deepEqual(cleanFlags, [
+    "--clean",
+    "--auto-rotate",
+    "--adaptive-gutter",
+    "--margin-mode",
+    "a4",
+    "--whiten",
+    "--whiten-strength",
+    "0.7",
+    "--despeckle",
+    "--clean-mode",
+    "mono",
+    "--clean-dpi",
+    "200",
+  ]);
+  // Defaults produce no flags (equivalent to CLI defaults).
+  assert.deepEqual(
+    cleanOptionsToCliArgs({
+      enabled: false,
+      autoRotate: false,
+      adaptiveGutter: false,
+      marginMode: "keep-size",
+      whiten: false,
+      whitenStrength: 0.5,
+      despeckle: false,
+      cleanMode: "auto",
+      cleanDpi: 300,
+    }),
+    []
+  );
+  // cloneCleanState is a deep, mutation-safe copy.
+  const copy = cloneCleanState(state);
+  copy.contentBoxes[FILE][2].x0 = 0.99;
+  assert.equal(getContentBox(state, FILE, 2).x0, 0.1);
+});
