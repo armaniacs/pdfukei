@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--redact-hidden` と GUI の「左のみ／右のみで外した側の画像データを除去」を追加。`--left-pages` / `--right-pages` や白紙片面の自動削除で外した側の画像データを出力 PDF から除去する（既定オフ）。Flate / CCITT G4 / JPEG baseline（ページ全体の単一画像と SMask/Mask）に対応し、未対応の形式・配置・既存テキスト層・注釈は成功扱いにせず理由つきエラーにする
 
 ### Fixed
+- Layer 2 清書の描画スケール上限が 4.0 倍（288 DPI）に固定され、`--clean-dpi 300`（既定）や最大 600 DPI の指定が反映されない問題を修正し、指定 DPI（72..600）どおりにラスタライズするようにした
 - スキャン清書の余白統一（`--clean` / `--unify-margins` の既定 `keep-size`）で、単ページ維持（`KeepSingle`）になった解答用紙などのページを他ページの分割後サイズへ縮小・変形していた問題を修正。単ページ維持ページは元の表示サイズを保持し、分割由来ページのみ中央値サイズへ揃える（`--margin-mode a4` 等の明示指定は従来どおり全ページに適用）
 - OpenAI 互換プロバイダの HTTPS 通信が rustls の provider 未設定で panic する問題を修正し、モデルダウンロードと共通の HTTP エージェント設定を使うようにした
 - AI メタデータ応答の JSON 抽出が閉じ括弧→開き括弧の順序の出力で panic する問題を修正した

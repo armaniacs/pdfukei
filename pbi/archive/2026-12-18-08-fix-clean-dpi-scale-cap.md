@@ -31,12 +31,12 @@ Scenario: 600 DPI 指定が上限 288 DPI を超えて描画される
 
 ## 受け入れ基準
 
-- [ ] `src/clean/enhance.rs` の描画スケール計算の上限が `4.0`（288 DPI）ではなく `600.0 / 72.0` 相当（または `clean.dpi` の許容上限から算出）になっている
-- [ ] `--clean-dpi 300` の既定値で 288 DPI へ切り詰められず、`--clean-dpi 600` まで実効解像度が反映される（長辺 4200px の既存メモリ上限は維持）
-- [ ] 300 DPI / 600 DPI の実出力における画像 `/Width`・`/Height` を検証する自動テストが追加されている
-- [ ] 既存の `effective_target_dpi` テスト・`clean_layer2` / `clean_mono_despeckle` テストがすべてパスする
-- [ ] ドキュメント（`README.md` / `docs/**/cli.html`）の 72..600 表記と実装が一致していることを確認し、`CHANGELOG.md` に修正を記載する
-- [ ] `RUSTC_WRAPPER="" make ci` が全パスする
+- [x] `src/clean/enhance.rs` の描画スケール計算の上限が `4.0`（288 DPI）ではなく `600.0 / 72.0` 相当（または `clean.dpi` の許容上限から算出）になっている
+- [x] `--clean-dpi 300` の既定値で 288 DPI へ切り詰められず、`--clean-dpi 600` まで実効解像度が反映される（長辺 4200px の既存メモリ上限は維持）
+- [x] 300 DPI / 600 DPI の実出力における画像 `/Width`・`/Height` を検証する自動テストが追加されている
+- [x] 既存の `effective_target_dpi` テスト・`clean_layer2` / `clean_mono_despeckle` テストがすべてパスする
+- [x] ドキュメント（`README.md` / `docs/**/cli.html`）の 72..600 表記と実装が一致していることを確認し、`CHANGELOG.md` に修正を記載する
+- [x] `RUSTC_WRAPPER="" make ci` が全パスする
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -93,9 +93,9 @@ grep -n "clamp(0.25, 4.0)\|effective_target_dpi\|MAX_RENDER_LONG_SIDE_PX" src/cl
 
 ## Definition of Done
 
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `RUSTC_WRAPPER="" make ci` が通る
-- [ ] コードレビュー完了
-- [ ] リファクタリング完了（グリーン後）
-- [ ] ドキュメント更新済み（`CHANGELOG.md`、README/docs の整合確認）
+- [x] 全BDDシナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `RUSTC_WRAPPER="" make ci` が通る
+- [x] コードレビュー完了
+- [x] リファクタリング完了（グリーン後）
+- [x] ドキュメント更新済み（`CHANGELOG.md`、README/docs の整合確認）

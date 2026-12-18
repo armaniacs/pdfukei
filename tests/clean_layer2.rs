@@ -382,6 +382,29 @@ fn page_first_image(doc: &Document, page_id: ObjectId) -> &Stream {
 }
 
 #[test]
+fn whiten_300_and_600_dpi_are_not_capped_at_288() {
+    let rgb = vec![230u8; 72 * 72 * 3];
+    let input = image_page_pdf(72, 72, &rgb, 72.0, 72.0);
+    for (dpi, expected_px) in [(300.0f32, 300i64), (600.0f32, 600i64)] {
+        let opts = SplitOptions {
+            clean: pdfukei::clean::CleanOptions {
+                whiten: true,
+                dpi,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (doc, _report) = split_pdf_bytes(input.clone(), &opts).unwrap();
+        let page_id = *doc.get_pages().values().next().unwrap();
+        let img = page_first_image(&doc, page_id);
+        let width = img.dict.get(b"Width").unwrap().as_i64().unwrap();
+        let height = img.dict.get(b"Height").unwrap().as_i64().unwrap();
+        assert_eq!(width, expected_px, "width at {dpi} DPI");
+        assert_eq!(height, expected_px, "height at {dpi} DPI");
+    }
+}
+
+#[test]
 fn whiten_gray_mode_on_split_spread_renders_requested_dpi_as_device_gray() {
     // 1000x600 spread with a uniform gutter and dark bars (forced split at page 1).
     let mut doc = Document::with_version("1.5");

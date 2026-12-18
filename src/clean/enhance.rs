@@ -30,6 +30,8 @@ use super::{
 const MAX_RENDER_LONG_SIDE_PX: f64 = 4200.0;
 /// Estimated native DPI below which upscaling is allowed (and above which it is capped).
 const NATIVE_DPI_CAP_THRESHOLD: f64 = 150.0;
+/// Maximum Layer 2 requested DPI (mirrors `CleanOptions::validate`).
+const MAX_CLEAN_DPI: f64 = 600.0;
 /// Fraction of chromatic pixels at or above which `Auto` selects color JPEG.
 const COLOR_RATIO_THRESHOLD: f64 = 0.001;
 
@@ -136,7 +138,7 @@ fn apply_layer2_pages(
         let max_side_pt = disp_w.max(disp_h);
         let native_dpi = estimate_native_dpi(doc, page_id, max_side_pt);
         let target_dpi = effective_target_dpi(f64::from(clean.dpi), native_dpi, max_side_pt);
-        let scale = (target_dpi / 72.0).clamp(0.25, 4.0) as f32;
+        let scale = render_scale(target_dpi);
 
         let page = pages.get(idx).ok_or(PdfukeiError::PageOutOfRange {
             page: idx + 1,
@@ -274,6 +276,12 @@ pub(crate) fn effective_target_dpi(
         target = target.min(MAX_RENDER_LONG_SIDE_PX / max_side_pt * 72.0);
     }
     target.max(18.0)
+}
+
+/// Convert a target DPI into a hayro render scale, bounded by the `--clean-dpi`
+/// contract maximum (600 DPI) rather than an arbitrary 4.0x (288 DPI) cap.
+fn render_scale(target_dpi: f64) -> f32 {
+    (target_dpi / 72.0).clamp(0.25, MAX_CLEAN_DPI / 72.0) as f32
 }
 
 fn estimate_native_dpi(doc: &Document, page_id: ObjectId, max_side_pt: f64) -> Option<f64> {
@@ -964,6 +972,14 @@ mod tests {
             px.copy_from_slice(&[200, 30, 30]);
         }
         assert_eq!(classify_color(&colored), ColorClass::Color);
+    }
+
+    #[test]
+    fn render_scale_covers_300_and_600_dpi_contract() {
+        assert!((render_scale(300.0) - 300.0f32 / 72.0).abs() < 1e-5);
+        assert!((render_scale(600.0) - 600.0f32 / 72.0).abs() < 1e-5);
+        assert!((render_scale(900.0) - 600.0f32 / 72.0).abs() < 1e-5);
+        assert!((render_scale(72.0) - 1.0).abs() < 1e-5);
     }
 
     #[test]
