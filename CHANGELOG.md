@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 無劣化 Layer 1 清書を追加（`--clean` / `--deskew` / `--crop-border` / `--unify-margins` / `--margin-mode <keep-size|trim|a4|b5>` / `--content-box <P:X0,Y0,X1,Y1>` / `--no-clean-pages <PAGES>`。元画像ストリームを再圧縮せず Form XObject + CTM + クリップパスで傾き補正・外周黒枠除去・解答外枠保護・余白サイズ統一を実行し、`/Annots` を含むページは安全スキップして `--dry-run --format json` の `clean` フィールドへ記録）
 - 入力ページ向き補正・適応ノド分割を追加（`--auto-rotate` で 90°/270° 横倒し孤立ページの向きを多数派・文字方向へ自動統一、`--rotate-pages <P:DEG,...>` で既存 `/Rotate` への時計回り追加回転を手動指定、`--adaptive-gutter` で中央 ±5% 範囲の最小分散ノド位置へ分割を微調整。無劣化クロップ分割を維持し、オプション未指定時は従来動作と完全互換）
 
+### Changed
+- 実機 Apple Intelligence に依存する E2E テストを `PDFUKEI_TEST_REAL_APPLE=1` の opt-in にし、通常の `make test` / `make ci` から除外。`make e2e-real-apple` で実機検証を実行でき、プロバイダ解決には `AppleProvider` 注入 seam を追加して `apple` 明示時の silent fallback 禁止・`auto` の非通信フォールバックを決定論的に検証するようにした
+- OCR のローカル準備判定を `EngineDescriptor::is_locally_ready` へ移し、`src/speculative.rs` のエンジンID分岐とレイアウト再実装を削除した（`orono-tiny` / `pp-ocrv6` の探索規則は既存挙動を維持）
+- `CleanOptions` / `SplitOptions` / `OcrOptions` に投機指紋計算メソッドを追加し、網羅的destructuringで新規オプション追加時の指紋漏れをコンパイルエラーにするようにした。あわせて GUI のローテーション・ページ上書き変換を共通ヘルパーへ集約した
+- 出力ページ・CropBox・RTL順・redaction 対象の計画を `splitter::plan_output_pages` に集約し、preview の text-layer 要約と本体分割が同じ計画関数を使用するようにした（既存の出力 PDF バイト列は維持）
+- 1ファイル処理の共通段階として `pipeline::split_pdf_file_with_ocr` / `resolve_rename_decision` / `resolve_output_path` / `suggest_metadata_for_pages` / `validate_output_target` / `commit_document` を追加し、CLI と GUI の分割・OCR・リネーム・埋め込み・保存処理を共有パイプラインへ寄せた
+
 ## [0.9.8] - 2026-12-17
 
 ### Changed
@@ -28,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--redact-hidden` と GUI の「左のみ／右のみで外した側の画像データを除去」を追加。`--left-pages` / `--right-pages` や白紙片面の自動削除で外した側の画像データを出力 PDF から除去する（既定オフ）。Flate / CCITT G4 / JPEG baseline（ページ全体の単一画像と SMask/Mask）に対応し、未対応の形式・配置・既存テキスト層・注釈は成功扱いにせず理由つきエラーにする
 
 ### Fixed
+- `--redact-hidden` を部分描画・ページ外はみ出し・複数画像・タイル・CCITT ステンシル・鏡像/90°配置・Flate インライン画像へ拡張し、共有 XObject はページごとに独立複製するようにした。CCITT の右側 crop / 回転後行 crop で crop 済み行をエンコードへ渡していなかった既存バグを修正し、抽出不能なインライン CCITT 等は理由付きで fail-closed にする
+- preview の text-layer 要約で Layer 2 有効＋`--redact-hidden` 時に splitter と同じ「Layer 2 が物理置換するページは Step 2 redaction をスキップする」条件を使うように修正し、検査結果と本体出力の判断差を解消した
 - 入力解析（向き補正・`analyze_document`）と `--redact-hidden` の redaction ページループへ協調キャンセルを伝播し、ページ境界で `CleanCancelled` を返すようにした（`analyze_document_with_cancel` / `redact_pages_with_cancel` を追加し既存 API は互換ラッパー維持）
 - `--clean --unify-margins` の keep-size 中央値計算から `/Annots`・`--no-clean-pages`・非既定 `/UserUnit` のスキップページを除外し、After プレビュー側も同じ除外条件で統一サイズを計算するよう修正した
 - `--whiten` の照明面推定で、通常の紙面・滑らかな周辺減光ページでは大面積前景向けの 4 回の曲面フィット反復をスキップする早期判定を追加した（大面積前景ページでは従来どおり補正し、空/1x1/NaN マップも安全に処理）

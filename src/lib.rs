@@ -34,6 +34,7 @@ pub mod clean;
 pub mod cli;
 pub mod detector;
 pub mod error;
+pub(crate) mod fingerprint;
 pub mod geometry;
 pub(crate) mod json_contract;
 pub mod metadata;

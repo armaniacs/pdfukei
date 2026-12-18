@@ -376,6 +376,10 @@ fn e2e_apply_rename_requires_suggest_metadata() {
 
 #[test]
 fn e2e_explicit_apple_never_silently_falls_back() {
+    if std::env::var("PDFUKEI_TEST_REAL_APPLE").as_deref() != Ok("1") {
+        eprintln!("skipping real Apple Intelligence E2E; set PDFUKEI_TEST_REAL_APPLE=1");
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("x.pdf");
     write_text_pdf(&input, &["hello 2026-12-09"]);

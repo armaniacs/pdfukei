@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
 
 use image::DynamicImage;
 use lopdf::Document;
+use sha2::{Digest, Sha256};
+
+use crate::fingerprint::{digest_f64, digest_str};
 
 use crate::geometry::PdfRect;
 use crate::splitter::{OutputPageLayout, SplitOptions, split_pdf_bytes};
@@ -65,6 +68,27 @@ impl Default for OcrOptions {
 }
 
 impl OcrOptions {
+    /// Feed the canonical fingerprint representation of OCR options.
+    pub(crate) fn fingerprint(&self, h: &mut Sha256) {
+        digest_str(h, &self.engine);
+        match &self.model {
+            Some(model) => {
+                h.update([1]);
+                digest_str(h, model);
+            }
+            None => h.update([0]),
+        }
+        match &self.model_dir {
+            Some(dir) => {
+                h.update([1]);
+                digest_str(h, &dir.to_string_lossy());
+            }
+            None => h.update([0]),
+        }
+        digest_f64(h, self.min_score);
+        digest_f64(h, f64::from(self.dpi));
+    }
+
     /// Validate engine/variant against the compiled-in registry, then numeric bounds.
     pub fn validate(&self) -> Result<()> {
         self.validate_bounds()?;

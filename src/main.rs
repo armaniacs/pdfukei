@@ -4,14 +4,10 @@ use anyhow::Result;
 use clap::Parser;
 
 use pdfukei::ai::openai_compat::{AiNetworkEvent, NetworkReporter};
-use pdfukei::ai::{
-    AiProvider, MetadataSuggestion, OpenAiCompatRequest, SuggestionRequest, metadata_context,
-    suggest_for_request,
-};
+use pdfukei::ai::{AiProvider, MetadataSuggestion, OpenAiCompatRequest, SuggestionRequest};
 use pdfukei::clean::CleanReport;
 use pdfukei::cli::{
     AiRequest, Cli, OutputFormat, ensure_writable_output, file_name_of, resolve_batch_output_path,
-    resolve_renamed_output,
 };
 use pdfukei::ocr::measurement::OcrMeasurement;
 use pdfukei::ocr::{
@@ -19,7 +15,8 @@ use pdfukei::ocr::{
 };
 use pdfukei::pdf_text::{TextEmbedMode, TextLayerPage, extract_document_text, page_text_presence};
 use pdfukei::pipeline::{
-    apply_ai_metadata, embed_ocr_text_layer, extract_ocr_after_split, metadata_pages, save_document,
+    commit_document, metadata_pages, resolve_output_path, resolve_rename_decision,
+    split_pdf_file_with_ocr, suggest_metadata_for_pages,
 };
 use pdfukei::preview::inspect_pdf_file;
 use pdfukei::splitter::{SplitOptions, SplitReport, split_pdf_bytes};
@@ -242,7 +239,6 @@ fn resolve_suggestion(
     input: &Path,
     pages: &[String],
 ) -> Result<MetadataSuggestion> {
-    let context = metadata_context(pages);
     let request = SuggestionRequest {
         provider,
         heuristic_refine: !cli.no_ai_heuristic,
@@ -257,7 +253,7 @@ fn resolve_suggestion(
             reporter: stderr_reporter(),
         }),
     };
-    Ok(suggest_for_request(&context, &request)?)
+    Ok(suggest_metadata_for_pages(pages, &request)?)
 }
 
 /// Load the input file and extract its embedded text layer (best effort).
@@ -296,13 +292,10 @@ fn resolve_real_output(
         Some(AiRequest::SuggestAndRename(provider)) => {
             let pages = metadata_pages(ocr_result, split_doc);
             let suggestion = resolve_suggestion(cli, provider.into(), input, &pages)?;
-            let renamed = resolve_renamed_output(
-                input,
-                base_output,
-                &suggestion.suggested_filename,
-                used_names,
-                cli.force,
-            )?;
+            let action =
+                resolve_rename_decision(None, Some(suggestion.suggested_filename.as_str()), true);
+            let (renamed, _renamed_flag) =
+                resolve_output_path(input, base_output, action, used_names, cli.force)?;
             Ok((Some(suggestion), renamed))
         }
     }
@@ -558,25 +551,15 @@ fn split_and_extract_ocr(
     ocr_backend: OcrBackendSlot<'_>,
     ocr_measurement: &mut Option<OcrMeasurement>,
 ) -> Result<(lopdf::Document, SplitReport, Option<OcrDocumentResult>)> {
-    options.validate()?;
-    let raw_bytes = std::fs::read(input).map_err(|source| pdfukei::PdfukeiError::Io {
-        path: input.to_path_buf(),
-        source,
-    })?;
-    let (mut doc, report) = split_pdf_bytes(raw_bytes, options)?;
-    let ocr_result = if let Some(backend) = ocr_backend {
-        Some(extract_ocr_after_split(
-            &mut doc,
-            &report.output_layout,
-            ocr_options,
-            backend,
-            None,
-            ocr_measurement,
-        )?)
-    } else {
-        None
-    };
-    Ok((doc, report, ocr_result))
+    let prepared = split_pdf_file_with_ocr(
+        input,
+        options,
+        Some(ocr_options),
+        ocr_backend,
+        None,
+        ocr_measurement,
+    )?;
+    Ok((prepared.doc, prepared.report, prepared.ocr))
 }
 
 /// Embed the OCR text layer and AI metadata (when present), then atomically
@@ -590,17 +573,19 @@ fn embed_and_save(
     metadata: Option<&MetadataSuggestion>,
     force_ocr: bool,
 ) -> Result<()> {
-    if let Some(ocr) = ocr_result {
-        embed_ocr_text_layer(
-            doc,
-            &report.output_layout,
-            &ocr.pages,
-            TextEmbedMode::from(force_ocr),
-        )
-        .map_err(|e| pdfukei::PdfukeiError::TransparentText(format!("{e:#}")))?;
-    }
-    apply_ai_metadata(doc, metadata);
-    save_document(input, output_path, doc)?;
+    commit_document(
+        input,
+        output_path,
+        doc,
+        report,
+        ocr_result,
+        metadata,
+        TextEmbedMode::from(force_ocr),
+    )
+    .map_err(|e| match e {
+        pdfukei::PdfukeiError::TransparentText(_) | pdfukei::PdfukeiError::Io { .. } => e,
+        other => other,
+    })?;
     Ok(())
 }
 

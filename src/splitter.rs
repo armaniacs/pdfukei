@@ -6,6 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use lopdf::{Document, Object, ObjectId};
+use sha2::{Digest, Sha256};
+
+use crate::fingerprint::{digest_bool, digest_f64, digest_str};
 
 use crate::clean::CleanOptions;
 use crate::detector::{
@@ -62,7 +65,52 @@ impl Default for SplitOptions {
     }
 }
 
+fn direction_mode_fingerprint_code(mode: DirectionMode) -> &'static str {
+    match mode {
+        DirectionMode::Auto => "auto",
+        DirectionMode::Ltr => "ltr",
+        DirectionMode::Rtl => "rtl",
+    }
+}
+
 impl SplitOptions {
+    /// Feed the canonical fingerprint representation of these options.
+    /// Exhaustive destructuring makes a newly added option a compile error
+    /// until it participates in speculative cache fingerprints.
+    pub(crate) fn fingerprint(&self, h: &mut Sha256) {
+        let SplitOptions {
+            rtl,
+            direction_mode,
+            ratio,
+            overlap,
+            no_visual,
+            no_split,
+            gutter_threshold,
+            drop_blank_pages,
+            prune_dropped_pages,
+            redact_hidden,
+            page_overrides,
+            clean,
+        } = self;
+        digest_str(h, "split-v1");
+        digest_bool(h, *rtl);
+        digest_str(h, direction_mode_fingerprint_code(*direction_mode));
+        digest_f64(h, *ratio);
+        digest_f64(h, *overlap);
+        digest_bool(h, *no_visual);
+        digest_bool(h, *no_split);
+        digest_f64(h, *gutter_threshold);
+        digest_bool(h, *drop_blank_pages);
+        digest_bool(h, *prune_dropped_pages);
+        digest_bool(h, *redact_hidden);
+        for (&page, ov) in page_overrides {
+            h.update((page as u64).to_le_bytes());
+            digest_str(h, ov.as_code());
+        }
+        digest_str(h, "clean-v1");
+        clean.fingerprint(h);
+    }
+
     /// Resolve the requested direction mode (`rtl: true` takes precedence for backward compatibility).
     pub fn resolved_direction_mode(&self) -> DirectionMode {
         if self.rtl {
@@ -335,6 +383,112 @@ fn check_split_cancel(cancel: Option<&AtomicBool>) -> Result<()> {
     Ok(())
 }
 
+/// One planned output page produced from an input page decision.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PlannedOutputPage {
+    pub(crate) source_index: usize,
+    pub(crate) output_page_number: usize,
+    pub(crate) crop_box: PdfRect,
+    pub(crate) rotation: Rotation,
+    /// `Some(0)` for the first half of a split spread, `Some(1)` for the second.
+    pub(crate) split_part: Option<u8>,
+    /// Step-2 redaction target when `--redact-hidden` applies to this output page.
+    pub(crate) redaction: Option<crate::redact::RedactPageTarget>,
+}
+
+/// Pure output-page planner shared by splitting and preview text-layer summaries.
+///
+/// It owns all `SplitDecision` -> output page/CropBox/RTL order/redaction target
+/// decisions so the two callers cannot drift.
+pub(crate) fn plan_output_pages(
+    doc: &Document,
+    page_infos: &[ResolvedPageInfo],
+    detections: &[PageDetection],
+    options: &SplitOptions,
+    effective_rtl: bool,
+) -> Result<Vec<PlannedOutputPage>> {
+    let mut planned = Vec::with_capacity(page_infos.len() * 2);
+    for (source_index, (info, detection)) in page_infos.iter().zip(detections.iter()).enumerate() {
+        let split_frac = detection.split_frac.unwrap_or(0.5);
+        match detection.decision {
+            SplitDecision::DropPage(_) => {}
+            SplitDecision::SplitSpread(_) => {
+                let (left_box, right_box) = info.effective_box.split_visual_left_right_at(
+                    info.rotation,
+                    split_frac,
+                    options.overlap,
+                );
+                let ordered = if effective_rtl {
+                    [right_box, left_box]
+                } else {
+                    [left_box, right_box]
+                };
+                for (part, crop_box) in ordered.into_iter().enumerate() {
+                    planned.push(PlannedOutputPage {
+                        source_index,
+                        output_page_number: planned.len() + 1,
+                        crop_box,
+                        rotation: info.rotation,
+                        split_part: Some(part as u8),
+                        redaction: None,
+                    });
+                }
+            }
+            SplitDecision::KeepLeftOnly(_) | SplitDecision::KeepRightOnly(_) => {
+                let out_num = planned.len() + 1;
+                let (left_box, right_box) = info.effective_box.split_visual_left_right_at(
+                    info.rotation,
+                    split_frac,
+                    options.overlap,
+                );
+                let crop_box = if matches!(detection.decision, SplitDecision::KeepLeftOnly(_)) {
+                    left_box
+                } else {
+                    right_box
+                };
+                let redaction = if options.redact_hidden {
+                    let page_has_annots = if options.clean.is_layer2_enabled() {
+                        crate::clean::compose::page_has_non_empty_annots(doc, info.page_id)?
+                    } else {
+                        false
+                    };
+                    if layer2_replaces_page(&options.clean, out_num, page_has_annots) {
+                        None
+                    } else {
+                        Some(crate::redact::RedactPageTarget {
+                            page_id: info.page_id,
+                            page_number: info.page_number,
+                            original_box: info.effective_box,
+                            kept_box: crop_box,
+                        })
+                    }
+                } else {
+                    None
+                };
+                planned.push(PlannedOutputPage {
+                    source_index,
+                    output_page_number: out_num,
+                    crop_box,
+                    rotation: info.rotation,
+                    split_part: None,
+                    redaction,
+                });
+            }
+            SplitDecision::KeepSingle(_) => {
+                planned.push(PlannedOutputPage {
+                    source_index,
+                    output_page_number: planned.len() + 1,
+                    crop_box: info.effective_box,
+                    rotation: info.rotation,
+                    split_part: None,
+                    redaction: None,
+                });
+            }
+        }
+    }
+    Ok(planned)
+}
+
 /// In-memory PDF splitting with cooperative cancellation checked at page
 /// boundaries (and forwarded to Layer 1/2 cleanup loops).
 pub fn split_pdf_bytes_with_cancel(
@@ -359,8 +513,20 @@ pub fn split_pdf_bytes_with_cancel(
     let mut dropped_count = 0usize;
     let mut dropped_page_ids: Vec<ObjectId> = Vec::new();
     let mut redact_targets: Vec<crate::redact::RedactPageTarget> = Vec::new();
+    let planned = plan_output_pages(
+        &doc,
+        &page_infos,
+        &analysis.detections,
+        options,
+        effective_rtl,
+    )?;
+    let mut plan_cursor = 0usize;
 
-    for (info, detection) in page_infos.iter().zip(analysis.detections.iter()) {
+    for (source_index, (info, detection)) in page_infos
+        .iter()
+        .zip(analysis.detections.iter())
+        .enumerate()
+    {
         check_split_cancel(cancel)?;
         if matches!(detection.decision, SplitDecision::DropPage(_)) {
             dropped_count += 1;
@@ -396,125 +562,41 @@ pub fn split_pdf_bytes_with_cancel(
         }
         base_dict.set("Parent", Object::Reference(pages_root_id));
 
-        // Layer 2 physically replaces pages it processes in Step 4, so Step 2
-        // redaction can be skipped for those pages (but not for skipped ones).
-        let page_has_annots = if options.redact_hidden && options.clean.is_layer2_enabled() {
-            crate::clean::compose::page_has_non_empty_annots(&doc, info.page_id)?
-        } else {
-            false
-        };
-
-        let split_frac = detection.split_frac.unwrap_or(0.5);
         match detection.decision {
-            SplitDecision::SplitSpread(_) => {
-                split_count += 1;
-                let (left_box, right_box) = info.effective_box.split_visual_left_right_at(
-                    info.rotation,
-                    split_frac,
-                    options.overlap,
-                );
-
-                let ordered_boxes = if effective_rtl {
-                    [right_box, left_box]
-                } else {
-                    [left_box, right_box]
-                };
-
-                // Reuse the original ObjectId for the first half, and add a new object for the second half.
-                let mut first_dict = base_dict.clone();
-                first_dict.set("CropBox", rect_to_pdf_array(ordered_boxes[0]));
-                doc.objects
-                    .insert(info.page_id, Object::Dictionary(first_dict));
-                new_kids.push(Object::Reference(info.page_id));
-                output_layout.push(OutputPageLayout {
-                    output_page_number: new_kids.len(),
-                    source_input_page: info.page_number,
-                    crop_box: ordered_boxes[0],
-                    rotation: info.rotation,
-                });
-
-                let mut second_dict = base_dict;
-                second_dict.set("CropBox", rect_to_pdf_array(ordered_boxes[1]));
-                let second_id = doc.add_object(Object::Dictionary(second_dict));
-                new_kids.push(Object::Reference(second_id));
-                output_layout.push(OutputPageLayout {
-                    output_page_number: new_kids.len(),
-                    source_input_page: info.page_number,
-                    crop_box: ordered_boxes[1],
-                    rotation: info.rotation,
-                });
-            }
-            SplitDecision::KeepLeftOnly(_) => {
+            SplitDecision::SplitSpread(_) => split_count += 1,
+            SplitDecision::KeepLeftOnly(_) | SplitDecision::KeepRightOnly(_) => {
                 dropped_count += 1;
-                let (left_box, _right_box) = info.effective_box.split_visual_left_right_at(
-                    info.rotation,
-                    split_frac,
-                    options.overlap,
-                );
-                base_dict.set("CropBox", rect_to_pdf_array(left_box));
-                doc.objects
-                    .insert(info.page_id, Object::Dictionary(base_dict));
-                new_kids.push(Object::Reference(info.page_id));
-                output_layout.push(OutputPageLayout {
-                    output_page_number: new_kids.len(),
-                    source_input_page: info.page_number,
-                    crop_box: left_box,
-                    rotation: info.rotation,
-                });
-                let out_num = new_kids.len();
-                if options.redact_hidden
-                    && !layer2_replaces_page(&options.clean, out_num, page_has_annots)
-                {
-                    redact_targets.push(crate::redact::RedactPageTarget {
-                        page_id: info.page_id,
-                        page_number: info.page_number,
-                        original_box: info.effective_box,
-                        kept_box: left_box,
-                    });
-                }
             }
-            SplitDecision::KeepRightOnly(_) => {
-                dropped_count += 1;
-                let (_left_box, right_box) = info.effective_box.split_visual_left_right_at(
-                    info.rotation,
-                    split_frac,
-                    options.overlap,
-                );
-                base_dict.set("CropBox", rect_to_pdf_array(right_box));
-                doc.objects
-                    .insert(info.page_id, Object::Dictionary(base_dict));
-                new_kids.push(Object::Reference(info.page_id));
-                output_layout.push(OutputPageLayout {
-                    output_page_number: new_kids.len(),
-                    source_input_page: info.page_number,
-                    crop_box: right_box,
-                    rotation: info.rotation,
-                });
-                let out_num = new_kids.len();
-                if options.redact_hidden
-                    && !layer2_replaces_page(&options.clean, out_num, page_has_annots)
-                {
-                    redact_targets.push(crate::redact::RedactPageTarget {
-                        page_id: info.page_id,
-                        page_number: info.page_number,
-                        original_box: info.effective_box,
-                        kept_box: right_box,
-                    });
-                }
+            SplitDecision::KeepSingle(_) => {}
+            SplitDecision::DropPage(_) => unreachable!("dropped pages are handled above"),
+        }
+
+        let start = plan_cursor;
+        while plan_cursor < planned.len() && planned[plan_cursor].source_index == source_index {
+            plan_cursor += 1;
+        }
+        let entries = &planned[start..plan_cursor];
+        debug_assert!(!entries.is_empty());
+        for entry in entries {
+            let page_id = if entry.split_part == Some(1) {
+                doc.add_object(Object::Dictionary(base_dict.clone()))
+            } else {
+                info.page_id
+            };
+            let mut page_dict = base_dict.clone();
+            if !matches!(detection.decision, SplitDecision::KeepSingle(_)) {
+                page_dict.set("CropBox", rect_to_pdf_array(entry.crop_box));
             }
-            SplitDecision::KeepSingle(_) => {
-                doc.objects
-                    .insert(info.page_id, Object::Dictionary(base_dict));
-                new_kids.push(Object::Reference(info.page_id));
-                output_layout.push(OutputPageLayout {
-                    output_page_number: new_kids.len(),
-                    source_input_page: info.page_number,
-                    crop_box: info.effective_box,
-                    rotation: info.rotation,
-                });
-            }
-            SplitDecision::DropPage(_) => {
-                debug_assert!(false, "DropPage handled before dictionary lookup");
+            doc.objects.insert(page_id, Object::Dictionary(page_dict));
+            new_kids.push(Object::Reference(page_id));
+            output_layout.push(OutputPageLayout {
+                output_page_number: entry.output_page_number,
+                source_input_page: info.page_number,
+                crop_box: entry.crop_box,
+                rotation: entry.rotation,
+            });
+            if let Some(target) = entry.redaction {
+                redact_targets.push(target);
             }
         }
     }
@@ -618,7 +700,11 @@ pub(crate) fn single_kept_flags_for_layout(
 
 /// Return `true` when Layer 2 will physically replace the given output page
 /// (so Step 2 `--redact-hidden` does not need to process it first).
-fn layer2_replaces_page(clean: &CleanOptions, out_num: usize, page_has_annots: bool) -> bool {
+pub(crate) fn layer2_replaces_page(
+    clean: &CleanOptions,
+    out_num: usize,
+    page_has_annots: bool,
+) -> bool {
     if !clean.is_layer2_enabled() || page_has_annots {
         return false;
     }

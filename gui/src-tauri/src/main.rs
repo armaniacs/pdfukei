@@ -9,20 +9,16 @@ use std::sync::Arc;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use pdfukei::PdfukeiError;
-use pdfukei::ai::heuristic::sanitize_filename;
 use pdfukei::ai::openai_compat::{
     AiCommLogger, AiNetworkEvent, CommLogTarget, NetworkReporter, default_comm_log_dir,
 };
-use pdfukei::ai::{
-    AiProvider, MetadataSuggestion, OpenAiCompatRequest, SuggestionRequest, metadata_context,
-    suggest_for_request,
-};
+use pdfukei::ai::{AiProvider, MetadataSuggestion, OpenAiCompatRequest, SuggestionRequest};
 use pdfukei::clean::{
     CleanMode, CleanOptions, MarginMode, NormalizedRect, PageCleanModeOverride, PageCleanOverride,
 };
 use pdfukei::cli::{
     build_split_options, ensure_writable_output, file_name_of, find_duplicate_input,
-    resolve_batch_output_path, resolve_renamed_output,
+    resolve_batch_output_path,
 };
 use pdfukei::detector::{DirectionMode, PageOverride};
 use pdfukei::geometry::Rotation;
@@ -31,7 +27,8 @@ use pdfukei::ocr::measurement::OcrMeasurement;
 use pdfukei::ocr::{ModelDownloadProgress, OcrOptions, build_backend_with_progress};
 use pdfukei::pdf_text::{TextEmbedMode, extract_document_text};
 use pdfukei::pipeline::{
-    apply_ai_metadata, embed_ocr_text_layer, extract_ocr_after_split, metadata_pages, save_document,
+    RenameAction, commit_document, extract_ocr_after_split, metadata_pages, resolve_output_path,
+    resolve_rename_decision, suggest_metadata_for_pages,
 };
 use pdfukei::preview::{
     InspectResponseDto, inspect_pdf_file_with_text_layer, render_page_preview_png,
@@ -202,29 +199,43 @@ impl Default for GuiCleanOptions {
     }
 }
 
+fn parse_gui_rotate_pages(
+    rotate_pages: &BTreeMap<usize, i64>,
+) -> Result<BTreeMap<usize, Rotation>, String> {
+    let mut parsed = BTreeMap::new();
+    for (&page, &deg) in rotate_pages {
+        if page == 0 {
+            return Err(format_gui_error(PdfukeiError::ZeroPageNumber {
+                flag: "--rotate-pages",
+            }));
+        }
+        if deg.rem_euclid(90) != 0 {
+            return Err(format_gui_error(PdfukeiError::InvalidRotatePageSpec(
+                format!("{page}:{deg}"),
+            )));
+        }
+        parsed.insert(page, Rotation::from_degrees(deg));
+    }
+    Ok(parsed)
+}
+
+fn parse_gui_page_overrides(
+    overrides: &BTreeMap<usize, GuiCleanPageOverride>,
+) -> Result<BTreeMap<usize, PageCleanOverride>, String> {
+    let mut parsed = BTreeMap::new();
+    for (&page, ov) in overrides {
+        parsed.insert(page, ov.to_core(page)?);
+    }
+    Ok(parsed)
+}
+
 impl GuiCleanOptions {
     fn to_core(&self) -> Result<CleanOptions, String> {
         let margin_mode =
             MarginMode::from_str(self.margin_mode.trim()).map_err(format_gui_error)?;
         let mode = CleanMode::from_str(self.clean_mode.trim()).map_err(format_gui_error)?;
-        let mut rotate_pages = BTreeMap::new();
-        for (&page, &deg) in &self.rotate_pages {
-            if page == 0 {
-                return Err(format_gui_error(PdfukeiError::ZeroPageNumber {
-                    flag: "--rotate-pages",
-                }));
-            }
-            if deg.rem_euclid(90) != 0 {
-                return Err(format_gui_error(PdfukeiError::InvalidRotatePageSpec(
-                    format!("{page}:{deg}"),
-                )));
-            }
-            rotate_pages.insert(page, Rotation::from_degrees(deg));
-        }
-        let mut page_overrides = BTreeMap::new();
-        for (&page, ov) in &self.page_overrides {
-            page_overrides.insert(page, ov.to_core(page)?);
-        }
+        let rotate_pages = parse_gui_rotate_pages(&self.rotate_pages)?;
+        let page_overrides = parse_gui_page_overrides(&self.page_overrides)?;
         let clean = CleanOptions {
             auto_rotate: self.auto_rotate,
             adaptive_gutter: self.adaptive_gutter,
@@ -258,21 +269,10 @@ struct GuiCleanFileOverrides {
 
 impl GuiCleanFileOverrides {
     fn apply_to(&self, clean: &mut CleanOptions) -> Result<(), String> {
-        for (&page, &deg) in &self.rotate_pages {
-            if page == 0 {
-                return Err(format_gui_error(PdfukeiError::ZeroPageNumber {
-                    flag: "--rotate-pages",
-                }));
-            }
-            if deg.rem_euclid(90) != 0 {
-                return Err(format_gui_error(PdfukeiError::InvalidRotatePageSpec(
-                    format!("{page}:{deg}"),
-                )));
-            }
-            clean.rotate_pages.insert(page, Rotation::from_degrees(deg));
-        }
-        for (&page, ov) in &self.page_overrides {
-            let core = ov.to_core(page)?;
+        clean
+            .rotate_pages
+            .extend(parse_gui_rotate_pages(&self.rotate_pages)?);
+        for (page, core) in parse_gui_page_overrides(&self.page_overrides)? {
             let entry = clean.page_overrides.entry(page).or_default();
             if core.content_box.is_some() {
                 entry.content_box = core.content_box;
@@ -1464,7 +1464,6 @@ fn process_single_file(
         let ai_result: Result<FileMetadata, String> = (|| {
             let provider = parse_gui_ai_provider(&ai_opts.provider)?;
             let pages = metadata_pages(ocr_result.as_ref(), &doc);
-            let context = metadata_context(&pages);
             emit_progress(
                 app,
                 idx,
@@ -1490,30 +1489,22 @@ fn process_single_file(
                     )
                 }),
             };
-            let suggestion = suggest_for_request(&context, &request).map_err(format_gui_error)?;
+            let suggestion =
+                suggest_metadata_for_pages(&pages, &request).map_err(format_gui_error)?;
             let rename_override = ai_opts
                 .rename_overrides
                 .as_ref()
                 .and_then(|m| m.get(file_str))
                 .map(String::as_str);
-            let (output_path, renamed) = match resolve_batch_name(
+            let action = resolve_batch_name(
                 rename_override,
                 Some(suggestion.suggested_filename.as_str()),
                 ai_opts.apply_rename,
-            ) {
-                RenameAction::Rename(stem) => {
-                    let renamed = resolve_renamed_output(
-                        input_path,
-                        &default_output,
-                        &stem,
-                        used_names,
-                        force,
-                    )
+            );
+            let (resolved_output, renamed) =
+                resolve_output_path(input_path, &default_output, action, used_names, force)
                     .map_err(|e| format!("{:#}", format_gui_error(e)))?;
-                    (renamed.to_string_lossy().to_string(), true)
-                }
-                RenameAction::KeepDefault => (default_output.to_string_lossy().to_string(), false),
-            };
+            let output_path = resolved_output.to_string_lossy().to_string();
             Ok(FileMetadata {
                 suggestion,
                 output_path,
@@ -1557,20 +1548,6 @@ fn process_single_file(
         }
         return Err(format!("{:#}", format_gui_error(err)));
     }
-    apply_ai_metadata(&mut doc, metadata.as_ref().map(|m| &m.suggestion));
-    if let Some(ref extracted) = ocr_result {
-        embed_ocr_text_layer(
-            &mut doc,
-            &report.output_layout,
-            &extracted.pages,
-            resolve_text_mode(
-                ocr.as_ref().map(|o| o.force_ocr),
-                force_ocr_overrides,
-                file_str,
-            ),
-        )
-        .map_err(|e| format!("{:#}", format_gui_error(e)))?;
-    }
     emit_progress(
         app,
         idx,
@@ -1580,8 +1557,20 @@ fn process_single_file(
         "save",
         format!("出力PDFを保存しています: {file_name}"),
     );
-    save_document(input_path, &final_output, &mut doc)
-        .map_err(|e| format!("{:#}", format_gui_error(e)))?;
+    commit_document(
+        input_path,
+        &final_output,
+        &mut doc,
+        &report,
+        ocr_result.as_ref(),
+        metadata.as_ref().map(|m| &m.suggestion),
+        resolve_text_mode(
+            ocr.as_ref().map(|o| o.force_ocr),
+            force_ocr_overrides,
+            file_str,
+        ),
+    )
+    .map_err(|e| format!("{:#}", format_gui_error(e)))?;
 
     let mut logs = Vec::with_capacity(report.detections.len() + 2);
     logs.push(format!("Direction: {}", report.direction_reason));
@@ -1601,31 +1590,13 @@ fn process_single_file(
     })
 }
 
-/// Rename decision for one batch file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum RenameAction {
-    /// Keep the default output name (explicit reject or no rename requested).
-    KeepDefault,
-    /// Rename to this sanitized stem.
-    Rename(String),
-}
-
-/// Decide the rename outcome: an approved custom name (sanitized) wins;
-/// an explicitly empty override means "keep default" even when
-/// `apply_rename` is on; otherwise the AI suggestion applies when renaming.
+/// Adapter over the shared core rename decision (kept for local tests/callers).
 fn resolve_batch_name(
     override_name: Option<&str>,
     suggested: Option<&str>,
     apply_rename: bool,
 ) -> RenameAction {
-    match override_name {
-        Some(custom) if custom.trim().is_empty() => RenameAction::KeepDefault,
-        Some(custom) => RenameAction::Rename(sanitize_filename(custom.trim())),
-        None => match (apply_rename, suggested) {
-            (true, Some(name)) => RenameAction::Rename(name.to_string()),
-            _ => RenameAction::KeepDefault,
-        },
-    }
+    resolve_rename_decision(override_name, suggested, apply_rename)
 }
 
 /// Build the user-selected OpenAI-compatible advisor for GUI-initiated runs.
@@ -1802,7 +1773,6 @@ fn suggest_metadata_impl(
     };
 
     let provider = parse_gui_ai_provider(&suggest.provider)?;
-    let context = metadata_context(&pages);
     emit_suggest_progress(
         app,
         true,
@@ -1833,7 +1803,7 @@ fn suggest_metadata_impl(
         heuristic_refine: suggest.heuristic_refine,
         openai,
     };
-    let suggestion = suggest_for_request(&context, &request).map_err(format_gui_error)?;
+    let suggestion = suggest_metadata_for_pages(&pages, &request).map_err(format_gui_error)?;
     Ok(suggestion)
 }
 

@@ -6,7 +6,7 @@ use pure_onnx_ocr::{OcrEngine, OcrEngineBuilder, min_area_quad};
 use crate::ocr::engine::EngineDescriptor;
 use crate::ocr::model_store::{
     ModelProgressFn, ModelStoreContext, OcrModelSource, OcrModelVariant, ResolvedModelPaths,
-    resolve_model_paths_with_progress,
+    is_pp_ocr_model_available_locally, resolve_model_paths_with_progress,
 };
 use crate::ocr::{DEFAULT_OCR_DET_LIMIT_SIDE_LEN, OcrBackend, OcrOptions, OcrRawLine};
 use crate::{PdfukeiError, Result};
@@ -21,7 +21,20 @@ pub const DESCRIPTOR: EngineDescriptor = EngineDescriptor {
     default_variant: "medium",
     build: build_backend,
     build_local: build_backend_local,
+    is_locally_ready,
 };
+
+fn is_locally_ready(options: &OcrOptions) -> bool {
+    let variant_name = options
+        .model
+        .as_deref()
+        .unwrap_or(DESCRIPTOR.default_variant);
+    let Ok(variant) = variant_name.parse::<OcrModelVariant>() else {
+        return false;
+    };
+    let ctx = ModelStoreContext::from_process_env(options.model_dir.clone());
+    is_pp_ocr_model_available_locally(variant, &ctx)
+}
 
 fn build_backend(
     options: &OcrOptions,

@@ -302,6 +302,10 @@ fn e2e_openai_compat_indicator_shown_even_when_quiet() {
 
 #[test]
 fn e2e_auto_never_touches_the_network() {
+    if std::env::var("PDFUKEI_TEST_REAL_APPLE").as_deref() != Ok("1") {
+        eprintln!("skipping real Apple Intelligence E2E; set PDFUKEI_TEST_REAL_APPLE=1");
+        return;
+    }
     let _guard = ENV_LOCK.lock().unwrap();
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("a.pdf");

@@ -124,6 +124,23 @@ fn validate_files(dir: &Path) -> Result<()> {
     )
 }
 
+/// Whether the orono-tiny model is already present locally without downloading.
+pub(crate) fn is_orono_model_available_locally(ctx: &OronoStoreContext) -> bool {
+    let layout_ok = |root: &Path| find_layout(root).is_some();
+    if ctx.explicit_dir.is_some() {
+        return ctx.explicit_dir.as_deref().is_some_and(layout_ok);
+    }
+    if ctx.env_dir.as_deref().is_some_and(layout_ok) {
+        return true;
+    }
+    if ctx.bundled_dirs.iter().any(|d| layout_ok(d)) {
+        return true;
+    }
+    ctx.cache_dir
+        .as_deref()
+        .is_some_and(|root| has_all_assets(&root.join(ORONO_SUBDIR)))
+}
+
 fn validate_explicit_or_env_dir(root: &Path, label: &str) -> Result<PathBuf> {
     ensure_explicit_dir_root(root, label)?;
     let dir = find_layout(root).ok_or_else(|| {

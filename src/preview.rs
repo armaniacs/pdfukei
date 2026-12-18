@@ -185,56 +185,17 @@ fn text_layer_summary_from_loaded(
     mut loaded: LoadedAnalysis,
     options: &SplitOptions,
 ) -> Option<TextLayerSummaryDto> {
-    let mut redact_targets: Vec<crate::redact::RedactPageTarget> = Vec::new();
-    let mut output_sources: Vec<usize> = Vec::new();
-
-    for (index, (info, det)) in loaded
-        .page_infos
-        .iter()
-        .zip(loaded.analysis.detections.iter())
-        .enumerate()
-    {
-        match det.decision {
-            SplitDecision::DropPage(_) => {}
-            SplitDecision::SplitSpread(_) => {
-                output_sources.push(index);
-                output_sources.push(index);
-            }
-            SplitDecision::KeepLeftOnly(_) => {
-                if options.redact_hidden {
-                    let (left_box, _right_box) = info.effective_box.split_visual_left_right_at(
-                        info.rotation,
-                        det.split_frac.unwrap_or(0.5),
-                        options.overlap,
-                    );
-                    redact_targets.push(crate::redact::RedactPageTarget {
-                        page_id: info.page_id,
-                        page_number: info.page_number,
-                        original_box: info.effective_box,
-                        kept_box: left_box,
-                    });
-                }
-                output_sources.push(index);
-            }
-            SplitDecision::KeepRightOnly(_) => {
-                if options.redact_hidden {
-                    let (_left_box, right_box) = info.effective_box.split_visual_left_right_at(
-                        info.rotation,
-                        det.split_frac.unwrap_or(0.5),
-                        options.overlap,
-                    );
-                    redact_targets.push(crate::redact::RedactPageTarget {
-                        page_id: info.page_id,
-                        page_number: info.page_number,
-                        original_box: info.effective_box,
-                        kept_box: right_box,
-                    });
-                }
-                output_sources.push(index);
-            }
-            SplitDecision::KeepSingle(_) => output_sources.push(index),
-        }
-    }
+    let planned = crate::splitter::plan_output_pages(
+        &loaded.doc,
+        &loaded.page_infos,
+        &loaded.analysis.detections,
+        options,
+        loaded.analysis.effective_rtl,
+    )
+    .ok()?;
+    let redact_targets: Vec<crate::redact::RedactPageTarget> =
+        planned.iter().filter_map(|page| page.redaction).collect();
+    let output_sources: Vec<usize> = planned.iter().map(|page| page.source_index).collect();
 
     if output_sources.is_empty() {
         return None;

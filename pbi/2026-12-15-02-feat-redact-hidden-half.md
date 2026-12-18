@@ -62,6 +62,16 @@
 - 残り（Slice 3）: JPEG progressive / JPEG 2000 / JBIG2、CCITT G3、CMYK/16bit/Indexed の追加検証、OCR 透明テキストの非表示側除去、`/Metadata` の扱い、MSRV と純 Rust エンコーダの技術検証
 - 2026-12-16 コードレビュー指摘 10 件（PBI 06〜15）を修正済み: Pattern/ExtGState/追加 XObject の fail-closed、旧リソース配下の未参照オブジェクト削除、展開上限、JPEG 寸法検証・メタデータ除去、CCITT DecodeParms 検証と BlackIs1 保持、オブジェクト走査の深さ上限、配置行列テスト、フィクスチャ生成手順、エラー二重ラップ解消
 
+### Slice 2 実装進捗（2026-12-18）
+
+- [x] 部分描画・ページ外はみ出し配置の可視領域 crop、鏡像・90° 単位回転配置、shear 等の明示エラー
+- [x] 1 ページ内の複数画像・タイル・複数描画、共有 XObject のページ別複製、完全に隠れた描画の content からの除去
+- [x] CCITT ステンシル（`/ImageMask true`）複数描画・`/Rotate 90` への対応
+- [x] Flate インライン画像（`BI ... ID ... EI`）の XObject 化と redaction 統合。抽出不能なインライン CCITT 画像は理由付き fail-closed
+- [x] CCITT の右側 crop / 回転後行 crop で crop 済み行をエンコードへ渡していなかった既存バグ修正
+- [x] Slice 2 テスト 12 件を新規追加（`tests/redact_hidden_slice2.rs`、既存 `tests/redact_hidden.rs` と合わせて 36 passed）
+- 残り（Slice 3）: JPEG progressive / JPEG 2000 / JBIG2、CCITT G3、CMYK/16bit/Indexed の追加検証、OCR 透明テキストの非表示側除去、`/Metadata` の扱い、MSRV と純 Rust エンコーダの技術検証
+
 ### 決定事項（2026-12-16）
 
 1. **再圧縮: A（可逆再符号化のみ許す）**

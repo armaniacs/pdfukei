@@ -15,8 +15,7 @@ use std::time::UNIX_EPOCH;
 use lopdf::Document;
 use sha2::{Digest, Sha256};
 
-use crate::clean::{CleanMode, CleanOptions, MarginMode, PageCleanModeOverride};
-use crate::detector::{DetectedDirection, DirectionMode};
+use crate::detector::DetectedDirection;
 use crate::error::{PdfukeiError, Result};
 use crate::ocr::{OcrDocumentResult, OcrOptions};
 use crate::preview::RenderedPreview;
@@ -104,49 +103,11 @@ impl SpeculativeKey {
     }
 }
 
-fn digest_str(h: &mut Sha256, s: &str) {
-    h.update((s.len() as u64).to_le_bytes());
-    h.update(s.as_bytes());
-}
-
-fn digest_f64(h: &mut Sha256, v: f64) {
-    let norm = if v == 0.0 { 0.0f64 } else { v };
-    h.update(norm.to_bits().to_le_bytes());
-}
-
-fn digest_split_clean_options(h: &mut Sha256, options: &SplitOptions) {
-    digest_str(h, "split-v1");
-    h.update([u8::from(options.rtl)]);
-    digest_str(h, direction_mode_code(options.direction_mode));
-    digest_f64(h, options.ratio);
-    digest_f64(h, options.overlap);
-    h.update([u8::from(options.no_visual)]);
-    h.update([u8::from(options.no_split)]);
-    digest_f64(h, options.gutter_threshold);
-    h.update([u8::from(options.drop_blank_pages)]);
-    h.update([u8::from(options.prune_dropped_pages)]);
-    h.update([u8::from(options.redact_hidden)]);
-    for (&page, ov) in &options.page_overrides {
-        h.update((page as u64).to_le_bytes());
-        digest_str(h, ov.as_code());
-    }
-
-    digest_str(h, "clean-v1");
-    digest_clean_options(h, &options.clean);
-}
-
-fn finalize_digest(h: Sha256) -> [u8; 32] {
-    let digest = h.finalize();
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&digest);
-    out
-}
-
 /// Digest of split/clean options only (stable across OCR option changes).
 pub fn compute_preview_digest(options: &SplitOptions) -> [u8; 32] {
     let mut h = Sha256::new();
-    digest_split_clean_options(&mut h, options);
-    finalize_digest(h)
+    options.fingerprint(&mut h);
+    crate::fingerprint::finalize(h)
 }
 
 /// Digest of all content-affecting split/clean/local-OCR options.
@@ -155,110 +116,15 @@ pub fn compute_options_digest(
     ocr_options: Option<&OcrOptions>,
 ) -> [u8; 32] {
     let mut h = Sha256::new();
-    digest_split_clean_options(&mut h, options);
-
+    options.fingerprint(&mut h);
     match ocr_options {
         Some(ocr) => {
-            digest_str(&mut h, "ocr-v1");
-            digest_str(&mut h, &ocr.engine);
-            match &ocr.model {
-                Some(model) => {
-                    h.update([1]);
-                    digest_str(&mut h, model);
-                }
-                None => h.update([0]),
-            }
-            match &ocr.model_dir {
-                Some(dir) => {
-                    h.update([1]);
-                    digest_str(&mut h, &dir.to_string_lossy());
-                }
-                None => h.update([0]),
-            }
-            digest_f64(&mut h, ocr.min_score);
-            digest_f64(&mut h, f64::from(ocr.dpi));
+            crate::fingerprint::digest_str(&mut h, "ocr-v1");
+            ocr.fingerprint(&mut h);
         }
-        None => digest_str(&mut h, "ocr-none"),
+        None => crate::fingerprint::digest_str(&mut h, "ocr-none"),
     }
-
-    finalize_digest(h)
-}
-
-fn direction_mode_code(mode: DirectionMode) -> &'static str {
-    match mode {
-        DirectionMode::Auto => "auto",
-        DirectionMode::Ltr => "ltr",
-        DirectionMode::Rtl => "rtl",
-    }
-}
-
-fn margin_mode_code(mode: MarginMode) -> &'static str {
-    match mode {
-        MarginMode::KeepSize => "keep-size",
-        MarginMode::Trim => "trim",
-        MarginMode::A4 => "a4",
-        MarginMode::B5 => "b5",
-    }
-}
-
-fn clean_mode_code(mode: CleanMode) -> &'static str {
-    match mode {
-        CleanMode::Auto => "auto",
-        CleanMode::Gray => "gray",
-        CleanMode::Mono => "mono",
-    }
-}
-
-fn page_mode_code(mode: PageCleanModeOverride) -> &'static str {
-    match mode {
-        PageCleanModeOverride::Auto => "auto",
-        PageCleanModeOverride::Gray => "gray",
-        PageCleanModeOverride::Mono => "mono",
-        PageCleanModeOverride::Off => "off",
-    }
-}
-
-fn digest_clean_options(h: &mut Sha256, clean: &CleanOptions) {
-    let flags = [
-        clean.auto_rotate,
-        clean.adaptive_gutter,
-        clean.deskew,
-        clean.crop_border,
-        clean.unify_margins,
-        clean.whiten,
-        clean.despeckle,
-    ];
-    for flag in flags {
-        h.update([u8::from(flag)]);
-    }
-    digest_str(h, margin_mode_code(clean.margin_mode));
-    digest_f64(h, clean.whiten_strength);
-    digest_str(h, clean_mode_code(clean.mode));
-    digest_f64(h, f64::from(clean.dpi));
-    for (&page, rot) in &clean.rotate_pages {
-        h.update((page as u64).to_le_bytes());
-        h.update(rot.degrees().to_le_bytes());
-    }
-    for (&page, ov) in &clean.page_overrides {
-        h.update((page as u64).to_le_bytes());
-        match ov.content_box {
-            Some(rect) => {
-                h.update([1]);
-                for value in [rect.x0, rect.y0, rect.x1, rect.y1] {
-                    digest_f64(h, value);
-                }
-            }
-            None => h.update([0]),
-        }
-        h.update([u8::from(ov.no_clean)]);
-        match ov.mode {
-            Some(mode) => {
-                h.update([1]);
-                digest_str(h, page_mode_code(mode));
-            }
-            None => h.update([0]),
-        }
-    }
+    crate::fingerprint::finalize(h)
 }
 
 /// Cached output of one speculative local run.
@@ -862,97 +728,12 @@ pub fn speculative_thread_count() -> usize {
 /// Check whether the requested OCR model already exists locally (no network check).
 pub fn ocr_model_ready_locally(options: &OcrOptions) -> bool {
     let registry = crate::ocr::engine::registry();
-    let Ok((_desc, variant)) =
+    let Ok((desc, _variant)) =
         crate::ocr::engine::resolve_engine(&registry, &options.engine, options.model.as_deref())
     else {
         return false;
     };
-    match options.engine.as_str() {
-        "orono-tiny" => {
-            let ctx = crate::ocr::orono_model_store::OronoStoreContext::from_process_env(
-                options.model_dir.clone(),
-            );
-            let files = [
-                "koume_int8_light.onnx",
-                "kibinago_v_int8.onnx",
-                "kibinago_h_int8.onnx",
-                "vocab.json",
-            ];
-            let has_all = |dir: &Path| {
-                files.iter().all(|name| {
-                    std::fs::metadata(dir.join(name))
-                        .map(|m| m.is_file() && m.len() > 0)
-                        .unwrap_or(false)
-                })
-            };
-            let layout_ok = |root: &Path| has_all(root) || has_all(&root.join("orono-tiny"));
-            if ctx.explicit_dir.is_some() {
-                return ctx.explicit_dir.as_deref().is_some_and(layout_ok);
-            }
-            if ctx.env_dir.as_deref().is_some_and(layout_ok) {
-                return true;
-            }
-            if ctx.bundled_dirs.iter().any(|d| layout_ok(d)) {
-                return true;
-            }
-            ctx.cache_dir
-                .as_deref()
-                .is_some_and(|root| has_all(&root.join("orono-tiny")))
-        }
-        "pp-ocrv6" => {
-            let Ok(variant) = variant.parse::<crate::ocr::model_store::OcrModelVariant>() else {
-                return false;
-            };
-            let ctx = crate::ocr::model_store::ModelStoreContext::from_process_env(
-                options.model_dir.clone(),
-            );
-            let stage_ok = |det: &Path, rec: &Path| {
-                let need = |dir: &Path| {
-                    ["inference.onnx", "inference.yml"].iter().all(|name| {
-                        std::fs::metadata(dir.join(name))
-                            .map(|m| m.is_file() && m.len() > 0)
-                            .unwrap_or(false)
-                    })
-                };
-                need(det) && need(rec)
-            };
-            let root_ok = |root: &Path, allow_direct: bool| {
-                let official_det = root.join(variant.official_det_dir_name());
-                let official_rec = root.join(variant.official_rec_dir_name());
-                if stage_ok(&official_det, &official_rec) {
-                    return true;
-                }
-                let sub = root.join(variant.as_code());
-                if stage_ok(&sub.join("det"), &sub.join("rec")) {
-                    return true;
-                }
-                allow_direct && stage_ok(&root.join("det"), &root.join("rec"))
-            };
-            if ctx.explicit_dir.is_some() {
-                return ctx
-                    .explicit_dir
-                    .as_deref()
-                    .is_some_and(|root| root_ok(root, true));
-            }
-            if ctx
-                .env_dir
-                .as_deref()
-                .is_some_and(|root| root_ok(root, true))
-            {
-                return true;
-            }
-            if ctx.bundled_dirs.iter().any(|root| root_ok(root, false)) {
-                return true;
-            }
-            ctx.cache_dir.as_deref().is_some_and(|root| {
-                stage_ok(
-                    &root.join(variant.official_det_dir_name()),
-                    &root.join(variant.official_rec_dir_name()),
-                )
-            })
-        }
-        _ => false,
-    }
+    (desc.is_locally_ready)(options)
 }
 
 /// Run the local-only speculative stage (split + cleanup + local OCR when the
@@ -1090,5 +871,53 @@ mod tests {
             .expect("preview result")
             .expect("png");
         assert!(rendered.png_bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+    }
+    #[test]
+    fn ocr_model_readiness_uses_engine_descriptor_for_both_engines() {
+        // Unknown engine is rejected without panicking.
+        let unknown = OcrOptions {
+            engine: "missing-engine".to_string(),
+            ..Default::default()
+        };
+        assert!(!ocr_model_ready_locally(&unknown));
+
+        // Orono tiny: explicit dir with four files (direct or orono-tiny/).
+        let dir = tempfile::tempdir().unwrap();
+        let orono_root = dir.path().join("orono-tiny");
+        std::fs::create_dir_all(&orono_root).unwrap();
+        for name in [
+            "koume_int8_light.onnx",
+            "kibinago_v_int8.onnx",
+            "kibinago_h_int8.onnx",
+            "vocab.json",
+        ] {
+            std::fs::write(orono_root.join(name), b"x").unwrap();
+        }
+        let orono = OcrOptions {
+            engine: "orono-tiny".to_string(),
+            model_dir: Some(dir.path().to_path_buf()),
+            ..Default::default()
+        };
+        assert!(ocr_model_ready_locally(&orono));
+        std::fs::remove_file(orono_root.join("vocab.json")).unwrap();
+        assert!(!ocr_model_ready_locally(&orono));
+
+        // PP-OCRv6: official det/rec directories with both stage files.
+        let pp_dir = tempfile::tempdir().unwrap();
+        for stage in ["PP-OCRv6_small_det_onnx", "PP-OCRv6_small_rec_onnx"] {
+            let stage_dir = pp_dir.path().join(stage);
+            std::fs::create_dir_all(&stage_dir).unwrap();
+            std::fs::write(stage_dir.join("inference.onnx"), b"x").unwrap();
+            std::fs::write(stage_dir.join("inference.yml"), b"y").unwrap();
+        }
+        let pp = OcrOptions {
+            engine: "pp-ocrv6".to_string(),
+            model: Some("small".to_string()),
+            model_dir: Some(pp_dir.path().to_path_buf()),
+            ..Default::default()
+        };
+        assert!(ocr_model_ready_locally(&pp));
+        std::fs::remove_dir_all(pp_dir.path().join("PP-OCRv6_small_rec_onnx")).unwrap();
+        assert!(!ocr_model_ready_locally(&pp));
     }
 }
