@@ -3,6 +3,8 @@
 pub(crate) mod border;
 pub(crate) mod compose;
 pub(crate) mod deskew;
+pub(crate) mod encode;
+pub(crate) mod enhance;
 pub(crate) mod orientation;
 
 pub use border::detect_content_box;
@@ -316,6 +318,61 @@ pub(crate) fn build_pass_through_clean_report(
         },
         warnings: Vec::new(),
     }
+}
+
+/// Merge Layer 1 and Layer 2 clean reports into a single output-page report.
+///
+/// Layer 1 contributes geometry telemetry (`skew_deg`, `content_box`) and Layer 2
+/// contributes color/encoding telemetry (`detected_color_space`, `effective_clean_mode`).
+pub(crate) fn merge_clean_reports(
+    layer1: Option<CleanReport>,
+    layer2: Option<CleanReport>,
+    output_layout: &[crate::splitter::OutputPageLayout],
+) -> Option<CleanReport> {
+    if layer1.is_none() && layer2.is_none() {
+        return None;
+    }
+    let l1_pages = layer1.as_ref().map(|r| r.summary.pages.as_slice());
+    let l2_pages = layer2.as_ref().map(|r| r.summary.pages.as_slice());
+    let page_count = output_layout.len();
+    let mut pages = Vec::with_capacity(page_count);
+    let mut warnings = Vec::new();
+    if let Some(l1) = &layer1 {
+        warnings.extend(l1.warnings.iter().cloned());
+    }
+    if let Some(l2) = &layer2 {
+        warnings.extend(l2.warnings.iter().cloned());
+    }
+    for (idx, layout) in output_layout.iter().enumerate() {
+        let mut page = l1_pages
+            .and_then(|pages| pages.get(idx))
+            .cloned()
+            .unwrap_or(CleanPageDto {
+                output_page_number: layout.output_page_number,
+                source_input_page: layout.source_input_page,
+                skew_deg: 0.0,
+                content_box: None,
+                detected_color_space: None,
+                effective_clean_mode: None,
+                skipped_reason: None,
+            });
+        if let Some(l2_page) = l2_pages.and_then(|pages| pages.get(idx))
+            && l2_page.output_page_number == page.output_page_number
+        {
+            page.detected_color_space = l2_page.detected_color_space;
+            page.effective_clean_mode = l2_page.effective_clean_mode;
+            page.skipped_reason = page.skipped_reason.or(l2_page.skipped_reason);
+        }
+        pages.push(page);
+    }
+    Some(CleanReport {
+        summary: CleanSummaryDto {
+            layer1_enabled: layer1.as_ref().is_some_and(|r| r.summary.layer1_enabled),
+            layer2_enabled: layer2.as_ref().is_some_and(|r| r.summary.layer2_enabled),
+            pages,
+        },
+        warnings,
+    })
 }
 
 /// Parse `--rotate-pages` items (`"<1-based page>:<deg>"` where `deg % 90 == 0`).

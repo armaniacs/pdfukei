@@ -29,7 +29,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 use crate::geometry::PdfRect;
 use crate::{PdfukeiError, Result};
 
-use cleanup::reachable_objects;
+pub(crate) use cleanup::reachable_objects;
 use raster::{Matrix, parse_image_draws, visible_rect};
 use resources::{
     ensure_no_pattern_or_soft_mask_resources, ensure_only_target_xobject, lookup_xobject,

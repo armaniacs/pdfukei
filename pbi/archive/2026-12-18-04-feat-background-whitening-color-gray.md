@@ -33,12 +33,12 @@ Scenario: 無効な白地化パラメータを拒否する
 ```
 
 ## 受け入れ基準
-- [ ] `Cargo.toml` の `image` クレートに純 Rust `jpeg` feature を有効化し、`Cargo.lock` に C/C++ ネイティブ依存や許可外システムライブラリが増えない（`tests/architecture_guard.rs` I3 維持）
-- [ ] `src/clean/enhance.rs` で過剰拡大抑制付き 1 パスラスタライズ（`--clean-dpi` 既定 `300`, `[72..600]`, 長辺上限 `4200px`）、1/8 縮小画像に対する `O(W×H)` 単調デキュー閉操作による照明面 `B(x, y)` 推定、除算正規化＋`--whiten-strength`（既定 `0.5`, `[0.0..1.0]`）の色相保持ソフト白地化が動作する
-- [ ] `CleanMode::Auto`（既定）の彩度判定で無彩色ページは 1ch グレースケール JPEG、カラー要素を含むページは RGB JPEG を生成し、`CleanMode::Gray` は常にグレースケール JPEG を出力する
-- [ ] `src/clean/encode.rs` でページ辞書とコンテンツストリームを `q <W_pt> 0 0 <H_pt> 0 0 cm /Im0 Do Q` へ差し替え、旧 Form/画像オブジェクトを含む未到達オブジェクトを `lopdf` 到達性走査で確実に削除する（`--redact-hidden` 併用時も旧非表示画像が残留しない）
-- [ ] `--clean --whiten --ocr` 併用時、Layer 2 出力後に OCR 抽出・透明テキスト埋め込みが正立統一サイズに対して正しく位置合わせされる
-- [ ] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を同期し、`make ci` が全緑で通る
+- [x] `Cargo.toml` の `image` クレートに純 Rust `jpeg` feature を有効化し、`Cargo.lock` に C/C++ ネイティブ依存や許可外システムライブラリが増えない（`tests/architecture_guard.rs` I3 維持）
+- [x] `src/clean/enhance.rs` で過剰拡大抑制付き 1 パスラスタライズ（`--clean-dpi` 既定 `300`, `[72..600]`, 長辺上限 `4200px`）、1/8 縮小画像に対する `O(W×H)` 単調デキュー閉操作による照明面 `B(x, y)` 推定、除算正規化＋`--whiten-strength`（既定 `0.5`, `[0.0..1.0]`）の色相保持ソフト白地化が動作する
+- [x] `CleanMode::Auto`（既定）の彩度判定で無彩色ページは 1ch グレースケール JPEG、カラー要素を含むページは RGB JPEG を生成し、`CleanMode::Gray` は常にグレースケール JPEG を出力する
+- [x] `src/clean/encode.rs` でページ辞書とコンテンツストリームを `q <W_pt> 0 0 <H_pt> 0 0 cm /Im0 Do Q` へ差し替え、旧 Form/画像オブジェクトを含む未到達オブジェクトを `lopdf` 到達性走査で確実に削除する（`--redact-hidden` 併用時も旧非表示画像が残留しない）
+- [x] `--clean --whiten --ocr` 併用時、Layer 2 出力後に OCR 抽出・透明テキスト埋め込みが正立統一サイズに対して正しく位置合わせされる
+- [x] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を同期し、`make ci` が全緑で通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -85,8 +85,8 @@ grep -rn "reachable_objects\|jpeg\|image =" Cargo.toml Cargo.lock src/redact/
 - Layer 2 有効時は `SplitOptions::redact_hidden` が Step 2 でページを再圧縮する無駄・失敗を避けるため、Step 4 で物理置換されるページのみ Step 2 の redaction からスキップする（ただし `/Annots` ページは除く）
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 周辺減光除去＋赤字保持＋旧オブジェクト掃除が統合テストで検証されている
-- [ ] `make ci` が全パスする
-- [ ] コードレビュー・リファクタリング完了
-- [ ] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` 更新済み
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 周辺減光除去＋赤字保持＋旧オブジェクト掃除が統合テストで検証されている
+- [x] `make ci` が全パスする
+- [x] コードレビュー・リファクタリング完了
+- [x] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` 更新済み

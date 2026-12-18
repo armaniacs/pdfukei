@@ -488,7 +488,7 @@ fn rewrite_page_with_form_xobject(
     Ok(())
 }
 
-fn fmt_pdf_num(v: f64) -> String {
+pub(crate) fn fmt_pdf_num(v: f64) -> String {
     if v.abs() < 1e-6 {
         return "0".to_string();
     }
