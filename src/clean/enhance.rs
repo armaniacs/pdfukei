@@ -579,10 +579,42 @@ pub(crate) fn soft_tone_curve(y_norm: f64, strength: f64) -> f64 {
     ((y_norm - black_point) / denom).clamp(0.0, 1.0) * 255.0
 }
 
+/// Minimum fraction of bright, low-chroma pixels required to trust the page
+/// as paper-backed. Full-bleed photos and large colorful maps fall below this
+/// threshold and are left un-whitened instead of being bleached white.
+const MIN_PAPER_CANDIDATE_FRACTION: f64 = 0.10;
+
+/// Fraction of pixels that look like paper (bright and near-achromatic).
+fn paper_candidate_fraction(rgb: &[u8], width: usize, height: usize) -> f64 {
+    let total = (width * height).min(rgb.len() / 3);
+    if total == 0 {
+        return 0.0;
+    }
+    let mut paper = 0usize;
+    for px in rgb.as_chunks::<3>().0.iter().take(total) {
+        let max = px[0].max(px[1]).max(px[2]);
+        let min = px[0].min(px[1]).min(px[2]);
+        if max - min <= 24 {
+            let luma =
+                0.299 * f64::from(px[0]) + 0.587 * f64::from(px[1]) + 0.114 * f64::from(px[2]);
+            if luma >= 100.0 {
+                paper += 1;
+            }
+        }
+    }
+    paper as f64 / total as f64
+}
+
 /// Whiten paper background in place: estimate illumination surface via 1/8-scale
 /// morphological closing, divide-normalize, and apply strength-scaled soft white/black points.
+///
+/// Pages without enough paper-like pixels (e.g. full-bleed photos, large colorful
+/// maps) keep their original pixels so color and tonal detail are not lost.
 pub(crate) fn whiten_rgb_in_place(rgb: &mut [u8], width: usize, height: usize, strength: f64) {
     if width == 0 || height == 0 {
+        return;
+    }
+    if paper_candidate_fraction(rgb, width, height) < MIN_PAPER_CANDIDATE_FRACTION {
         return;
     }
     let (background, w8, h8) = estimate_illumination_map(rgb, width, height);
@@ -999,6 +1031,23 @@ mod tests {
     #[test]
     fn rgb_to_luma_handles_gray_and_white() {
         assert_eq!(rgb_to_luma(&[255, 255, 255, 0, 0, 0]), vec![255, 0]);
+    }
+
+    #[test]
+    fn paper_candidate_fraction_separates_saturated_photo_and_paper() {
+        let photo: Vec<u8> = (0..1000)
+            .flat_map(|i| {
+                let v = (i % 200) as u8;
+                [220, 40 + v / 4, 30]
+            })
+            .collect();
+        assert_eq!(paper_candidate_fraction(&photo, 100, 10), 0.0);
+
+        let mut paper = vec![0u8; 100 * 10 * 3];
+        for px in paper.as_chunks_mut::<3>().0 {
+            px.copy_from_slice(&[225, 225, 225]);
+        }
+        assert!((paper_candidate_fraction(&paper, 100, 10) - 1.0).abs() < 1e-9);
     }
 
     #[test]

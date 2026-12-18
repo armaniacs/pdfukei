@@ -36,12 +36,12 @@ Scenario: 通常の紙面余白＋赤字＋中間調ページの既存保証は�
 
 ## 受け入れ基準
 
-- [ ] `src/clean/enhance.rs` の照明面推定が、用紙（明るく低彩度で大面積を占める背景）の信頼度または前景マスクを判定し、用紙を見失うページ（全面写真・大面積濃色地）では背景推定を前景へ追従させない、または白地化を弱める/スキップするフォールバックを持つ
-- [ ] 全面カラー写真ページ（紙面余白なし）で、白地化後の画素が純白（RGB 各 250 以上相当）へ飛ぶ比率がごく限定的（例: 5% 未満）で、平均色・彩度が大きく変化しない
-- [ ] 60% 以上のカラー地図領域＋細い紙面余白ページで、地図の赤・青・グレー中間調が保持され、紙面余白は白地化される
-- [ ] 既存の `whiten_flattens_vignette_preserves_red_and_midtone_and_cleans_old_objects` と `whiten_preserves_large_red_block_against_vignette` がパスする
-- [ ] 全面写真・大面積地図の回帰テストが `tests/clean_layer2.rs` に追加されている
-- [ ] `CHANGELOG.md` に修正を記載し、`RUSTC_WRAPPER="" make ci` が全パスする
+- [x] `src/clean/enhance.rs` の照明面推定が、用紙（明るく低彩度で大面積を占める背景）の信頼度または前景マスクを判定し、用紙を見失うページ（全面写真・大面積濃色地）では背景推定を前景へ追従させない、または白地化を弱める/スキップするフォールバックを持つ
+- [x] 全面カラー写真ページ（紙面余白なし）で、白地化後の画素が純白（RGB 各 250 以上相当）へ飛ぶ比率がごく限定的（例: 5% 未満）で、平均色・彩度が大きく変化しない
+- [x] 60% 以上のカラー地図領域＋細い紙面余白ページで、地図の赤・青・グレー中間調が保持され、紙面余白は白地化される
+- [x] 既存の `whiten_flattens_vignette_preserves_red_and_midtone_and_cleans_old_objects` と `whiten_preserves_large_red_block_against_vignette` がパスする
+- [x] 全面写真・大面積地図の回帰テストが `tests/clean_layer2.rs` に追加されている
+- [x] `CHANGELOG.md` に修正を記載し、`RUSTC_WRAPPER="" make ci` が全パスする
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -100,9 +100,9 @@ grep -n "fn whiten_rgb_in_place\|fn estimate_illumination_map\|fn repair_large_f
 
 ## Definition of Done
 
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `RUSTC_WRAPPER="" make ci` が通る
-- [ ] コードレビュー完了
-- [ ] リファクタリング完了（グリーン後）
-- [ ] ドキュメント更新済み（`CHANGELOG.md`、必要なら `--whiten` の注意書き）
+- [x] 全BDDシナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `RUSTC_WRAPPER="" make ci` が通る
+- [x] コードレビュー完了
+- [x] リファクタリング完了（グリーン後）
+- [x] ドキュメント更新済み（`CHANGELOG.md`、必要なら `--whiten` の注意書き）
