@@ -167,6 +167,43 @@ pub fn suggest_for_provider(provider: AiProvider, context: &str) -> Result<Metad
     suggest_for_provider_with_options(provider, context, true)
 }
 
+/// On-device Apple provider seam used by provider resolution.
+///
+/// The production implementation delegates to [`AppleAdvisor`] and its OS
+/// bridge; tests can inject availability and suggestion behavior without
+/// touching the real FoundationModels service.
+pub trait AppleProvider {
+    /// Whether the on-device Apple provider can be attempted now.
+    fn is_available(&self) -> bool;
+    /// Request a suggestion from the Apple provider.
+    fn suggest(&self, context: &str) -> Result<MetadataSuggestion>;
+}
+
+/// Production Apple provider backed by [`AppleAdvisor`].
+pub struct ProductionAppleProvider;
+
+impl AppleProvider for ProductionAppleProvider {
+    fn is_available(&self) -> bool {
+        AppleAdvisor::is_available()
+    }
+
+    fn suggest(&self, context: &str) -> Result<MetadataSuggestion> {
+        AppleAdvisor.suggest(context)
+    }
+}
+
+struct AppleProviderAsAdvisor<'a>(&'a dyn AppleProvider);
+
+impl MetadataAdvisor for AppleProviderAsAdvisor<'_> {
+    fn provider_name(&self) -> &'static str {
+        apple::PROVIDER_NAME
+    }
+
+    fn suggest(&self, context: &str) -> Result<MetadataSuggestion> {
+        self.0.suggest(context)
+    }
+}
+
 /// Suggest metadata with an explicit backend and optional heuristic refinement.
 ///
 /// When `heuristic_refine` is `true` (default), non-heuristic provider outputs
@@ -178,22 +215,36 @@ pub fn suggest_for_provider_with_options(
     context: &str,
     heuristic_refine: bool,
 ) -> Result<MetadataSuggestion> {
+    suggest_for_provider_with_options_using(
+        provider,
+        context,
+        heuristic_refine,
+        &ProductionAppleProvider,
+    )
+}
+
+/// Like [`suggest_for_provider_with_options`] with an injectable Apple provider seam.
+pub fn suggest_for_provider_with_options_using(
+    provider: AiProvider,
+    context: &str,
+    heuristic_refine: bool,
+    apple: &dyn AppleProvider,
+) -> Result<MetadataSuggestion> {
     let suggestion = match provider {
         AiProvider::Heuristic => HeuristicAdvisor.suggest(context)?,
-        AiProvider::Apple => AppleAdvisor.suggest(context)?,
+        AiProvider::Apple => apple.suggest(context)?,
         AiProvider::OpenAiCompat => {
             return Err(PdfukeiError::AiMetadata(
                 "openai-compat requires endpoint configuration".to_string(),
             ));
         }
         AiProvider::Auto => {
-            let apple = AppleAdvisor;
-            let apple_ref: Option<&dyn MetadataAdvisor> = if AppleAdvisor::is_available() {
-                Some(&apple)
+            if apple.is_available() {
+                let advisor = AppleProviderAsAdvisor(apple);
+                suggest_with_fallback(context, Some(&advisor), &HeuristicAdvisor)
             } else {
-                None
-            };
-            suggest_with_fallback(context, apple_ref, &HeuristicAdvisor)
+                suggest_with_fallback(context, None, &HeuristicAdvisor)
+            }
         }
     };
     Ok(apply_heuristic_refine(
@@ -556,5 +607,100 @@ mod tests {
         assert_eq!(snake["provider_used"], "heuristic");
         assert_eq!(snake["fallback_reason"], "reason");
         assert!(snake.get("suggestedFilename").is_none());
+    }
+    struct StubAppleProvider {
+        available: bool,
+        suggestion: Option<MetadataSuggestion>,
+        error: Option<String>,
+    }
+
+    impl AppleProvider for StubAppleProvider {
+        fn is_available(&self) -> bool {
+            self.available
+        }
+        fn suggest(&self, _context: &str) -> Result<MetadataSuggestion> {
+            if let Some(err) = &self.error {
+                return Err(PdfukeiError::AiMetadata(err.clone()));
+            }
+            Ok(self.suggestion.clone().expect("suggestion fixture"))
+        }
+    }
+
+    fn apple_fixture() -> MetadataSuggestion {
+        MetadataSuggestion {
+            suggested_filename: "2026-12-18_サンプル".to_string(),
+            category: "一般書籍".to_string(),
+            summary: "要約".to_string(),
+            provider_used: "apple".to_string(),
+            fallback_reason: None,
+        }
+    }
+
+    #[test]
+    fn injected_apple_provider_failure_never_silently_falls_back_on_explicit_apple() {
+        let provider = StubAppleProvider {
+            available: true,
+            suggestion: None,
+            error: Some("Apple Intelligence disabled".to_string()),
+        };
+        let err =
+            suggest_for_provider_with_options_using(AiProvider::Apple, "hello", true, &provider)
+                .expect_err("explicit apple must surface error");
+        assert!(format!("{err}").contains("Apple Intelligence"));
+    }
+
+    #[test]
+    fn injected_auto_provider_falls_back_with_reason_when_apple_unavailable_or_fails() {
+        let unavailable = StubAppleProvider {
+            available: false,
+            suggestion: None,
+            error: None,
+        };
+        let out =
+            suggest_for_provider_with_options_using(AiProvider::Auto, "hello", false, &unavailable)
+                .unwrap();
+        assert_eq!(out.provider_used, "heuristic");
+        assert!(
+            out.fallback_reason
+                .as_deref()
+                .unwrap_or_default()
+                .contains("apple_unavailable")
+        );
+
+        let failing = StubAppleProvider {
+            available: true,
+            suggestion: None,
+            error: Some("Apple Intelligence timed out".to_string()),
+        };
+        let out =
+            suggest_for_provider_with_options_using(AiProvider::Auto, "hello", false, &failing)
+                .unwrap();
+        assert_eq!(out.provider_used, "heuristic");
+        assert!(
+            out.fallback_reason
+                .as_deref()
+                .unwrap_or_default()
+                .contains("apple_failed")
+        );
+    }
+
+    #[test]
+    fn injected_auto_provider_uses_apple_when_available_and_succeeds() {
+        let provider = StubAppleProvider {
+            available: true,
+            suggestion: Some(apple_fixture()),
+            error: None,
+        };
+        let out =
+            suggest_for_provider_with_options_using(AiProvider::Auto, "hello", false, &provider)
+                .unwrap();
+        assert_eq!(out.provider_used, "apple");
+        assert_eq!(out.fallback_reason, None);
+    }
+
+    #[test]
+    fn production_apple_provider_matches_apple_advisor_availability() {
+        let provider = ProductionAppleProvider;
+        assert_eq!(provider.is_available(), AppleAdvisor::is_available());
     }
 }

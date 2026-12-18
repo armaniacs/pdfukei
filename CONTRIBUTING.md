@@ -59,6 +59,9 @@ make e2e
 
 # ローカル CI 一括実行 (check + test + e2e)
 make ci
+
+# 任意: 実機 Apple Intelligence を使う opt-in E2E（macOS 26+ で Apple Intelligence 有効時のみ）
+make e2e-real-apple
 ```
 
 ## ローカル検証

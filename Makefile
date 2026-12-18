@@ -10,7 +10,7 @@ TARGET_DIR := $(shell $(CARGO) metadata --format-version 1 --no-deps 2>/dev/null
 TARGET_DIR := $(if $(TARGET_DIR),$(TARGET_DIR),target)
 
 .PHONY: help build build-cli build-gui release release-cli release-gui \
-	app run-gui icon fmt check test e2e e2e-cli e2e-gui ci \
+	app run-gui icon fmt check test e2e e2e-cli e2e-gui e2e-real-apple ci \
 	install install-cli install-app uninstall clean
 
 help: ## Show available make targets
@@ -85,6 +85,10 @@ e2e-cli: ## Run CLI binary E2E tests
 
 e2e-gui: ## Run GUI backend tests and verify macOS .app bundle
 	./scripts/e2e-gui.sh
+
+e2e-real-apple: ## Run opt-in Apple Intelligence E2E tests (macOS 26+ with Apple Intelligence)
+	PDFUKEI_TEST_REAL_APPLE=1 $(CARGO) test -p pdfukei --test e2e_ai_metadata e2e_explicit_apple_never_silently_falls_back
+	PDFUKEI_TEST_REAL_APPLE=1 $(CARGO) test -p pdfukei --test e2e_ai_provider e2e_auto_never_touches_the_network
 
 ci: check test e2e ## Run full local CI pipeline
 
