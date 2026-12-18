@@ -571,19 +571,29 @@ fn cancelled_old_job_result_does_not_pollute_cache() {
 fn panicking_speculative_job_fails_join_without_hanging_and_allows_next_job() {
     let manager = Arc::new(SpeculativeManager::new());
     let key = key_for(40);
+    let (started_tx, started_rx) = mpsc::channel::<()>();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
     assert_eq!(
-        manager.schedule(key.clone(), |_| {
+        manager.schedule(key.clone(), move |_| {
+            started_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
             panic!("intentional speculative panic");
         }),
         ScheduleOutcome::Started
     );
+    started_rx.recv().unwrap();
 
     let mgr = Arc::clone(&manager);
     let join_key = key.clone();
+    let (join_started_tx, join_started_rx) = mpsc::channel::<()>();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
+        join_started_tx.send(()).unwrap();
         tx.send(mgr.take_or_join(&join_key)).unwrap();
     });
+    join_started_rx.recv().unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    release_tx.send(()).unwrap();
     let joined = rx
         .recv_timeout(Duration::from_secs(5))
         .expect("join must wake after job panic")
