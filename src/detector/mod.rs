@@ -20,8 +20,9 @@ pub use direction::analyze_writing_direction_vote;
 use direction::{aggregate_direction_votes, detect_direction_from_pdf_metadata};
 pub use image::{
     analyze_grayscale_gutter, analyze_region_blankness, analyze_spread_halves_blankness,
-    rgba_premul_to_grayscale_on_white,
+    find_adaptive_gutter_split, rgba_premul_to_grayscale_on_white,
 };
+use image::{analyze_grayscale_gutter_adaptive, analyze_spread_halves_blankness_at};
 
 /// Blank-page overall luminance standard-deviation threshold.
 pub const BLANK_PAGE_STDDEV_THRESHOLD: f64 = 10.0;
@@ -137,6 +138,7 @@ pub struct DetectorConfig {
     /// Disable automatic spread splitting (`--no-split`), keeping pages single unless overridden.
     pub no_split: bool,
     pub gutter_threshold: f64,
+    pub adaptive_gutter: bool,
     pub direction_mode: DirectionMode,
     /// Automatically drop nearly-blank pages and nearly-blank halves of spreads.
     pub drop_blank_pages: bool,
@@ -150,6 +152,7 @@ impl Default for DetectorConfig {
             no_visual: false,
             no_split: false,
             gutter_threshold: 18.0,
+            adaptive_gutter: false,
             direction_mode: DirectionMode::Auto,
             drop_blank_pages: false,
             page_overrides: BTreeMap::new(),
@@ -455,6 +458,8 @@ pub struct PageDetection {
     pub left_half_blank: bool,
     /// Whether the visual right half of the page was detected as nearly blank.
     pub right_half_blank: bool,
+    /// Normalized visual horizontal split fraction in `[0.45, 0.55]` (`None` uses default `0.5`).
+    pub split_frac: Option<f64>,
 }
 
 impl PageDetection {
@@ -509,8 +514,18 @@ pub fn analyze_document(
     metrics: &[PageMetrics],
     config: &DetectorConfig,
 ) -> Result<DocumentAnalysis> {
+    let has_manual_split_override = config.adaptive_gutter
+        && config.page_overrides.values().any(|o| {
+            matches!(
+                o,
+                PageOverride::ForceSplit
+                    | PageOverride::ForceLeftOnly
+                    | PageOverride::ForceRightOnly
+            )
+        });
     let needs_visual_spread = !config.no_visual
         && (config.drop_blank_pages
+            || has_manual_split_override
             || (!config.no_split && metrics.iter().any(|m| m.aspect_ratio() >= config.ratio)));
     let metadata_direction = detect_direction_from_pdf_metadata(doc);
     let needs_visual_direction = !config.no_visual
@@ -616,6 +631,7 @@ fn analyze_single_page<'a>(
     let mut whole_page_blank = false;
     let mut left_half_blank = false;
     let mut right_half_blank = false;
+    let mut split_frac: Option<f64> = None;
 
     let auto_decision = if config.no_split {
         if config.drop_blank_pages && !config.no_visual {
@@ -662,8 +678,19 @@ fn analyze_single_page<'a>(
     } else {
         match render_ctx.render_grayscale(cache, idx) {
             Ok((gray, w, h)) => {
-                let base_dec = analyze_grayscale_gutter(&gray, w, h, config.gutter_threshold);
-                let (l_blank, r_blank) = analyze_spread_halves_blankness(&gray, w, h);
+                let base_dec = if config.adaptive_gutter {
+                    analyze_grayscale_gutter_adaptive(&gray, w, h, config.gutter_threshold)
+                } else {
+                    analyze_grayscale_gutter(&gray, w, h, config.gutter_threshold)
+                };
+                if config.adaptive_gutter && matches!(base_dec, SplitDecision::SplitSpread(_)) {
+                    split_frac = find_adaptive_gutter_split(&gray, w, h, config.gutter_threshold);
+                }
+                let (l_blank, r_blank) = if config.adaptive_gutter {
+                    analyze_spread_halves_blankness_at(&gray, w, h, split_frac.unwrap_or(0.5))
+                } else {
+                    analyze_spread_halves_blankness(&gray, w, h)
+                };
                 left_half_blank = l_blank.is_blank;
                 right_half_blank = r_blank.is_blank;
 
@@ -710,6 +737,26 @@ fn analyze_single_page<'a>(
 
     let decision = apply_manual_override(override_val, &auto_decision);
 
+    if config.adaptive_gutter
+        && !config.no_visual
+        && split_frac.is_none()
+        && matches!(
+            decision,
+            SplitDecision::SplitSpread(_)
+                | SplitDecision::KeepLeftOnly(_)
+                | SplitDecision::KeepRightOnly(_)
+        )
+    {
+        if rendered_gray.is_none()
+            && let Ok(r) = render_ctx.render_grayscale(cache, idx)
+        {
+            rendered_gray = Some(r);
+        }
+        if let Some((ref gray, w, h)) = rendered_gray {
+            split_frac = find_adaptive_gutter_split(gray, w, h, config.gutter_threshold);
+        }
+    }
+
     (
         PageDetection {
             page_number: metric.page_number,
@@ -720,6 +767,7 @@ fn analyze_single_page<'a>(
             whole_page_blank,
             left_half_blank,
             right_half_blank,
+            split_frac,
         },
         vote,
     )

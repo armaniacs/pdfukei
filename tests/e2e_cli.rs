@@ -2,8 +2,8 @@ use std::process::Command;
 
 use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, Stream, dictionary};
-use pdfukei::geometry::PdfRect;
-use pdfukei::splitter::read_page_effective_box;
+use pdfukei::geometry::{PdfRect, Rotation};
+use pdfukei::splitter::{read_page_effective_box, read_page_rotation};
 
 fn pdfukei_bin() -> &'static str {
     env!("CARGO_BIN_EXE_pdfukei")
@@ -771,4 +771,241 @@ fn e2e_cli_prune_dropped_pages_removes_dropped_page_data() {
     assert!(has(b"P2_KEPT_MARKER"), "kept page data must remain");
     let doc = Document::load(&output).unwrap();
     assert_eq!(doc.get_pages().len(), 1);
+}
+
+fn decompressed_page_stream(doc: &Document, page_id: lopdf::ObjectId) -> Vec<u8> {
+    let cid = doc
+        .get_dictionary(page_id)
+        .unwrap()
+        .get(b"Contents")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    doc.get_object(cid)
+        .unwrap()
+        .as_stream()
+        .unwrap()
+        .decompressed_content()
+        .unwrap()
+}
+
+fn push_spread_rows(ops: &mut Vec<Operation>, gutter_x0: f32, gutter_x1: f32) {
+    // Paint horizontal row bars on left/right halves while keeping [gutter_x0..gutter_x1] white.
+    for row in 0..8 {
+        let y = 80.0 + (row as f32) * 56.0;
+        for bx in 0..10 {
+            let lx = 50.0 + (bx as f32) * 40.0;
+            if lx + 24.0 <= gutter_x0 {
+                push_gray_rect(ops, 0.1, lx, y, 24.0, 22.0);
+            }
+            let rx = gutter_x1 + 8.0 + (bx as f32) * 40.0;
+            if rx + 24.0 <= 960.0 {
+                push_gray_rect(ops, 0.1, rx, y, 24.0, 22.0);
+            }
+        }
+    }
+}
+
+fn build_sideways_mixed_pdf() -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let mut kids = Vec::new();
+    for rot in [0i64, 90, 0] {
+        let mut ops = Vec::new();
+        push_spread_rows(&mut ops, 480.0, 520.0);
+        let bytes = Content { operations: ops }.encode().unwrap();
+        let content_id = doc.add_object(Stream::new(dictionary! {}, bytes));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 1000.into(), 600.into()],
+            "Rotate" => rot,
+            "Contents" => content_id,
+            "Resources" => dictionary! {},
+        });
+        kids.push(Object::Reference(page_id));
+    }
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => kids.clone(),
+            "Count" => kids.len() as i64,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    let mut buf = Vec::new();
+    doc.save_to(&mut buf).unwrap();
+    buf
+}
+
+#[test]
+fn e2e_cli_auto_rotate_aligns_sideways_page_and_splits() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("sideways.pdf");
+    let output = dir.path().join("sideways_out.pdf");
+    let input_bytes = build_sideways_mixed_pdf();
+    let input_doc = Document::load_mem(&input_bytes).unwrap();
+    let orig_page2_stream =
+        decompressed_page_stream(&input_doc, *input_doc.get_pages().values().nth(1).unwrap());
+    std::fs::write(&input, input_bytes).unwrap();
+
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--auto-rotate",
+            "-o",
+            output.to_str().unwrap(),
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei binary");
+
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out_doc = Document::load(&output).unwrap();
+    let out_pages: Vec<_> = out_doc.get_pages().into_values().collect();
+    assert_eq!(out_pages.len(), 6);
+    assert_eq!(
+        read_page_rotation(&out_doc, out_pages[2]).unwrap(),
+        Rotation::Deg0
+    );
+    assert_eq!(
+        read_page_rotation(&out_doc, out_pages[3]).unwrap(),
+        Rotation::Deg0
+    );
+    // Page 2 halves retain the exact original content stream (no recompression).
+    assert_eq!(
+        decompressed_page_stream(&out_doc, out_pages[2]),
+        orig_page2_stream
+    );
+    assert_eq!(
+        decompressed_page_stream(&out_doc, out_pages[3]),
+        orig_page2_stream
+    );
+}
+
+#[test]
+fn e2e_cli_rotate_pages_and_adaptive_gutter() {
+    // 1000x600 /Rotate 0; after +180 rotation, user-space x=[522..538] maps to
+    // visual left-offset 0.47 (while fixed 0.50 = x=500 is covered by ink).
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let mut ops = Vec::new();
+    for row in 0..8 {
+        let y = 80.0 + (row as f32) * 56.0;
+        // Left of shifted gutter in user space (visual right side after 180): x=60..518 (covers x=500!)
+        push_gray_rect(&mut ops, 0.1, 60.0, y, 458.0, 22.0);
+        // Right of shifted gutter in user space (visual left side after 180): x=542..940
+        push_gray_rect(&mut ops, 0.1, 542.0, y, 398.0, 22.0);
+    }
+    let bytes = Content { operations: ops }.encode().unwrap();
+    let content_id = doc.add_object(Stream::new(dictionary! {}, bytes));
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 1000.into(), 600.into()],
+        "Contents" => content_id,
+        "Resources" => dictionary! {},
+    });
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(page_id)],
+            "Count" => 1,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    let mut buf = Vec::new();
+    doc.save_to(&mut buf).unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("shifted_180.pdf");
+    let output = dir.path().join("shifted_180_out.pdf");
+    std::fs::write(&input, buf).unwrap();
+
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--rotate-pages",
+            "1:180",
+            "--adaptive-gutter",
+            "--direction",
+            "ltr",
+            "-o",
+            output.to_str().unwrap(),
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei binary");
+
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out_doc = Document::load(&output).unwrap();
+    let pages: Vec<_> = out_doc.get_pages().into_values().collect();
+    assert_eq!(pages.len(), 2);
+    assert_eq!(
+        read_page_rotation(&out_doc, pages[0]).unwrap(),
+        Rotation::Deg180
+    );
+    assert_eq!(
+        read_page_rotation(&out_doc, pages[1]).unwrap(),
+        Rotation::Deg180
+    );
+
+    // Visual left page under Deg180 is user-space [cut..1000] where cut is inside [522..538] (~530 -> width ~470).
+    let vis_left = read_page_effective_box(&out_doc, pages[0]).unwrap();
+    let vis_right = read_page_effective_box(&out_doc, pages[1]).unwrap();
+    assert!(
+        (522.0..=538.0).contains(&vis_left.x0) && (vis_left.width() - 470.0).abs() <= 10.0,
+        "expected split inside shifted gutter [522..538], got left={vis_left:?}, right={vis_right:?}"
+    );
+}
+
+#[test]
+fn e2e_cli_rotate_pages_rejects_invalid_specs() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("in.pdf");
+    let orig_bytes = build_e2e_sample_pdf();
+    std::fs::write(&input, &orig_bytes).unwrap();
+
+    for (idx, bad_spec) in ["0:90", "1:45", "1:90,1:180"].iter().enumerate() {
+        let output = dir.path().join(format!("rejected_{idx}.pdf"));
+        let out = Command::new(pdfukei_bin())
+            .args([
+                "--rotate-pages",
+                bad_spec,
+                "-o",
+                output.to_str().unwrap(),
+                input.to_str().unwrap(),
+            ])
+            .output()
+            .expect("run pdfukei binary");
+        assert!(
+            !out.status.success(),
+            "spec `{bad_spec}` must fail, got success"
+        );
+        assert!(
+            !output.exists(),
+            "failed spec `{bad_spec}` must not create output file"
+        );
+    }
+    assert_eq!(
+        std::fs::read(&input).unwrap(),
+        orig_bytes,
+        "input PDF must remain untouched"
+    );
 }

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use lopdf::{Document, Object, ObjectId};
 
+use crate::clean::CleanOptions;
 use crate::detector::{
     DetectedDirection, DetectorConfig, DirectionMode, DocumentAnalysis, PageDetection, PageMetrics,
     PageOverride, SplitDecision, analyze_document,
@@ -37,6 +38,8 @@ pub struct SplitOptions {
     pub redact_hidden: bool,
     /// Per-page manual Split/Keep/LeftOnly/RightOnly/Drop overrides (1-based page number).
     pub page_overrides: BTreeMap<usize, PageOverride>,
+    /// Scan-cleanup pipeline options (orientation, adaptive gutter, Layer 1/2).
+    pub clean: CleanOptions,
 }
 
 impl Default for SplitOptions {
@@ -53,6 +56,7 @@ impl Default for SplitOptions {
             prune_dropped_pages: false,
             redact_hidden: false,
             page_overrides: BTreeMap::new(),
+            clean: CleanOptions::default(),
         }
     }
 }
@@ -93,6 +97,7 @@ impl SplitOptions {
                 flag: "page_overrides",
             });
         }
+        self.clean.validate()?;
         Ok(())
     }
 
@@ -103,6 +108,7 @@ impl SplitOptions {
             no_visual: self.no_visual,
             no_split: self.no_split,
             gutter_threshold: self.gutter_threshold,
+            adaptive_gutter: self.clean.adaptive_gutter,
             direction_mode: self.resolved_direction_mode(),
             drop_blank_pages: self.drop_blank_pages,
             page_overrides: self.page_overrides.clone(),
@@ -177,7 +183,7 @@ pub(crate) fn load_and_analyze(
     options.validate()?;
 
     let pdf_bytes = Arc::new(raw_bytes);
-    let doc = Document::load_mem(&pdf_bytes).map_err(PdfukeiError::PdfParse)?;
+    let mut doc = Document::load_mem(&pdf_bytes).map_err(PdfukeiError::PdfParse)?;
 
     let pages_root_id = find_pages_root_id(&doc)?;
     let page_map = doc.get_pages();
@@ -199,8 +205,29 @@ pub(crate) fn load_and_analyze(
         page_infos.push(info);
     }
 
+    let orientation_modified = crate::clean::orientation::apply_input_orientation(
+        &mut doc,
+        &pdf_bytes,
+        &mut page_infos,
+        &mut metrics,
+        &options.clean,
+        options.no_visual,
+    )?;
+
+    let analysis_pdf_bytes = if orientation_modified {
+        let mut updated = Vec::new();
+        doc.save_to(&mut updated)
+            .map_err(|source| PdfukeiError::Io {
+                path: PathBuf::from("<in-memory-orientation>"),
+                source,
+            })?;
+        Arc::new(updated)
+    } else {
+        pdf_bytes
+    };
+
     let detector_config = options.to_detector_config();
-    let analysis = analyze_document(&doc, Arc::clone(&pdf_bytes), &metrics, &detector_config)?;
+    let analysis = analyze_document(&doc, analysis_pdf_bytes, &metrics, &detector_config)?;
 
     Ok(LoadedAnalysis {
         doc,
@@ -329,12 +356,15 @@ pub fn split_pdf_bytes(
         }
         base_dict.set("Parent", Object::Reference(pages_root_id));
 
+        let split_frac = detection.split_frac.unwrap_or(0.5);
         match detection.decision {
             SplitDecision::SplitSpread(_) => {
                 split_count += 1;
-                let (left_box, right_box) = info
-                    .effective_box
-                    .split_visual_left_right(info.rotation, options.overlap);
+                let (left_box, right_box) = info.effective_box.split_visual_left_right_at(
+                    info.rotation,
+                    split_frac,
+                    options.overlap,
+                );
 
                 let ordered_boxes = if effective_rtl {
                     [right_box, left_box]
@@ -368,9 +398,11 @@ pub fn split_pdf_bytes(
             }
             SplitDecision::KeepLeftOnly(_) => {
                 dropped_count += 1;
-                let (left_box, _right_box) = info
-                    .effective_box
-                    .split_visual_left_right(info.rotation, options.overlap);
+                let (left_box, _right_box) = info.effective_box.split_visual_left_right_at(
+                    info.rotation,
+                    split_frac,
+                    options.overlap,
+                );
                 base_dict.set("CropBox", rect_to_pdf_array(left_box));
                 doc.objects
                     .insert(info.page_id, Object::Dictionary(base_dict));
@@ -392,9 +424,11 @@ pub fn split_pdf_bytes(
             }
             SplitDecision::KeepRightOnly(_) => {
                 dropped_count += 1;
-                let (_left_box, right_box) = info
-                    .effective_box
-                    .split_visual_left_right(info.rotation, options.overlap);
+                let (_left_box, right_box) = info.effective_box.split_visual_left_right_at(
+                    info.rotation,
+                    split_frac,
+                    options.overlap,
+                );
                 base_dict.set("CropBox", rect_to_pdf_array(right_box));
                 doc.objects
                     .insert(info.page_id, Object::Dictionary(base_dict));

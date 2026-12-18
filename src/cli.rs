@@ -123,6 +123,18 @@ pub struct Cli {
     #[arg(long)]
     pub redact_hidden: bool,
 
+    /// Auto-align 90/270-degree sideways pages to the majority page orientation before spread detection
+    #[arg(long)]
+    pub auto_rotate: bool,
+
+    /// Comma-separated 1-based input page clockwise rotations (e.g. 1:90,3:-90)
+    #[arg(long, value_name = "P:DEG", value_delimiter = ',')]
+    pub rotate_pages: Vec<String>,
+
+    /// Adaptively detect the center gutter within ±5% around midpoint instead of fixing at 50%
+    #[arg(long)]
+    pub adaptive_gutter: bool,
+
     /// Run on-device Japanese OCR on each output page (engine: --ocr-engine)
     #[arg(long)]
     pub ocr: bool,
@@ -339,6 +351,10 @@ impl Cli {
             self.page_overrides()?,
         )?;
         opts.no_split = self.no_split;
+        opts.clean.auto_rotate = self.auto_rotate;
+        opts.clean.adaptive_gutter = self.adaptive_gutter;
+        opts.clean.rotate_pages = crate::clean::parse_rotate_pages(&self.rotate_pages)?;
+        opts.validate()?;
         Ok(opts)
     }
 
@@ -425,6 +441,7 @@ pub fn build_split_options(
         prune_dropped_pages,
         redact_hidden,
         page_overrides,
+        clean: crate::clean::CleanOptions::default(),
     };
     options.validate()?;
     Ok(options)
@@ -979,5 +996,42 @@ mod tests {
 
         let bad_format = Cli::try_parse_from(["pdfukei", "--format", "yaml", "in.pdf"]);
         assert!(bad_format.is_err());
+    }
+
+    #[test]
+    fn cli_parses_orientation_and_adaptive_gutter_flags() {
+        let cli = Cli::parse_from([
+            "pdfukei",
+            "--auto-rotate",
+            "--rotate-pages",
+            "1:90,3:-90",
+            "--adaptive-gutter",
+            "scan.pdf",
+        ]);
+        let opts = cli.to_split_options().unwrap();
+        assert!(opts.clean.auto_rotate);
+        assert!(opts.clean.adaptive_gutter);
+        assert_eq!(
+            opts.clean.rotate_pages.get(&1),
+            Some(&crate::geometry::Rotation::Deg90)
+        );
+        assert_eq!(
+            opts.clean.rotate_pages.get(&3),
+            Some(&crate::geometry::Rotation::Deg270)
+        );
+
+        let zero_rot = Cli::parse_from(["pdfukei", "--rotate-pages", "0:90", "scan.pdf"]);
+        assert!(matches!(
+            zero_rot.to_split_options(),
+            Err(PdfukeiError::ZeroPageNumber {
+                flag: "--rotate-pages"
+            })
+        ));
+
+        let bad_deg = Cli::parse_from(["pdfukei", "--rotate-pages", "1:45", "scan.pdf"]);
+        assert!(matches!(
+            bad_deg.to_split_options(),
+            Err(PdfukeiError::InvalidRotatePageSpec(_))
+        ));
     }
 }

@@ -176,6 +176,21 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <td>Remove hidden-side image data from pages kept as left-only/right-only. Uses lossless re-encoding (JPEG boundary blocks are re-encoded lossily); unsupported image formats/placement/existing text layers/annotations fail with a reason</td>
 </tr>
 <tr>
+<td><code>--auto-rotate</code></td>
+<td><code>false</code></td>
+<td>Auto-align 90/270-degree sideways outlier pages to the majority page orientation and text axis before spread detection (never auto-flips 180 degrees)</td>
+</tr>
+<tr>
+<td><code>--rotate-pages &lt;P:DEG,...&gt;</code></td>
+<td>-</td>
+<td>Add a clockwise multiple-of-90 rotation delta to existing /Rotate on 1-based input pages (e.g. 1:90,3:-90); takes precedence over --auto-rotate</td>
+</tr>
+<tr>
+<td><code>--adaptive-gutter</code></td>
+<td><code>false</code></td>
+<td>Adaptively detect the lowest-variance center gutter valley within ±5% (0.45..0.55) instead of fixing splits at 0.50</td>
+</tr>
+<tr>
 <td><code>--no-split</code></td>
 <td>-</td>
 <td>Keep pages single without spread splitting (for OCR on single-page scans)</td>

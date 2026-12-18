@@ -33,12 +33,12 @@ Scenario: 不正な回転指定や 0 ページ指定を拒否する
 ```
 
 ## 受け入れ基準
-- [ ] `src/clean/mod.rs`（`CleanOptions` 骨格とバリデーション）および `src/clean/orientation.rs` が実装され、`--auto-rotate` で多数派表示向きと `src/detector/direction.rs` 行スコアに基づき 90°/270° 混在ページのみ自動正規化される（180° 自動反転は行わない）
-- [ ] `--rotate-pages <P:DEG,...>` で 1-based 入力ページの既存 `/Rotate` へ 90 の倍数の時計回り追加回転（`new_rot = (orig_rot + deg) mod 360`、負角含む）を適用でき、手動指定が `--auto-rotate` より優先される（0 ページ・非 90 倍数・重複衝突は明示エラー）
-- [ ] `src/geometry.rs` に `PdfRect::split_visual_left_right_at` が追加され、`/Rotate` 0/90/180/270 全 4 方向で任意分割比と `overlap` が正しく計算される
-- [ ] `src/detector/image.rs` に `find_adaptive_gutter_split` が追加され、`--adaptive-gutter` 有効時のみ中央 ±5%（`0.45..0.55`）から最小分散ノド位置を採用する（無効時は従来の 0.50 固定）
-- [ ] オプション未指定時は従来出力とバイト完全一致を維持する（`tests/architecture_guard.rs` I1 維持）
-- [ ] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を同期し、`make ci` が全緑で通る
+- [x] `src/clean/mod.rs`（`CleanOptions` 骨格とバリデーション）および `src/clean/orientation.rs` が実装され、`--auto-rotate` で多数派表示向きと `src/detector/direction.rs` 行スコアに基づき 90°/270° 混在ページのみ自動正規化される（180° 自動反転は行わない）
+- [x] `--rotate-pages <P:DEG,...>` で 1-based 入力ページの既存 `/Rotate` へ 90 の倍数の時計回り追加回転（`new_rot = (orig_rot + deg) mod 360`、負角含む）を適用でき、手動指定が `--auto-rotate` より優先される（0 ページ・非 90 倍数・重複衝突は明示エラー）
+- [x] `src/geometry.rs` に `PdfRect::split_visual_left_right_at` が追加され、`/Rotate` 0/90/180/270 全 4 方向で任意分割比と `overlap` が正しく計算される
+- [x] `src/detector/image.rs` に `find_adaptive_gutter_split` が追加され、`--adaptive-gutter` 有効時のみ中央 ±5%（`0.45..0.55`）から最小分散ノド位置を採用する（無効時は従来の 0.50 固定）
+- [x] オプション未指定時は従来出力とバイト完全一致を維持する（`tests/architecture_guard.rs` I1 維持）
+- [x] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を同期し、`make ci` が全緑で通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -85,7 +85,12 @@ grep -rn "split_visual_left_right\|analyze_writing_direction_vote\|analyze_grays
 - `--rotate-pages` は元の `/Rotate` への時計回り追加回転（`new_rot = (orig_rot + deg).rem_euclid(360)`）として統一すること（プレビューの左右 90° 回転ボタンや `/Rotate 270` ページの追加回転と直感的に一致する）
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] `make ci`（`fmt` / `clippy -D warnings` / 全テスト / `cli_help_parity` / `docs_site` / `architecture_guard` / E2E）が全パスする
-- [ ] コードレビュー・リファクタリング完了
-- [ ] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` 更新済み
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] `make ci`（`fmt` / `clippy -D warnings` / 全テスト / `cli_help_parity` / `docs_site` / `architecture_guard` / E2E）が全パスする
+- [x] コードレビュー・リファクタリング完了
+- [x] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` 更新済み
+
+## 実施記録
+- `src/clean/mod.rs`・`src/clean/orientation.rs`・`src/geometry.rs`（`split_visual_left_right_at`）・`src/detector/image.rs`（`find_adaptive_gutter_split`, `analyze_grayscale_gutter_adaptive`）・`src/detector/mod.rs`・`src/splitter.rs`・`src/preview.rs`・`src/cli.rs`・`src/error.rs`・`gui/src-tauri/src/main.rs`（`format_gui_error` 網羅）を実装。
+- E2E テスト（`tests/e2e_cli.rs` 22 件）・結合テスト（`tests/integration_test.rs` 15 件、全 4 `/Rotate` 無劣化検証＋決定性維持＋手動優先）・単体テストで全 BDD シナリオをカバー。
+- `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を同期し、`RUSTC_WRAPPER="" make ci` を全通過させてアーカイブ済み。
