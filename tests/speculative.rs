@@ -457,4 +457,17 @@ fn manager_renders_cached_preview_without_recomputing() {
         .expect("renders png");
     assert!(preview.png_bytes.starts_with(&[0x89, b'P', b'N', b'G']));
     assert!(manager.status(&key) == SpeculativeStatus::Ready);
+
+    // Zero page must be rejected as an error, never panic (debug underflow)
+    // and without consuming/reordering the cache.
+    let zero = manager
+        .render_cached_preview(&key, 0, 480.0)
+        .expect("cache hit path returns error result");
+    assert!(matches!(
+        zero,
+        Err(pdfukei::PdfukeiError::ZeroPageNumber {
+            flag: "output_page_number"
+        })
+    ));
+    assert!(manager.status(&key) == SpeculativeStatus::Ready);
 }

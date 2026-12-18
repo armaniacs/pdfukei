@@ -379,6 +379,11 @@ pub(crate) fn render_pdf_bytes_to_preview(
     page_number: usize,
     max_width: f32,
 ) -> Result<RenderedPreview> {
+    if page_number == 0 {
+        return Err(PdfukeiError::ZeroPageNumber {
+            flag: "page_number",
+        });
+    }
     let pdf = Pdf::new(Arc::new(raw_bytes)).map_err(|e| {
         PdfukeiError::VisualRender(format!("Failed to parse PDF for preview rendering: {e:?}"))
     })?;
@@ -842,5 +847,16 @@ mod tests {
             assert_eq!(summary.pages_with_text, usize::from(with_text));
             assert_eq!(summary.total_output_pages, 1);
         }
+    }
+
+    #[test]
+    fn render_pdf_bytes_to_preview_rejects_zero_page_without_panicking() {
+        let err = render_pdf_bytes_to_preview(Vec::new(), 0, 480.0).unwrap_err();
+        assert!(matches!(
+            err,
+            PdfukeiError::ZeroPageNumber {
+                flag: "page_number"
+            }
+        ));
     }
 }

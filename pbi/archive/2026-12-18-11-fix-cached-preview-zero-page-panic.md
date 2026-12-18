@@ -31,12 +31,12 @@ Scenario: クリーン済みプレビューの低レベル描画入口も 0 ペ�
 
 ## 受け入れ基準
 
-- [ ] `src/preview.rs` の `render_pdf_bytes_to_preview`（または公開入口の検証済みラッパー）が `page_number == 0` を `PdfukeiError::ZeroPageNumber` として拒否する
-- [ ] `src/speculative.rs` の `SpeculativeManager::render_cached_preview` が `output_page_number == 0` を描画前に拒否し、キャッシュを消費しない
-- [ ] GUI の `render_cleaned_page_preview` 経由（キャッシュヒット・フォールバック両方）で 0 ページが panic しない
-- [ ] `tests/speculative.rs` と GUI バックエンドテストに 0 ページ拒否の自動テストが追加されている
-- [ ] 既存の `render_cleaned_page_preview` / `render_cached_preview` テストがパスする
-- [ ] `RUSTC_WRAPPER="" make ci` が全パスする
+- [x] `src/preview.rs` の `render_pdf_bytes_to_preview`（または公開入口の検証済みラッパー）が `page_number == 0` を `PdfukeiError::ZeroPageNumber` として拒否する
+- [x] `src/speculative.rs` の `SpeculativeManager::render_cached_preview` が `output_page_number == 0` を描画前に拒否し、キャッシュを消費しない
+- [x] GUI の `render_cleaned_page_preview` 経由（キャッシュヒット・フォールバック両方）で 0 ページが panic しない
+- [x] `tests/speculative.rs` と GUI バックエンドテストに 0 ページ拒否の自動テストが追加されている
+- [x] 既存の `render_cleaned_page_preview` / `render_cached_preview` テストがパスする
+- [x] `RUSTC_WRAPPER="" make ci` が全パスする
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -93,9 +93,9 @@ grep -n "fn render_cached_preview\|render_pdf_bytes_to_preview\|pages.get(page_n
 
 ## Definition of Done
 
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `RUSTC_WRAPPER="" make ci` が通る
-- [ ] コードレビュー完了
-- [ ] リファクタリング完了（グリーン後）
-- [ ] ドキュメント更新済み（必要な場合: `CHANGELOG.md` に内部 panic 修正を記載）
+- [x] 全BDDシナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `RUSTC_WRAPPER="" make ci` が通る
+- [x] コードレビュー完了
+- [x] リファクタリング完了（グリーン後）
+- [x] ドキュメント更新済み（必要な場合: `CHANGELOG.md` に内部 panic 修正を記載）

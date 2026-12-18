@@ -3249,6 +3249,15 @@ mod tests {
             .expect("cached preview available")
             .expect("png rendered");
         assert!(preview.png_bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+        let zero = manager
+            .render_cached_preview(&key, 0, 400.0)
+            .expect("zero page returns error result");
+        assert!(matches!(
+            zero,
+            Err(PdfukeiError::ZeroPageNumber {
+                flag: "output_page_number"
+            })
+        ));
 
         // Queue deletion / window close releases cached entries.
         manager.cancel_and_remove_file(&input);
