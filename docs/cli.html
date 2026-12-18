@@ -256,6 +256,16 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <td>カンマ区切り 1 始まり出力ページ番号ごとの Layer 2 モード上書き（auto / gray / mono / off。off は Layer 2 をスキップし --redact-hidden 併用時は Step 2 で非表示側を除去）</td>
 </tr>
 <tr>
+<td><code>--dewarp</code></td>
+<td>-</td>
+<td>150 DPI 解析画像から上下端エッジと縦書き/横書き文字行曲線を自動追跡し、ノド湾曲・カメラ台形パースを平坦化（平坦・解答枠・白紙ページは再エンコードせず無劣化保持。<code>--dry-run --format json</code> で <code>dewarp_status</code> / <code>dewarp_curvature</code> / <code>dewarp_mesh</code> を出力）</td>
+</tr>
+<tr>
+<td><code>--dewarp-pages &lt;P:MODE,...&gt;</code></td>
+<td>-</td>
+<td>カンマ区切り 1 始まり出力ページ番号ごとの自動湾曲補正上書き（<code>auto</code> / <code>off</code>。手動 <code>--dewarp-mesh</code> は <code>auto</code> より優先）</td>
+</tr>
+<tr>
 <td><code>--dewarp-mesh &lt;P:SPEC&gt;</code></td>
 <td>-</td>
 <td>出力ページ単位の手動円筒曲面メッシュ（<code>&lt;P:top x0,y0,...|bot x0,y0,...[|depth]&gt;</code>、左上原点 <code>[0,1]^2</code>、<code>;</code> 区切りまたは複数回指定可。対象外ページは無劣化維持）</td>
@@ -263,7 +273,7 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <tr>
 <td><code>--dewarp-depth &lt;FLOAT&gt;</code></td>
 <td><code>2.0</code></td>
-<td><code>--dewarp-mesh</code> でページ個別の depth 省略時に使う円筒曲面の奥行き係数（<code>0.5..=5.0</code>）</td>
+<td><code>--dewarp</code> および <code>--dewarp-mesh</code>（ページ個別の depth 省略時）で使う円筒曲面の奥行き係数（<code>0.5..=5.0</code>）</td>
 </tr>
 <tr>
 <td><code>--no-split</code></td>

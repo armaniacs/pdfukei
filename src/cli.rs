@@ -190,11 +190,19 @@ pub struct Cli {
     #[arg(long, value_name = "P:MODE", value_delimiter = ',')]
     pub clean_mode_pages: Vec<String>,
 
+    /// Automatically estimate and flatten cylindrical book curl and camera perspective per page (flat pages stay lossless)
+    #[arg(long)]
+    pub dewarp: bool,
+
+    /// Comma-separated 1-based output page automatic dewarp overrides (`<P:auto|off,...>`)
+    #[arg(long, value_name = "P:MODE", value_delimiter = ',')]
+    pub dewarp_pages: Vec<String>,
+
     /// Per-page cylindrical dewarp mesh (`<P:top x0,y0,...|bot x0,y0,...[|depth]>`; normalized top-left coords)
     #[arg(long, value_name = "P:SPEC", action = clap::ArgAction::Append)]
     pub dewarp_mesh: Vec<String>,
 
-    /// Default cylindrical depth perception factor for `--dewarp-mesh` (`0.5..=5.0`)
+    /// Default cylindrical depth perception factor for `--dewarp` and `--dewarp-mesh` (`0.5..=5.0`)
     #[arg(
         long,
         value_name = "FLOAT",
@@ -493,9 +501,17 @@ impl Cli {
         opts.clean.mode = self.clean_mode.into();
         opts.clean.dpi = self.clean_dpi;
         opts.clean.despeckle = self.despeckle;
+        opts.clean.dewarp = self.dewarp;
         opts.clean.dewarp_depth = self.dewarp_depth;
         for (page, mode) in parse_clean_mode_pages(&self.clean_mode_pages)? {
             opts.clean.page_overrides.entry(page).or_default().mode = Some(mode);
+        }
+        for (page, mode) in crate::clean::parse_dewarp_pages(&self.dewarp_pages)? {
+            opts.clean
+                .page_overrides
+                .entry(page)
+                .or_default()
+                .dewarp_mode = Some(mode);
         }
         for (page, mesh) in crate::clean::parse_dewarp_meshes(&self.dewarp_mesh, self.dewarp_depth)?
         {

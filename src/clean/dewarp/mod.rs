@@ -1,18 +1,34 @@
-//! Apache-2.0 clean-room cylindrical surface page dewarping (`--dewarp-mesh` / `--dewarp-depth`).
+//! Apache-2.0 clean-room cylindrical surface page dewarping
+//! (`--dewarp` / `--dewarp-pages` / `--dewarp-mesh` / `--dewarp-depth`).
 //!
 //! All coordinates use normalized display space of the post-split output page
 //! (`top-left origin`, `[0.0, 1.0] x [0.0, 1.0]`).
 
 pub(crate) mod model;
 pub(crate) mod resample;
+pub(crate) mod trace;
 
 pub use model::CylindricalDewarpModel;
 pub use resample::dewarp_rgb_catmull_rom;
+pub use trace::{GeometricDewarpEstimator, mesh_max_curvature};
 
 use std::collections::BTreeMap;
-use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_syntax::Pdf;
+use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+use lopdf::{Document, ObjectId};
+
+use crate::detector::rgba_premul_to_grayscale_on_white;
+use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
+
+use super::compose::{
+    ANALYSIS_DPI, analysis_render_scale, page_has_non_default_user_unit, page_has_non_empty_annots,
+};
+use super::{CleanOptions, PageCleanModeOverride, PageDewarpOverride};
 
 /// Default cylindrical depth perception factor (`--dewarp-depth`).
 pub const DEFAULT_DEWARP_DEPTH: f64 = 2.0;
@@ -114,6 +130,173 @@ pub trait DewarpEstimator: Send + Sync {
         height: usize,
         cancel: Option<&AtomicBool>,
     ) -> Result<DewarpEstimate>;
+}
+
+/// Pre-resolved per-output-page dewarp decision shared between Layer 1 and Layer 2
+/// so automatic 150 DPI estimation runs at most once per page.
+#[derive(Debug, Clone)]
+pub(crate) struct ResolvedPageDewarp {
+    pub status: DewarpStatus,
+    pub mesh: Option<DewarpMesh>,
+    pub curvature: Option<f64>,
+}
+
+fn round4(v: f64) -> f64 {
+    (v * 10_000.0).round() / 10_000.0
+}
+
+fn check_dewarp_cancel(cancel: Option<&AtomicBool>) -> Result<()> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(PdfukeiError::CleanCancelled);
+    }
+    Ok(())
+}
+
+/// Resolve dewarp status and mesh for `indices` (0-based indices into `output_layout`).
+///
+/// Keyed by 1-based `output_page_number`. Pages with no dewarp intent are omitted so
+/// telemetry stays unchanged (`dewarp_status: None`) when dewarp is off or selective.
+pub(crate) fn resolve_dewarp_for_pages(
+    doc: &mut Document,
+    output_layout: &[OutputPageLayout],
+    indices: &[usize],
+    clean: &CleanOptions,
+    cancel: Option<&AtomicBool>,
+) -> Result<BTreeMap<usize, ResolvedPageDewarp>> {
+    let mut resolved = BTreeMap::new();
+    if !clean.is_dewarp_enabled() {
+        return Ok(resolved);
+    }
+    check_dewarp_cancel(cancel)?;
+
+    let ordered_page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
+    if ordered_page_ids.len() != output_layout.len() {
+        return Err(PdfukeiError::PdfStructure(format!(
+            "Dewarp resolution page count mismatch (doc={}, layout={})",
+            ordered_page_ids.len(),
+            output_layout.len()
+        )));
+    }
+
+    let mut auto_indices = Vec::new();
+    for &idx in indices {
+        check_dewarp_cancel(cancel)?;
+        let out_num = output_layout[idx].output_page_number;
+        if !clean.has_explicit_dewarp_intent(out_num) {
+            continue;
+        }
+        let ov = clean.page_overrides.get(&out_num);
+        let page_id = ordered_page_ids[idx];
+        let skipped = ov.is_some_and(|o| {
+            o.no_clean
+                || matches!(o.mode, Some(PageCleanModeOverride::Off))
+                || matches!(o.dewarp_mode, Some(PageDewarpOverride::Off))
+        }) || page_has_non_empty_annots(doc, page_id)?
+            || page_has_non_default_user_unit(doc, page_id)?;
+        if skipped {
+            resolved.insert(
+                out_num,
+                ResolvedPageDewarp {
+                    status: DewarpStatus::Skipped,
+                    mesh: None,
+                    curvature: None,
+                },
+            );
+            continue;
+        }
+
+        match clean.effective_dewarp_mode(out_num) {
+            DewarpMode::Off => {
+                resolved.insert(
+                    out_num,
+                    ResolvedPageDewarp {
+                        status: DewarpStatus::Skipped,
+                        mesh: None,
+                        curvature: None,
+                    },
+                );
+            }
+            DewarpMode::Manual => {
+                if let Some(mesh) = ov.and_then(|o| o.dewarp_mesh.clone()) {
+                    let curvature = round4(mesh_max_curvature(&mesh));
+                    resolved.insert(
+                        out_num,
+                        ResolvedPageDewarp {
+                            status: DewarpStatus::Applied,
+                            mesh: Some(mesh),
+                            curvature: Some(curvature),
+                        },
+                    );
+                }
+            }
+            DewarpMode::Auto => {
+                auto_indices.push(idx);
+            }
+        }
+    }
+
+    if auto_indices.is_empty() {
+        return Ok(resolved);
+    }
+
+    let mut pdf_bytes = Vec::new();
+    doc.save_to(&mut pdf_bytes).map_err(|e| {
+        PdfukeiError::VisualRender(format!(
+            "Failed to serialize split PDF for automatic dewarp estimation: {e}"
+        ))
+    })?;
+    let pdf = Pdf::new(Arc::new(pdf_bytes)).map_err(|e| {
+        PdfukeiError::VisualRender(format!(
+            "Failed to parse split PDF with hayro for automatic dewarp estimation: {e:?}"
+        ))
+    })?;
+    let pages = pdf.pages();
+    let cache = RenderCache::new();
+    let interpreter = InterpreterSettings::default();
+    let render_settings = RenderSettings::default();
+    let estimator = GeometricDewarpEstimator::with_depth(clean.dewarp_depth);
+    let base_scale = ANALYSIS_DPI / 72.0;
+
+    for idx in auto_indices {
+        check_dewarp_cancel(cancel)?;
+        let out_num = output_layout[idx].output_page_number;
+        let page = pages.get(idx).ok_or(PdfukeiError::PageOutOfRange {
+            page: idx + 1,
+            total: pages.len(),
+        })?;
+        let (disp_w, disp_h) = page.render_dimensions();
+        let scale = analysis_render_scale(disp_w.max(disp_h), base_scale);
+        let pixmap = render(
+            page,
+            &cache,
+            &interpreter,
+            &render_settings,
+            &PixmapSettings {
+                x_scale: scale,
+                y_scale: scale,
+                ..Default::default()
+            },
+        );
+        let w = pixmap.width() as usize;
+        let h = pixmap.height() as usize;
+        let gray_u8: Vec<u8> = rgba_premul_to_grayscale_on_white(pixmap.data_as_u8_slice())
+            .into_iter()
+            .map(|v| v.round().clamp(0.0, 255.0) as u8)
+            .collect();
+        drop(pixmap);
+
+        let est = estimator.estimate(&gray_u8, w, h, cancel)?;
+        resolved.insert(
+            out_num,
+            ResolvedPageDewarp {
+                status: est.status,
+                mesh: Some(est.mesh),
+                curvature: Some(round4(est.max_curvature)),
+            },
+        );
+    }
+
+    Ok(resolved)
 }
 
 /// Validate `--dewarp-depth` bounds.

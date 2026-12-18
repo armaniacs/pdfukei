@@ -178,6 +178,10 @@ pub enum PdfukeiError {
     #[error("--dewarp-depth must be in the range [0.5, 5.0] (got {0})")]
     InvalidDewarpDepth(f64),
 
+    /// Malformed `--dewarp-pages` specification.
+    #[error("Invalid --dewarp-pages specification '{0}' (expected <1-based page>:<auto|off>)")]
+    InvalidDewarpPageSpec(String),
+
     /// Cooperative cancellation of background/speculative cleanup.
     #[error("Scan cleanup was cancelled")]
     CleanCancelled,

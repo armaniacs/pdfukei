@@ -1,7 +1,7 @@
 //! Layer 2 opt-in background whitening, illumination estimation, color classification,
 //! and pure-Rust JPEG page re-encoding.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -17,7 +17,9 @@ use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
 
 use super::compose::{page_has_non_empty_annots, unified_target_size_for_layout};
-use super::dewarp::{CylindricalDewarpModel, DewarpStatus, dewarp_rgb_catmull_rom};
+use super::dewarp::{
+    CylindricalDewarpModel, DewarpStatus, ResolvedPageDewarp, dewarp_rgb_catmull_rom,
+};
 use super::encode::{
     EncodedPageImage, dict_image_dimension, encode_ccitt_g4, encode_jpeg_gray, encode_jpeg_rgb,
     replace_page_with_image,
@@ -44,10 +46,19 @@ pub(crate) fn apply_layer2_whiten(
     output_layout: &mut [OutputPageLayout],
     clean: &CleanOptions,
     single_kept: &[bool],
+    resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
     cancel: Option<&AtomicBool>,
 ) -> Result<CleanReport> {
     let indices: Vec<usize> = (0..output_layout.len()).collect();
-    apply_layer2_pages(doc, output_layout, &indices, clean, single_kept, cancel)
+    apply_layer2_pages(
+        doc,
+        output_layout,
+        &indices,
+        clean,
+        single_kept,
+        resolved_dewarp,
+        cancel,
+    )
 }
 
 /// Apply Layer 2 processing to a single output page for previews without
@@ -58,6 +69,7 @@ pub(crate) fn apply_layer2_preview_page(
     idx: usize,
     single_kept: &[bool],
     clean: &CleanOptions,
+    resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
 ) -> Result<()> {
     if idx >= output_layout.len() {
         return Err(PdfukeiError::PageOutOfRange {
@@ -65,7 +77,15 @@ pub(crate) fn apply_layer2_preview_page(
             total: output_layout.len(),
         });
     }
-    apply_layer2_pages(doc, output_layout, &[idx], clean, single_kept, None)?;
+    apply_layer2_pages(
+        doc,
+        output_layout,
+        &[idx],
+        clean,
+        single_kept,
+        resolved_dewarp,
+        None,
+    )?;
     Ok(())
 }
 
@@ -81,7 +101,7 @@ fn push_skipped_layer2_dto(
     warnings: &mut Vec<String>,
     layout: &OutputPageLayout,
     reason: CleanSkipReason,
-    had_dewarp: bool,
+    resolved: Option<&ResolvedPageDewarp>,
 ) {
     let out_num = layout.output_page_number;
     if reason == CleanSkipReason::Annotations {
@@ -103,11 +123,17 @@ fn push_skipped_layer2_dto(
         detected_color_space: None,
         effective_clean_mode: None,
         skipped_reason: Some(reason),
-        dewarp_status: had_dewarp.then_some(DewarpStatus::Skipped),
+        dewarp_status: resolved.map(|d| d.status),
+        dewarp_curvature: None,
+        dewarp_mesh: None,
     });
 }
 
-fn push_pass_through_layer2_dto(dto_pages: &mut Vec<CleanPageDto>, layout: &OutputPageLayout) {
+fn push_pass_through_layer2_dto(
+    dto_pages: &mut Vec<CleanPageDto>,
+    layout: &OutputPageLayout,
+    resolved: Option<&ResolvedPageDewarp>,
+) {
     dto_pages.push(CleanPageDto {
         output_page_number: layout.output_page_number,
         source_input_page: layout.source_input_page,
@@ -116,7 +142,9 @@ fn push_pass_through_layer2_dto(dto_pages: &mut Vec<CleanPageDto>, layout: &Outp
         detected_color_space: None,
         effective_clean_mode: None,
         skipped_reason: None,
-        dewarp_status: None,
+        dewarp_status: resolved.map(|d| d.status),
+        dewarp_curvature: resolved.and_then(|d| d.curvature),
+        dewarp_mesh: resolved.and_then(|d| d.mesh.clone()),
     });
 }
 
@@ -126,6 +154,7 @@ fn apply_layer2_pages(
     indices: &[usize],
     clean: &CleanOptions,
     single_kept: &[bool],
+    resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
     cancel: Option<&AtomicBool>,
 ) -> Result<CleanReport> {
     check_layer2_cancel(cancel)?;
@@ -151,7 +180,10 @@ fn apply_layer2_pages(
         check_layer2_cancel(cancel)?;
         let out_num = output_layout[idx].output_page_number;
         let skip = page_skip_reason(doc, ordered_page_ids[idx], out_num, clean)?;
-        if skip.is_none() && clean.page_needs_layer2(out_num) {
+        let resolved = resolved_dewarp.get(&out_num);
+        let dewarp_applied =
+            resolved.is_some_and(|d| d.status == DewarpStatus::Applied && d.mesh.is_some());
+        if skip.is_none() && (dewarp_applied || clean.page_needs_layer2_without_dewarp(out_num)) {
             any_raster = true;
         }
         skip_reasons.push(skip);
@@ -163,14 +195,11 @@ fn apply_layer2_pages(
         for (&idx, &skip) in indices.iter().zip(skip_reasons.iter()) {
             let layout = &output_layout[idx];
             let out_num = layout.output_page_number;
-            let had_dewarp = clean
-                .page_overrides
-                .get(&out_num)
-                .is_some_and(|o| o.dewarp_mesh.is_some());
+            let resolved = resolved_dewarp.get(&out_num);
             if let Some(reason) = skip {
-                push_skipped_layer2_dto(&mut dto_pages, &mut warnings, layout, reason, had_dewarp);
+                push_skipped_layer2_dto(&mut dto_pages, &mut warnings, layout, reason, resolved);
             } else {
-                push_pass_through_layer2_dto(&mut dto_pages, layout);
+                push_pass_through_layer2_dto(&mut dto_pages, layout, resolved);
             }
         }
         return Ok(CleanReport {
@@ -220,17 +249,16 @@ fn apply_layer2_pages(
         let layout = &mut output_layout[idx];
         let out_num = layout.output_page_number;
         let page_id = ordered_page_ids[idx];
-        let had_dewarp = clean
-            .page_overrides
-            .get(&out_num)
-            .is_some_and(|o| o.dewarp_mesh.is_some());
+        let resolved = resolved_dewarp.get(&out_num);
+        let dewarp_applied =
+            resolved.is_some_and(|d| d.status == DewarpStatus::Applied && d.mesh.is_some());
 
         if let Some(reason) = skip {
-            push_skipped_layer2_dto(&mut dto_pages, &mut warnings, layout, reason, had_dewarp);
+            push_skipped_layer2_dto(&mut dto_pages, &mut warnings, layout, reason, resolved);
             continue;
         }
-        if !clean.page_needs_layer2(out_num) {
-            push_pass_through_layer2_dto(&mut dto_pages, layout);
+        if !dewarp_applied && !clean.page_needs_layer2_without_dewarp(out_num) {
+            push_pass_through_layer2_dto(&mut dto_pages, layout, resolved);
             continue;
         }
 
@@ -266,12 +294,8 @@ fn apply_layer2_pages(
             rgba_premul_to_rgb_on_white(pixmap.data_as_u8_slice(), width, height).into_raw();
         drop(pixmap);
 
-        let mut dewarp_status = None;
-        if let Some(mesh) = clean
-            .page_overrides
-            .get(&out_num)
-            .and_then(|o| o.dewarp_mesh.as_ref())
-        {
+        let mut dewarp_status = resolved.map(|d| d.status);
+        if dewarp_applied && let Some(mesh) = resolved.and_then(|d| d.mesh.as_ref()) {
             let model = CylindricalDewarpModel::new(mesh, width, height)?;
             let mut dw_f = (f64::from(height) * model.out_aspect_wh).max(1.0);
             let mut dh_f = f64::from(height).max(1.0);
@@ -363,6 +387,8 @@ fn apply_layer2_pages(
             effective_clean_mode: Some(effective_mode),
             skipped_reason: None,
             dewarp_status,
+            dewarp_curvature: resolved.and_then(|d| d.curvature),
+            dewarp_mesh: resolved.and_then(|d| d.mesh.clone()),
         });
     }
 

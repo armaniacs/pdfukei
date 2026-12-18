@@ -38,12 +38,12 @@
 |---|---|---:|---:|---:|---:|---:|---|
 | 1 | [2026-12-18-30-feat-dewarp-spike.md](archive/2026-12-18-30-feat-dewarp-spike.md)（DONE・[調査メモ](2026-12-18-30-dewarp-spike-results.md)） | 10（全後続 PBI の数理・閾値・メモリ上限の土台） | 2（大：過補正・OOM・設計手戻り防止） | 0.95 | 1 | **19.0** | なし（先頭必須） |
 | 2 | [2026-12-18-31-feat-dewarp-core-and-manual-mesh-cli.md](archive/2026-12-18-31-feat-dewarp-core-and-manual-mesh-cli.md)（DONE・5 SP） | 8（撮影歪み・強ノド湾曲補正＋全後続の共通基盤） | 3（最大：円筒曲面展開＋CLI 手動メッシュ） | 0.85 | 3 | **6.8** | PBI-30 |
-| 3 | [2026-12-18-32-feat-dewarp-auto-curve-estimation.md](2026-12-18-32-feat-dewarp-auto-curve-estimation.md)（READY・8 SP） | 9（見開き・撮影 PDF を全自動補正したいほぼ全員） | 3（最大：自動推定＋平坦ページ無劣化保持） | 0.75 | 4 | **5.1** | PBI-31 |
+| 3 | [2026-12-18-32-feat-dewarp-auto-curve-estimation.md](archive/2026-12-18-32-feat-dewarp-auto-curve-estimation.md)（DONE・8 SP） | 9（見開き・撮影 PDF を全自動補正したいほぼ全員） | 3（最大：自動推定＋平坦ページ無劣化保持） | 0.75 | 4 | **5.1** | PBI-31 |
 | 4 | [2026-12-18-33-feat-gui-dewarp-mesh-editor.md](2026-12-18-33-feat-gui-dewarp-mesh-editor.md)（READY・8 SP） | 8（デスクトップ GUI で目視＋手動修正したい利用者） | 3（最大：青い格子メッシュ操作＋投機実行統合） | 0.85 | 4 | **5.1** | PBI-31, PBI-32 |
 
 ## 実行順（最終）
 
-**30（DONE） → 31（DONE） → 32（READY） → 33（READY）**
+**30（DONE） → 31（DONE） → 32（DONE） → 33（READY）**
 
 - `tests/architecture_guard.rs` の CLI-first パリティ不変条件（I5 / I6）に従い、コア・自動推定・CLI 契約（PBI-31 / 32）を先に確定させたうえで GUI メッシュ編集（PBI-33）を載せる。
 - 各 PBI は前段の型・契約・校正値に依存するため直列 1 本ずつ実装し、各完了ごとに `make ci`（`fmt` / `clippy -D warnings` / 全テスト / `cli_help_parity` / `docs_site` / `architecture_guard` / E2E）を全緑にする。

@@ -32,15 +32,15 @@ Scenario: 解答用紙の直線罫線や図表ページで誤湾曲を起こさ�
 ```
 
 ## 受け入れ基準
-- [ ] `src/clean/dewarp/trace.rs` に `GeometricDewarpEstimator`（`DewarpEstimator` トレイト実装、GPLv3 ソース非参照の純 Rust 実装）を追加し、150 DPI 解析画像（長辺上限 `2048px`）上で以下を実行する:
+- [x] `src/clean/dewarp/trace.rs` に `GeometricDewarpEstimator`（`DewarpEstimator` トレイト実装、GPLv3 ソース非参照の純 Rust 実装）を追加し、150 DPI 解析画像（長辺上限 `2048px`）上で以下を実行する:
   1. ページ上下端エッジ追跡（暗背景・スキャナ黒枠・撮影ページの輪郭抽出）
   2. 横書き・縦書き両対応の文字行曲線トレース（横書き文字行ベースラインに加え、縦書きページでは `src/detector/direction.rs` の向き情報や上下行頭/行末揃え曲線・水平区切り線を統合）
   3. ロバスト最小二乗 / RANSAC による上下 3 次スプライン＋左右射影境界フィット（PBI-30 スパイク校正値に基づく）
   4. 平坦ページ安全ガード（最大曲率・パース傾き・信頼度がしきい値未満なら `DewarpStatus::FlatSkipped` とし、再エンコードしない無劣化フォールバック）と協調キャンセル（`AtomicBool`）対応
-- [ ] `src/cli.rs` に `--dewarp`（自動湾曲補正有効化）および `--dewarp-pages <P:auto|off,...>`（1 始まり出力ページ単位の上書き。`--dewarp-mesh` の手動指定は `auto` より優先）を追加する
-- [ ] `--dry-run --format json` の `clean.pages[]` に `dewarp_status`（`"applied" | "flat_skipped" | "skipped"`）・`dewarp_curvature`・`dewarp_mesh`（正規化座標）を出力する（`--dewarp` / `--dewarp-mesh` 無効時は既存 JSON と互換維持）
-- [ ] `tests/architecture_guard.rs` に `--dewarp-pages` 全バリアント到達性テスト（I6）および平坦ページ無劣化保持テスト（I1）を追加する
-- [ ] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を同期し、`tests/cli_help_parity.rs`・`tests/docs_site.rs` を含む `make ci` が全緑で通る
+- [x] `src/cli.rs` に `--dewarp`（自動湾曲補正有効化）および `--dewarp-pages <P:auto|off,...>`（1 始まり出力ページ単位の上書き。`--dewarp-mesh` の手動指定は `auto` より優先）を追加する
+- [x] `--dry-run --format json` の `clean.pages[]` に `dewarp_status`（`"applied" | "flat_skipped" | "skipped"`）・`dewarp_curvature`・`dewarp_mesh`（正規化座標）を出力する（`--dewarp` / `--dewarp-mesh` 無効時は既存 JSON と互換維持）
+- [x] `tests/architecture_guard.rs` に `--dewarp-pages` 全バリアント到達性テスト（I6）および平坦ページ無劣化保持テスト（I1）を追加する
+- [x] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を同期し、`tests/cli_help_parity.rs`・`tests/docs_site.rs` を含む `make ci` が全緑で通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -93,8 +93,15 @@ grep -rn "analyze_writing_direction_vote\|ANALYSIS_DPI\|MAX_ANALYSIS_DIM_PX" src
 - **平坦ページの再エンコード禁止**: `--dewarp` 指定時に全ページが `FlatSkipped` になった場合（かつ `--whiten` / `--despeckle` 等が無効な場合）、`enhance.rs` 側で 300 DPI 再ラスタライズと `replace_page_with_image` をスキップし元ページをそのまま残すこと。
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが E2E / 統合 / 単体テストとして実装されパスする
-- [ ] 平坦ページ・解答枠ページの無劣化保持（SHA-256 一致）と湾曲ページの直線復元が自動テストで検証されている
-- [ ] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` 更新済み
-- [ ] コードレビュー・リファクタリング完了
-- [ ] `make ci` が全緑で通る
+- [x] 全 BDD シナリオが E2E / 統合 / 単体テストとして実装されパスする
+- [x] 平坦ページ・解答枠ページの無劣化保持（SHA-256 一致）と湾曲ページの直線復元が自動テストで検証されている
+- [x] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` 更新済み
+- [x] コードレビュー・リファクタリング完了
+- [x] `make ci` が全緑で通る
+
+## 実施記録（2026-12-19）
+- `src/clean/dewarp/trace.rs` に Apache-2.0 クリーンルーム純 Rust 実装の `GeometricDewarpEstimator`（`DewarpEstimator` 実装）を追加（暗背景撮影ページ輪郭抽出、適応二値化＋`analyze_writing_direction_vote` 書字方向判定、横書き文字行／縦書き水平罫線マスク＋垂直 RLSA `0.016*h` 行頭・行末包絡抽出、10 パラメータ連成 4 次多項式 Huber/Tukey IRLS フィット、曲率保存マージン拡張、PBI-30 校正安全ガード `MIN_SAG_RATIO=0.0045` / `MIN_TILT_RATIO=0.015` / `MAX_RESIDUAL_NORM=0.015`、協調キャンセル `AtomicBool`）。
+- `src/clean/dewarp/mod.rs` に単一パス事前解決 `resolve_dewarp_for_pages` を追加し、`src/clean/compose.rs`・`src/clean/enhance.rs`・`src/splitter.rs`・`src/preview.rs` で 150 DPI 推定結果を Layer 1/2 間で共有（`FlatSkipped` ページは Layer 1 をバイパスせずかつ Layer 2 300 DPI 再ラスタライズを回避して無劣化保持、`layer2_replaces_page` も `page_guaranteed_layer2` に統一して `--redact-hidden` 漏洩を防止）。
+- `src/clean/mod.rs`・`src/error.rs`・`src/cli.rs`・`gui/src-tauri/src/main.rs` に `--dewarp` / `--dewarp-pages <P:auto|off,...>` / `PageDewarpOverride` / `InvalidDewarpPageSpec` / `CleanPageDto.{dewarp_curvature,dewarp_mesh}` を追加（優先順位: `no_clean` / `clean-mode-pages P:off` > `dewarp-pages P:off` > 手動 `--dewarp-mesh` > 自動 `--dewarp` / `dewarp-pages P:auto`）。
+- テスト（3 ハーネス構成維持）: `src/clean/dewarp/trace.rs`・`src/clean/mod.rs` 単体テスト、`tests/integration/clean_dewarp.rs`（3D 合成横書き・縦書き枠なし・撮影台形・平坦・傾き 0.8°・解答枠・白紙・キャンセル・手動上書き・`--clean` 連携）、`tests/guards/architecture_guard.rs`（I1 平坦 SHA-256 不変・I6 `--dewarp-pages` 全バリアント到達性）、`tests/e2e/e2e_cli.rs`（JSON DTO・`2:off`・`--dewarp --clean --whiten --ocr` 合成モデル E2E・不正指定拒否）。
+- `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を同期。

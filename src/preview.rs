@@ -311,6 +311,13 @@ pub fn render_cleaned_page_preview_png_bytes(
             total: layout.len(),
         });
     }
+    let resolved_dewarp = crate::clean::dewarp::resolve_dewarp_for_pages(
+        &mut doc,
+        &layout,
+        &[idx],
+        &options.clean,
+        None,
+    )?;
     if options.clean.is_layer1_enabled() {
         let _ = crate::clean::compose::apply_layer1_preview_page(
             &mut doc,
@@ -318,6 +325,7 @@ pub fn render_cleaned_page_preview_png_bytes(
             idx,
             &single_kept,
             &options.clean,
+            &resolved_dewarp,
         )?;
     }
     if options.clean.is_layer2_enabled() {
@@ -327,6 +335,7 @@ pub fn render_cleaned_page_preview_png_bytes(
             idx,
             &single_kept,
             &options.clean,
+            &resolved_dewarp,
         )?;
     }
     let mut bytes = Vec::new();

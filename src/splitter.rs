@@ -621,12 +621,22 @@ pub fn split_pdf_bytes_with_cancel(
 
     check_split_cancel(cancel)?;
     let single_kept_flags = single_kept_flags_for_layout(&output_layout, &analysis.detections);
+    let all_indices: Vec<usize> = (0..output_layout.len()).collect();
+    let resolved_dewarp = crate::clean::dewarp::resolve_dewarp_for_pages(
+        &mut doc,
+        &output_layout,
+        &all_indices,
+        &options.clean,
+        cancel,
+    )?;
+    check_split_cancel(cancel)?;
     let layer1 = if options.clean.is_layer1_enabled() {
         Some(crate::clean::compose::apply_layer1_clean(
             &mut doc,
             &mut output_layout,
             &options.clean,
             &single_kept_flags,
+            &resolved_dewarp,
             cancel,
         )?)
     } else {
@@ -639,6 +649,7 @@ pub fn split_pdf_bytes_with_cancel(
             &mut output_layout,
             &options.clean,
             &single_kept_flags,
+            &resolved_dewarp,
             cancel,
         )?)
     } else {
@@ -706,7 +717,7 @@ pub(crate) fn layer2_replaces_page(
     out_num: usize,
     page_has_annots: bool,
 ) -> bool {
-    !page_has_annots && clean.page_needs_layer2(out_num)
+    !page_has_annots && clean.page_guaranteed_layer2(out_num)
 }
 
 /// Read the effective `CropBox` (or fallback `MediaBox`) of a page from a `lopdf::Document`.
