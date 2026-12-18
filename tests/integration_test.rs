@@ -1097,3 +1097,507 @@ fn default_split_options_remains_deterministic_and_manual_rotate_overrides_auto(
         Rotation::Deg90
     );
 }
+
+fn push_gray_rect_affine(
+    ops: &mut Vec<Operation>,
+    gray: f32,
+    mat: [f64; 6],
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+) {
+    ops.push(Operation::new("q", vec![]));
+    ops.push(Operation::new(
+        "cm",
+        mat.into_iter().map(Object::Real).collect(),
+    ));
+    push_gray_rect(ops, gray, x, y, w, h);
+    ops.push(Operation::new("Q", vec![]));
+}
+
+fn build_layer1_rotated_tilted_page_pdf(rot: Rotation, skew_deg: f64) -> (Vec<u8>, Vec<u8>) {
+    use sha2::{Digest, Sha256};
+
+    // Visual page is 600x800 inside a non-zero CropBox shifted by (+10, +20).
+    let crop = match rot {
+        Rotation::Deg0 | Rotation::Deg180 => PdfRect::new(10.0, 20.0, 610.0, 820.0),
+        Rotation::Deg90 | Rotation::Deg270 => PdfRect::new(10.0, 20.0, 810.0, 620.0),
+    };
+    let (w_disp, h_disp) = (600.0f64, 800.0f64);
+
+    // Map upright display bottom-left (ux, uy) -> PDF user space before /Rotate.
+    let upright_to_pdf_user = match rot {
+        Rotation::Deg0 => [1.0, 0.0, 0.0, 1.0, crop.x0, crop.y0],
+        Rotation::Deg90 => [0.0, 1.0, -1.0, 0.0, crop.x1, crop.y0],
+        Rotation::Deg180 => [-1.0, 0.0, 0.0, -1.0, crop.x1, crop.y1],
+        Rotation::Deg270 => [0.0, -1.0, 1.0, 0.0, crop.x0, crop.y1],
+    };
+
+    // Clockwise tilt of +skew_deg on screen corresponds to -skew_deg CCW in +Y-up space.
+    let phi = (-skew_deg).to_radians();
+    let (c, s) = (phi.cos(), phi.sin());
+    let (cx, cy) = (w_disp * 0.5, h_disp * 0.5);
+    let tilt_upright = [c, s, -s, c, cx - c * cx + s * cy, cy - s * cx - c * cy];
+
+    // Row-vector mul: apply upright tilt first, then map into PDF user space.
+    let mul = |m1: [f64; 6], m2: [f64; 6]| -> [f64; 6] {
+        [
+            m1[0] * m2[0] + m1[1] * m2[2],
+            m1[0] * m2[1] + m1[1] * m2[3],
+            m1[2] * m2[0] + m1[3] * m2[2],
+            m1[2] * m2[1] + m1[3] * m2[3],
+            m1[4] * m2[0] + m1[5] * m2[2] + m2[4],
+            m1[4] * m2[1] + m1[5] * m2[3] + m2[5],
+        ]
+    };
+    let text_cm = mul(tilt_upright, upright_to_pdf_user);
+
+    // Small compressed Image XObject drawn in middle of page so we verify SHA-256 preservation.
+    let img_pixels = vec![60u8; 40 * 40];
+    let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut enc, &img_pixels).unwrap();
+    let img_compressed = enc.finish().unwrap();
+    let img_sha = Sha256::digest(&img_compressed).to_vec();
+
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let mut img_stream = Stream::new(
+        dictionary! {
+            "Type" => "XObject",
+            "Subtype" => "Image",
+            "Width" => 40,
+            "Height" => 40,
+            "ColorSpace" => "DeviceGray",
+            "BitsPerComponent" => 8,
+            "Filter" => "FlateDecode",
+        },
+        img_compressed,
+    );
+    img_stream.allows_compression = false;
+    let img_id = doc.add_object(img_stream);
+
+    let mut ops = Vec::new();
+    // 1. Connected 8px U-shaped black scanner border on top/right/bottom in upright space.
+    push_gray_rect_affine(&mut ops, 0.0, upright_to_pdf_user, 0.0, 792.0, 600.0, 8.0);
+    push_gray_rect_affine(&mut ops, 0.0, upright_to_pdf_user, 0.0, 0.0, 600.0, 8.0);
+    push_gray_rect_affine(&mut ops, 0.0, upright_to_pdf_user, 592.0, 0.0, 8.0, 800.0);
+
+    // 2. Tilted horizontal prose bars inside [90..510, 120..680].
+    for row in 0..16 {
+        let y = 120.0 + (row as f32) * 34.0;
+        for col in 0..6 {
+            let x = 90.0 + (col as f32) * 68.0;
+            push_gray_rect_affine(&mut ops, 0.08, text_cm, x, y, 52.0, 12.0);
+        }
+    }
+
+    // 3. Draw Image XObject /Im0 in lower body.
+    let img_cm = mul([40.0, 0.0, 0.0, 40.0, 120.0, 140.0], text_cm);
+    ops.push(Operation::new("q", vec![]));
+    ops.push(Operation::new(
+        "cm",
+        img_cm.into_iter().map(Object::Real).collect(),
+    ));
+    ops.push(Operation::new("Do", vec![Object::Name(b"Im0".to_vec())]));
+    ops.push(Operation::new("Q", vec![]));
+
+    let bytes = Content { operations: ops }.encode().unwrap();
+    let cid = doc.add_object(Stream::new(dictionary! {}, bytes));
+    let pid = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), (crop.x1 + 20.0).into(), (crop.y1 + 20.0).into()],
+        "CropBox" => vec![crop.x0.into(), crop.y0.into(), crop.x1.into(), crop.y1.into()],
+        "Rotate" => rot.degrees(),
+        "Contents" => cid,
+        "Resources" => dictionary! {
+            "XObject" => dictionary! {
+                "Im0" => Object::Reference(img_id),
+            },
+        },
+    });
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(pid)],
+            "Count" => 1,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog_id);
+    let mut raw = Vec::new();
+    doc.save_to(&mut raw).unwrap();
+    (raw, img_sha)
+}
+
+#[test]
+fn layer1_clean_preserves_image_sha256_straightens_skew_clips_border_and_aligns_ocr_text() {
+    use sha2::{Digest, Sha256};
+
+    for (rot, skew) in [
+        (Rotation::Deg0, 1.75),
+        (Rotation::Deg90, -2.30),
+        (Rotation::Deg180, 1.75),
+        (Rotation::Deg270, -2.30),
+    ] {
+        let (raw, expected_sha) = build_layer1_rotated_tilted_page_pdf(rot, skew);
+        let opts = SplitOptions {
+            no_split: true,
+            clean: pdfukei::clean::CleanOptions {
+                deskew: true,
+                crop_border: true,
+                unify_margins: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let (mut out_doc, report) = split_pdf_bytes(raw, &opts).unwrap();
+        let clean_rep = report.clean.as_ref().unwrap();
+        assert!(clean_rep.summary.layer1_enabled);
+        assert!(
+            (clean_rep.summary.pages[0].skew_deg - skew).abs() <= 0.20,
+            "rot={rot:?}: expected ~{skew}, got {}",
+            clean_rep.summary.pages[0].skew_deg
+        );
+        assert_eq!(report.output_layout[0].rotation, Rotation::Deg0);
+
+        // Verify Im0 Image XObject inside Form XObject retains exact SHA-256.
+        let out_pid = *out_doc.get_pages().values().next().unwrap();
+        let p_dict = out_doc.get_dictionary(out_pid).unwrap();
+        let p0_id = p_dict
+            .get(b"Resources")
+            .unwrap()
+            .as_dict()
+            .unwrap()
+            .get(b"XObject")
+            .unwrap()
+            .as_dict()
+            .unwrap()
+            .get(b"P0")
+            .unwrap()
+            .as_reference()
+            .unwrap();
+        let p0_stream = out_doc.get_object(p0_id).unwrap().as_stream().unwrap();
+        let im0_id = match p0_stream.dict.get(b"Resources").unwrap() {
+            Object::Reference(id) => out_doc.get_dictionary(*id).unwrap(),
+            Object::Dictionary(d) => d,
+            other => panic!("unexpected form resources: {other:?}"),
+        }
+        .get(b"XObject")
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .get(b"Im0")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+        let im0 = out_doc.get_object(im0_id).unwrap().as_stream().unwrap();
+        assert_eq!(Sha256::digest(&im0.content).to_vec(), expected_sha);
+
+        // Verify transparent OCR text layer embeds cleanly onto cleaned page & extracts back.
+        let rendered = pdfukei::ocr::render::render_split_document_pages(
+            &mut out_doc,
+            &report.output_layout,
+            150.0,
+        )
+        .unwrap();
+        assert_eq!(rendered.len(), 1);
+        let rgb = rendered[0].image.to_rgb8();
+        // Outer edge rows/cols must be clean white after border clipping (no black U-border left).
+        let (rw, rh) = (rgb.width() as usize, rgb.height() as usize);
+        let top_min_luma = (0..rw)
+            .map(|x| rgb.get_pixel(x as u32, 1).0[0])
+            .min()
+            .unwrap();
+        let right_min_luma = (0..rh)
+            .map(|y| rgb.get_pixel((rw - 2) as u32, y as u32).0[0])
+            .min()
+            .unwrap();
+        assert!(
+            top_min_luma >= 245 && right_min_luma >= 245,
+            "rot={rot:?}: expected white outer border after crop, top={top_min_luma}, right={right_min_luma}"
+        );
+
+        let gray: Vec<f64> = rgb
+            .pixels()
+            .map(|p| 0.299 * f64::from(p[0]) + 0.587 * f64::from(p[1]) + 0.114 * f64::from(p[2]))
+            .collect();
+        let residual = pdfukei::clean::detect_skew_deg(&gray, rw, rh);
+        assert!(
+            residual.abs() < 0.20,
+            "rot={rot:?}: residual skew after clean = {residual}"
+        );
+
+        let quad = [
+            [100.0, 100.0],
+            [300.0, 100.0],
+            [300.0, 130.0],
+            [100.0, 130.0],
+        ];
+        let fake_ocr = vec![pdfukei::ocr::OcrPageResult {
+            output_page_number: 1,
+            source_input_page: 1,
+            image_width_px: rendered[0].width_px,
+            image_height_px: rendered[0].height_px,
+            crop_box: report.output_layout[0].crop_box,
+            rotation_degrees: 0,
+            vertical_layout: false,
+            lines: vec![pdfukei::ocr::OcrTextLine {
+                text: "令和6年".to_string(),
+                confidence: 0.99,
+                quad,
+                polygon: quad.to_vec(),
+                vertical: false,
+            }],
+        }];
+        pdfukei::pdf_text::embed_transparent_text_layer(
+            &mut out_doc,
+            &report.output_layout,
+            &fake_ocr,
+            pdfukei::pdf_text::TextEmbedMode::KeepExisting,
+        )
+        .unwrap();
+        let extracted = pdfukei::pdf_text::extract_document_text(&out_doc);
+        assert!(extracted[0].contains("令和"), "extracted={extracted:?}");
+    }
+}
+
+#[test]
+fn layer1_clean_skips_annots_and_protects_answer_sheet_and_runs_after_redact_hidden() {
+    // 1. Page 1 with /Annots + Page 2 edge-touching answer sheet grid.
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let annot_id = doc.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Text",
+        "Rect" => vec![50.into(), 50.into(), 80.into(), 80.into()],
+    });
+    let mut ops1 = Vec::new();
+    push_gray_rect(&mut ops1, 0.1, 80.0, 100.0, 400.0, 500.0);
+    let cid1 = doc.add_object(Stream::new(
+        dictionary! {},
+        Content { operations: ops1 }.encode().unwrap(),
+    ));
+    let p1 = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+        "Contents" => cid1,
+        "Resources" => dictionary! {},
+        "Annots" => vec![Object::Reference(annot_id)],
+    });
+
+    // Page 2: answer sheet outer frame touching page borders + full interior grid.
+    let mut ops2 = Vec::new();
+    push_gray_rect(&mut ops2, 0.1, 0.0, 0.0, 600.0, 4.0);
+    push_gray_rect(&mut ops2, 0.1, 0.0, 796.0, 600.0, 4.0);
+    push_gray_rect(&mut ops2, 0.1, 0.0, 0.0, 4.0, 800.0);
+    push_gray_rect(&mut ops2, 0.1, 596.0, 0.0, 4.0, 800.0);
+    for col in 1..6 {
+        let x = (col as f32) * 100.0;
+        push_gray_rect(&mut ops2, 0.1, x, 0.0, 3.0, 800.0);
+    }
+    for row in 1..8 {
+        let y = (row as f32) * 100.0;
+        push_gray_rect(&mut ops2, 0.1, 0.0, y, 600.0, 3.0);
+    }
+    let cid2 = doc.add_object(Stream::new(
+        dictionary! {},
+        Content { operations: ops2 }.encode().unwrap(),
+    ));
+    let p2 = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+        "Contents" => cid2,
+        "Resources" => dictionary! {},
+    });
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(p1), Object::Reference(p2)],
+            "Count" => 2,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog_id);
+    let mut raw = Vec::new();
+    doc.save_to(&mut raw).unwrap();
+
+    let opts = SplitOptions {
+        no_split: true,
+        clean: pdfukei::clean::CleanOptions {
+            deskew: true,
+            crop_border: true,
+            unify_margins: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let (out_doc, rep) = split_pdf_bytes(raw, &opts).unwrap();
+    let clean = rep.clean.unwrap();
+    assert!(!clean.warnings.is_empty());
+    assert_eq!(
+        clean.summary.pages[0].skipped_reason,
+        Some(pdfukei::clean::CleanSkipReason::Annotations)
+    );
+    // Page 1 retains /Annots untouched.
+    let out_p1 = *out_doc.get_pages().values().next().unwrap();
+    assert!(out_doc.get_dictionary(out_p1).unwrap().has(b"Annots"));
+    // Page 2 answer sheet outer frame preserved (content box spans >= 95% width & height).
+    let cb2 = clean.summary.pages[1].content_box.unwrap();
+    assert!(
+        cb2[2] - cb2[0] >= 0.95 && cb2[3] - cb2[1] >= 0.95,
+        "cb2={cb2:?}"
+    );
+
+    // 2. --redact-hidden + --clean runs redaction BEFORE Form XObject composition.
+    let rw = 200usize;
+    let rh = 100usize;
+    let mut spread_px = vec![255u8; rw * rh];
+    for y in 15..85 {
+        for x in 20..80 {
+            spread_px[y * rw + x] = 20;
+        }
+        for x in 120..180 {
+            spread_px[y * rw + x] = 20;
+        }
+    }
+    let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut enc, &spread_px).unwrap();
+    let mut img_stream = Stream::new(
+        dictionary! {
+            "Type" => "XObject",
+            "Subtype" => "Image",
+            "Width" => rw as i64,
+            "Height" => rh as i64,
+            "ColorSpace" => "DeviceGray",
+            "BitsPerComponent" => 8,
+            "Filter" => "FlateDecode",
+        },
+        enc.finish().unwrap(),
+    );
+    img_stream.allows_compression = false;
+
+    let mut rdoc = Document::with_version("1.5");
+    let rpages_id = rdoc.new_object_id();
+    let rimg_id = rdoc.add_object(img_stream);
+    let rops = vec![
+        Operation::new("q", vec![]),
+        Operation::new(
+            "cm",
+            vec![
+                1000.into(),
+                0.into(),
+                0.into(),
+                600.into(),
+                0.into(),
+                0.into(),
+            ],
+        ),
+        Operation::new("Do", vec![Object::Name(b"Im0".to_vec())]),
+        Operation::new("Q", vec![]),
+    ];
+    let rcid = rdoc.add_object(Stream::new(
+        dictionary! {},
+        Content { operations: rops }.encode().unwrap(),
+    ));
+    let rpid = rdoc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => rpages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 1000.into(), 600.into()],
+        "Contents" => rcid,
+        "Resources" => dictionary! {
+            "XObject" => dictionary! {
+                "Im0" => Object::Reference(rimg_id),
+            },
+        },
+    });
+    rdoc.objects.insert(
+        rpages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(rpid)],
+            "Count" => 1,
+        }),
+    );
+    let rcat = rdoc.add_object(dictionary! { "Type" => "Catalog", "Pages" => rpages_id });
+    rdoc.trailer.set("Root", rcat);
+    let mut rbuf = Vec::new();
+    rdoc.save_to(&mut rbuf).unwrap();
+
+    let mut overrides = BTreeMap::new();
+    overrides.insert(1, PageOverride::ForceLeftOnly);
+    let ropts = SplitOptions {
+        no_visual: true,
+        redact_hidden: true,
+        page_overrides: overrides,
+        clean: pdfukei::clean::CleanOptions {
+            deskew: true,
+            crop_border: true,
+            unify_margins: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let (redacted_clean_doc, _rep) = split_pdf_bytes(rbuf, &ropts).unwrap();
+    let out_page = *redacted_clean_doc.get_pages().values().next().unwrap();
+    let p0_id = redacted_clean_doc
+        .get_dictionary(out_page)
+        .unwrap()
+        .get(b"Resources")
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .get(b"XObject")
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .get(b"P0")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let p0_stream = redacted_clean_doc
+        .get_object(p0_id)
+        .unwrap()
+        .as_stream()
+        .unwrap();
+    let im0_id = match p0_stream.dict.get(b"Resources").unwrap() {
+        Object::Reference(id) => redacted_clean_doc.get_dictionary(*id).unwrap(),
+        Object::Dictionary(d) => d,
+        other => panic!("unexpected form resources: {other:?}"),
+    }
+    .get(b"XObject")
+    .unwrap()
+    .as_dict()
+    .unwrap()
+    .get(b"Im0")
+    .unwrap()
+    .as_reference()
+    .unwrap();
+    let im0_stream = redacted_clean_doc
+        .get_object(im0_id)
+        .unwrap()
+        .as_stream()
+        .unwrap();
+    let im0_w = im0_stream.dict.get(b"Width").unwrap().as_i64().unwrap();
+    let decompressed = im0_stream.decompressed_content().unwrap();
+    // Redact physically crops lossless Flate images to the kept half (200px -> 100px wide)
+    // BEFORE Step 3 Form XObject wrapping, and prunes the original 200px image object.
+    assert_eq!(im0_w, 100);
+    assert_eq!(decompressed.len(), 100 * rh);
+    let has_uncropped_200px_img = redacted_clean_doc.objects.values().any(|obj| {
+        obj.as_stream().is_ok_and(|s| {
+            s.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Image")
+                && s.dict.get(b"Width").and_then(Object::as_i64).ok() == Some(200)
+        })
+    });
+    assert!(
+        !has_uncropped_200px_img,
+        "original unredacted 200px image must not survive in output document"
+    );
+}

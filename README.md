@@ -94,6 +94,13 @@ pdfukei [OPTIONS] <INPUT>...
 | `--auto-rotate` | `false` | 見開き判定の前段階で、90°/270° 横倒しになった孤立ページを多数派の向き・文字方向に合わせて自動回転する（180° 自動反転は行わない） |
 | `--rotate-pages <P:DEG,...>` | (なし) | カンマ区切り 1 始まりの入力ページ番号に対し、既存 `/Rotate` へ 90 の倍数の時計回り追加回転を適用する（例: `1:90,3:-90`）。`--auto-rotate` より優先 |
 | `--adaptive-gutter` | `false` | 分割位置を中央 `0.50` 固定ではなく中央 `±5%`（`0.45..0.55`）から輝度分散最小のノド谷へ自動微調整する |
+| `--clean` | `false` | Layer 1 無劣化清書を一括有効化する（`--deskew` + `--crop-border` + `--unify-margins` の短縮指定） |
+| `--deskew` | `false` | 150 DPI 解析でページの傾きを自動検出し、Form XObject の CTM で画像を再圧縮せず水平・垂直に補正する |
+| `--crop-border` | `false` | 外周の黒いスキャナ枠・ノド縦筋を版面外へ無劣化クリップする（解答用紙の大きな外枠罫線は保護） |
+| `--unify-margins` | `false` | 出力ページの寸法を `--margin-mode` の基準サイズへ揃え、版面を実寸 1:1（超過時のみ縮小）で中央配置する |
+| `--margin-mode <MODE>` | `keep-size` | Layer 1 余白統一の基準サイズ方式（`keep-size`: 分割後ページ中央値 / `trim`: 版面周囲へトリム / `a4`: A4 / `b5`: JIS B5） |
+| `--content-box <P:X0,Y0,X1,Y1>` | (なし) | 1 始まりの出力ページ番号に対する表示空間の版面正規化矩形 `[0..1]`（`;` 区切りまたは複数回指定、自動検出より優先） |
+| `--no-clean-pages <PAGES>` | (なし) | カンマ区切り 1 始まりの出力ページ番号で `--clean` 等の Form XObject 清書をスキップする（例: `1,3`） |
 | `--no-split` | `false` | 見開きの自動分割を行わず単ページ維持（単ページスキャンの OCR 用） |
 | `--ocr` | `false` | オンデバイス日本語 OCR を各出力ページに実行（エンジンは `--ocr-engine`。`--dry-run --format json` で抽出結果を確認可） |
 | `--ocr-engine <ID>` | `orono-tiny`（推奨） | OCR エンジン ID。`orono-tiny` は縦書き・横書き混在向けの既定エンジン（環境変数 `PDFUKEI_OCR_ENGINE` でも指定可。一覧は `--list-ocr-engines`） |

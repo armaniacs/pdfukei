@@ -1,6 +1,12 @@
 //! Scan cleanup configuration, validation, and Step 1 orientation normalization.
 
+pub(crate) mod border;
+pub(crate) mod compose;
+pub(crate) mod deskew;
 pub(crate) mod orientation;
+
+pub use border::detect_content_box;
+pub use deskew::detect_skew_deg;
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
@@ -231,6 +237,87 @@ impl CleanOptions {
     }
 }
 
+/// Detected color classification for Layer 2 auto mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ColorClass {
+    Gray,
+    Color,
+}
+
+/// Reason why clean processing was skipped on a specific output page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CleanSkipReason {
+    Annotations,
+    UserOverride,
+}
+
+/// Per-output-page scan-cleanup telemetry DTO (`camelCase`; CLI converts keys to `snake_case`).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanPageDto {
+    pub output_page_number: usize,
+    pub source_input_page: usize,
+    pub skew_deg: f64,
+    pub content_box: Option<[f64; 4]>,
+    pub detected_color_space: Option<ColorClass>,
+    pub effective_clean_mode: Option<CleanMode>,
+    pub skipped_reason: Option<CleanSkipReason>,
+}
+
+/// Document-level scan-cleanup telemetry DTO (`camelCase`; CLI converts keys to `snake_case`).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanSummaryDto {
+    pub layer1_enabled: bool,
+    pub layer2_enabled: bool,
+    pub pages: Vec<CleanPageDto>,
+}
+
+impl CleanSummaryDto {
+    /// Convert into snake_case JSON matching the CLI `--dry-run --format json` contract.
+    pub fn to_json(&self) -> serde_json::Value {
+        crate::json_contract::snake_case_keys(
+            serde_json::to_value(self).expect("CleanSummaryDto is serializable"),
+        )
+    }
+}
+
+/// Result of running scan-cleanup steps on a split document.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CleanReport {
+    pub summary: CleanSummaryDto,
+    pub warnings: Vec<String>,
+}
+
+/// Build a summary report when only pre-layer flags (e.g. `--auto-rotate`,
+/// `--rotate-pages`, `--adaptive-gutter`) are active without Layer 1/2 composition.
+pub(crate) fn build_pass_through_clean_report(
+    output_layout: &[crate::splitter::OutputPageLayout],
+) -> CleanReport {
+    let pages = output_layout
+        .iter()
+        .map(|layout| CleanPageDto {
+            output_page_number: layout.output_page_number,
+            source_input_page: layout.source_input_page,
+            skew_deg: 0.0,
+            content_box: None,
+            detected_color_space: None,
+            effective_clean_mode: None,
+            skipped_reason: None,
+        })
+        .collect();
+    CleanReport {
+        summary: CleanSummaryDto {
+            layer1_enabled: false,
+            layer2_enabled: false,
+            pages,
+        },
+        warnings: Vec::new(),
+    }
+}
+
 /// Parse `--rotate-pages` items (`"<1-based page>:<deg>"` where `deg % 90 == 0`).
 pub fn parse_rotate_pages(raw: &[String]) -> Result<BTreeMap<usize, Rotation>> {
     let mut map = BTreeMap::new();
@@ -258,6 +345,52 @@ pub fn parse_rotate_pages(raw: &[String]) -> Result<BTreeMap<usize, Rotation>> {
         let rot = Rotation::from_degrees(deg);
         if map.insert(page, rot).is_some() {
             return Err(PdfukeiError::InvalidRotatePageSpec(entry.clone()));
+        }
+    }
+    Ok(map)
+}
+
+/// Parse `--content-box` arguments (`"<1-based page>:<x0>,<y0>,<x1>,<y1>"` with `;` separators).
+pub fn parse_content_boxes(raw: &[String]) -> Result<BTreeMap<usize, NormalizedRect>> {
+    let mut map = BTreeMap::new();
+    for arg in raw {
+        for part in arg.split(';') {
+            let token = part.trim();
+            if token.is_empty() {
+                return Err(PdfukeiError::InvalidContentBoxSpec(arg.clone()));
+            }
+            let Some((page_str, coords_str)) = token.split_once(':') else {
+                return Err(PdfukeiError::InvalidContentBoxSpec(part.to_string()));
+            };
+            let page: usize = page_str
+                .trim()
+                .parse()
+                .map_err(|_| PdfukeiError::InvalidContentBoxSpec(part.to_string()))?;
+            if page == 0 {
+                return Err(PdfukeiError::ZeroPageNumber {
+                    flag: "--content-box",
+                });
+            }
+            let coords: Vec<&str> = coords_str.split(',').collect();
+            if coords.len() != 4 {
+                return Err(PdfukeiError::InvalidContentBoxSpec(part.to_string()));
+            }
+            let parse_coord = |s: &str| {
+                s.trim()
+                    .parse::<f64>()
+                    .map_err(|_| PdfukeiError::InvalidContentBoxSpec(part.to_string()))
+            };
+            let rect = NormalizedRect {
+                x0: parse_coord(coords[0])?,
+                y0: parse_coord(coords[1])?,
+                x1: parse_coord(coords[2])?,
+                y1: parse_coord(coords[3])?,
+            };
+            rect.validate()
+                .map_err(|_| PdfukeiError::InvalidContentBoxSpec(part.to_string()))?;
+            if map.insert(page, rect).is_some() {
+                return Err(PdfukeiError::InvalidContentBoxSpec(part.to_string()));
+            }
         }
     }
     Ok(map)
@@ -365,5 +498,82 @@ mod tests {
             "off".parse::<PageCleanModeOverride>().unwrap(),
             PageCleanModeOverride::Off
         );
+    }
+
+    #[test]
+    fn parse_content_boxes_supports_semicolons_and_rejects_invalid_inputs() {
+        let map = parse_content_boxes(&[
+            "1:0.05,0.05,0.95,0.95;2:0.1,0.2,0.9,0.8".to_string(),
+            "4:0.0,0.0,1.0,1.0".to_string(),
+        ])
+        .unwrap();
+        assert_eq!(
+            map.get(&1),
+            Some(&NormalizedRect {
+                x0: 0.05,
+                y0: 0.05,
+                x1: 0.95,
+                y1: 0.95
+            })
+        );
+        assert_eq!(
+            map.get(&2),
+            Some(&NormalizedRect {
+                x0: 0.1,
+                y0: 0.2,
+                x1: 0.9,
+                y1: 0.8
+            })
+        );
+        assert_eq!(map.len(), 3);
+
+        assert!(matches!(
+            parse_content_boxes(&["0:0.1,0.1,0.9,0.9".to_string()]),
+            Err(PdfukeiError::ZeroPageNumber {
+                flag: "--content-box"
+            })
+        ));
+        for bad in [
+            "1:0.8,0.1,0.2,0.9",
+            "1:0.1,0.1,1.2,0.9",
+            "1:0.1,0.2,0.9",
+            "1:bad",
+            "1",
+            "",
+            "1:0.1,0.1,0.9,0.9;1:0.2,0.2,0.8,0.8",
+        ] {
+            assert!(
+                matches!(
+                    parse_content_boxes(&[bad.to_string()]),
+                    Err(PdfukeiError::InvalidContentBoxSpec(_))
+                ),
+                "expected InvalidContentBoxSpec for `{bad}`"
+            );
+        }
+    }
+
+    #[test]
+    fn clean_summary_dto_converts_to_snake_case_json() {
+        let dto = CleanSummaryDto {
+            layer1_enabled: true,
+            layer2_enabled: false,
+            pages: vec![CleanPageDto {
+                output_page_number: 1,
+                source_input_page: 2,
+                skew_deg: -1.25,
+                content_box: Some([0.05, 0.04, 0.95, 0.96]),
+                detected_color_space: Some(ColorClass::Gray),
+                effective_clean_mode: None,
+                skipped_reason: Some(CleanSkipReason::Annotations),
+            }],
+        };
+        let json = dto.to_json();
+        assert_eq!(json["layer1_enabled"], true);
+        assert_eq!(json["layer2_enabled"], false);
+        assert_eq!(json["pages"][0]["output_page_number"], 1);
+        assert_eq!(json["pages"][0]["source_input_page"], 2);
+        assert_eq!(json["pages"][0]["skew_deg"], -1.25);
+        assert_eq!(json["pages"][0]["detected_color_space"], "gray");
+        assert_eq!(json["pages"][0]["skipped_reason"], "annotations");
     }
 }

@@ -34,13 +34,13 @@ Scenario: 注釈を含むページや手動版面枠指定を安全に扱える
 ```
 
 ## 受け入れ基準
-- [ ] `src/clean/deskew.rs` で 150 DPI 解析画像（外周 5% 除外）上の粗密 2 段射影分散最大化により横書き・縦書き両対応で傾き `θ` を検出し、`|θ| < 0.15°` および白紙/低ピークページの誤回転を防止できる
-- [ ] `src/clean/border.rs` で 4 辺接触暗連結成分と外周 12% 黒帯・ノド縦筋を除去しつつ解答用紙外枠罫線を保護し、2.5mm 安全パディング付きの `content_box` を算出できる
-- [ ] `src/clean/compose.rs` で元ページ `/Contents` と `/Resources` を Form XObject 化し、`/Rotate` 0/90/180/270 打ち消し＋`-θ` 回転＋配置スケール（実寸 1:1 既定、`--margin-mode keep-size|trim|a4|b5` 対応）＋軸平行クリップで無劣化合成でき、元画像 XObject の SHA-256 が完全一致する
-- [ ] `/Annots` を含むページは安全のため該当ページのみスキップし警告と JSON `skipped_reason: "annotations"` を出力し、`--redact-hidden` 併用時は先に `redact_pages` を行ってから Form XObject 化する
-- [ ] CLI フラグ `--clean`, `--deskew`, `--crop-border`, `--unify-margins`, `--margin-mode`, `--content-box`, `--no-clean-pages` と `--dry-run --format json` の `clean` フィールド（未指定時は省略）が実装される
-- [ ] `OutputPageLayout` に更新済み統一 `CropBox` と `Rotation::Deg0` が反映され、後段の `--ocr`・透明テキスト埋め込み座標が清書後ページと一致する
-- [ ] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を同期し、`make ci` が全緑で通る
+- [x] `src/clean/deskew.rs` で 150 DPI 解析画像（外周 5% 除外）上の粗密 2 段射影分散最大化により横書き・縦書き両対応で傾き `θ` を検出し、`|θ| < 0.15°` および白紙/低ピークページの誤回転を防止できる
+- [x] `src/clean/border.rs` で 4 辺接触暗連結成分と外周 12% 黒帯・ノド縦筋を除去しつつ解答用紙外枠罫線を保護し、2.5mm 安全パディング付きの `content_box` を算出できる
+- [x] `src/clean/compose.rs` で元ページ `/Contents` と `/Resources` を Form XObject 化し、`/Rotate` 0/90/180/270 打ち消し＋`-θ` 回転＋配置スケール（実寸 1:1 既定、`--margin-mode keep-size|trim|a4|b5` 対応）＋軸平行クリップで無劣化合成でき、元画像 XObject の SHA-256 が完全一致する
+- [x] `/Annots` を含むページは安全のため該当ページのみスキップし警告と JSON `skipped_reason: "annotations"` を出力し、`--redact-hidden` 併用時は先に `redact_pages` を行ってから Form XObject 化する
+- [x] CLI フラグ `--clean`, `--deskew`, `--crop-border`, `--unify-margins`, `--margin-mode`, `--content-box`, `--no-clean-pages` と `--dry-run --format json` の `clean` フィールド（未指定時は省略）が実装される
+- [x] `OutputPageLayout` に更新済み統一 `CropBox` と `Rotation::Deg0` が反映され、後段の `--ocr`・透明テキスト埋め込み座標が清書後ページと一致する
+- [x] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を同期し、`make ci` が全緑で通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -89,8 +89,14 @@ grep -rn "display_pt_to_pdf_user_space\|redact_pages\|snake_case_keys" src/
 - `--redact-hidden` 併用時は Step 2 で `redact_pages` を実行した後に Step 3 で Form XObject 化しないと、Form 内の元画像に非表示半分が残留する
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] `tests/architecture_guard.rs` で `--clean` 時の画像ストリーム無劣化と全新規フラグの CLI パリティが保証される
-- [ ] `make ci` が全パスする
-- [ ] コードレビュー・リファクタリング完了
-- [ ] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` 更新済み
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] `tests/architecture_guard.rs` で `--clean` 時の画像ストリーム無劣化と全新規フラグの CLI パリティが保証される
+- [x] `make ci` が全パスする
+- [x] コードレビュー・リファクタリング完了
+- [x] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` 更新済み
+
+## 実施記録
+- PBI-01 スパイクの校正値に基づき、`src/clean/deskew.rs`（主軸射影分散最大化・ガード `|θ| >= 0.20° && ratio >= 1.05`）・`src/clean/border.rs`（解答外枠保護 `touches_border && inner_frac > 0.35 && fill < 0.25`・外周ゴミ除外 `area > 8` / 外周4% `area > 16`・2.5mm パディング）・`src/clean/compose.rs`（`M_upright * M_deskew * M_place` Form XObject 無劣化合成・`/Annots` ページ別安全スキップ）を実装。
+- `src/splitter.rs`・`src/cli.rs`・`src/main.rs` へ接続し、`--clean` 系 7 フラグと `--dry-run --format json` の `clean` 契約（`snake_case_keys`、未指定時省略）を実装。
+- `tests/architecture_guard.rs`（`lossless_clean_preserves_image_xobject_sha256` と `MarginMode` 全バリアント検証）・`tests/integration_test.rs`（全 4 `/Rotate` 傾き復元・透明テキスト整合・`/Annots`・`--redact-hidden --clean`）・`tests/e2e_cli.rs` を追加。
+- `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を同期し、`RUSTC_WRAPPER="" make ci` を全通過させてアーカイブ済み。

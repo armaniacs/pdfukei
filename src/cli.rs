@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Parser, ValueEnum};
 
+use crate::clean::{CleanOptions, MarginMode, parse_content_boxes, parse_rotate_pages};
 use crate::detector::{DirectionMode, PageOverride};
 use crate::ocr::{DEFAULT_ENGINE_ID, DEFAULT_OCR_DPI, DEFAULT_OCR_MIN_SCORE, OcrOptions};
 use crate::splitter::SplitOptions;
@@ -135,6 +136,34 @@ pub struct Cli {
     #[arg(long)]
     pub adaptive_gutter: bool,
 
+    /// Lossless Layer 1 scan cleanup (shorthand for --deskew --crop-border --unify-margins)
+    #[arg(long)]
+    pub clean: bool,
+
+    /// Auto-detect and straighten page skew losslessly via PDF CTM
+    #[arg(long)]
+    pub deskew: bool,
+
+    /// Automatically crop outer black borders and gutter streaks while protecting answer-sheet grids
+    #[arg(long)]
+    pub crop_border: bool,
+
+    /// Unify output page sizes and center content (sizing policy: --margin-mode)
+    #[arg(long)]
+    pub unify_margins: bool,
+
+    /// Margin/page-size mode for Layer 1 composition (`keep-size`, `trim`, `a4`, `b5`)
+    #[arg(long, value_enum, default_value_t = CliMarginMode::KeepSize)]
+    pub margin_mode: CliMarginMode,
+
+    /// Manual normalized content box for 1-based output pages (`<P:X0,Y0,X1,Y1>`; repeatable or `;`-separated)
+    #[arg(long, value_name = "P:X0,Y0,X1,Y1", action = clap::ArgAction::Append)]
+    pub content_box: Vec<String>,
+
+    /// Comma-separated 1-based output page numbers to skip Layer 1/2 clean composition (e.g. 1,3)
+    #[arg(long, value_delimiter = ',')]
+    pub no_clean_pages: Vec<usize>,
+
     /// Run on-device Japanese OCR on each output page (engine: --ocr-engine)
     #[arg(long)]
     pub ocr: bool,
@@ -220,6 +249,31 @@ pub struct Cli {
     /// `json` is always printed even with `--quiet`)
     #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
     pub format: OutputFormat,
+}
+
+/// Margin sizing mode selector for `--margin-mode`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
+pub enum CliMarginMode {
+    /// Keep median post-split page dimensions; center 1:1 (shrink only on overflow)
+    #[default]
+    KeepSize,
+    /// Trim tightly around content box
+    Trim,
+    /// Fit onto A4 canvas
+    A4,
+    /// Fit onto JIS B5 canvas
+    B5,
+}
+
+impl From<CliMarginMode> for MarginMode {
+    fn from(value: CliMarginMode) -> Self {
+        match value {
+            CliMarginMode::KeepSize => Self::KeepSize,
+            CliMarginMode::Trim => Self::Trim,
+            CliMarginMode::A4 => Self::A4,
+            CliMarginMode::B5 => Self::B5,
+        }
+    }
 }
 
 /// Metadata backend selector for `--ai-provider`.
@@ -353,7 +407,26 @@ impl Cli {
         opts.no_split = self.no_split;
         opts.clean.auto_rotate = self.auto_rotate;
         opts.clean.adaptive_gutter = self.adaptive_gutter;
-        opts.clean.rotate_pages = crate::clean::parse_rotate_pages(&self.rotate_pages)?;
+        opts.clean.rotate_pages = parse_rotate_pages(&self.rotate_pages)?;
+        opts.clean.deskew = self.clean || self.deskew;
+        opts.clean.crop_border = self.clean || self.crop_border;
+        opts.clean.unify_margins = self.clean || self.unify_margins;
+        opts.clean.margin_mode = self.margin_mode.into();
+        for (page, rect) in parse_content_boxes(&self.content_box)? {
+            opts.clean
+                .page_overrides
+                .entry(page)
+                .or_default()
+                .content_box = Some(rect);
+        }
+        for &p in &self.no_clean_pages {
+            if p == 0 {
+                return Err(PdfukeiError::ZeroPageNumber {
+                    flag: "--no-clean-pages",
+                });
+            }
+            opts.clean.page_overrides.entry(p).or_default().no_clean = true;
+        }
         opts.validate()?;
         Ok(opts)
     }
@@ -441,7 +514,7 @@ pub fn build_split_options(
         prune_dropped_pages,
         redact_hidden,
         page_overrides,
-        clean: crate::clean::CleanOptions::default(),
+        clean: CleanOptions::default(),
     };
     options.validate()?;
     Ok(options)
@@ -1032,6 +1105,62 @@ mod tests {
         assert!(matches!(
             bad_deg.to_split_options(),
             Err(PdfukeiError::InvalidRotatePageSpec(_))
+        ));
+    }
+
+    #[test]
+    fn cli_parses_layer1_clean_flags_and_content_box() {
+        let cli = Cli::parse_from([
+            "pdfukei",
+            "--clean",
+            "--margin-mode",
+            "a4",
+            "--content-box",
+            "1:0.05,0.05,0.95,0.95;2:0.1,0.1,0.9,0.9",
+            "--content-box",
+            "3:0.08,0.08,0.92,0.92",
+            "--no-clean-pages",
+            "2,4",
+            "scan.pdf",
+        ]);
+        let opts = cli.to_split_options().unwrap();
+        assert!(opts.clean.deskew);
+        assert!(opts.clean.crop_border);
+        assert!(opts.clean.unify_margins);
+        assert!(opts.clean.is_layer1_enabled());
+        assert_eq!(opts.clean.margin_mode, MarginMode::A4);
+        assert_eq!(opts.clean.page_overrides.len(), 4);
+        assert!(opts.clean.page_overrides.get(&2).unwrap().no_clean);
+        assert!(
+            opts.clean
+                .page_overrides
+                .get(&1)
+                .unwrap()
+                .content_box
+                .is_some()
+        );
+        assert!(
+            opts.clean
+                .page_overrides
+                .get(&3)
+                .unwrap()
+                .content_box
+                .is_some()
+        );
+
+        let zero_no_clean = Cli::parse_from(["pdfukei", "--no-clean-pages", "0", "scan.pdf"]);
+        assert!(matches!(
+            zero_no_clean.to_split_options(),
+            Err(PdfukeiError::ZeroPageNumber {
+                flag: "--no-clean-pages"
+            })
+        ));
+
+        let bad_cbox =
+            Cli::parse_from(["pdfukei", "--content-box", "1:0.9,0.1,0.2,0.9", "scan.pdf"]);
+        assert!(matches!(
+            bad_cbox.to_split_options(),
+            Err(PdfukeiError::InvalidContentBoxSpec(_))
         ));
     }
 }

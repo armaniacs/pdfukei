@@ -574,3 +574,159 @@ fn apple_bridge_linkage_parity_between_cli_and_gui() {
         );
     }
 }
+
+/// I1 (Layer 1): `--clean` must remain lossless — original Image XObject streams inside
+/// Form XObjects must retain exact byte-identical compressed data (SHA-256 invariant).
+#[test]
+fn lossless_clean_preserves_image_xobject_sha256() {
+    use sha2::{Digest, Sha256};
+
+    let w = 600usize;
+    let h = 800usize;
+    let mut pixels = vec![255u8; w * h];
+    for y in 0..8 {
+        for x in 0..w {
+            pixels[y * w + x] = 0;
+            pixels[(h - 1 - y) * w + x] = 0;
+        }
+    }
+    for row in 0..18 {
+        let y0 = 100 + row * 32;
+        for y in y0..(y0 + 10) {
+            for x in 80..520 {
+                pixels[y * w + x] = 20;
+            }
+        }
+    }
+
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut encoder, &pixels).unwrap();
+    let compressed = encoder.finish().unwrap();
+    let expected_sha = Sha256::digest(&compressed).to_vec();
+
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let mut img_stream = Stream::new(
+        dictionary! {
+            "Type" => "XObject",
+            "Subtype" => "Image",
+            "Width" => w as i64,
+            "Height" => h as i64,
+            "ColorSpace" => "DeviceGray",
+            "BitsPerComponent" => 8,
+            "Filter" => "FlateDecode",
+        },
+        compressed.clone(),
+    );
+    img_stream.allows_compression = false;
+    let img_id = doc.add_object(img_stream);
+
+    let ops = vec![
+        Operation::new("q", vec![]),
+        Operation::new(
+            "cm",
+            vec![
+                600.into(),
+                0.into(),
+                0.into(),
+                800.into(),
+                0.into(),
+                0.into(),
+            ],
+        ),
+        Operation::new("Do", vec![Object::Name(b"Im0".to_vec())]),
+        Operation::new("Q", vec![]),
+    ];
+    let content_bytes = Content { operations: ops }.encode().unwrap();
+    let content_id = doc.add_object(Stream::new(dictionary! {}, content_bytes));
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+        "Contents" => content_id,
+        "Resources" => dictionary! {
+            "XObject" => dictionary! {
+                "Im0" => Object::Reference(img_id),
+            },
+        },
+    });
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(page_id)],
+            "Count" => 1,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    let mut input = Vec::new();
+    doc.save_to(&mut input).unwrap();
+
+    let mut opts = SplitOptions::default();
+    opts.clean.deskew = true;
+    opts.clean.crop_border = true;
+    opts.clean.unify_margins = true;
+
+    let (out_doc, report) = split_pdf_bytes(input, &opts).unwrap();
+    assert!(report.clean.unwrap().summary.layer1_enabled);
+
+    let out_page_id = *out_doc.get_pages().values().next().unwrap();
+    let page_dict = out_doc.get_dictionary(out_page_id).unwrap();
+    let res_id_or_dict = page_dict.get(b"Resources").unwrap();
+    let outer_res = match res_id_or_dict {
+        Object::Reference(id) => out_doc.get_dictionary(*id).unwrap(),
+        Object::Dictionary(d) => d,
+        other => panic!("unexpected Resources: {other:?}"),
+    };
+    let form_id = outer_res
+        .get(b"XObject")
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .get(b"P0")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let form_stream = out_doc.get_object(form_id).unwrap().as_stream().unwrap();
+    let form_res = match form_stream.dict.get(b"Resources").unwrap() {
+        Object::Reference(id) => out_doc.get_dictionary(*id).unwrap(),
+        Object::Dictionary(d) => d,
+        other => panic!("unexpected Form Resources: {other:?}"),
+    };
+    let out_img_id = form_res
+        .get(b"XObject")
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .get(b"Im0")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let out_img = out_doc.get_object(out_img_id).unwrap().as_stream().unwrap();
+    assert_eq!(out_img.content, compressed);
+    assert_eq!(Sha256::digest(&out_img.content).to_vec(), expected_sha);
+}
+
+/// I6: CLI `--margin-mode` covers every `MarginMode` variant.
+#[test]
+fn cli_flags_cover_every_margin_mode_variant() {
+    use clap::Parser;
+    use pdfukei::clean::MarginMode;
+    use pdfukei::cli::Cli;
+
+    for (flag, expected) in [
+        ("keep-size", MarginMode::KeepSize),
+        ("trim", MarginMode::Trim),
+        ("a4", MarginMode::A4),
+        ("b5", MarginMode::B5),
+    ] {
+        let cli = Cli::try_parse_from(["pdfukei", "--margin-mode", flag, "in.pdf"])
+            .unwrap_or_else(|e| panic!("failed to parse --margin-mode {flag}: {e}"));
+        let opts = cli.to_split_options().unwrap();
+        assert_eq!(opts.clean.margin_mode, expected);
+    }
+}

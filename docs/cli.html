@@ -191,6 +191,41 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <td>分割位置を中央 0.50 固定ではなく中央 ±5%（0.45..0.55）から最小分散ノド位置へ自動調整する</td>
 </tr>
 <tr>
+<td><code>--clean</code></td>
+<td><code>false</code></td>
+<td>Layer 1 無劣化清書を一括有効化（--deskew + --crop-border + --unify-margins の短縮指定。画像ストリームは再圧縮しない）</td>
+</tr>
+<tr>
+<td><code>--deskew</code></td>
+<td><code>false</code></td>
+<td>150 DPI 解析で傾きを検出し、Form XObject の座標変換行列で画像を再圧縮せず水平・垂直に補正する</td>
+</tr>
+<tr>
+<td><code>--crop-border</code></td>
+<td><code>false</code></td>
+<td>外周の黒いスキャナ枠・ノド縦筋を版面外へ無劣化クリップする（解答用紙の大きな外枠罫線は保護）</td>
+</tr>
+<tr>
+<td><code>--unify-margins</code></td>
+<td><code>false</code></td>
+<td>出力ページの寸法を --margin-mode の基準サイズへ揃え、版面を実寸 1:1（超過時のみ縮小）で中央配置する</td>
+</tr>
+<tr>
+<td><code>--margin-mode &lt;MODE&gt;</code></td>
+<td><code>keep-size</code></td>
+<td>Layer 1 余白統一のサイズ方式（keep-size / trim / a4 / b5）</td>
+</tr>
+<tr>
+<td><code>--content-box &lt;P:X0,Y0,X1,Y1&gt;</code></td>
+<td>-</td>
+<td>1 始まり出力ページ番号に対する表示空間の正規化版面矩形（; 区切りまたは複数回指定、自動検出より優先）</td>
+</tr>
+<tr>
+<td><code>--no-clean-pages &lt;PAGES&gt;</code></td>
+<td>-</td>
+<td>カンマ区切り 1 始まり出力ページ番号で清書合成をスキップする（例: 1,3）</td>
+</tr>
+<tr>
 <td><code>--no-split</code></td>
 <td>-</td>
 <td>見開きの自動分割を行わず単ページ維持（単ページスキャンの OCR 用）</td>

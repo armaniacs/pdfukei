@@ -8,6 +8,7 @@ use pdfukei::ai::{
     AiProvider, MetadataSuggestion, OpenAiCompatRequest, SuggestionRequest, metadata_context,
     suggest_for_request,
 };
+use pdfukei::clean::CleanReport;
 use pdfukei::cli::{
     AiRequest, Cli, OutputFormat, ensure_writable_output, file_name_of, resolve_batch_output_path,
     resolve_renamed_output,
@@ -135,7 +136,7 @@ fn run_single(
     let mut ocr_backend = ocr_backend;
 
     if cli.dry_run {
-        let (inspection, ocr_result, metadata, text_layer) = inspect_dry_run(
+        let dry_run_outcome = inspect_dry_run(
             cli,
             input,
             options,
@@ -144,14 +145,7 @@ fn run_single(
             &mut ocr_backend,
             ocr_measurement,
         )?;
-        print_inspection(
-            &inspection,
-            ocr_result.as_ref(),
-            metadata.as_ref(),
-            cli.format,
-            cli.quiet,
-            text_layer.as_deref(),
-        );
+        print_inspection(&dry_run_outcome, cli.format, cli.quiet);
         return Ok(());
     }
 
@@ -181,16 +175,20 @@ fn run_single(
     match cli.format {
         OutputFormat::Json => {
             let mut summary = split_summary_json(input, &output_path, &report);
-            if let Some(ref ocr) = ocr_result {
-                summary["ocr"] = ocr.to_json();
-            }
-            if let Some(ref meta) = metadata {
-                summary["metadata"] = meta.to_json();
-            }
+            attach_optional_report_fields(
+                &mut summary,
+                ocr_result.as_ref(),
+                metadata.as_ref(),
+                None,
+                report.clean.as_ref(),
+            );
             println!("{summary}");
         }
         OutputFormat::Text => {
             if !cli.quiet {
+                if let Some(ref clean) = report.clean {
+                    print_clean_warnings(clean);
+                }
                 println!("Direction: {}", report.direction_reason);
                 for det in &report.detections {
                     println!("{}", det.format_log());
@@ -311,13 +309,14 @@ fn resolve_real_output(
 }
 
 /// Best-effort dry-run outcome for one batch input: inspection, OCR result,
-/// metadata suggestion, and embedded-text presence (never fails the inspection).
-type BatchDryRunOutcome = (
-    pdfukei::preview::PdfInspection,
-    Option<OcrDocumentResult>,
-    Option<MetadataSuggestion>,
-    Option<Vec<TextLayerPage>>,
-);
+/// metadata suggestion, embedded-text presence, and scan-cleanup telemetry.
+struct BatchDryRunOutcome {
+    inspection: pdfukei::preview::PdfInspection,
+    ocr_result: Option<OcrDocumentResult>,
+    metadata: Option<MetadataSuggestion>,
+    text_layer: Option<Vec<TextLayerPage>>,
+    clean: Option<CleanReport>,
+}
 
 /// Shared dry-run inspection path for single and batch runs.
 fn inspect_dry_run(
@@ -330,7 +329,7 @@ fn inspect_dry_run(
     ocr_measurement: &mut Option<OcrMeasurement>,
 ) -> Result<BatchDryRunOutcome> {
     let inspection = inspect_pdf_file(input, options)?;
-    let (split_doc, ocr_res, text_layer) = if ocr_backend.is_some() {
+    let (split_doc, ocr_res, text_layer, clean) = if ocr_backend.is_some() {
         let (split_doc, report, ocr_res) = split_and_extract_ocr(
             input,
             options,
@@ -339,11 +338,11 @@ fn inspect_dry_run(
             ocr_measurement,
         )?;
         let text_layer = page_text_presence(&split_doc, &report.output_layout).ok();
-        (Some(split_doc), ocr_res, text_layer)
+        (Some(split_doc), ocr_res, text_layer, report.clean)
     } else {
-        // Presence display splits in-memory; never fails the inspection.
-        let text_layer = best_effort_text_layer(input, options);
-        (None, None, text_layer)
+        // Presence display & Layer 1 dry-run clean analysis split in-memory once.
+        let (text_layer, clean) = best_effort_text_layer_and_clean(input, options);
+        (None, None, text_layer, clean)
     };
     let metadata = match (ai_request, ocr_res.as_ref()) {
         (Some(AiRequest::Suggest(provider)), _) => {
@@ -364,7 +363,13 @@ fn inspect_dry_run(
         }
         (None, _) => None,
     };
-    Ok((inspection, ocr_res, metadata, text_layer))
+    Ok(BatchDryRunOutcome {
+        inspection,
+        ocr_result: ocr_res,
+        metadata,
+        text_layer,
+        clean,
+    })
 }
 
 fn run_batch(
@@ -397,35 +402,35 @@ fn run_batch(
             );
 
             match dry_outcome {
-                Ok((inspection, ocr_res, metadata, text_layer)) => {
+                Ok(out) => {
                     succeeded += 1;
                     if cli.format == OutputFormat::Text && !cli.quiet {
+                        if let Some(ref clean) = out.clean {
+                            print_clean_warnings(clean);
+                        }
                         println!("== {}: inspect ok ==", input.display());
-                        println!("Direction: {}", inspection.direction_reason);
-                        for det in &inspection.pages {
+                        println!("Direction: {}", out.inspection.direction_reason);
+                        for det in &out.inspection.pages {
                             println!("{}", det.log_line);
                         }
-                        if let Some(ref ocr) = ocr_res {
+                        if let Some(ref ocr) = out.ocr_result {
                             print_ocr_text_summary(ocr);
                         }
-                        if let Some(ref pages) = text_layer {
+                        if let Some(ref pages) = out.text_layer {
                             print_text_layer_summary(pages);
                         }
-                        if let Some(ref meta) = metadata {
+                        if let Some(ref meta) = out.metadata {
                             print_metadata_summary(meta);
                         }
                     }
-                    let mut insp_json = pdfukei::preview::inspection_to_json(&inspection);
-                    if let Some(ref ocr) = ocr_res {
-                        insp_json["ocr"] = ocr.to_json();
-                    }
-                    if let Some(ref meta) = metadata {
-                        insp_json["metadata"] = meta.to_json();
-                    }
-                    if let Some(ref pages) = text_layer {
-                        insp_json["text_layer"] =
-                            pdfukei::preview::text_layer_summary_to_json(pages);
-                    }
+                    let mut insp_json = pdfukei::preview::inspection_to_json(&out.inspection);
+                    attach_optional_report_fields(
+                        &mut insp_json,
+                        out.ocr_result.as_ref(),
+                        out.metadata.as_ref(),
+                        out.text_layer.as_deref(),
+                        out.clean.as_ref(),
+                    );
                     results.push(serde_json::json!({
                         "input": input.to_string_lossy(),
                         "file_name": file_name_of(input),
@@ -480,6 +485,9 @@ fn run_batch(
             Ok((report, ocr_res, metadata, output_path)) => {
                 succeeded += 1;
                 if cli.format == OutputFormat::Text && !cli.quiet {
+                    if let Some(ref clean) = report.clean {
+                        print_clean_warnings(clean);
+                    }
                     println!(
                         "Done: {} ({}p -> {}p, {} split) -> {}",
                         input.display(),
@@ -496,12 +504,13 @@ fn run_batch(
                     }
                 }
                 let mut entry = split_summary_json(input, &output_path, &report);
-                if let Some(ref ocr) = ocr_res {
-                    entry["ocr"] = ocr.to_json();
-                }
-                if let Some(ref meta) = metadata {
-                    entry["metadata"] = meta.to_json();
-                }
+                attach_optional_report_fields(
+                    &mut entry,
+                    ocr_res.as_ref(),
+                    metadata.as_ref(),
+                    None,
+                    report.clean.as_ref(),
+                );
                 results.push(entry);
             }
             Err(err) => {
@@ -595,62 +604,92 @@ fn embed_and_save(
     Ok(())
 }
 
-/// Best-effort embedded-text presence for dry-run display: splits in-memory
-/// and never fails the inspection (`None` means "not computed").
-fn best_effort_text_layer(input: &Path, options: &SplitOptions) -> Option<Vec<TextLayerPage>> {
-    let raw = std::fs::read(input)
+/// Best-effort embedded-text presence and clean report for dry-run display:
+/// splits in-memory once and never fails the inspection.
+fn best_effort_text_layer_and_clean(
+    input: &Path,
+    options: &SplitOptions,
+) -> (Option<Vec<TextLayerPage>>, Option<CleanReport>) {
+    let Some(raw) = std::fs::read(input)
         .map_err(|source| pdfukei::PdfukeiError::Io {
             path: input.to_path_buf(),
             source,
         })
-        .ok()?;
-    let (doc, report) = split_pdf_bytes(raw, options).ok()?;
-    page_text_presence(&doc, &report.output_layout).ok()
+        .ok()
+    else {
+        return (None, None);
+    };
+    let Ok((doc, report)) = split_pdf_bytes(raw, options) else {
+        return (None, None);
+    };
+    let text_layer = page_text_presence(&doc, &report.output_layout).ok();
+    (text_layer, report.clean)
 }
 
-fn print_inspection(
-    inspection: &pdfukei::preview::PdfInspection,
-    ocr_result: Option<&OcrDocumentResult>,
-    metadata: Option<&MetadataSuggestion>,
-    format: OutputFormat,
-    quiet: bool,
+fn print_clean_warnings(clean: &CleanReport) {
+    for w in &clean.warnings {
+        eprintln!("{w}");
+    }
+}
+
+fn attach_optional_report_fields(
+    target: &mut serde_json::Value,
+    ocr: Option<&OcrDocumentResult>,
+    meta: Option<&MetadataSuggestion>,
     text_layer: Option<&[TextLayerPage]>,
+    clean: Option<&CleanReport>,
 ) {
+    if let Some(ocr) = ocr {
+        target["ocr"] = ocr.to_json();
+    }
+    if let Some(meta) = meta {
+        target["metadata"] = meta.to_json();
+    }
+    if let Some(pages) = text_layer {
+        target["text_layer"] = pdfukei::preview::text_layer_summary_to_json(pages);
+    }
+    if let Some(clean) = clean {
+        target["clean"] = clean.summary.to_json();
+    }
+}
+
+fn print_inspection(out: &BatchDryRunOutcome, format: OutputFormat, quiet: bool) {
     match format {
         OutputFormat::Json => {
-            let mut v = pdfukei::preview::inspection_to_json(inspection);
-            if let Some(ocr) = ocr_result {
-                v["ocr"] = ocr.to_json();
-            }
-            if let Some(meta) = metadata {
-                v["metadata"] = meta.to_json();
-            }
-            if let Some(pages) = text_layer {
-                v["text_layer"] = pdfukei::preview::text_layer_summary_to_json(pages);
-            }
+            let mut v = pdfukei::preview::inspection_to_json(&out.inspection);
+            attach_optional_report_fields(
+                &mut v,
+                out.ocr_result.as_ref(),
+                out.metadata.as_ref(),
+                out.text_layer.as_deref(),
+                out.clean.as_ref(),
+            );
             println!("{v}");
         }
         OutputFormat::Text => {
             if !quiet {
-                println!("Direction: {}", inspection.direction_reason);
-                for det in &inspection.pages {
+                if let Some(ref clean) = out.clean {
+                    print_clean_warnings(clean);
+                }
+                println!("Direction: {}", out.inspection.direction_reason);
+                for det in &out.inspection.pages {
                     println!("{}", det.log_line);
                 }
-                if let Some(ocr) = ocr_result {
+                if let Some(ref ocr) = out.ocr_result {
                     print_ocr_text_summary(ocr);
                 }
-                if let Some(pages) = text_layer {
+                if let Some(ref pages) = out.text_layer {
                     print_text_layer_summary(pages);
                 }
-                if let Some(meta) = metadata {
+                if let Some(ref meta) = out.metadata {
                     print_metadata_summary(meta);
                 }
                 println!(
                     "Would process: {} input page(s) -> {} output page(s) ({} spread(s) split, order={})",
-                    inspection.input_pages,
-                    inspection.output_pages,
-                    inspection.split_count,
-                    if inspection.effective_rtl {
+                    out.inspection.input_pages,
+                    out.inspection.output_pages,
+                    out.inspection.split_count,
+                    if out.inspection.effective_rtl {
                         "RTL"
                     } else {
                         "LTR"
