@@ -7,11 +7,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-#[allow(dead_code)]
-#[path = "common_ocr_model.rs"]
-mod common_ocr_model;
-
-use common_ocr_model::build_spread_scan_pdf;
+use crate::common::ocr_model::build_spread_scan_pdf;
 use image::{DynamicImage, RgbImage};
 use pdfukei::ocr::OcrBackend;
 use pdfukei::ocr::model_store::OcrModelSource;

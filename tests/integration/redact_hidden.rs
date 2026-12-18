@@ -406,7 +406,7 @@ fn assert_jpeg_hidden_blocks_removed(original: &[u8], redacted: &[u8]) {
 
 #[test]
 fn jpeg_baseline_gray_zeros_hidden_blocks_and_reencodes_boundary() {
-    let original = include_bytes!("fixtures/redact_gray.jpg").to_vec();
+    let original = include_bytes!("../fixtures/redact_gray.jpg").to_vec();
     let image = build_jpeg_image(original.clone(), W, H, "DeviceGray");
     let (pdf, old_image_id) = build_pdf(image);
     let (doc, _) = split_pdf_bytes(pdf, &left_only(true)).unwrap();
@@ -424,7 +424,7 @@ fn jpeg_baseline_gray_zeros_hidden_blocks_and_reencodes_boundary() {
 
 #[test]
 fn jpeg_baseline_color_420_zeros_hidden_blocks_and_reencodes_boundary() {
-    let original = include_bytes!("fixtures/redact_color_420.jpg").to_vec();
+    let original = include_bytes!("../fixtures/redact_color_420.jpg").to_vec();
     let image = build_jpeg_image(original.clone(), W, H, "DeviceRGB");
     let (pdf, _) = build_pdf(image);
     let (doc, _) = split_pdf_bytes(pdf, &left_only(true)).unwrap();
@@ -1001,7 +1001,7 @@ fn nested_old_resource_objects_are_removed_from_xref() {
 
 #[test]
 fn jpeg_dimension_mismatch_is_rejected() {
-    let original = include_bytes!("fixtures/redact_gray.jpg").to_vec();
+    let original = include_bytes!("../fixtures/redact_gray.jpg").to_vec();
     let image = build_jpeg_image(original, W, H, "DeviceGray");
     let mut image = image;
     image.dict.set("Width", (W + 1) as i64);
@@ -1016,7 +1016,7 @@ fn jpeg_dimension_mismatch_is_rejected() {
 
 #[test]
 fn jpeg_metadata_segments_are_stripped() {
-    let original = include_bytes!("fixtures/redact_gray.jpg").to_vec();
+    let original = include_bytes!("../fixtures/redact_gray.jpg").to_vec();
     let payload = b"hidden-preview";
     let mut with_meta = vec![0xFF, 0xD8, 0xFF, 0xFE];
     with_meta.extend_from_slice(&((2 + payload.len()) as u16).to_be_bytes());
@@ -1171,7 +1171,7 @@ fn ccitt_image_rejects_huge_dimensions_before_allocation() {
 
 #[test]
 fn jpeg_image_rejects_huge_pdf_dictionary_dimensions() {
-    let original = include_bytes!("fixtures/redact_gray.jpg").to_vec();
+    let original = include_bytes!("../fixtures/redact_gray.jpg").to_vec();
     let mut image = build_jpeg_image(original, W, H, "DeviceGray");
     image.dict.set("Width", i64::MAX);
     let (pdf, _) = build_pdf(image);

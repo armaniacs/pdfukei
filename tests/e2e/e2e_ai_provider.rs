@@ -6,11 +6,9 @@
 //! `auto` never touching the network, and usage errors.
 
 use std::io::{Read, Write};
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, Stream, dictionary};
@@ -28,65 +26,71 @@ fn serve_canned(
     count: usize,
     status: u16,
     payload: String,
-) -> (String, SeenRequests, std::thread::JoinHandle<()>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let base_url = format!("http://{}", listener.local_addr().unwrap());
+) -> (
+    String,
+    SeenRequests,
+    crate::common::test_server::TestTcpServer,
+) {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let seen_thread = Arc::clone(&seen);
-    let handle = std::thread::spawn(move || {
-        listener.set_nonblocking(false).ok();
-        for _ in 0..count {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(10)))
-                .unwrap();
-            let mut raw = Vec::new();
-            let mut buf = [0u8; 4096];
-            loop {
-                let n = stream.read(&mut buf).unwrap();
-                raw.extend_from_slice(&buf[..n]);
-                if raw.windows(4).any(|w| w == b"\r\n\r\n") {
-                    break;
-                }
+    let server = crate::common::test_server::TestTcpServer::spawn(count, move |mut stream| {
+        let mut raw = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            let Ok(n) = stream.read(&mut buf) else {
+                return;
+            };
+            if n == 0 {
+                return;
             }
-            let header_end = raw
-                .windows(4)
-                .position(|w| w == b"\r\n\r\n")
-                .map(|i| i + 4)
-                .unwrap();
-            let head = String::from_utf8_lossy(&raw[..header_end]).into_owned();
-            let mut lines = head.lines();
-            let request_line = lines.next().unwrap_or("").to_string();
-            let mut headers = Vec::new();
-            let mut content_length = 0usize;
-            for line in lines {
-                if let Some((name, value)) = line.split_once(':') {
-                    if name.eq_ignore_ascii_case("content-length") {
-                        content_length = value.trim().parse().unwrap_or(0);
-                    }
-                    headers.push((name.trim().to_string(), value.trim().to_string()));
-                }
+            raw.extend_from_slice(&buf[..n]);
+            if raw.windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
             }
-            let mut body = raw[header_end..].to_vec();
-            while body.len() < content_length {
-                let n = stream.read(&mut buf).unwrap();
-                body.extend_from_slice(&buf[..n]);
-            }
-            seen_thread.lock().unwrap().push((
-                request_line,
-                headers,
-                String::from_utf8_lossy(&body).into_owned(),
-            ));
-            let reason = if status == 200 { "OK" } else { "Error" };
-            let response = format!(
-                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
-                payload.len()
-            );
-            stream.write_all(response.as_bytes()).unwrap();
-            stream.flush().unwrap();
         }
+        let header_end = raw
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .map(|i| i + 4)
+            .unwrap();
+        let head = String::from_utf8_lossy(&raw[..header_end]).into_owned();
+        let mut lines = head.lines();
+        let request_line = lines.next().unwrap_or("").to_string();
+        let mut headers = Vec::new();
+        let mut content_length = 0usize;
+        for line in lines {
+            if let Some((name, value)) = line.split_once(':') {
+                if name.eq_ignore_ascii_case("content-length") {
+                    content_length = value.trim().parse().unwrap_or(0);
+                }
+                headers.push((name.trim().to_string(), value.trim().to_string()));
+            }
+        }
+        let mut body = raw[header_end..].to_vec();
+        while body.len() < content_length {
+            let Ok(n) = stream.read(&mut buf) else {
+                return;
+            };
+            if n == 0 {
+                break;
+            }
+            body.extend_from_slice(&buf[..n]);
+        }
+        seen_thread.lock().unwrap().push((
+            request_line,
+            headers,
+            String::from_utf8_lossy(&body).into_owned(),
+        ));
+        let reason = if status == 200 { "OK" } else { "Error" };
+        let response = format!(
+            "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            payload.len()
+        );
+        let _ = stream.write_all(response.as_bytes());
+        let _ = stream.flush();
     });
-    (base_url, seen, handle)
+    let base_url = format!("http://{}", server.addr());
+    (base_url, seen, server)
 }
 
 fn suggestion_payload(filename: &str, category: &str, summary: &str) -> String {

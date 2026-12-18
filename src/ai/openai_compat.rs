@@ -986,8 +986,7 @@ fn serve_canned(
             .unwrap()
             .push((request_line, headers, body));
         let seen_now = seen_thread.lock().unwrap();
-        let (status, payload) =
-            responder(&seen_now.last().unwrap().2, &seen_now.last().unwrap().1);
+        let (status, payload) = responder(&seen_now.last().unwrap().2, &seen_now.last().unwrap().1);
         drop(seen_now);
         let reason = if status == 200 { "OK" } else { "Error" };
         let response = format!(

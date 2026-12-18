@@ -12,10 +12,7 @@ use pdfukei::clean::{CleanMode, ColorClass};
 use pdfukei::geometry::{PdfRect, Rotation};
 use pdfukei::splitter::{SplitOptions, split_pdf_bytes};
 
-#[path = "common_ocr_model.rs"]
-mod common_ocr_model;
-
-use common_ocr_model::{build_spread_scan_pdf, write_synthetic_ppocrv6_dir};
+use crate::common::ocr_model::{build_spread_scan_pdf, write_synthetic_ppocrv6_dir};
 
 fn pdfukei_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_pdfukei"))
@@ -940,7 +937,7 @@ fn blank_page_pdf(w_pt: f64, h_pt: f64) -> Vec<u8> {
 
 #[test]
 fn huge_mediabox_page_render_is_capped_at_4200px() {
-    let input = blank_page_pdf(100_000.0, 100_000.0);
+    let input = blank_page_pdf(100_000.0, 10_000.0);
     let mut opts = SplitOptions::default();
     opts.clean.whiten = true;
     opts.clean.dpi = 300.0;
@@ -949,13 +946,10 @@ fn huge_mediabox_page_render_is_capped_at_4200px() {
     let img = page_first_image(&doc, page_id);
     let width = img.dict.get(b"Width").unwrap().as_i64().unwrap();
     let height = img.dict.get(b"Height").unwrap().as_i64().unwrap();
-    assert!(
-        width > 0 && width <= 4200,
-        "huge page width must be capped: {width}"
-    );
+    assert_eq!(width, 4200, "huge page long side must be capped at 4200px");
     assert!(
         height > 0 && height <= 4200,
-        "huge page height must be capped: {height}"
+        "huge page short side must be valid: {height}"
     );
 }
 

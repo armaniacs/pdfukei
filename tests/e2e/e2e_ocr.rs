@@ -7,10 +7,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-#[path = "common_ocr_model.rs"]
-mod common_ocr_model;
-
-use common_ocr_model::{build_spread_scan_pdf, write_synthetic_ppocrv6_dir};
+use crate::common::ocr_model::{build_spread_scan_pdf, write_synthetic_ppocrv6_dir};
 
 fn pdfukei_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_pdfukei"))
