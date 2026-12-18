@@ -590,6 +590,11 @@ pub fn analyze_document(
     })
 }
 
+/// Long-side pixel cap for the detector's visual pass. Normal pages render at
+/// 1px/pt; only pathologically large `/MediaBox` pages are downscaled so the
+/// renderer never allocates or addresses out-of-range pixel coordinates.
+const MAX_VISUAL_RENDER_DIM_PX: f32 = 2048.0;
+
 struct VisualRenderContext<'a> {
     pdf: Option<&'a Pdf>,
     interpreter: InterpreterSettings,
@@ -608,7 +613,25 @@ impl<'a> VisualRenderContext<'a> {
         let page = pages
             .get(idx)
             .ok_or_else(|| format!("page index {idx} out of range"))?;
-        let pixmap = render(page, cache, &self.interpreter, &self.render, &self.pixmap);
+        let (w_pt, h_pt) = page.render_dimensions();
+        let max_side = w_pt.max(h_pt);
+        let pixmap_settings = if max_side.is_finite() && max_side > MAX_VISUAL_RENDER_DIM_PX {
+            let scale = (MAX_VISUAL_RENDER_DIM_PX / max_side).max(1.0 / max_side);
+            PixmapSettings {
+                x_scale: self.pixmap.x_scale * scale,
+                y_scale: self.pixmap.y_scale * scale,
+                ..self.pixmap
+            }
+        } else {
+            self.pixmap
+        };
+        let pixmap = render(
+            page,
+            cache,
+            &self.interpreter,
+            &self.render,
+            &pixmap_settings,
+        );
         let width = pixmap.width() as usize;
         let height = pixmap.height() as usize;
         let gray = rgba_premul_to_grayscale_on_white(pixmap.data_as_u8_slice());

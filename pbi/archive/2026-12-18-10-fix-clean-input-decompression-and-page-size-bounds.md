@@ -37,12 +37,12 @@ Scenario: 非有限・非正のページ寸法を安全に拒否する
 
 ## 受け入れ基準
 
-- [ ] `src/clean/compose.rs` の `collect_page_content_bytes` / `decode_stream` が `decompressed_content_with_limit` 等で展開サイズ上限（`src/redact/` と同様の定数、例: 512 MiB）を適用し、超過時は理由付きエラーを返す（無制限の `decompressed_content()` を残さない）
-- [ ] Layer 2（`src/clean/enhance.rs`）の描画スケール計算が、極端に大きいページでも描画長辺を `MAX_RENDER_LONG_SIDE_PX`（4200px）以下に確実に抑える（`scale >= 0.25` や `target_dpi >= 18` の下限で上限を突破しない）
-- [ ] Layer 1 解析（`src/clean/compose.rs` の 150 DPI 解析）も極端に大きいページで解析長辺を `MAX_ANALYSIS_DIM_PX`（2048px）以下に抑える
-- [ ] ページの幅・高さが非有限・0 以下の場合に明示的な `PdfukeiError::PdfStructure` 等で拒否し、panic しない
-- [ ] 上限超過・巨大 MediaBox・不正寸法の自動テスト（単体 + 統合/E2E）が追加されている
-- [ ] `CHANGELOG.md` にセキュリティ/堅牢性修正を記載し、`RUSTC_WRAPPER="" make ci` が全パスする
+- [x] `src/clean/compose.rs` の `collect_page_content_bytes` / `decode_stream` が `decompressed_content_with_limit` 等で展開サイズ上限（`src/redact/` と同様の定数、例: 512 MiB）を適用し、超過時は理由付きエラーを返す（無制限の `decompressed_content()` を残さない）
+- [x] Layer 2（`src/clean/enhance.rs`）の描画スケール計算が、極端に大きいページでも描画長辺を `MAX_RENDER_LONG_SIDE_PX`（4200px）以下に確実に抑える（`scale >= 0.25` や `target_dpi >= 18` の下限で上限を突破しない）
+- [x] Layer 1 解析（`src/clean/compose.rs` の 150 DPI 解析）も極端に大きいページで解析長辺を `MAX_ANALYSIS_DIM_PX`（2048px）以下に抑える
+- [x] ページの幅・高さが非有限・0 以下の場合に明示的な `PdfukeiError::PdfStructure` 等で拒否し、panic しない
+- [x] 上限超過・巨大 MediaBox・不正寸法の自動テスト（単体 + 統合/E2E）が追加されている
+- [x] `CHANGELOG.md` にセキュリティ/堅牢性修正を記載し、`RUSTC_WRAPPER="" make ci` が全パスする
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -103,9 +103,9 @@ grep -n "decompressed_content_with_limit\|MAX_DECOMPRESSED_BYTES" src/redact/mod
 
 ## Definition of Done
 
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `RUSTC_WRAPPER="" make ci` が通る
-- [ ] コードレビュー完了
-- [ ] リファクタリング完了（グリーン後）
-- [ ] ドキュメント更新済み（`CHANGELOG.md`、必要ならセキュリティ注意点）
+- [x] 全BDDシナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `RUSTC_WRAPPER="" make ci` が通る
+- [x] コードレビュー完了
+- [x] リファクタリング完了（グリーン後）
+- [x] ドキュメント更新済み（`CHANGELOG.md`、必要ならセキュリティ注意点）

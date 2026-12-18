@@ -28,6 +28,8 @@ pub(crate) type Affine2D = [f64; 6];
 const ANALYSIS_DPI: f32 = 150.0;
 const MAX_ANALYSIS_DIM_PX: f32 = 2048.0;
 const SKEW_APPLY_MIN_ABS_DEG: f64 = 0.20;
+/// Upper bound for a single decompressed page content stream (memory/DoS guard).
+const MAX_DECOMPRESSED_PAGE_BYTES: usize = 512 * 1024 * 1024;
 
 const A4_PORTRAIT_PT: (f64, f64) = (595.0, 842.0);
 const B5_PORTRAIT_PT: (f64, f64) = (516.0, 729.0);
@@ -458,11 +460,7 @@ fn analyze_rendered_page<'a>(
     let (disp_w, disp_h) = page.render_dimensions();
     let base_scale = ANALYSIS_DPI / 72.0;
     let max_side = disp_w.max(disp_h);
-    let scale = if max_side > 0.0 && max_side * base_scale > MAX_ANALYSIS_DIM_PX {
-        (MAX_ANALYSIS_DIM_PX / max_side).max(0.25)
-    } else {
-        base_scale
-    };
+    let scale = analysis_render_scale(max_side, base_scale);
     let effective_dpi = f64::from(scale) * 72.0;
 
     let pixmap = render(
@@ -498,6 +496,16 @@ fn analyze_rendered_page<'a>(
         plan.content_box = detect_content_box(&analysis_img, w, h, effective_dpi);
     }
     Ok(())
+}
+
+fn analysis_render_scale(max_side_pt: f32, base_scale: f32) -> f32 {
+    let max_side_pt = f64::from(max_side_pt);
+    if !max_side_pt.is_finite() || max_side_pt <= 0.0 {
+        return base_scale;
+    }
+    let cap = (f64::from(MAX_ANALYSIS_DIM_PX) / max_side_pt).min(f64::from(base_scale));
+    let at_least_one_px = (1.0 / max_side_pt).min(f64::from(base_scale));
+    cap.max(at_least_one_px) as f32
 }
 
 fn unified_target_size(plans: &[PlannedPage], mode: MarginMode) -> (f64, f64) {
@@ -578,11 +586,24 @@ fn collect_page_content_bytes(doc: &Document, page_dict: &Dictionary) -> Result<
 }
 
 fn decode_stream(stream: &Stream) -> Result<Vec<u8>> {
+    decode_stream_with_limit(stream, MAX_DECOMPRESSED_PAGE_BYTES)
+}
+
+fn decode_stream_with_limit(stream: &Stream, max_bytes: usize) -> Result<Vec<u8>> {
     if stream.dict.has(b"Filter") {
         stream
-            .decompressed_content()
-            .map_err(|e| PdfukeiError::PdfStructure(format!("Failed to decode page stream: {e}")))
+            .decompressed_content_with_limit(max_bytes)
+            .map_err(|e| {
+                PdfukeiError::PdfStructure(format!(
+                    "Failed to decode page stream (limit {max_bytes} bytes): {e}"
+                ))
+            })
     } else {
+        if stream.content.len() > max_bytes {
+            return Err(PdfukeiError::PdfStructure(format!(
+                "Page content stream exceeds limit ({max_bytes} bytes)"
+            )));
+        }
         Ok(stream.content.clone())
     }
 }
@@ -746,6 +767,32 @@ mod tests {
         let p3 = affine_apply(mp, p2.0, p2.1);
         let pc = affine_apply(combined, 100.0, 200.0);
         assert!((pc.0 - p3.0).abs() < 1e-6 && (pc.1 - p3.1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn decode_stream_with_limit_rejects_expansion_beyond_limit() {
+        let mut stream = Stream::new(lopdf::Dictionary::new(), vec![0u8; 128]);
+        stream.compress().unwrap();
+        assert!(decode_stream_with_limit(&stream, 64).is_err());
+        assert_eq!(decode_stream_with_limit(&stream, 128).unwrap().len(), 128);
+
+        let raw = Stream::new(lopdf::Dictionary::new(), vec![1u8; 32]);
+        assert!(decode_stream_with_limit(&raw, 16).is_err());
+        assert_eq!(decode_stream_with_limit(&raw, 32).unwrap().len(), 32);
+    }
+
+    #[test]
+    fn analysis_render_scale_enforces_long_side_cap_for_huge_pages() {
+        let base = ANALYSIS_DPI / 72.0;
+        let huge_pt = 100_000.0f32;
+        let scale = analysis_render_scale(huge_pt, base);
+        assert!(
+            huge_pt * scale <= MAX_ANALYSIS_DIM_PX + 1e-3,
+            "analysis long side exceeds cap: {}",
+            huge_pt * scale
+        );
+        // Normal pages keep the 150 DPI base scale.
+        assert_eq!(analysis_render_scale(842.0, base), base);
     }
 
     #[test]

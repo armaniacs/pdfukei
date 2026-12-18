@@ -199,6 +199,16 @@ pub(crate) fn load_and_analyze(
     for (page_num, page_id) in page_map {
         let info = resolve_page_info(&doc, page_num as usize, page_id)?;
         let (display_width, display_height) = info.effective_box.display_size(info.rotation);
+        if !display_width.is_finite()
+            || !display_height.is_finite()
+            || display_width <= 0.0
+            || display_height <= 0.0
+        {
+            return Err(PdfukeiError::PdfStructure(format!(
+                "Page {} has invalid display dimensions ({} x {})",
+                info.page_number, display_width, display_height
+            )));
+        }
         metrics.push(PageMetrics {
             page_number: info.page_number,
             display_width,

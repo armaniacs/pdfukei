@@ -138,7 +138,7 @@ fn apply_layer2_pages(
         let max_side_pt = disp_w.max(disp_h);
         let native_dpi = estimate_native_dpi(doc, page_id, max_side_pt);
         let target_dpi = effective_target_dpi(f64::from(clean.dpi), native_dpi, max_side_pt);
-        let scale = render_scale(target_dpi);
+        let scale = render_scale(target_dpi, max_side_pt);
 
         let page = pages.get(idx).ok_or(PdfukeiError::PageOutOfRange {
             page: idx + 1,
@@ -279,9 +279,15 @@ pub(crate) fn effective_target_dpi(
 }
 
 /// Convert a target DPI into a hayro render scale, bounded by the `--clean-dpi`
-/// contract maximum (600 DPI) rather than an arbitrary 4.0x (288 DPI) cap.
-fn render_scale(target_dpi: f64) -> f32 {
-    (target_dpi / 72.0).clamp(0.25, MAX_CLEAN_DPI / 72.0) as f32
+/// contract maximum (600 DPI) and, more importantly, by the long-side pixel cap.
+/// A small minimum scale (1px) is preserved for pathological MediaBox values.
+fn render_scale(target_dpi: f64, max_side_pt: f64) -> f32 {
+    let base = (target_dpi / 72.0).clamp(0.25, MAX_CLEAN_DPI / 72.0);
+    if !max_side_pt.is_finite() || max_side_pt <= 0.0 {
+        return base as f32;
+    }
+    let cap = (MAX_RENDER_LONG_SIDE_PX / max_side_pt).max(1.0 / max_side_pt);
+    base.min(cap) as f32
 }
 
 fn estimate_native_dpi(doc: &Document, page_id: ObjectId, max_side_pt: f64) -> Option<f64> {
@@ -1009,11 +1015,23 @@ mod tests {
     }
 
     #[test]
-    fn render_scale_covers_300_and_600_dpi_contract() {
-        assert!((render_scale(300.0) - 300.0f32 / 72.0).abs() < 1e-5);
-        assert!((render_scale(600.0) - 600.0f32 / 72.0).abs() < 1e-5);
-        assert!((render_scale(900.0) - 600.0f32 / 72.0).abs() < 1e-5);
-        assert!((render_scale(72.0) - 1.0).abs() < 1e-5);
+    fn render_scale_covers_300_and_600_dpi_contract_and_caps_long_side() {
+        // 300pt page: 600 DPI is 2500px, safely inside the 4200px cap.
+        let norm = 300.0f64;
+        assert!((render_scale(300.0, norm) - 300.0f32 / 72.0).abs() < 1e-5);
+        assert!((render_scale(600.0, norm) - 600.0f32 / 72.0).abs() < 1e-5);
+        assert!((render_scale(900.0, norm) - 600.0f32 / 72.0).abs() < 1e-5);
+        assert!((render_scale(72.0, norm) - 1.0).abs() < 1e-5);
+        // Pathological huge MediaBox cannot bypass the 4200px long-side cap.
+        let huge_pt = 100_000.0f64;
+        let s = f64::from(render_scale(300.0, huge_pt));
+        assert!(
+            huge_pt * s <= 4200.0 + 1e-3,
+            "rendered long side exceeds cap: {}",
+            huge_pt * s
+        );
+        let s = f64::from(render_scale(18.0, 1.0e9));
+        assert!(1.0e9 * s <= 4200.0 + 1e-3);
     }
 
     #[test]
