@@ -656,6 +656,11 @@ impl SpeculativeManager {
         output_page_number: usize,
         max_width: f32,
     ) -> Option<Result<RenderedPreview>> {
+        if output_page_number == 0 {
+            return Some(Err(PdfukeiError::ZeroPageNumber {
+                flag: "output_page_number",
+            }));
+        }
         let mut bytes = Vec::new();
         {
             let mut inner = self.lock_inner();
