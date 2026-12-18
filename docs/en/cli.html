@@ -173,7 +173,7 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <tr>
 <td><code>--redact-hidden</code></td>
 <td><code>false</code></td>
-<td>Remove hidden-side image data from pages kept as left-only/right-only. Uses lossless re-encoding (JPEG boundary blocks are re-encoded lossily); unsupported image formats/placement/existing text layers/annotations fail with a reason</td>
+<td>Remove hidden-side image data from pages kept as left-only/right-only. Uses lossless re-encoding (JPEG boundary blocks are re-encoded lossily) and removes page /Thumb and /Metadata. Unsupported formats (progressive/CMYK JPEG, JPEG 2000, JBIG2, CCITT G3), placement, existing text layers (including OCR transparent text), and annotations fail with a reason</td>
 </tr>
 <tr>
 <td><code>--auto-rotate</code></td>

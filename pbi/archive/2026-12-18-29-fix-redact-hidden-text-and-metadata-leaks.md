@@ -42,13 +42,13 @@ Scenario: 注釈や既存テキストなど未対応の残留経路は成功扱�
 
 ## 受け入れ基準
 
-- [ ] OCR 透明テキスト付きページに対して、非表示側テキストを除去するか、透明テキストの存在を検出して理由付き fail-closed にする（どちらを採るか実装前に決定し記録する）
-- [ ] ページ `/Metadata` を除去して到達不能オブジェクトも掃除する、または非対応として理由付き fail-closed にする（どちらを採るか決定し記録する）
-- [ ] 非表示側の画像・テキスト・メタデータが出力 PDF の画像/テキスト抽出経路から取得できないことを合成 PDF で検証する
-- [ ] `--redact-hidden` なしの出力がバイト単位で不変である回帰テストを維持する
-- [ ] 既存の `tests/redact_hidden*.rs` と `make ci` がパスする
-- [ ] `README.md` / `docs/cli.html` / `docs/en/cli.html` / `CHANGELOG.md` に挙動（除去 or fail-closed）を明記する
-- [ ] 最終ゲート `RUSTC_WRAPPER="" make ci` がパスする
+- [x] OCR 透明テキスト付きページに対して、非表示側テキストを除去するか、透明テキストの存在を検出して理由付き fail-closed にする（どちらを採るか実装前に決定し記録する）
+- [x] ページ `/Metadata` を除去して到達不能オブジェクトも掃除する、または非対応として理由付き fail-closed にする（どちらを採るか決定し記録する）
+- [x] 非表示側の画像・テキスト・メタデータが出力 PDF の画像/テキスト抽出経路から取得できないことを合成 PDF で検証する
+- [x] `--redact-hidden` なしの出力がバイト単位で不変である回帰テストを維持する
+- [x] 既存の `tests/redact_hidden*.rs` と `make ci` がパスする
+- [x] `README.md` / `docs/cli.html` / `docs/en/cli.html` / `CHANGELOG.md` に挙動（除去 or fail-closed）を明記する
+- [x] 最終ゲート `RUSTC_WRAPPER="" make ci` がパスする
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -78,6 +78,12 @@ Scenario: 注釈や既存テキストなど未対応の残留経路は成功扱�
 - fail-closed を選ぶ場合も、エラーメッセージにページ・理由を含め、既存のエラー二重ラップを避ける。
 - `/Metadata` はページだけでなく文書カタログの XMP に情報がある場合もあり得るため、対象外範囲を明記する。
 
+## 裁定・実装結果（2026-12-18）
+
+- **OCR 透明テキスト等のテキスト演算子**: 非表示側だけを安全に除去する座標・Form 変換の検証コストが高いため、既存の fail-closed を明示強化する方針を採った。`src/redact/raster.rs` のエラーメッセージに OCR 透明テキストを含む旨を明記し、透明テキスト付きページがページ番号と理由付きでエラーになることを `tests/redact_hidden_slice3.rs` で固定した。
+- **ページ `/Metadata`**: ページ辞書の `/Metadata` 参照を除去し、到達性走査で旧メタデータオブジェクトも削除する方針を採った。`--redact-hidden` なしではメタデータが保持される回帰テストも追加した。
+- 文書カタログ全体の XMP メタデータはページ非表示側の情報とは限らないため、本 PBI の対象外として既存挙動を維持する。
+
 ## 実装者向け注記
 
 ### Phase 0 確認コマンド例
@@ -103,8 +109,8 @@ grep -n "reachable_objects\|before.difference\|candidates" src/redact/mod.rs src
 
 ## Definition of Done
 
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] 残留経路のテストカバレッジが基準を満たす（E2E/統合/単体）
-- [ ] `RUSTC_WRAPPER="" make ci` が通る
-- [ ] コードレビュー完了
-- [ ] ドキュメント・CHANGELOG 更新済み
+- [x] 全BDDシナリオが自動テストとして実装されパスする
+- [x] 残留経路のテストカバレッジが基準を満たす（E2E/統合/単体）
+- [x] `RUSTC_WRAPPER="" make ci` が通る
+- [x] コードレビュー完了
+- [x] ドキュメント・CHANGELOG 更新済み

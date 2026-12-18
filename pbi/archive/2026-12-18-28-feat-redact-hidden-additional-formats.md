@@ -45,13 +45,13 @@ Scenario: 技術検証結果が MSRV・依存・純 Rust 制約とともに記�
 
 ## 受け入れ基準
 
-- [ ] `pbi/` に追加形式の技術検証メモを作成し、JPEG progressive / JPEG 2000 / JBIG2 / CCITT G3 / CMYK・16bit・Indexed の対応可否・候補クレートまたは実装方針・MSRV・ライセンス・Effort を明記する
-- [ ] 対応可能と裁定した形式・色空間は `--redact-hidden` で可逆除去でき、可視側ピクセル一致・非表示側画素除去のテストを追加する
-- [ ] 非対応と裁定した形式は、ページ・画像・形式・理由を含む明示エラーで fail-closed し、成功扱いにならない回帰テストを追加する
-- [ ] 純 Rust・外部 PDF ライブラリ禁止・既存の JPEG 境界ブロック例外以外の非可逆再エンコード禁止を維持する
-- [ ] `--redact-hidden` なしの経路はバイト単位で不変のままである
-- [ ] `README.md` / `docs/cli.html` / `docs/en/cli.html` / `CHANGELOG.md` の対応形式記述を最新化する
-- [ ] 最終ゲート `RUSTC_WRAPPER="" make ci` がパスする
+- [x] `pbi/` に追加形式の技術検証メモを作成し、JPEG progressive / JPEG 2000 / JBIG2 / CCITT G3 / CMYK・16bit・Indexed の対応可否・候補クレートまたは実装方針・MSRV・ライセンス・Effort を明記する
+- [x] 対応可能と裁定した形式・色空間は `--redact-hidden` で可逆除去でき、可視側ピクセル一致・非表示側画素除去のテストを追加する
+- [x] 非対応と裁定した形式は、ページ・画像・形式・理由を含む明示エラーで fail-closed し、成功扱いにならない回帰テストを追加する
+- [x] 純 Rust・外部 PDF ライブラリ禁止・既存の JPEG 境界ブロック例外以外の非可逆再エンコード禁止を維持する
+- [x] `--redact-hidden` なしの経路はバイト単位で不変のままである
+- [x] `README.md` / `docs/cli.html` / `docs/en/cli.html` / `CHANGELOG.md` の対応形式記述を最新化する
+- [x] 最終ゲート `RUSTC_WRAPPER="" make ci` がパスする
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -81,6 +81,13 @@ Scenario: 技術検証結果が MSRV・依存・純 Rust 制約とともに記�
 - JPEG performance は baseline 既存の境界ブロック再エンコード例外のみ許可し、progressive を非可逆再エンコードで対応する場合は方針を明記して別途判断する。
 - MSRV を引き上げる判断が必要な場合は `Cargo.toml` の `rust-version` と CI の Rust バージョン、ドキュメントを同時更新する。
 
+## 実装結果（2026-12-18）
+
+- 技術検証メモ: [2026-12-18-28-redact-hidden-formats-verification.md](2026-12-18-28-redact-hidden-formats-verification.md)
+- Generic の CMYK / 16bit Gray / Indexed を可逆除去テストで固定した。
+- progressive JPEG・4コンポーネント CMYK JPEG（`src/redact/jpeg.rs` でコンポーネント数検証を追加）・JPEG 2000・JBIG2・CCITT G3 は理由付き fail-closed をテストで固定した。
+- 新規依存・MSRV 変更なし。
+
 ## 実装者向け注記
 
 ### Phase 0 確認コマンド例
@@ -107,8 +114,8 @@ grep -rn "progressive\|JPEG 2000\|JBIG2\|CCITT G3\|Indexed" tests/redact_hidden*
 
 ## Definition of Done
 
-- [ ] 全BDDシナリオが自動テストまたは調査記録として満たされる
-- [ ] 対応形式のテスト・非対応形式の fail-closed テストが追加されパスする
-- [ ] `RUSTC_WRAPPER="" make ci` が通る
-- [ ] コードレビュー完了
-- [ ] ドキュメント・CHANGELOG 更新済み
+- [x] 全BDDシナリオが自動テストまたは調査記録として満たされる
+- [x] 対応形式のテスト・非対応形式の fail-closed テストが追加されパスする
+- [x] `RUSTC_WRAPPER="" make ci` が通る
+- [x] コードレビュー完了
+- [x] ドキュメント・CHANGELOG 更新済み

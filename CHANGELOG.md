@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--redact-hidden` と GUI の「左のみ／右のみで外した側の画像データを除去」を追加。`--left-pages` / `--right-pages` や白紙片面の自動削除で外した側の画像データを出力 PDF から除去する（既定オフ）。Flate / CCITT G4 / JPEG baseline（ページ全体の単一画像と SMask/Mask）に対応し、未対応の形式・配置・既存テキスト層・注釈は成功扱いにせず理由つきエラーにする
 
 ### Fixed
+- `--redact-hidden` の対応形式を検証メモに明文化し、generic 画像の CMYK / 16bit Gray / Indexed を可逆除去テストで固定した。progressive JPEG・4コンポーネント CMYK JPEG・JPEG 2000・JBIG2・CCITT G3 は理由付き fail-closed にするようエラーを明示化した
+- `--redact-hidden` がページの `/Thumb` に加えて `/Metadata` も除去し、到達性走査で旧メタデータオブジェクトを掃除するようにした。OCR 透明テキストを含む既存テキスト演算子は非表示側テキスト除去に未対応である旨を明示し、理由付き fail-closed を維持・テストで固定した
 - `--redact-hidden` を部分描画・ページ外はみ出し・複数画像・タイル・CCITT ステンシル・鏡像/90°配置・Flate インライン画像へ拡張し、共有 XObject はページごとに独立複製するようにした。CCITT の右側 crop / 回転後行 crop で crop 済み行をエンコードへ渡していなかった既存バグを修正し、抽出不能なインライン CCITT 等は理由付きで fail-closed にする
 - preview の text-layer 要約で Layer 2 有効＋`--redact-hidden` 時に splitter と同じ「Layer 2 が物理置換するページは Step 2 redaction をスキップする」条件を使うように修正し、検査結果と本体出力の判断差を解消した
 - 入力解析（向き補正・`analyze_document`）と `--redact-hidden` の redaction ページループへ協調キャンセルを伝播し、ページ境界で `CleanCancelled` を返すようにした（`analyze_document_with_cancel` / `redact_pages_with_cancel` を追加し既存 API は互換ラッパー維持）
