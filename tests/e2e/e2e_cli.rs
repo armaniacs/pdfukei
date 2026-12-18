@@ -1207,3 +1207,80 @@ fn e2e_cli_content_box_and_no_clean_pages_overrides() {
         assert!(!bad_out.exists());
     }
 }
+
+#[test]
+fn cli_dewarp_mesh_dry_run_json_writes_output_and_rejects_invalid_specs() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("in.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    let mesh_arg = "1:0.0,0.03,0.5,0.0,1.0,0.02|0.0,0.97,0.5,1.0,1.0,0.98";
+    let dry = Command::new(pdfukei_bin())
+        .args([
+            "--dewarp-mesh",
+            mesh_arg,
+            "--dewarp-depth",
+            "2.5",
+            "--clean-dpi",
+            "100",
+            "--dry-run",
+            "--format",
+            "json",
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run dewarp dry-run json");
+    assert!(
+        dry.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&dry.stdout).expect("valid dry-run json");
+    assert_eq!(json["clean"]["layer2_enabled"], true);
+    let pages = json["clean"]["pages"].as_array().unwrap();
+    assert_eq!(pages[0]["dewarp_status"], "applied");
+    assert!((pages[0]["output_page_number"].as_u64().unwrap()) == 1);
+    assert!(pages[1].get("dewarp_status").is_none());
+
+    let out_pdf = dir.path().join("out_dewarp.pdf");
+    let run = Command::new(pdfukei_bin())
+        .args([
+            "--dewarp-mesh",
+            mesh_arg,
+            "--dewarp-depth",
+            "2.5",
+            "--clean-dpi",
+            "100",
+            "-o",
+            out_pdf.to_str().unwrap(),
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run dewarp pdf output");
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(out_pdf.exists());
+    let doc = Document::load(&out_pdf).unwrap();
+    assert_eq!(doc.get_pages().len(), 4);
+
+    for (idx, bad_args) in [
+        vec!["--dewarp-mesh", "0:0,0,1,0|0,1,1,1"],
+        vec!["--dewarp-mesh", "1:bad"],
+        vec!["--dewarp-mesh", "1:0,0.8,1,0.8|0,0.2,1,0.2"],
+        vec!["--dewarp-depth", "0.1"],
+        vec!["--dewarp-depth", "6.0"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let bad_out = dir.path().join(format!("bad_dewarp_{idx}.pdf"));
+        let mut cmd_args = bad_args;
+        cmd_args.extend(["-o", bad_out.to_str().unwrap(), input.to_str().unwrap()]);
+        let out = Command::new(pdfukei_bin()).args(cmd_args).output().unwrap();
+        assert!(!out.status.success(), "expected failure for idx={idx}");
+        assert!(!bad_out.exists());
+    }
+}

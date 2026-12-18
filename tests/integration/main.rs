@@ -5,6 +5,7 @@
 mod common;
 
 mod batch_input_validation;
+mod clean_dewarp;
 mod clean_layer1_attributes;
 mod clean_layer2;
 mod clean_mono_despeckle;

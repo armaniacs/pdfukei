@@ -133,6 +133,7 @@ impl GuiCleanPageOverride {
             content_box,
             no_clean: self.no_clean,
             mode,
+            dewarp_mesh: None,
         })
     }
 }
@@ -249,6 +250,7 @@ impl GuiCleanOptions {
             despeckle: self.despeckle,
             mode,
             dpi: self.clean_dpi,
+            dewarp_depth: pdfukei::clean::DEFAULT_DEWARP_DEPTH,
             rotate_pages,
             page_overrides,
         };
@@ -572,6 +574,12 @@ fn format_gui_error(err: PdfukeiError) -> String {
         PdfukeiError::InvalidContentBoxSpec(raw) => format!("不正な版面範囲の指定です: {raw}"),
         PdfukeiError::InvalidCleanModePageSpec(raw) => {
             format!("不正なページ別清書モード指定です: {raw}")
+        }
+        PdfukeiError::InvalidDewarpMeshSpec(raw) => {
+            format!("不正な湾曲補正メッシュの指定です: {raw}")
+        }
+        PdfukeiError::InvalidDewarpDepth(v) => {
+            format!("湾曲補正の奥行き係数は 0.5〜5.0 の範囲で指定してください ({v})")
         }
         PdfukeiError::CleanCancelled => "清書処理がキャンセルされました".to_string(),
         PdfukeiError::CleanEncode(msg) => {
@@ -2637,6 +2645,11 @@ mod tests {
                 PdfukeiError::InvalidCleanModePageSpec("1:bad".to_string()),
                 "ページ別清書モード",
             ),
+            (
+                PdfukeiError::InvalidDewarpMeshSpec("1:bad".to_string()),
+                "湾曲補正メッシュ",
+            ),
+            (PdfukeiError::InvalidDewarpDepth(9.0), "奥行き係数"),
             (PdfukeiError::CleanCancelled, "キャンセル"),
             (
                 PdfukeiError::CleanEncode("jpeg failure".to_string()),

@@ -814,3 +814,157 @@ fn test_tcp_servers_use_only_shared_nonblocking_helpers() {
         );
     }
 }
+
+/// I1: Selective `--dewarp-mesh` keeps non-target pages byte-identical (image XObject SHA-256).
+#[test]
+fn selective_dewarp_preserves_non_target_page_image_xobject_sha256() {
+    use sha2::{Digest, Sha256};
+
+    let (w, h) = (160usize, 220usize);
+    let make_compressed = |fill: u8| -> Vec<u8> {
+        let mut pixels = vec![fill; w * h];
+        for y in 40..180 {
+            for x in 20..140 {
+                pixels[y * w + x] = 30;
+            }
+        }
+        let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        std::io::Write::write_all(&mut enc, &pixels).unwrap();
+        enc.finish().unwrap()
+    };
+
+    let p1_bytes = make_compressed(245);
+    let p2_bytes = make_compressed(230);
+    let p2_sha = Sha256::digest(&p2_bytes).to_vec();
+
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let mut kids = Vec::new();
+    for compressed in [p1_bytes, p2_bytes] {
+        let mut img_stream = Stream::new(
+            dictionary! {
+                "Type" => "XObject",
+                "Subtype" => "Image",
+                "Width" => w as i64,
+                "Height" => h as i64,
+                "ColorSpace" => "DeviceGray",
+                "BitsPerComponent" => 8,
+                "Filter" => "FlateDecode",
+            },
+            compressed,
+        );
+        img_stream.allows_compression = false;
+        let img_id = doc.add_object(img_stream);
+        let ops = vec![
+            Operation::new("q", vec![]),
+            Operation::new(
+                "cm",
+                vec![
+                    (w as i64).into(),
+                    0.into(),
+                    0.into(),
+                    (h as i64).into(),
+                    0.into(),
+                    0.into(),
+                ],
+            ),
+            Operation::new("Do", vec!["Im0".into()]),
+            Operation::new("Q", vec![]),
+        ];
+        let content_id = doc.add_object(Stream::new(
+            dictionary! {},
+            Content { operations: ops }.encode().unwrap(),
+        ));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), (w as i64).into(), (h as i64).into()],
+            "Contents" => content_id,
+            "Resources" => dictionary! { "XObject" => dictionary! { "Im0" => img_id } },
+        });
+        kids.push(Object::Reference(page_id));
+    }
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => kids,
+            "Count" => 2,
+        }),
+    );
+    let cat_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", cat_id);
+    let mut pdf_bytes = Vec::new();
+    doc.save_to(&mut pdf_bytes).unwrap();
+
+    let mut page_overrides = std::collections::BTreeMap::new();
+    page_overrides.insert(
+        1,
+        pdfukei::clean::PageCleanOverride {
+            dewarp_mesh: Some(pdfukei::clean::DewarpMesh::identity()),
+            ..Default::default()
+        },
+    );
+    let opts = SplitOptions {
+        no_split: true,
+        clean: pdfukei::clean::CleanOptions {
+            page_overrides,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let (out_doc, report) =
+        pdfukei::splitter::split_pdf_bytes_with_cancel(pdf_bytes, &opts, None).unwrap();
+    let pages_dto = &report.clean.expect("clean report").summary.pages;
+    assert_eq!(
+        pages_dto[0].dewarp_status,
+        Some(pdfukei::clean::DewarpStatus::Applied)
+    );
+    assert_eq!(pages_dto[1].dewarp_status, None);
+
+    let out_p2_id = *out_doc.get_pages().values().nth(1).unwrap();
+    let p2_dict = out_doc.get_dictionary(out_p2_id).unwrap();
+    let res_obj = p2_dict.get(b"Resources").unwrap();
+    let res_dict = match res_obj {
+        Object::Reference(id) => out_doc.get_dictionary(*id).unwrap(),
+        Object::Dictionary(d) => d,
+        other => panic!("unexpected Resources object: {other:?}"),
+    };
+    let xobjs = res_dict.get(b"XObject").unwrap().as_dict().unwrap();
+    let img2_id = xobjs.get(b"Im0").unwrap().as_reference().unwrap();
+    let img2 = out_doc.get_object(img2_id).unwrap().as_stream().unwrap();
+    assert_eq!(Sha256::digest(&img2.content).to_vec(), p2_sha);
+}
+
+/// I6: CLI `--dewarp-mesh` and `--dewarp-depth` wire cleanly into `CleanOptions`.
+#[test]
+fn cli_flags_cover_dewarp_mesh_and_depth_validation() {
+    use clap::Parser;
+    use pdfukei::cli::Cli;
+
+    let cli = Cli::try_parse_from([
+        "pdfukei",
+        "--dewarp-mesh",
+        "1:0,0.02,0.5,0,1,0.02|0,0.98,0.5,1,1,0.98",
+        "--dewarp-depth",
+        "3.0",
+        "in.pdf",
+    ])
+    .unwrap();
+    let opts = cli.to_split_options().unwrap();
+    assert!((opts.clean.dewarp_depth - 3.0).abs() < 1e-9);
+    let mesh = opts.clean.page_overrides[&1].dewarp_mesh.as_ref().unwrap();
+    assert!((mesh.depth_perception - 3.0).abs() < 1e-9);
+
+    let bad_depth = Cli::try_parse_from(["pdfukei", "--dewarp-depth", "0.1", "in.pdf"]).unwrap();
+    assert!(bad_depth.to_split_options().is_err());
+
+    let bad_mesh = Cli::try_parse_from([
+        "pdfukei",
+        "--dewarp-mesh",
+        "1:0,0.8,1,0.8|0,0.2,1,0.2",
+        "in.pdf",
+    ])
+    .unwrap();
+    assert!(bad_mesh.to_split_options().is_err());
+}

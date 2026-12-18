@@ -638,6 +638,7 @@ pub fn split_pdf_bytes_with_cancel(
             &mut doc,
             &mut output_layout,
             &options.clean,
+            &single_kept_flags,
             cancel,
         )?)
     } else {
@@ -705,16 +706,7 @@ pub(crate) fn layer2_replaces_page(
     out_num: usize,
     page_has_annots: bool,
 ) -> bool {
-    if !clean.is_layer2_enabled() || page_has_annots {
-        return false;
-    }
-    let Some(ov) = clean.page_overrides.get(&out_num) else {
-        return true;
-    };
-    if ov.no_clean {
-        return false;
-    }
-    !matches!(ov.mode, Some(crate::clean::PageCleanModeOverride::Off))
+    !page_has_annots && clean.page_needs_layer2(out_num)
 }
 
 /// Read the effective `CropBox` (or fallback `MediaBox`) of a page from a `lopdf::Document`.
