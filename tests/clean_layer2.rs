@@ -911,3 +911,60 @@ fn cli_clean_whiten_with_ocr_embeds_transparent_text_within_unified_page() {
     // Output page images are the Layer 2 encoded images, not the old layer 1 form.
     assert_eq!(page_image_streams(&doc).len(), 2);
 }
+
+fn blank_page_pdf(w_pt: f64, h_pt: f64) -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let content_id = doc.add_object(Stream::new(dictionary! {}, Vec::new()));
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), Object::Real(w_pt), Object::Real(h_pt)],
+        "Contents" => content_id,
+        "Resources" => dictionary! {},
+    });
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(page_id)],
+            "Count" => 1,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog_id);
+    let mut out = Vec::new();
+    doc.save_to(&mut out).unwrap();
+    out
+}
+
+#[test]
+fn huge_mediabox_page_render_is_capped_at_4200px() {
+    let input = blank_page_pdf(100_000.0, 100_000.0);
+    let mut opts = SplitOptions::default();
+    opts.clean.whiten = true;
+    opts.clean.dpi = 300.0;
+    let (doc, _report) = split_pdf_bytes(input, &opts).unwrap();
+    let page_id = *doc.get_pages().values().next().unwrap();
+    let img = page_first_image(&doc, page_id);
+    let width = img.dict.get(b"Width").unwrap().as_i64().unwrap();
+    let height = img.dict.get(b"Height").unwrap().as_i64().unwrap();
+    assert!(
+        width > 0 && width <= 4200,
+        "huge page width must be capped: {width}"
+    );
+    assert!(
+        height > 0 && height <= 4200,
+        "huge page height must be capped: {height}"
+    );
+}
+
+#[test]
+fn zero_width_mediabox_is_rejected_without_panicking() {
+    let input = blank_page_pdf(0.0, 100.0);
+    let err = split_pdf_bytes(input, &SplitOptions::default()).unwrap_err();
+    assert!(
+        matches!(err, pdfukei::PdfukeiError::PdfStructure(_)),
+        "expected PdfStructure error, got {err:?}"
+    );
+}
