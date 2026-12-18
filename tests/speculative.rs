@@ -701,6 +701,62 @@ fn raw_key_bytes() -> Vec<u8> {
 }
 
 #[test]
+fn preview_lookup_reuses_ocr_enabled_result_without_consuming_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("ocr-preview.pdf");
+    std::fs::write(&input, tiny_pdf_bytes()).unwrap();
+    let opts = SplitOptions::default();
+    let mut opts_changed = opts.clone();
+    opts_changed.clean.whiten = true;
+    let ocr = OcrOptions {
+        engine: "orono-tiny".to_string(),
+        ..Default::default()
+    };
+    let key_ocr = SpeculativeKey::new(&input, &opts, Some(&ocr)).unwrap();
+    let key_preview = SpeculativeKey::new(&input, &opts, None).unwrap();
+    assert_eq!(key_ocr.preview_digest, key_preview.preview_digest);
+    assert_ne!(key_ocr.options_digest, key_preview.options_digest);
+    assert_eq!(
+        key_ocr.preview_digest,
+        pdfukei::speculative::compute_preview_digest(&opts)
+    );
+
+    let result =
+        run_local_speculative_stage(tiny_pdf_bytes(), &opts, None, &AtomicBool::new(false))
+            .unwrap();
+    let manager = SpeculativeManager::new();
+    manager.insert_cached(key_ocr.clone(), result);
+
+    let preview = manager
+        .render_cached_preview(&key_preview, 1, 480.0)
+        .expect("OCR-enabled cache hit via OCR-independent preview key")
+        .expect("renders png");
+    assert!(preview.png_bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+    assert_eq!(manager.status(&key_ocr), SpeculativeStatus::Ready);
+
+    // Split/clean option changes invalidate the preview lookup.
+    let key_changed = SpeculativeKey::new(&input, &opts_changed, None).unwrap();
+    assert_ne!(key_changed.preview_digest, key_preview.preview_digest);
+    assert!(
+        manager
+            .render_cached_preview(&key_changed, 1, 480.0)
+            .is_none()
+    );
+
+    // File mtime changes invalidate the preview lookup too.
+    let file = std::fs::File::options().write(true).open(&input).unwrap();
+    file.set_modified(std::time::SystemTime::now() + Duration::from_secs(10))
+        .unwrap();
+    let key_mtime = SpeculativeKey::new(&input, &opts, None).unwrap();
+    assert_ne!(key_mtime.modified_ns, key_preview.modified_ns);
+    assert!(
+        manager
+            .render_cached_preview(&key_mtime, 1, 480.0)
+            .is_none()
+    );
+}
+
+#[test]
 fn manager_renders_cached_preview_without_recomputing() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("preview.pdf");

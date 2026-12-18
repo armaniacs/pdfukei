@@ -37,7 +37,7 @@ use pdfukei::preview::{
     InspectResponseDto, inspect_pdf_file_with_text_layer, render_page_preview_png,
 };
 use pdfukei::speculative::{
-    ScheduleOutcome, SpeculativeKey, SpeculativeManager, SpeculativeStatus,
+    ScheduleOutcome, SpeculativeKey, SpeculativeManager, SpeculativeResult, SpeculativeStatus,
     run_local_speculative_stage,
 };
 use pdfukei::splitter::{SplitOptions, split_pdf_bytes};
@@ -1290,6 +1290,21 @@ fn resolve_text_mode(
     TextEmbedMode::from(force)
 }
 
+/// Validate the default output path before consuming a speculative cache entry.
+/// AI rename can change the destination later, so that path defers the check.
+fn pre_cache_ensure_writable(
+    input_path: &Path,
+    default_output: &Path,
+    force: bool,
+    ai_present: bool,
+) -> std::result::Result<(), PdfukeiError> {
+    if ai_present {
+        Ok(())
+    } else {
+        ensure_writable_output(input_path, default_output, force)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn process_single_file(
     app: &AppHandle,
@@ -1317,6 +1332,10 @@ fn process_single_file(
         None => None,
     };
     let default_output = resolve_batch_output_path(input_path, out_dir);
+    // Check the default output guard before consuming a speculative result
+    // when no AI rename can change the final destination.
+    pre_cache_ensure_writable(input_path, &default_output, force, ai.is_some())
+        .map_err(|e| format!("{:#}", format_gui_error(e)))?;
 
     emit_progress(
         app,
@@ -1331,14 +1350,22 @@ fn process_single_file(
     // Reuse a ready speculative result or join an in-progress job for the
     // same fingerprint; otherwise run the normal in-memory split.
     let mut precomputed_ocr = None;
+    let mut consumed_cache: Option<(SpeculativeKey, usize)> = None;
     let (mut doc, report) =
         match SpeculativeKey::new(input_path, &core_opts, local_ocr_options.as_ref())
             .ok()
-            .and_then(|key| speculative.take_or_join(&key))
+            .and_then(|key| speculative.take_or_join(&key).map(|res| (key, res)))
         {
-            Some(Ok(result)) => {
-                precomputed_ocr = result.ocr;
-                (result.document, result.report)
+            Some((key, Ok(result))) => {
+                let SpeculativeResult {
+                    document,
+                    report,
+                    ocr,
+                    approx_bytes,
+                } = result;
+                precomputed_ocr = ocr;
+                consumed_cache = Some((key, approx_bytes));
+                (document, report)
             }
             _ => {
                 let raw = std::fs::read(input_path)
@@ -1355,59 +1382,183 @@ fn process_single_file(
             .as_ref()
             .cloned()
             .ok_or_else(|| "OCR options were not initialized".to_string())?;
-        let extracted = if let Some(precomputed) = precomputed_ocr.take() {
-            precomputed
+        let extracted_result: Result<_, String> = if let Some(precomputed) = precomputed_ocr.take()
+        {
+            Ok(precomputed)
         } else {
-            let app_handle = app.clone();
-            let file_label = file_name.to_string();
-            let mut backend = build_backend_with_progress(
-                &ocr_options,
-                Some(&|p: &ModelDownloadProgress| {
+            (|| {
+                let app_handle = app.clone();
+                let file_label = file_name.to_string();
+                let mut backend = build_backend_with_progress(
+                    &ocr_options,
+                    Some(&|p: &ModelDownloadProgress| {
+                        emit_progress_with_pages(
+                            &app_handle,
+                            idx,
+                            total_files,
+                            Some(model_download_units(p)),
+                            Some(MODEL_PROGRESS_UNITS),
+                            file_str,
+                            &file_label,
+                            "model",
+                            format_model_download_message(idx, total_files, p),
+                        );
+                    }),
+                )
+                .map_err(format_gui_error)?;
+                let progress = |done: usize, total: usize| {
+                    let message = if total_files > 1 {
+                        format!(
+                            "OCR処理中 ({}/{total_files}件・{done}/{total}ページ): {file_label}",
+                            idx + 1
+                        )
+                    } else {
+                        format!("OCR処理中 ({done}/{total}ページ): {file_label}")
+                    };
                     emit_progress_with_pages(
                         &app_handle,
                         idx,
                         total_files,
-                        Some(model_download_units(p)),
-                        Some(MODEL_PROGRESS_UNITS),
+                        Some(done),
+                        Some(total),
                         file_str,
                         &file_label,
-                        "model",
-                        format_model_download_message(idx, total_files, p),
+                        "ocr",
+                        message,
                     );
-                }),
-            )
-            .map_err(format_gui_error)?;
-            let progress = |done: usize, total: usize| {
-                let message = if total_files > 1 {
-                    format!(
-                        "OCR処理中 ({}/{total_files}件・{done}/{total}ページ): {file_label}",
-                        idx + 1
-                    )
-                } else {
-                    format!("OCR処理中 ({done}/{total}ページ): {file_label}")
                 };
-                emit_progress_with_pages(
-                    &app_handle,
-                    idx,
-                    total_files,
-                    Some(done),
-                    Some(total),
-                    file_str,
-                    &file_label,
-                    "ocr",
-                    message,
-                );
-            };
-            extract_ocr_after_split(
-                &mut doc,
-                &report.output_layout,
-                &ocr_options,
-                &mut *backend,
-                Some(&progress),
-                ocr_measurement,
-            )
-            .map_err(|e| format!("{:#}", format_gui_error(e)))?
+                extract_ocr_after_split(
+                    &mut doc,
+                    &report.output_layout,
+                    &ocr_options,
+                    &mut *backend,
+                    Some(&progress),
+                    ocr_measurement,
+                )
+                .map_err(|e| format!("{:#}", format_gui_error(e)))
+            })()
         };
+        let extracted = match extracted_result {
+            Ok(extracted) => extracted,
+            Err(msg) => {
+                if let Some((key, approx_bytes)) = consumed_cache.take() {
+                    speculative.restore_cached(
+                        key,
+                        SpeculativeResult::with_approx_bytes(
+                            doc,
+                            report,
+                            ocr_result.take().or(precomputed_ocr.take()),
+                            approx_bytes,
+                        ),
+                    );
+                }
+                return Err(msg);
+            }
+        };
+        ocr_result = Some(extracted);
+    }
+    // Metadata suggestion (optional). Validation/rename/AI failures restore
+    // the consumed speculative result so a retry can reuse it.
+    let mut metadata: Option<FileMetadata> = None;
+    if let Some(ai_opts) = ai {
+        let ai_result: Result<FileMetadata, String> = (|| {
+            let provider = parse_gui_ai_provider(&ai_opts.provider)?;
+            let pages = metadata_pages(ocr_result.as_ref(), &doc);
+            let context = metadata_context(&pages);
+            emit_progress(
+                app,
+                idx,
+                total_files,
+                file_str,
+                file_name,
+                "ai",
+                format!("AI提案を生成中: {file_name}"),
+            );
+            let request = SuggestionRequest {
+                provider,
+                heuristic_refine: ai_opts.heuristic_refine,
+                openai: matches!(provider, AiProvider::OpenAiCompat).then(|| {
+                    build_openai_request(
+                        app,
+                        ai_opts.ai_base_url.clone(),
+                        ai_opts.ai_model.clone(),
+                        ai_opts.ai_api_key_env.clone(),
+                        ai_opts.ai_key_session.clone(),
+                        ai_opts.ai_timeout_secs,
+                        ai_opts.ai_comm_log.clone(),
+                        file_name,
+                    )
+                }),
+            };
+            let suggestion = suggest_for_request(&context, &request).map_err(format_gui_error)?;
+            let rename_override = ai_opts
+                .rename_overrides
+                .as_ref()
+                .and_then(|m| m.get(file_str))
+                .map(String::as_str);
+            let (output_path, renamed) = match resolve_batch_name(
+                rename_override,
+                Some(suggestion.suggested_filename.as_str()),
+                ai_opts.apply_rename,
+            ) {
+                RenameAction::Rename(stem) => {
+                    let renamed = resolve_renamed_output(
+                        input_path,
+                        &default_output,
+                        &stem,
+                        used_names,
+                        force,
+                    )
+                    .map_err(|e| format!("{:#}", format_gui_error(e)))?;
+                    (renamed.to_string_lossy().to_string(), true)
+                }
+                RenameAction::KeepDefault => (default_output.to_string_lossy().to_string(), false),
+            };
+            Ok(FileMetadata {
+                suggestion,
+                output_path,
+                renamed,
+            })
+        })();
+        match ai_result {
+            Ok(meta) => metadata = Some(meta),
+            Err(msg) => {
+                if let Some((key, approx_bytes)) = consumed_cache.take() {
+                    speculative.restore_cached(
+                        key,
+                        SpeculativeResult::with_approx_bytes(
+                            doc,
+                            report,
+                            ocr_result.take().or(precomputed_ocr.take()),
+                            approx_bytes,
+                        ),
+                    );
+                }
+                return Err(msg);
+            }
+        }
+    }
+
+    let final_output = match metadata.as_ref() {
+        Some(meta) if meta.renamed => PathBuf::from(&meta.output_path),
+        _ => default_output,
+    };
+    if let Err(err) = ensure_writable_output(input_path, &final_output, force) {
+        if let Some((key, approx_bytes)) = consumed_cache.take() {
+            speculative.restore_cached(
+                key,
+                SpeculativeResult::with_approx_bytes(
+                    doc,
+                    report,
+                    ocr_result.take().or(precomputed_ocr.take()),
+                    approx_bytes,
+                ),
+            );
+        }
+        return Err(format!("{:#}", format_gui_error(err)));
+    }
+    apply_ai_metadata(&mut doc, metadata.as_ref().map(|m| &m.suggestion));
+    if let Some(ref extracted) = ocr_result {
         embed_ocr_text_layer(
             &mut doc,
             &report.output_layout,
@@ -1419,82 +1570,7 @@ fn process_single_file(
             ),
         )
         .map_err(|e| format!("{:#}", format_gui_error(e)))?;
-        ocr_result = Some(extracted);
     }
-
-    // Metadata suggestion (optional).
-    let mut metadata = None;
-    if let Some(ai_opts) = ai {
-        let provider = parse_gui_ai_provider(&ai_opts.provider)?;
-        let pages = metadata_pages(ocr_result.as_ref(), &doc);
-        let context = metadata_context(&pages);
-        emit_progress(
-            app,
-            idx,
-            total_files,
-            file_str,
-            file_name,
-            "ai",
-            format!("AI提案を生成中: {file_name}"),
-        );
-        let request = SuggestionRequest {
-            provider,
-            heuristic_refine: ai_opts.heuristic_refine,
-            openai: matches!(provider, AiProvider::OpenAiCompat).then(|| {
-                build_openai_request(
-                    app,
-                    ai_opts.ai_base_url.clone(),
-                    ai_opts.ai_model.clone(),
-                    ai_opts.ai_api_key_env.clone(),
-                    ai_opts.ai_key_session.clone(),
-                    ai_opts.ai_timeout_secs,
-                    ai_opts.ai_comm_log.clone(),
-                    file_name,
-                )
-            }),
-        };
-        let suggestion = suggest_for_request(&context, &request).map_err(format_gui_error)?;
-        emit_progress(
-            app,
-            idx,
-            total_files,
-            file_str,
-            file_name,
-            "save",
-            format!("AIメタデータを書き込んでいます: {file_name}"),
-        );
-        apply_ai_metadata(&mut doc, Some(&suggestion));
-        let rename_override = ai_opts
-            .rename_overrides
-            .as_ref()
-            .and_then(|m| m.get(file_str))
-            .map(String::as_str);
-        let (output_path, renamed) = match resolve_batch_name(
-            rename_override,
-            Some(suggestion.suggested_filename.as_str()),
-            ai_opts.apply_rename,
-        ) {
-            RenameAction::Rename(stem) => {
-                let renamed =
-                    resolve_renamed_output(input_path, &default_output, &stem, used_names, force)
-                        .map_err(|e| format!("{:#}", format_gui_error(e)))?;
-                (renamed.to_string_lossy().to_string(), true)
-            }
-            RenameAction::KeepDefault => (default_output.to_string_lossy().to_string(), false),
-        };
-        metadata = Some(FileMetadata {
-            suggestion,
-            output_path: output_path.clone(),
-            renamed,
-        });
-    }
-
-    let final_output = match metadata.as_ref() {
-        Some(meta) if meta.renamed => PathBuf::from(&meta.output_path),
-        _ => default_output,
-    };
-    ensure_writable_output(input_path, &final_output, force)
-        .map_err(|e| format!("{:#}", format_gui_error(e)))?;
     emit_progress(
         app,
         idx,
@@ -2018,6 +2094,60 @@ mod tests {
         assert_eq!(via_gui.drop_blank_pages, via_core.drop_blank_pages);
         assert_eq!(via_gui.prune_dropped_pages, via_core.prune_dropped_pages);
         assert_eq!(via_gui.redact_hidden, via_core.redact_hidden);
+    }
+
+    #[test]
+    fn pre_cache_guard_preserves_speculative_cache_for_retry() {
+        use std::sync::atomic::AtomicBool;
+
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("vol01.pdf");
+        write_inspect_parity_pdf(&input, false);
+        let options = default_gui_options();
+        let (core_opts, _) = build_speculative_inputs(options, None, None, None).unwrap();
+        let key = SpeculativeKey::new(&input, &core_opts, None).unwrap();
+        let raw = std::fs::read(&input).unwrap();
+        let result =
+            run_local_speculative_stage(raw, &core_opts, None, &AtomicBool::new(false)).unwrap();
+        let manager = SpeculativeManager::new();
+        manager.insert_cached(key.clone(), result);
+
+        let output = resolve_batch_output_path(&input, None);
+        std::fs::write(&output, b"existing").unwrap();
+        let err = pre_cache_ensure_writable(&input, &output, false, false)
+            .expect_err("existing output must be refused");
+        assert!(format!("{err:#}").contains("--force"));
+        assert_eq!(manager.status(&key), SpeculativeStatus::Ready);
+
+        // Retry with force still reuses the cached result exactly once.
+        assert!(pre_cache_ensure_writable(&input, &output, true, false).is_ok());
+        assert!(manager.take_or_join(&key).unwrap().is_ok());
+        assert_eq!(manager.status(&key), SpeculativeStatus::Missing);
+        assert!(manager.take_or_join(&key).is_none());
+    }
+
+    #[test]
+    fn restored_speculative_result_is_reusable_after_ai_failure() {
+        use std::sync::atomic::AtomicBool;
+
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("ai.pdf");
+        write_inspect_parity_pdf(&input, false);
+        let options = default_gui_options();
+        let (core_opts, _) = build_speculative_inputs(options, None, None, None).unwrap();
+        let key = SpeculativeKey::new(&input, &core_opts, None).unwrap();
+        let raw = std::fs::read(&input).unwrap();
+        let result =
+            run_local_speculative_stage(raw, &core_opts, None, &AtomicBool::new(false)).unwrap();
+        let manager = SpeculativeManager::new();
+        manager.insert_cached(key.clone(), result);
+
+        // Simulate consuming the cache and failing in AI suggestion.
+        let consumed = manager.take_or_join(&key).unwrap().unwrap();
+        assert_eq!(manager.status(&key), SpeculativeStatus::Missing);
+        manager.restore_cached(key.clone(), consumed);
+        assert_eq!(manager.status(&key), SpeculativeStatus::Ready);
+        assert!(manager.take_or_join(&key).unwrap().is_ok());
     }
 
     #[test]

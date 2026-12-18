@@ -16,6 +16,8 @@ import {
   inputPageToOutputPage,
   isNoCleanPage,
   normalizeRotation,
+  normalizeSelectedOutputPage,
+  outputPagesForInputPage,
   pruneCleanState,
   removeFileCleanState,
   resetContentBox,
@@ -144,6 +146,60 @@ test("inputPageToOutputPage maps split/drop/keep pages to output page numbers", 
   assert.equal(inputPageToOutputPage(inspection, 3), null);
   assert.equal(inputPageToOutputPage(inspection, 4), 4);
   assert.equal(inputPageToOutputPage(inspection, 99), null);
+});
+
+test("outputPagesForInputPage exposes both halves and normalizes selection", () => {
+  const inspection = {
+    pages: [
+      { pageNumber: 1, action: "keep" },
+      { pageNumber: 2, action: "split" },
+      { pageNumber: 3, action: "drop" },
+      { pageNumber: 4, action: "left" },
+    ],
+  };
+  const splitPages = outputPagesForInputPage(inspection, 2);
+  assert.deepEqual(splitPages, [
+    { outputPageNumber: 2, half: "left" },
+    { outputPageNumber: 3, half: "right" },
+  ]);
+  assert.deepEqual(outputPagesForInputPage(inspection, 1), [
+    { outputPageNumber: 1, half: "single" },
+  ]);
+  assert.deepEqual(outputPagesForInputPage(inspection, 3), []);
+  assert.deepEqual(outputPagesForInputPage(inspection, 99), []);
+  assert.equal(normalizeSelectedOutputPage(splitPages, 3), 3);
+  assert.equal(normalizeSelectedOutputPage(splitPages, "2"), 2);
+  assert.equal(normalizeSelectedOutputPage(splitPages, 0), 2);
+  assert.equal(normalizeSelectedOutputPage(splitPages, 99), 2);
+  assert.equal(normalizeSelectedOutputPage([], 2), null);
+});
+
+test("split output pages keep independent overrides and prune the second half", () => {
+  let state = createCleanState();
+  state = setContentBox(state, FILE, 1, { x0: 0.1, y0: 0.1, x1: 0.9, y1: 0.9 });
+  state = setContentBox(state, FILE, 2, { x0: 0.2, y0: 0.2, x1: 0.8, y1: 0.8 });
+  state = setCleanModePage(state, FILE, 1, "gray");
+  state = setCleanModePage(state, FILE, 2, "off");
+  state = setNoCleanPage(state, FILE, 2, true);
+
+  const payload = toCleanBackendPayload(state, FILE);
+  assert.deepEqual(payload.pageOverrides[1], {
+    contentBox: [0.1, 0.1, 0.9, 0.9],
+    noClean: false,
+    mode: "gray",
+  });
+  assert.deepEqual(payload.pageOverrides[2], {
+    contentBox: [0.2, 0.2, 0.8, 0.8],
+    noClean: true,
+    mode: "off",
+  });
+
+  const pruned = pruneCleanState(state, FILE, { inputPages: 1, outputPages: 1 });
+  assert.ok(pruned.contentBoxes[FILE][1]);
+  assert.equal(pruned.contentBoxes[FILE][2], undefined);
+  assert.equal(getCleanModePage(pruned, FILE, 1), "gray");
+  assert.equal(getCleanModePage(pruned, FILE, 2), "");
+  assert.equal(isNoCleanPage(pruned, FILE, 2), false);
 });
 
 test("clean overrides serialize to backend payload and equivalent CLI flags", () => {

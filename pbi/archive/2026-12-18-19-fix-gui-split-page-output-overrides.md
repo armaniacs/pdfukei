@@ -37,12 +37,12 @@ Scenario: 単ページ入力や削除ページでは選択 UI が安全にフォ
 
 ## 受け入れ基準
 
-- [ ] `gui/dist/clean_controls.js` に、入力ページから対応する出力ページの一覧（複数出力ページ）を返す純粋関数が追加され、既存 `inputPageToOutputPage` の呼び出し互換を維持しつつ前半/後半を扱える
-- [ ] GUI の After プレビューに、分割ページの出力ページ（前半/後半など）を選択する UI（セレクタまたは切替ボタン）を追加し、選択した出力ページ番号を `render_cleaned_page_preview` の `outputPageNumber`、版面枠・モード・無清書の状態キー、`toCleanBackendPayload` に一貫して反映する
-- [ ] Before 表示は入力ページ単位のまま、回転（入力ページ単位の `--rotate-pages`）と出力ページ上書きの区別を維持する
-- [ ] 2 分割ページの出力 1/後半の状態管理・ペイロード変換・prune のテストを `gui/tests/clean_controls.test.mjs` に追加する
-- [ ] ゼロビルド制約（I4: バンドラ・`gui/package.json` なし）を維持し、`Makefile` の JS テストと `e2e-gui.sh` がパスする
-- [ ] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` を同期し、`RUSTC_WRAPPER="" make ci` が全パスする
+- [x] `gui/dist/clean_controls.js` に、入力ページから対応する出力ページの一覧（複数出力ページ）を返す純粋関数が追加され、既存 `inputPageToOutputPage` の呼び出し互換を維持しつつ前半/後半を扱える
+- [x] GUI の After プレビューに、分割ページの出力ページ（前半/後半など）を選択する UI（セレクタまたは切替ボタン）を追加し、選択した出力ページ番号を `render_cleaned_page_preview` の `outputPageNumber`、版面枠・モード・無清書の状態キー、`toCleanBackendPayload` に一貫して反映する
+- [x] Before 表示は入力ページ単位のまま、回転（入力ページ単位の `--rotate-pages`）と出力ページ上書きの区別を維持する
+- [x] 2 分割ページの出力 1/後半の状態管理・ペイロード変換・prune のテストを `gui/tests/clean_controls.test.mjs` に追加する
+- [x] ゼロビルド制約（I4: バンドラ・`gui/package.json` なし）を維持し、`Makefile` の JS テストと `e2e-gui.sh` がパスする
+- [x] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` を同期し、`RUSTC_WRAPPER="" make ci` が全パスする
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -102,9 +102,9 @@ node --test gui/tests/clean_controls.test.mjs
 
 ## Definition of Done
 
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `RUSTC_WRAPPER="" make ci` が通る
-- [ ] コードレビュー完了
-- [ ] リファクタリング完了（グリーン後）
-- [ ] ドキュメント更新済み（`docs/guide.html` / `docs/en/guide.html` / `CHANGELOG.md`）
+- [x] 全BDDシナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `RUSTC_WRAPPER="" make ci` が通る
+- [x] コードレビュー完了
+- [x] リファクタリング完了（グリーン後）
+- [x] ドキュメント更新済み（`docs/guide.html` / `docs/en/guide.html` / `CHANGELOG.md`）

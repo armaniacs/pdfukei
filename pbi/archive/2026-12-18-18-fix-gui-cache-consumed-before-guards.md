@@ -36,12 +36,12 @@ Scenario: 正常な実行では従来どおりキャッシュを 1 回だけ消�
 
 ## 受け入れ基準
 
-- [ ] `gui/src-tauri/src/main.rs` の `process_single_file` が、`ensure_writable_output` 等の失敗し得る事前検証（および可能なら AI 提案段階）より前に投機キャッシュを消費しないよう、`take_or_join` の呼び出し位置または結果返却・復元フローを変更する
-- [ ] 上書きガード失敗・AI 提案失敗のどちらでも投機キャッシュが失われず、再試行時に再利用される（またはエラー時に結果を manager へ戻す）
-- [ ] 正常成功時は結果を 1 回だけ消費し、既存のプロセス保存契約（`save_document`・原子的保存・上書きガード順序）を維持する
-- [ ] 上書きガード失敗後のキャッシュ再利用、AI 失敗後の再利用、正常消費のテストを GUI バックエンドまたは `SpeculativeManager` の結合テストで固定する
-- [ ] 既存の GUI バックエンドテスト・投機テストがパスし、`RUSTC_WRAPPER="" make ci` が全通する
-- [ ] `CHANGELOG.md` に修正を記載する
+- [x] `gui/src-tauri/src/main.rs` の `process_single_file` が、`ensure_writable_output` 等の失敗し得る事前検証（および可能なら AI 提案段階）より前に投機キャッシュを消費しないよう、`take_or_join` の呼び出し位置または結果返却・復元フローを変更する
+- [x] 上書きガード失敗・AI 提案失敗のどちらでも投機キャッシュが失われず、再試行時に再利用される（またはエラー時に結果を manager へ戻す）
+- [x] 正常成功時は結果を 1 回だけ消費し、既存のプロセス保存契約（`save_document`・原子的保存・上書きガード順序）を維持する
+- [x] 上書きガード失敗後のキャッシュ再利用、AI 失敗後の再利用、正常消費のテストを GUI バックエンドまたは `SpeculativeManager` の結合テストで固定する
+- [x] 既存の GUI バックエンドテスト・投機テストがパスし、`RUSTC_WRAPPER="" make ci` が全通する
+- [x] `CHANGELOG.md` に修正を記載する
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -98,9 +98,9 @@ grep -n "fn process_single_file\|speculative.take_or_join\|ensure_writable_outpu
 
 ## Definition of Done
 
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `RUSTC_WRAPPER="" make ci` が通る
-- [ ] コードレビュー完了
-- [ ] リファクタリング完了（グリーン後）
-- [ ] ドキュメント更新済み（`CHANGELOG.md`）
+- [x] 全BDDシナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `RUSTC_WRAPPER="" make ci` が通る
+- [x] コードレビュー完了
+- [x] リファクタリング完了（グリーン後）
+- [x] ドキュメント更新済み（`CHANGELOG.md`）

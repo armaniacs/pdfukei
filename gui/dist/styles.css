@@ -916,6 +916,10 @@ progress {
   display: none;
 }
 
+#output-page-select-row[hidden] {
+  display: none;
+}
+
 .clean-page-rotate {
   display: flex;
   align-items: center;
