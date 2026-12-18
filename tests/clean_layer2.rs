@@ -382,6 +382,119 @@ fn page_first_image(doc: &Document, page_id: ObjectId) -> &Stream {
 }
 
 #[test]
+fn whiten_full_page_photo_keeps_colors_and_tones() {
+    let (w, h) = (240u32, 320u32);
+    let mut rgb = vec![0u8; (w * h * 3) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let idx = ((y * w + x) * 3) as usize;
+            if x < w / 2 {
+                let g = 80 + (y * 100 / h) as u8;
+                rgb[idx] = 20;
+                rgb[idx + 1] = g;
+                rgb[idx + 2] = 210;
+            } else {
+                let b = 20 + (y * 40 / h) as u8;
+                rgb[idx] = 225;
+                rgb[idx + 1] = 45 + (x % 30) as u8;
+                rgb[idx + 2] = b;
+            }
+        }
+    }
+    let input = image_page_pdf(w, h, &rgb, 240.0, 320.0);
+    let opts = SplitOptions {
+        clean: pdfukei::clean::CleanOptions {
+            whiten: true,
+            dpi: 100.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let (doc, _report) = split_pdf_bytes(input, &opts).unwrap();
+    let page_id = *doc.get_pages().values().next().unwrap();
+    let img = page_first_image(&doc, page_id);
+    let (ow, oh, out) = decode_rgb(img);
+    let left = region_mean(&out, ow, oh, (0.05, 0.35), (0.20, 0.80));
+    assert!(
+        left.2 > left.0 + 80.0,
+        "blue photo band must keep its color: {left:?}"
+    );
+    let right = region_mean(&out, ow, oh, (0.55, 0.95), (0.20, 0.80));
+    assert!(
+        right.0 > right.2 + 80.0,
+        "red/orange photo band must keep its color: {right:?}"
+    );
+    let white = out
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .filter(|px| px[0] >= 245 && px[1] >= 245 && px[2] >= 245)
+        .count() as f64
+        / f64::from(ow * oh);
+    assert!(
+        white < 0.05,
+        "full-page photo must not be bleached white: {white}"
+    );
+}
+
+#[test]
+fn whiten_large_color_map_keeps_map_and_whitens_paper_margin() {
+    let (w, h) = (240u32, 320u32);
+    let mut rgb = vec![0u8; (w * h * 3) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let idx = ((y * w + x) * 3) as usize;
+            rgb[idx..idx + 3].copy_from_slice(&[228, 228, 228]);
+        }
+    }
+    // Colorful map covering ~71% of the page, with a thin paper margin.
+    for y in 30..290u32 {
+        for x in 15..225u32 {
+            let px = if x < 120 && y < 160 {
+                (205, 35, 35)
+            } else if x >= 120 && y < 160 {
+                (35, 75, 200)
+            } else if x < 120 && y >= 170 {
+                (150, 150, 150)
+            } else if x >= 120 && y >= 170 {
+                (35, 160, 60)
+            } else {
+                (228, 228, 228)
+            };
+            let idx = ((y * w + x) * 3) as usize;
+            rgb[idx..idx + 3].copy_from_slice(&[px.0, px.1, px.2]);
+        }
+    }
+    let input = image_page_pdf(w, h, &rgb, 240.0, 320.0);
+    let opts = SplitOptions {
+        clean: pdfukei::clean::CleanOptions {
+            whiten: true,
+            dpi: 100.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let (doc, _report) = split_pdf_bytes(input, &opts).unwrap();
+    let page_id = *doc.get_pages().values().next().unwrap();
+    let img = page_first_image(&doc, page_id);
+    let (ow, oh, out) = decode_rgb(img);
+    let paper = luminance(region_mean(&out, ow, oh, (0.01, 0.05), (0.01, 0.05)));
+    assert!(paper >= 245.0, "paper margin must whiten: {paper}");
+    let red = region_mean(&out, ow, oh, (0.15, 0.40), (0.20, 0.40));
+    assert!(
+        red.0 > red.1 + 70.0 && red.0 > red.2 + 70.0,
+        "red map lost: {red:?}"
+    );
+    let blue = region_mean(&out, ow, oh, (0.60, 0.80), (0.20, 0.40));
+    assert!(blue.2 > blue.0 + 70.0, "blue map lost: {blue:?}");
+    let gray = luminance(region_mean(&out, ow, oh, (0.20, 0.40), (0.62, 0.80)));
+    assert!(
+        (80.0..235.0).contains(&gray),
+        "gray map midtone not preserved: {gray}"
+    );
+}
+
+#[test]
 fn whiten_300_and_600_dpi_are_not_capped_at_288() {
     let rgb = vec![230u8; 72 * 72 * 3];
     let input = image_page_pdf(72, 72, &rgb, 72.0, 72.0);
