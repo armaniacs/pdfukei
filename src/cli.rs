@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use clap::{Parser, ValueEnum};
 
-use crate::clean::{CleanOptions, MarginMode, parse_content_boxes, parse_rotate_pages};
+use crate::clean::{
+    CleanOptions, MarginMode, parse_clean_mode_pages, parse_content_boxes, parse_rotate_pages,
+};
 use crate::detector::{DirectionMode, PageOverride};
 use crate::ocr::{DEFAULT_ENGINE_ID, DEFAULT_OCR_DPI, DEFAULT_OCR_MIN_SCORE, OcrOptions};
 use crate::splitter::SplitOptions;
@@ -180,6 +182,14 @@ pub struct Cli {
     #[arg(long, default_value_t = 300.0)]
     pub clean_dpi: f32,
 
+    /// Conservative isolated-dust removal that protects punctuation, dakuten, and ruby dots
+    #[arg(long)]
+    pub despeckle: bool,
+
+    /// Comma-separated 1-based output page Layer 2 mode overrides (`<P:auto|gray|mono|off,...>`; `off` skips Layer 2 on that page)
+    #[arg(long, value_name = "P:MODE", value_delimiter = ',')]
+    pub clean_mode_pages: Vec<String>,
+
     /// Run on-device Japanese OCR on each output page (engine: --ocr-engine)
     #[arg(long)]
     pub ocr: bool,
@@ -289,6 +299,8 @@ pub enum CliCleanMode {
     Auto,
     /// Force 1-channel grayscale output for every page
     Gray,
+    /// Binarize with adaptive Sauvola threshold and encode as CCITT Group 4
+    Mono,
 }
 
 impl From<CliCleanMode> for crate::clean::CleanMode {
@@ -296,6 +308,7 @@ impl From<CliCleanMode> for crate::clean::CleanMode {
         match value {
             CliCleanMode::Auto => crate::clean::CleanMode::Auto,
             CliCleanMode::Gray => crate::clean::CleanMode::Gray,
+            CliCleanMode::Mono => crate::clean::CleanMode::Mono,
         }
     }
 }
@@ -466,6 +479,10 @@ impl Cli {
         opts.clean.whiten_strength = self.whiten_strength;
         opts.clean.mode = self.clean_mode.into();
         opts.clean.dpi = self.clean_dpi;
+        opts.clean.despeckle = self.despeckle;
+        for (page, mode) in parse_clean_mode_pages(&self.clean_mode_pages)? {
+            opts.clean.page_overrides.entry(page).or_default().mode = Some(mode);
+        }
         opts.validate()?;
         Ok(opts)
     }

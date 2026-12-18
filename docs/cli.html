@@ -238,12 +238,22 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <tr>
 <td><code>--clean-mode &lt;MODE&gt;</code></td>
 <td><code>auto</code></td>
-<td>Layer 2 出力モード（auto: 無彩色はグレースケール JPEG・カラー要素ありは RGB JPEG / gray: 全ページグレースケール JPEG）</td>
+<td>Layer 2 出力モード（auto: 無彩色はグレースケール JPEG・カラー要素ありは RGB JPEG / gray: 全ページグレースケール JPEG / mono: Sauvola 局所適応二値化＋CCITT Group 4 1bit）</td>
 </tr>
 <tr>
 <td><code>--clean-dpi &lt;DPI&gt;</code></td>
 <td><code>300</code></td>
 <td>Layer 2 ラスタライズ上限 DPI（72..=600、長辺上限 4200px で過剰拡大を抑制）</td>
+</tr>
+<tr>
+<td><code>--despeckle</code></td>
+<td><code>false</code></td>
+<td>300 DPI 換算で外形 3×3 px 以下の完全孤立黒点のみを除去する保守的デスペックル（句読点・濁点・ルビは保護）</td>
+</tr>
+<tr>
+<td><code>--clean-mode-pages &lt;P:MODE,...&gt;</code></td>
+<td>-</td>
+<td>カンマ区切り 1 始まり出力ページ番号ごとの Layer 2 モード上書き（auto / gray / mono / off。off は Layer 2 をスキップし --redact-hidden 併用時は Step 2 で非表示側を除去）</td>
 </tr>
 <tr>
 <td><code>--no-split</code></td>

@@ -32,11 +32,11 @@ Scenario: ページ別モード off と --redact-hidden 併用時に非表示側
 ```
 
 ## 受け入れ基準
-- [ ] `src/clean/enhance.rs` に積分画像＋二乗積分画像による `O(W×H)` Sauvola 局所適応二値化を実装し、`src/clean/encode.rs` で既存 `fax` クレートを用いた `/CCITTFaxDecode`（`/K -1`, `/BlackIs1 false`, 1bit）ストリームを生成できる
-- [ ] `--despeckle` が 300 DPI 換算 `bbox <= 3×3px` かつ近傍リング内に他暗画素がない完全孤立黒点のみを除去し、句読点・濁点・ルビ・小数点を保護する
-- [ ] `--clean-mode-pages <P:auto|gray|mono|off,...>` が実装され、0 ページ・不正モード・重複衝突は明確なエラーを返す（`off` ページは Layer 2 をスキップし、`--redact-hidden` 併用時は Step 2 redaction 対象として安全に保護する）
-- [ ] `tests/architecture_guard.rs` に `CleanMode`・`PageCleanModeOverride`・`MarginMode` 全バリアントの CLI 到達性ガードを追加する
-- [ ] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を同期し、`make ci` が全緑で通る
+- [x] `src/clean/enhance.rs` に積分画像＋二乗積分画像による `O(W×H)` Sauvola 局所適応二値化を実装し、`src/clean/encode.rs` で既存 `fax` クレートを用いた `/CCITTFaxDecode`（`/K -1`, `/BlackIs1 false`, 1bit）ストリームを生成できる
+- [x] `--despeckle` が 300 DPI 換算 `bbox <= 3×3px` かつ近傍リング内に他暗画素がない完全孤立黒点のみを除去し、句読点・濁点・ルビ・小数点を保護する
+- [x] `--clean-mode-pages <P:auto|gray|mono|off,...>` が実装され、0 ページ・不正モード・重複衝突は明確なエラーを返す（`off` ページは Layer 2 をスキップし、`--redact-hidden` 併用時は Step 2 redaction 対象として安全に保護する）
+- [x] `tests/architecture_guard.rs` に `CleanMode`・`PageCleanModeOverride`・`MarginMode` 全バリアントの CLI 到達性ガードを追加する
+- [x] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を同期し、`make ci` が全緑で通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -83,8 +83,8 @@ grep -rn "fax::\|BlackIs1" src/redact/ Cargo.toml
 - `--clean-mode-pages P:off` が指定された出力ページは Layer 2 を通らないため、Step 2 の `--redact-hidden` スキップ最適化から除外して確実に Step 2 で redaction させること
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] `tests/architecture_guard.rs` が清書系 enum/フラグの CLI パリティを保証している
-- [ ] `make ci` が全パスする
-- [ ] コードレビュー・リファクタリング完了
-- [ ] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` 更新済み
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] `tests/architecture_guard.rs` が清書系 enum/フラグの CLI パリティを保証している
+- [x] `make ci` が全パスする
+- [x] コードレビュー・リファクタリング完了
+- [x] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` 更新済み

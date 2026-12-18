@@ -238,12 +238,22 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <tr>
 <td><code>--clean-mode &lt;MODE&gt;</code></td>
 <td><code>auto</code></td>
-<td>Layer 2 output mode (auto: grayscale JPEG for achromatic pages and RGB JPEG for pages with color / gray: grayscale JPEG for every page)</td>
+<td>Layer 2 output mode (auto: grayscale JPEG for achromatic pages and RGB JPEG for pages with color / gray: grayscale JPEG for every page / mono: Sauvola local adaptive binarization + CCITT Group 4 1-bit)</td>
 </tr>
 <tr>
 <td><code>--clean-dpi &lt;DPI&gt;</code></td>
 <td><code>300</code></td>
 <td>Layer 2 rasterization DPI cap (72..=600; long side is capped at 4200px to suppress pointless upscaling)</td>
+</tr>
+<tr>
+<td><code>--despeckle</code></td>
+<td><code>false</code></td>
+<td>Conservative despeckle removing only completely isolated dark specks up to 3x3 px at 300 DPI (punctuation, dakuten, and ruby dots near strokes are preserved)</td>
+</tr>
+<tr>
+<td><code>--clean-mode-pages &lt;P:MODE,...&gt;</code></td>
+<td>-</td>
+<td>Per-output-page Layer 2 mode overrides separated by commas (auto / gray / mono / off; off skips Layer 2 on that page and still protects --redact-hidden via Step 2 redaction)</td>
 </tr>
 <tr>
 <td><code>--no-split</code></td>

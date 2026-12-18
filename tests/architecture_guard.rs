@@ -711,6 +711,50 @@ fn lossless_clean_preserves_image_xobject_sha256() {
     assert_eq!(Sha256::digest(&out_img.content).to_vec(), expected_sha);
 }
 
+/// I6: CLI `--clean-mode` covers every `CleanMode` variant.
+#[test]
+fn cli_flags_cover_every_clean_mode_variant() {
+    use clap::Parser;
+    use pdfukei::clean::CleanMode;
+    use pdfukei::cli::Cli;
+
+    for (flag, expected) in [
+        ("auto", CleanMode::Auto),
+        ("gray", CleanMode::Gray),
+        ("mono", CleanMode::Mono),
+    ] {
+        let cli = Cli::try_parse_from(["pdfukei", "--clean-mode", flag, "in.pdf"])
+            .unwrap_or_else(|e| panic!("failed to parse --clean-mode {flag}: {e}"));
+        let opts = cli.to_split_options().unwrap();
+        assert_eq!(opts.clean.mode, expected);
+    }
+}
+
+/// I6: CLI `--clean-mode-pages` covers every `PageCleanModeOverride` variant.
+#[test]
+fn cli_flags_cover_every_page_clean_mode_override_variant() {
+    use clap::Parser;
+    use pdfukei::clean::PageCleanModeOverride;
+    use pdfukei::cli::Cli;
+
+    for (flag, expected) in [
+        ("auto", PageCleanModeOverride::Auto),
+        ("gray", PageCleanModeOverride::Gray),
+        ("mono", PageCleanModeOverride::Mono),
+        ("off", PageCleanModeOverride::Off),
+    ] {
+        let spec = format!("1:{flag}");
+        let cli = Cli::try_parse_from(["pdfukei", "--clean-mode-pages", &spec, "in.pdf"])
+            .unwrap_or_else(|e| panic!("failed to parse --clean-mode-pages {spec}: {e}"));
+        let opts = cli.to_split_options().unwrap();
+        assert_eq!(
+            opts.clean.page_overrides.get(&1).and_then(|o| o.mode),
+            Some(expected),
+            "variant {flag} not reachable"
+        );
+    }
+}
+
 /// I6: CLI `--margin-mode` covers every `MarginMode` variant.
 #[test]
 fn cli_flags_cover_every_margin_mode_variant() {
