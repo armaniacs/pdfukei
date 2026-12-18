@@ -10,7 +10,7 @@ use lopdf::{Document, Object, ObjectId};
 use crate::clean::CleanOptions;
 use crate::detector::{
     DetectedDirection, DetectorConfig, DirectionMode, DocumentAnalysis, PageDetection, PageMetrics,
-    PageOverride, SplitDecision, analyze_document,
+    PageOverride, SplitDecision, analyze_document_with_cancel,
 };
 use crate::geometry::{PdfRect, Rotation};
 pub use crate::metadata::pdfukei_producer_tag;
@@ -181,7 +181,9 @@ pub(crate) struct LoadedAnalysis {
 pub(crate) fn load_and_analyze(
     raw_bytes: Vec<u8>,
     options: &SplitOptions,
+    cancel: Option<&AtomicBool>,
 ) -> Result<LoadedAnalysis> {
+    check_split_cancel(cancel)?;
     options.validate()?;
 
     let pdf_bytes = Arc::new(raw_bytes);
@@ -197,6 +199,7 @@ pub(crate) fn load_and_analyze(
     let mut metrics = Vec::with_capacity(page_map.len());
 
     for (page_num, page_id) in page_map {
+        check_split_cancel(cancel)?;
         let info = resolve_page_info(&doc, page_num as usize, page_id)?;
         let (display_width, display_height) = info.effective_box.display_size(info.rotation);
         if !display_width.is_finite()
@@ -217,6 +220,7 @@ pub(crate) fn load_and_analyze(
         page_infos.push(info);
     }
 
+    check_split_cancel(cancel)?;
     let orientation_modified = crate::clean::orientation::apply_input_orientation(
         &mut doc,
         &pdf_bytes,
@@ -224,7 +228,9 @@ pub(crate) fn load_and_analyze(
         &mut metrics,
         &options.clean,
         options.no_visual,
+        cancel,
     )?;
+    check_split_cancel(cancel)?;
 
     let analysis_pdf_bytes = if orientation_modified {
         let mut updated = Vec::new();
@@ -239,7 +245,9 @@ pub(crate) fn load_and_analyze(
     };
 
     let detector_config = options.to_detector_config();
-    let analysis = analyze_document(&doc, analysis_pdf_bytes, &metrics, &detector_config)?;
+    let analysis =
+        analyze_document_with_cancel(&doc, analysis_pdf_bytes, &metrics, &detector_config, cancel)?;
+    check_split_cancel(cancel)?;
 
     Ok(LoadedAnalysis {
         doc,
@@ -341,7 +349,7 @@ pub fn split_pdf_bytes_with_cancel(
         page_infos,
         analysis,
         ..
-    } = load_and_analyze(raw_bytes, options)?;
+    } = load_and_analyze(raw_bytes, options, cancel)?;
     check_split_cancel(cancel)?;
     let effective_rtl = analysis.effective_rtl;
 
@@ -526,7 +534,7 @@ pub fn split_pdf_bytes_with_cancel(
 
     if !redact_targets.is_empty() {
         check_split_cancel(cancel)?;
-        crate::redact::redact_pages(&mut doc, &redact_targets)?;
+        crate::redact::redact_pages_with_cancel(&mut doc, &redact_targets, cancel)?;
     }
 
     check_split_cancel(cancel)?;
@@ -740,7 +748,7 @@ fn rect_to_pdf_array(r: PdfRect) -> Object {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lopdf::dictionary;
+    use lopdf::{Stream, dictionary};
 
     fn tiny_doc() -> Document {
         let mut doc = Document::with_version("1.7");
@@ -878,5 +886,46 @@ mod tests {
             }
         }
         out
+    }
+    fn single_page_pdf_bytes() -> Vec<u8> {
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let content_id = doc.add_object(Stream::new(dictionary! {}, Vec::new()));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 200.into(), 300.into()],
+            "Contents" => content_id,
+            "Resources" => dictionary! {},
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![Object::Reference(page_id)],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", catalog_id);
+        let mut out = Vec::new();
+        doc.save_to(&mut out).unwrap();
+        out
+    }
+
+    #[test]
+    fn load_and_analyze_honors_cancel_flag() {
+        let cancel = AtomicBool::new(true);
+        let mut opts = SplitOptions::default();
+        opts.clean.auto_rotate = true;
+        let err = match load_and_analyze(single_page_pdf_bytes(), &opts, Some(&cancel)) {
+            Err(err) => err,
+            Ok(_) => panic!("expected cancellation"),
+        };
+        assert!(matches!(err, PdfukeiError::CleanCancelled));
+
+        let cancel_false = AtomicBool::new(false);
+        let loaded = load_and_analyze(single_page_pdf_bytes(), &opts, Some(&cancel_false)).unwrap();
+        assert_eq!(loaded.page_infos.len(), 1);
     }
 }

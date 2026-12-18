@@ -1,6 +1,7 @@
 //! Step 1 input `/Rotate` normalization (`--rotate-pages` and `--auto-rotate`).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
@@ -37,7 +38,9 @@ pub(crate) fn apply_input_orientation(
     metrics: &mut [PageMetrics],
     clean: &CleanOptions,
     no_visual: bool,
+    cancel: Option<&AtomicBool>,
 ) -> Result<bool> {
+    check_orientation_cancel(cancel)?;
     if !clean.auto_rotate && clean.rotate_pages.is_empty() {
         return Ok(false);
     }
@@ -47,6 +50,7 @@ pub(crate) fn apply_input_orientation(
     // 1. Explicit `--rotate-pages`: additive clockwise rotation onto original `/Rotate`.
     if !clean.rotate_pages.is_empty() {
         for (idx, info) in page_infos.iter_mut().enumerate() {
+            check_orientation_cancel(cancel)?;
             if let Some(&delta) = clean.rotate_pages.get(&info.page_number) {
                 let new_rot = Rotation::from_degrees(info.rotation.degrees() + delta.degrees());
                 if new_rot != info.rotation {
@@ -59,8 +63,9 @@ pub(crate) fn apply_input_orientation(
 
     // 2. `--auto-rotate`: align 90°/270° sideways outlier pages to majority orientation.
     if clean.auto_rotate && page_infos.len() >= 2 {
+        check_orientation_cancel(cancel)?;
         let auto_modified = apply_auto_rotate(
-            doc, pdf_bytes, page_infos, metrics, clean, no_visual, modified,
+            doc, pdf_bytes, page_infos, metrics, clean, no_visual, modified, cancel,
         )?;
         modified |= auto_modified;
     }
@@ -68,6 +73,14 @@ pub(crate) fn apply_input_orientation(
     Ok(modified)
 }
 
+fn check_orientation_cancel(cancel: Option<&AtomicBool>) -> Result<()> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(PdfukeiError::CleanCancelled);
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 fn apply_auto_rotate(
     doc: &mut Document,
     pdf_bytes: &Arc<Vec<u8>>,
@@ -76,7 +89,9 @@ fn apply_auto_rotate(
     clean: &CleanOptions,
     no_visual: bool,
     doc_already_modified: bool,
+    cancel: Option<&AtomicBool>,
 ) -> Result<bool> {
+    check_orientation_cancel(cancel)?;
     let mut landscape_indices = Vec::new();
     let mut portrait_indices = Vec::new();
 
@@ -126,15 +141,18 @@ fn apply_auto_rotate(
     };
 
     let cache = hayro_pdf.as_ref().map(|_| RenderCache::new());
+    check_orientation_cancel(cancel)?;
     let majority_axis = match (hayro_pdf.as_ref(), cache.as_ref()) {
         (Some(pdf), Some(cache)) => {
             detect_majority_text_axis(pdf, cache, metrics, majority_indices)
         }
         _ => None,
     };
+    check_orientation_cancel(cancel)?;
 
     let mut modified = false;
     for &idx in outlier_indices {
+        check_orientation_cancel(cancel)?;
         let page_num = page_infos[idx].page_number;
         // Explicit `--rotate-pages` always takes precedence over `--auto-rotate`.
         if clean.rotate_pages.contains_key(&page_num) {
@@ -533,5 +551,16 @@ mod tests {
         assert_eq!(rep_ov.split_count, 2);
         assert_eq!(rep_ov.output_layout[2].source_input_page, 2);
         assert_eq!(rep_ov.output_layout[2].rotation, Rotation::Deg0);
+    }
+    #[test]
+    fn orientation_cancel_check_returns_clean_cancelled_when_requested() {
+        let flag = AtomicBool::new(true);
+        assert!(matches!(
+            check_orientation_cancel(Some(&flag)),
+            Err(PdfukeiError::CleanCancelled)
+        ));
+        let flag_false = AtomicBool::new(false);
+        assert!(check_orientation_cancel(Some(&flag_false)).is_ok());
+        assert!(check_orientation_cancel(None).is_ok());
     }
 }

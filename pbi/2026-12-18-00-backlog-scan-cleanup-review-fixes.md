@@ -28,12 +28,12 @@
 | 6 | [2026-12-18-13-fix-speculative-cache-large-document-eviction.md](archive/2026-12-18-13-fix-speculative-cache-large-document-eviction.md) （DONE）| 8（大容量スキャン PDF の GUI 利用者） | 2（大：大容量でキャッシュ即追い出し） | 0.9 | 2 | **7.2** | 11完了後（`speculative.rs`） |
 | 7 | [2026-12-18-15-fix-after-preview-cache-ocr-and-lock-contention.md](archive/2026-12-18-15-fix-after-preview-cache-ocr-and-lock-contention.md)（DONE） | 8（OCR 有効・After プレビュー利用者） | 2（大：キャッシュ未再利用・ロック競合） | 0.85 | 2 | **6.8** | 14完了後（`speculative.rs` / GUI） |
 | 8 | [2026-12-18-14-fix-speculative-cancel-race-and-panic-hang.md](archive/2026-12-18-14-fix-speculative-cancel-race-and-panic-hang.md) （DONE）| 7（設定を素早く切り替える GUI 利用者） | 2（大：取り残し・永久待機） | 0.85 | 2 | **5.95** | 13完了後（`speculative.rs`） |
-| 9 | [2026-12-18-16-fix-cancel-in-analysis-and-redaction.md](2026-12-18-16-fix-cancel-in-analysis-and-redaction.md) | 7（大容量 PDF のキャンセル利用者） | 2（大：解析・redaction 中の停止遅延） | 0.85 | 2 | **5.95** | なし（並列可） |
-| 10 | [2026-12-18-17-fix-margin-median-excludes-skipped-pages.md](2026-12-18-17-fix-margin-median-excludes-skipped-pages.md) | 6（`--no-clean-pages`・`/Annots` 利用者） | 1（中：余白統一サイズの歪み） | 0.95 | 1 | **5.7** | 10完了後（`compose.rs`） |
+| 9 | [2026-12-18-16-fix-cancel-in-analysis-and-redaction.md](archive/2026-12-18-16-fix-cancel-in-analysis-and-redaction.md)（DONE） | 7（大容量 PDF のキャンセル利用者） | 2（大：解析・redaction 中の停止遅延） | 0.85 | 2 | **5.95** | なし（並列可） |
+| 10 | [2026-12-18-17-fix-margin-median-excludes-skipped-pages.md](archive/2026-12-18-17-fix-margin-median-excludes-skipped-pages.md)（DONE） | 6（`--no-clean-pages`・`/Annots` 利用者） | 1（中：余白統一サイズの歪み） | 0.95 | 1 | **5.7** | 10完了後（`compose.rs`） |
 | 11 | [2026-12-18-19-fix-gui-split-page-output-overrides.md](archive/2026-12-18-19-fix-gui-split-page-output-overrides.md)（DONE） | 7（GUI で分割ページを手直しする利用者） | 2（大：後半ページの上書き不能） | 0.8 | 2 | **5.6** | なし（並列可） |
-| 12 | [2026-12-18-20-perf-repair-large-foreground-skip.md](2026-12-18-20-perf-repair-large-foreground-skip.md) | 6（大量ページを白地化する利用者） | 1（中：不要な曲面フィット演算） | 0.8 | 1 | **4.8** | 10完了後（`enhance.rs`） |
+| 12 | [2026-12-18-20-perf-repair-large-foreground-skip.md](archive/2026-12-18-20-perf-repair-large-foreground-skip.md)（DONE） | 6（大量ページを白地化する利用者） | 1（中：不要な曲面フィット演算） | 0.8 | 1 | **4.8** | 10完了後（`enhance.rs`） |
 | 13 | [2026-12-18-18-fix-gui-cache-consumed-before-guards.md](archive/2026-12-18-18-fix-gui-cache-consumed-before-guards.md)（DONE） | 5（GUI バッチ利用者） | 1（中：失敗後の再試行で再計算） | 0.9 | 1 | **4.5** | 15完了後（GUI `main.rs`） |
-| 14 | [2026-12-18-21-fix-layer1-form-page-attributes.md](2026-12-18-21-fix-layer1-form-page-attributes.md) | 3（`/Group`・`/UserUnit` 付き PDF 利用者） | 1（中：外観・寸法の暗黙変化） | 0.8 | 2 | **1.2** | 17完了後（`compose.rs`） |
+| 14 | [2026-12-18-21-fix-layer1-form-page-attributes.md](archive/2026-12-18-21-fix-layer1-form-page-attributes.md)（DONE） | 3（`/Group`・`/UserUnit` 付き PDF 利用者） | 1（中：外観・寸法の暗黙変化） | 0.8 | 2 | **1.2** | 17完了後（`compose.rs`） |
 
 ## 実行順（最終）
 

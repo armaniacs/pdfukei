@@ -36,12 +36,12 @@ Scenario: 属性を持たない通常ページの既存無劣化契約は変わ�
 
 ## 受け入れ基準
 
-- [ ] `/Group`・`/UserUnit`・`/Trans`・`/Metadata` 等、Layer 1 ラッパー化で意味が変わり得るページ属性の扱い（保持・変換・削除・スキップ）をコード上で明示的に定義する
-- [ ] `/Group` を保持するページでは Form XObject または出力ページ辞書へ適切に引き継ぎ、透明表現が壊れない（対応しない構成は `CleanSkipReason` 追加または警告＋元ページ保持で明示スキップする）
-- [ ] `/UserUnit` を扱う場合、`MediaBox`/`CropBox` と座標変換・出力寸法計算に `UserUnit` を反映する。未対応とする場合は該当ページを明示的にスキップし、`--dry-run --format json` の `clean` レポートに理由が残るようにする
-- [ ] `/Group` 保持（または明示スキップ）と `/UserUnit` 寸法保持（または明示スキップ）を検証する合成 PDF テストを追加する
-- [ ] 既存の `layer1_clean_preserves_image_sha256_straightens_skew_clips_border_and_aligns_ocr_text` 等がパスし、通常ページへの回帰がない
-- [ ] 仕様を詳細設計書または `CHANGELOG.md` / README に記載し、`RUSTC_WRAPPER="" make ci` が全パスする
+- [x] `/Group`・`/UserUnit`・`/Trans`・`/Metadata` 等、Layer 1 ラッパー化で意味が変わり得るページ属性の扱い（保持・変換・削除・スキップ）をコード上で明示的に定義する
+- [x] `/Group` を保持するページでは Form XObject または出力ページ辞書へ適切に引き継ぎ、透明表現が壊れない（対応しない構成は `CleanSkipReason` 追加または警告＋元ページ保持で明示スキップする）
+- [x] `/UserUnit` を扱う場合、`MediaBox`/`CropBox` と座標変換・出力寸法計算に `UserUnit` を反映する。未対応とする場合は該当ページを明示的にスキップし、`--dry-run --format json` の `clean` レポートに理由が残るようにする
+- [x] `/Group` 保持（または明示スキップ）と `/UserUnit` 寸法保持（または明示スキップ）を検証する合成 PDF テストを追加する
+- [x] 既存の `layer1_clean_preserves_image_sha256_straightens_skew_clips_border_and_aligns_ocr_text` 等がパスし、通常ページへの回帰がない
+- [x] 仕様を詳細設計書または `CHANGELOG.md` / README に記載し、`RUSTC_WRAPPER="" make ci` が全パスする
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -99,9 +99,9 @@ grep -n "fn rewrite_page_with_form_xobject\|form_dict\|UserUnit\|Group\|remove(b
 
 ## Definition of Done
 
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `RUSTC_WRAPPER="" make ci` が通る
-- [ ] コードレビュー完了
-- [ ] リファクタリング完了（グリーン後）
-- [ ] ドキュメント更新済み（`CHANGELOG.md` / 設計書・README の該当箇所）
+- [x] 全BDDシナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `RUSTC_WRAPPER="" make ci` が通る
+- [x] コードレビュー完了
+- [x] リファクタリング完了（グリーン後）
+- [x] ドキュメント更新済み（`CHANGELOG.md` / 設計書・README の該当箇所）

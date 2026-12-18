@@ -23,6 +23,8 @@ mod raster;
 mod resources;
 mod tree;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use lopdf::content::{Content, Operation};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
@@ -60,6 +62,18 @@ const MAX_DECOMPRESSED_BYTES: usize = 512 * 1024 * 1024;
 
 /// Redact hidden-side image data for every left-only/right-only page target.
 pub(crate) fn redact_pages(doc: &mut Document, targets: &[RedactPageTarget]) -> Result<()> {
+    redact_pages_with_cancel(doc, targets, None)
+}
+
+/// Like [`redact_pages`], checking `cancel` at each target-page boundary.
+pub(crate) fn redact_pages_with_cancel(
+    doc: &mut Document,
+    targets: &[RedactPageTarget],
+    cancel: Option<&AtomicBool>,
+) -> Result<()> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(PdfukeiError::CleanCancelled);
+    }
     // Snapshot what was reachable before redaction. Afterwards, anything that
     // became unreachable from the trailer is part of the replaced resource
     // graph (old image, masks, content, nested XObject/Pattern dictionaries)
@@ -67,6 +81,9 @@ pub(crate) fn redact_pages(doc: &mut Document, targets: &[RedactPageTarget]) -> 
     let before = reachable_objects(doc);
     let mut candidates: Vec<ObjectId> = Vec::new();
     for target in targets {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(PdfukeiError::CleanCancelled);
+        }
         redact_page(doc, target, &mut candidates)?;
     }
     let after = reachable_objects(doc);
@@ -301,4 +318,27 @@ fn redact_page(
     doc.objects
         .insert(page_id, Object::Dictionary(new_page_dict));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::PdfRect;
+
+    #[test]
+    fn redact_pages_with_cancel_stops_when_flag_is_set() {
+        let flag = AtomicBool::new(true);
+        let mut doc = Document::new();
+        let target = RedactPageTarget {
+            page_id: (1, 0),
+            page_number: 1,
+            original_box: PdfRect::new(0.0, 0.0, 100.0, 100.0),
+            kept_box: PdfRect::new(0.0, 0.0, 50.0, 100.0),
+        };
+        let err = redact_pages_with_cancel(&mut doc, &[target], Some(&flag)).unwrap_err();
+        assert!(matches!(err, PdfukeiError::CleanCancelled));
+
+        let flag_false = AtomicBool::new(false);
+        assert!(redact_pages_with_cancel(&mut doc, &[], Some(&flag_false)).is_ok());
+    }
 }

@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--redact-hidden` と GUI の「左のみ／右のみで外した側の画像データを除去」を追加。`--left-pages` / `--right-pages` や白紙片面の自動削除で外した側の画像データを出力 PDF から除去する（既定オフ）。Flate / CCITT G4 / JPEG baseline（ページ全体の単一画像と SMask/Mask）に対応し、未対応の形式・配置・既存テキスト層・注釈は成功扱いにせず理由つきエラーにする
 
 ### Fixed
+- 入力解析（向き補正・`analyze_document`）と `--redact-hidden` の redaction ページループへ協調キャンセルを伝播し、ページ境界で `CleanCancelled` を返すようにした（`analyze_document_with_cancel` / `redact_pages_with_cancel` を追加し既存 API は互換ラッパー維持）
+- `--clean --unify-margins` の keep-size 中央値計算から `/Annots`・`--no-clean-pages`・非既定 `/UserUnit` のスキップページを除外し、After プレビュー側も同じ除外条件で統一サイズを計算するよう修正した
+- `--whiten` の照明面推定で、通常の紙面・滑らかな周辺減光ページでは大面積前景向けの 4 回の曲面フィット反復をスキップする早期判定を追加した（大面積前景ページでは従来どおり補正し、空/1x1/NaN マップも安全に処理）
+- Layer 1 の Form XObject 化でページの `/Group` を Form XObject 側へ移動して透明合成を一度だけ適用し、非既定の `/UserUnit` を持つページは `CleanSkipReason::UserUnit` として元ページを保持したまま明示スキップ・警告するようにした
 - OCR 有効時の After プレビューが投機キャッシュを再利用できるよう、キャッシュ参照を OCR オプションを除いた分割/清書指紋で照合するようにした。`render_cached_preview` はマネージャのロックを解放してからドキュメントをシリアライズ・描画する
 - GUI バッチ処理で上書きガードや AI メタデータ提案が失敗した場合に、消費済みの投機キャッシュ結果を保持・復元して再試行で再利用できるようにした（`SpeculativeManager::restore_cached` を追加し、OCR テキスト層埋め込みを最終検証後へ移動）
 - GUI の After プレビューで 2 分割ページの出力ページ（前半/後半）を選択できるようにし、選択した出力ページ番号をプレビュー要求・版面枠・白地化モード・無清書上書きの状態キーと実行ペイロードへ一貫して反映するようにした

@@ -253,6 +253,7 @@ pub enum ColorClass {
 pub enum CleanSkipReason {
     Annotations,
     UserOverride,
+    UserUnit,
 }
 
 /// Per-output-page scan-cleanup telemetry DTO (`camelCase`; CLI converts keys to `snake_case`).
