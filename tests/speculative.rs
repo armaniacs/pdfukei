@@ -402,10 +402,7 @@ fn manager_cancel_stops_running_job_and_removes_cached_entry() {
     join_started_rx.recv().unwrap();
     std::thread::sleep(Duration::from_millis(30));
     assert!(manager.cancel(&key));
-    let joined = joiner
-        .join()
-        .unwrap()
-        .expect("join cancelled job");
+    let joined = joiner.join().unwrap().expect("join cancelled job");
     assert!(matches!(joined, Err(pdfukei::PdfukeiError::CleanCancelled)));
     assert_eq!(manager.cached_len(), 0);
 
