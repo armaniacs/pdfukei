@@ -18,17 +18,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - uses: taiki-e/install-action@nextest
       - uses: Swatinem/rust-cache@v2
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Clippy (CLI core)
         run: cargo clippy -p pdfukei --all-targets -- -D warnings
       - name: Test (CLI core)
-        run: cargo test -p pdfukei
+        run: cargo nextest run -p pdfukei --profile ci
       - name: Verify crate package contents
         run: |
           cargo package --list -p pdfukei --locked > /tmp/package-list.txt
-          if grep -E '^(docs/|gui/|pbi/|dist/|scripts/|bucket/|\.github/)' /tmp/package-list.txt; then
+          if grep -E '^(docs/|gui/|pbi/|dist/|scripts/|bucket/|\.github/|\.config/|tests/guards/)' /tmp/package-list.txt; then
             echo "unexpected files in crate package" >&2
             exit 1
           fi
@@ -43,16 +44,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - uses: taiki-e/install-action@nextest
       - uses: Swatinem/rust-cache@v2
       - name: Clippy (workspace)
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test (workspace)
-        run: cargo test --workspace
-      - name: Syntax check frontend JS and scripts
+        run: cargo nextest run --workspace --profile ci
+      - name: Check frontend JS, shell scripts, and Python tests
         run: |
-          node --check gui/dist/app.js
-          bash -n scripts/build-macos-app.sh
-          bash -n scripts/e2e-gui.sh
+          for f in gui/dist/*.js; do node --check "$f" || exit 1; done
+          node --test gui/tests/*.test.mjs
+          bash -n scripts/build-macos-app.sh scripts/e2e-gui.sh
+          python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 
   check-workspace-windows:
     name: Workspace CLI + Tauri GUI (Windows)
@@ -62,8 +65,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - uses: taiki-e/install-action@nextest
       - uses: Swatinem/rust-cache@v2
       - name: Clippy (workspace)
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test (workspace)
-        run: cargo test --workspace
+        run: cargo nextest run --workspace --profile ci
