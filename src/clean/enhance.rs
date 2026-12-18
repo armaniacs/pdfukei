@@ -121,6 +121,11 @@ fn apply_layer2_pages(
                     "Warning: output page {out_num} (from input page {}) contains /Annots; skipped background whitening",
                     layout.source_input_page
                 ));
+            } else if reason == CleanSkipReason::UserUnit {
+                warnings.push(format!(
+                    "Warning: output page {out_num} (from input page {}) has non-default /UserUnit; skipped background whitening",
+                    layout.source_input_page
+                ));
             }
             dto_pages.push(CleanPageDto {
                 output_page_number: out_num,
@@ -248,6 +253,9 @@ fn page_skip_reason(
     }
     if page_has_non_empty_annots(doc, page_id)? {
         return Ok(Some(CleanSkipReason::Annotations));
+    }
+    if super::compose::page_has_non_default_user_unit(doc, page_id)? {
+        return Ok(Some(CleanSkipReason::UserUnit));
     }
     Ok(None)
 }
@@ -780,13 +788,59 @@ fn solve_surface_system(
 /// only where the closing result is significantly below the surface; paper cells
 /// (including vignetted corners) keep their local closing value.
 fn repair_large_foreground(closed: &[f32], w8: usize, h8: usize) -> Vec<f32> {
+    repair_large_foreground_with_iterations(closed, w8, h8).0
+}
+
+/// Cheap O(N) pre-check: ordinary paper pages (smooth vignette or uniform)
+/// have no closed-map cells far below the brightest paper value, so the
+/// expensive 4-iteration cubic surface fit can be skipped. Non-finite input
+/// takes the safe fallback path without running the fit.
+fn needs_surface_repair(closed: &[f32], w8: usize, h8: usize) -> bool {
+    if w8 < 2 || h8 < 2 || closed.len() < w8 * h8 {
+        return false;
+    }
+    let mut high = 0.0f32;
+    for &v in closed.iter().take(w8 * h8) {
+        if !v.is_finite() {
+            return false;
+        }
+        if v > high {
+            high = v;
+        }
+    }
+    if high <= 1.0 {
+        return false;
+    }
+    let threshold = high * 0.60;
+    closed.iter().take(w8 * h8).any(|&v| v < threshold)
+}
+
+fn repair_large_foreground_with_iterations(
+    closed: &[f32],
+    w8: usize,
+    h8: usize,
+) -> (Vec<f32>, usize) {
     let n = closed.len();
     if w8 < 2 || h8 < 2 || n == 0 {
-        return closed.to_vec();
+        return (closed.to_vec(), 0);
+    }
+    if closed.iter().any(|v| !v.is_finite()) {
+        return (
+            closed
+                .iter()
+                .map(|&v| if v.is_finite() { v } else { 255.0 })
+                .collect(),
+            0,
+        );
+    }
+    if !needs_surface_repair(closed, w8, h8) {
+        return (closed.to_vec(), 0);
     }
     let mut active = vec![true; n];
     let mut surface: Option<Vec<f64>> = None;
+    let mut iterations = 0usize;
     for _ in 0..4 {
+        iterations += 1;
         let mut ata = [[0.0f64; SURFACE_TERMS]; SURFACE_TERMS];
         let mut atb = [0.0f64; SURFACE_TERMS];
         let mut count = 0usize;
@@ -829,7 +883,7 @@ fn repair_large_foreground(closed: &[f32], w8: usize, h8: usize) -> Vec<f32> {
         surface = Some(preds);
     }
     let Some(preds) = surface else {
-        return closed.to_vec();
+        return (closed.to_vec(), 0);
     };
     let mut out = closed.to_vec();
     for i in 0..n {
@@ -839,7 +893,7 @@ fn repair_large_foreground(closed: &[f32], w8: usize, h8: usize) -> Vec<f32> {
             out[i] = pred as f32;
         }
     }
-    out
+    (out, iterations)
 }
 
 fn sliding_rows(src: &[f32], w: usize, h: usize, radius: usize, take_max: bool) -> Vec<f32> {
@@ -1251,5 +1305,54 @@ mod tests {
         }
         let stroke_base = (40 * w + 60) * 3;
         assert!(rgb[stroke_base] < 100, "text stroke must be kept");
+    }
+    #[test]
+    fn repair_large_foreground_skips_ordinary_paper_and_handles_boundaries() {
+        // Uniform paper: zero surface-fit iterations.
+        let uniform = vec![220.0f32; 20 * 15];
+        let (out, iterations) = repair_large_foreground_with_iterations(&uniform, 20, 15);
+        assert_eq!(iterations, 0);
+        assert_eq!(out, uniform);
+
+        // Smooth vignette (min = 160, high = 235 -> 0.68 > 0.60): zero iterations.
+        let mut vignette = vec![0.0f32; 20 * 15];
+        for y in 0..15 {
+            for x in 0..20 {
+                vignette[y * 20 + x] = 160.0 + 75.0 * (x as f32 / 19.0);
+            }
+        }
+        let (out, iterations) = repair_large_foreground_with_iterations(&vignette, 20, 15);
+        assert_eq!(iterations, 0, "smooth paper must skip surface fit");
+        assert_eq!(out, vignette);
+
+        // Large dark foreground block (8x5 cells): repair runs and lifts it.
+        let mut foreground = vec![220.0f32; 20 * 15];
+        for y in 5..10 {
+            for x in 6..14 {
+                foreground[y * 20 + x] = 60.0;
+            }
+        }
+        assert!(needs_surface_repair(&foreground, 20, 15));
+        let (out, iterations) = repair_large_foreground_with_iterations(&foreground, 20, 15);
+        assert!(
+            iterations > 0,
+            "large foreground must trigger surface repair"
+        );
+        assert!(
+            out[7 * 20 + 10] > 150.0,
+            "foreground cell must be repaired toward paper, got {}",
+            out[7 * 20 + 10]
+        );
+
+        // Empty / 1x1 / NaN boundary inputs stay finite and panic-free.
+        let (out, iterations) = repair_large_foreground_with_iterations(&[], 0, 0);
+        assert!(out.is_empty() && iterations == 0);
+        let (out, iterations) = repair_large_foreground_with_iterations(&[123.0], 1, 1);
+        assert_eq!(out, vec![123.0]);
+        assert_eq!(iterations, 0);
+        let (out, iterations) =
+            repair_large_foreground_with_iterations(&[f32::NAN, 200.0, 200.0, 200.0], 2, 2);
+        assert_eq!(iterations, 0);
+        assert!(out.iter().all(|v| v.is_finite()));
     }
 }

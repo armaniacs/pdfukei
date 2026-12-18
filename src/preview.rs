@@ -78,7 +78,7 @@ pub fn inspect_pdf_file(input: &Path, options: &SplitOptions) -> Result<PdfInspe
 
 /// In-memory PDF inspection.
 pub fn inspect_pdf_bytes(raw_bytes: Vec<u8>, options: &SplitOptions) -> Result<PdfInspection> {
-    let loaded = load_and_analyze(raw_bytes, options)?;
+    let loaded = load_and_analyze(raw_bytes, options, None)?;
     Ok(inspection_from_loaded(&loaded))
 }
 
@@ -107,7 +107,7 @@ pub fn inspect_pdf_bytes_with_text_layer(
     raw_bytes: Vec<u8>,
     options: &SplitOptions,
 ) -> Result<PdfInspectionWithTextLayer> {
-    let loaded = load_and_analyze(raw_bytes, options)?;
+    let loaded = load_and_analyze(raw_bytes, options, None)?;
     let inspection = inspection_from_loaded(&loaded);
     let text_layer = text_layer_summary_from_loaded(loaded, options);
     Ok(PdfInspectionWithTextLayer {

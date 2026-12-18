@@ -36,12 +36,12 @@ Scenario: 全ページがスキップ対象でも 0 サイズにならず安全�
 
 ## 受け入れ基準
 
-- [ ] `src/clean/compose.rs` の本実行 `unified_target_size` が `skipped.is_some()` のプランを KeepSize の中央値計算から除外する（既存の single-kept 除外と整合）
-- [ ] プレビュー側 `apply_layer1_preview_page` の中央値計算も同じスキップ判定・除外規則を使い、本体と一致する
-- [ ] 除外後に対象ページが 0 件の場合は全ページ寸法へのフォールバックまたは安全な未使用値とし、0 除算・0 サイズ出力を起こさない
-- [ ] `/Annots` スキップページ・`--no-clean-pages` スキップページを含む中央値計算の自動テスト（本実行＋プレビュー）を追加する
-- [ ] 既存の単ページ維持 keep-size テスト（`tests/clean_single_page_size.rs`）と A4/Trim の既存契約テストがパスする
-- [ ] `CHANGELOG.md` を更新し、`RUSTC_WRAPPER="" make ci` が全パスする
+- [x] `src/clean/compose.rs` の本実行 `unified_target_size` が `skipped.is_some()` のプランを KeepSize の中央値計算から除外する（既存の single-kept 除外と整合）
+- [x] プレビュー側 `apply_layer1_preview_page` の中央値計算も同じスキップ判定・除外規則を使い、本体と一致する
+- [x] 除外後に対象ページが 0 件の場合は全ページ寸法へのフォールバックまたは安全な未使用値とし、0 除算・0 サイズ出力を起こさない
+- [x] `/Annots` スキップページ・`--no-clean-pages` スキップページを含む中央値計算の自動テスト（本実行＋プレビュー）を追加する
+- [x] 既存の単ページ維持 keep-size テスト（`tests/clean_single_page_size.rs`）と A4/Trim の既存契約テストがパスする
+- [x] `CHANGELOG.md` を更新し、`RUSTC_WRAPPER="" make ci` が全パスする
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -99,9 +99,9 @@ grep -n "fn unified_target_size\|single_kept\|skipped" src/clean/compose.rs | he
 
 ## Definition of Done
 
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `RUSTC_WRAPPER="" make ci` が通る
-- [ ] コードレビュー完了
-- [ ] リファクタリング完了（グリーン後）
-- [ ] ドキュメント更新済み（`CHANGELOG.md`、必要なら README の keep-size 説明）
+- [x] 全BDDシナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `RUSTC_WRAPPER="" make ci` が通る
+- [x] コードレビュー完了
+- [x] リファクタリング完了（グリーン後）
+- [x] ドキュメント更新済み（`CHANGELOG.md`、必要なら README の keep-size 説明）

@@ -152,3 +152,146 @@ fn cleaned_preview_also_preserves_single_kept_page_aspect() {
         preview.height
     );
 }
+
+fn build_mixed_skipped_pdf() -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let mut kids = Vec::new();
+
+    // Page 1: 1100x700 spread with center gutter (forced split -> 550x700 halves).
+    let mut ops1 = Vec::new();
+    for row in 0..10 {
+        let y = 80.0 + (row as f32) * 52.0;
+        push_gray_rect(&mut ops1, 0.1, 50.0, y, 430.0, 24.0);
+        push_gray_rect(&mut ops1, 0.1, 620.0, y, 430.0, 24.0);
+    }
+    push_gray_rect(&mut ops1, 0.72, 530.0, 0.0, 40.0, 700.0);
+    let c1 = doc.add_object(Stream::new(
+        dictionary! {},
+        Content { operations: ops1 }.encode().unwrap(),
+    ));
+    let p1 = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 1100.into(), 700.into()],
+        "Contents" => c1,
+        "Resources" => dictionary! {},
+    });
+    kids.push(Object::Reference(p1));
+
+    // Page 2: extreme portrait page with annotations (Layer 1 skipped).
+    let c2 = doc.add_object(Stream::new(
+        dictionary! {},
+        Content {
+            operations: vec![
+                Operation::new("g", vec![Object::Real(0.8)]),
+                Operation::new("re", vec![0.into(), 0.into(), 2000.into(), 3000.into()]),
+                Operation::new("f", vec![]),
+            ],
+        }
+        .encode()
+        .unwrap(),
+    ));
+    let p2 = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 2000.into(), 3000.into()],
+        "Contents" => c2,
+        "Annots" => vec![Object::Dictionary(dictionary! {
+            "Type" => "Annot",
+            "Subtype" => "Text",
+            "Rect" => vec![10.into(), 10.into(), 30.into(), 30.into()],
+        })],
+        "Resources" => dictionary! {},
+    });
+    kids.push(Object::Reference(p2));
+
+    // Page 3: extreme portrait page skipped via --no-clean-pages override.
+    let c3 = doc.add_object(Stream::new(
+        dictionary! {},
+        Content {
+            operations: vec![
+                Operation::new("g", vec![Object::Real(0.8)]),
+                Operation::new("re", vec![0.into(), 0.into(), 2000.into(), 3000.into()]),
+                Operation::new("f", vec![]),
+            ],
+        }
+        .encode()
+        .unwrap(),
+    ));
+    let p3 = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 2000.into(), 3000.into()],
+        "Contents" => c3,
+        "Resources" => dictionary! {},
+    });
+    kids.push(Object::Reference(p3));
+
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => kids,
+            "Count" => 3,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog_id);
+    let mut out = Vec::new();
+    doc.save_to(&mut out).unwrap();
+    out
+}
+
+#[test]
+fn margin_median_excludes_skipped_annots_and_no_clean_pages() {
+    let input = build_mixed_skipped_pdf();
+    let mut opts = SplitOptions {
+        clean: pdfukei::clean::CleanOptions {
+            unify_margins: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    opts.page_overrides
+        .insert(1, pdfukei::detector::PageOverride::ForceSplit);
+    opts.clean.page_overrides.insert(
+        4,
+        pdfukei::clean::PageCleanOverride {
+            no_clean: true,
+            ..Default::default()
+        },
+    );
+    let (_doc, report) = split_pdf_bytes(input.clone(), &opts).unwrap();
+    assert_eq!(report.output_pages, 4);
+    assert_size(&report.output_layout[0], 550.0, 700.0);
+    assert_size(&report.output_layout[1], 550.0, 700.0);
+    // Skipped pages keep their original 2000x3000 size instead of being pulled
+    // into the 550x700 keep-size median.
+    assert_size(&report.output_layout[2], 2000.0, 3000.0);
+    assert_size(&report.output_layout[3], 2000.0, 3000.0);
+    let clean = report.clean.expect("clean report");
+    assert_eq!(
+        clean.summary.pages[2].skipped_reason,
+        Some(pdfukei::clean::CleanSkipReason::Annotations)
+    );
+    assert_eq!(
+        clean.summary.pages[3].skipped_reason,
+        Some(pdfukei::clean::CleanSkipReason::UserOverride)
+    );
+
+    // The preview must compute the same unified canvas as the full run.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mixed-skipped.pdf");
+    std::fs::write(&path, input).unwrap();
+    let preview =
+        pdfukei::preview::render_cleaned_page_preview_png(&path, 1, &opts, 600.0).unwrap();
+    let ratio = f64::from(preview.width) / f64::from(preview.height);
+    let expected = 550.0 / 700.0;
+    assert!(
+        (ratio - expected).abs() < 0.02,
+        "preview canvas must match 550x700, got ratio {ratio} ({}x{})",
+        preview.width,
+        preview.height
+    );
+}

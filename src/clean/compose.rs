@@ -154,6 +154,12 @@ pub(crate) fn apply_layer1_clean(
                 layout.source_input_page
             ));
             Some(CleanSkipReason::Annotations)
+        } else if page_has_non_default_user_unit(doc, page_id)? {
+            warnings.push(format!(
+                "Warning: output page {out_num} (from input page {}) has non-default /UserUnit; skipped clean composition",
+                layout.source_input_page
+            ));
+            Some(CleanSkipReason::UserUnit)
         } else {
             None
         };
@@ -342,6 +348,9 @@ pub(crate) fn apply_layer1_preview_page(
     if page_has_non_empty_annots(doc, page_id)? {
         return Ok(Some(CleanSkipReason::Annotations));
     }
+    if page_has_non_default_user_unit(doc, page_id)? {
+        return Ok(Some(CleanSkipReason::UserUnit));
+    }
     let mut plan = PlannedPage {
         page_id,
         output_page_number: out_num,
@@ -357,15 +366,22 @@ pub(crate) fn apply_layer1_preview_page(
     if clean.deskew || (clean.crop_border && manual_box.is_none()) {
         analyze_single_page_150dpi(doc, idx, &mut plan, clean)?;
     }
-    let mut dims: Vec<(f64, f64)> = output_layout
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| {
-            !(clean.margin_mode == MarginMode::KeepSize
-                && single_kept.get(*i).copied().unwrap_or(false))
-        })
-        .map(|(_, l)| l.crop_box.display_size(l.rotation))
-        .collect();
+    let mut dims: Vec<(f64, f64)> = Vec::new();
+    for (i, l) in output_layout.iter().enumerate() {
+        let out_num = l.output_page_number;
+        let skipped = clean
+            .page_overrides
+            .get(&out_num)
+            .is_some_and(|o| o.no_clean)
+            || page_has_non_empty_annots(doc, ordered_page_ids[i])?
+            || page_has_non_default_user_unit(doc, ordered_page_ids[i])?;
+        if clean.margin_mode == MarginMode::KeepSize
+            && (single_kept.get(i).copied().unwrap_or(false) || skipped)
+        {
+            continue;
+        }
+        dims.push(l.crop_box.display_size(l.rotation));
+    }
     if dims.is_empty() {
         dims = output_layout
             .iter()
@@ -511,7 +527,7 @@ fn analysis_render_scale(max_side_pt: f32, base_scale: f32) -> f32 {
 fn unified_target_size(plans: &[PlannedPage], mode: MarginMode) -> (f64, f64) {
     let mut dims: Vec<(f64, f64)> = plans
         .iter()
-        .filter(|p| !(mode == MarginMode::KeepSize && p.single_kept))
+        .filter(|p| !(mode == MarginMode::KeepSize && (p.single_kept || p.skipped.is_some())))
         .map(|p| (p.w_disp, p.h_disp))
         .collect();
     if dims.is_empty() {
@@ -539,6 +555,25 @@ fn unified_target_size_for_dims(dims: &[(f64, f64)], mode: MarginMode) -> (f64, 
         MarginMode::A4 => fit_orientation(A4_PORTRAIT_PT),
         MarginMode::B5 => fit_orientation(B5_PORTRAIT_PT),
     }
+}
+
+/// True when the page carries a `/UserUnit` that changes physical sizing
+/// (any non-default value or malformed value). A value of exactly 1 is treated
+/// as equivalent to the PDF default.
+pub(crate) fn page_has_non_default_user_unit(doc: &Document, page_id: ObjectId) -> Result<bool> {
+    let dict = doc.get_dictionary(page_id).map_err(|_| {
+        PdfukeiError::PdfStructure(format!("Missing dictionary for page {page_id:?}"))
+    })?;
+    let Ok(value) = dict.get(b"UserUnit") else {
+        return Ok(false);
+    };
+    let resolved = deref_object(doc, value)?;
+    let unit = match resolved {
+        Object::Integer(i) => *i as f64,
+        Object::Real(r) => *r,
+        _ => return Ok(true),
+    };
+    Ok(!(unit.is_finite() && (unit - 1.0).abs() < 1e-9))
 }
 
 pub(crate) fn page_has_non_empty_annots(doc: &Document, page_id: ObjectId) -> Result<bool> {
@@ -630,7 +665,13 @@ fn rewrite_page_with_form_xobject(
         .cloned()
         .unwrap_or_else(|_| Object::Dictionary(Dictionary::new()));
 
-    let form_dict = dictionary! {
+    // Page-attribute policy when wrapping the original content in a Form XObject:
+    // - /Group: moved to the Form dictionary so transparency compositing applies once.
+    // - /UserUnit: non-default values skip Layer 1 before this rewrite (CleanSkipReason::UserUnit).
+    // - /Rotate, /MediaBox, /CropBox: rewritten for the unified upright canvas.
+    // - /Thumb, /TrimBox, /BleedBox, /ArtBox: removed as stale geometry.
+    // - /Trans, /Metadata: left on the page dictionary unchanged (not geometry).
+    let mut form_dict = dictionary! {
         "Type" => "XObject",
         "Subtype" => "Form",
         "FormType" => 1,
@@ -642,6 +683,9 @@ fn rewrite_page_with_form_xobject(
         ],
         "Resources" => form_resources,
     };
+    if let Ok(group) = page_dict.get(b"Group") {
+        form_dict.set("Group", group.clone());
+    }
     let mut form_stream = Stream::new(form_dict, combined_content);
     let _ = form_stream.compress();
     let form_id = doc.add_object(form_stream);
@@ -684,6 +728,7 @@ fn rewrite_page_with_form_xobject(
     page_mut.set("MediaBox", Object::Array(out_box.clone()));
     page_mut.set("CropBox", Object::Array(out_box));
     page_mut.set("Rotate", Object::Integer(0));
+    page_mut.remove(b"Group");
     page_mut.remove(b"Thumb");
     page_mut.remove(b"TrimBox");
     page_mut.remove(b"BleedBox");

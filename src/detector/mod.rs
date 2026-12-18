@@ -7,6 +7,7 @@ mod image;
 use std::collections::BTreeMap;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
@@ -514,6 +515,20 @@ pub fn analyze_document(
     metrics: &[PageMetrics],
     config: &DetectorConfig,
 ) -> Result<DocumentAnalysis> {
+    analyze_document_with_cancel(doc, pdf_bytes, metrics, config, None)
+}
+
+/// Like [`analyze_document`], checking `cancel` at page boundaries.
+pub fn analyze_document_with_cancel(
+    doc: &Document,
+    pdf_bytes: Arc<Vec<u8>>,
+    metrics: &[PageMetrics],
+    config: &DetectorConfig,
+    cancel: Option<&AtomicBool>,
+) -> Result<DocumentAnalysis> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(PdfukeiError::CleanCancelled);
+    }
     let has_manual_split_override = config.adaptive_gutter
         && config.page_overrides.values().any(|o| {
             matches!(
@@ -551,11 +566,21 @@ pub fn analyze_document(
         },
     };
 
-    let per_page: Vec<(PageDetection, OrientationVote)> = metrics
+    let per_page: Vec<Result<(PageDetection, OrientationVote)>> = metrics
         .par_iter()
         .enumerate()
         .map_init(RenderCache::new, |cache, (idx, m)| {
-            analyze_single_page(idx, m, config, &render_ctx, cache, needs_visual_direction)
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return Err(PdfukeiError::CleanCancelled);
+            }
+            Ok(analyze_single_page(
+                idx,
+                m,
+                config,
+                &render_ctx,
+                cache,
+                needs_visual_direction,
+            ))
         })
         .collect();
 
@@ -564,7 +589,8 @@ pub fn analyze_document(
     let mut total_h = 0.0;
     let mut usable_pages = 0usize;
 
-    for (det, vote) in per_page {
+    for page_result in per_page {
+        let (det, vote) = page_result?;
         detections.push(det);
         if vote.usable {
             total_v += vote.vertical_score;
@@ -848,5 +874,37 @@ fn apply_manual_override(
         }
         Some(PageOverride::ForceDrop) => SplitDecision::DropPage(DropReason::ManualOverride),
         None => auto_decision.clone(),
+    }
+}
+
+#[cfg(test)]
+mod cancel_tests {
+    use super::*;
+
+    #[test]
+    fn analyze_document_with_cancel_stops_when_flag_is_set() {
+        let flag = AtomicBool::new(true);
+        let err = analyze_document_with_cancel(
+            &Document::new(),
+            Arc::new(Vec::new()),
+            &[],
+            &DetectorConfig::default(),
+            Some(&flag),
+        )
+        .unwrap_err();
+        assert!(matches!(err, PdfukeiError::CleanCancelled));
+        let flag_false = AtomicBool::new(false);
+        let analysis = analyze_document_with_cancel(
+            &Document::new(),
+            Arc::new(Vec::new()),
+            &[],
+            &DetectorConfig {
+                no_visual: true,
+                ..DetectorConfig::default()
+            },
+            Some(&flag_false),
+        )
+        .unwrap();
+        assert!(analysis.detections.is_empty());
     }
 }

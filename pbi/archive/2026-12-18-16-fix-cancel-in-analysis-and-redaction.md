@@ -35,12 +35,12 @@ Scenario: キャンセルフラグが立っていなければ従来どおり全�
 
 ## 受け入れ基準
 
-- [ ] `load_and_analyze` 相当の入力段階（`apply_input_orientation`、`detect`/`analyze_document` のページ走査）が `Option<&AtomicBool>` を受け取り、ページ境界で `PdfukeiError::CleanCancelled` を返す
-- [ ] `redact_pages`（または `_with_cancel` 派生 API）が redaction 対象ページ境界でキャンセルを検査し、キャンセル時は `CleanCancelled` を返す
-- [ ] 既存の公開 API `split_pdf_bytes` と `split_pdf_bytes_with_cancel` の互換性を維持し、キャンセルなし経路の結果が変わらない
-- [ ] 解析中・redaction 中のキャンセルを検証する決定的テストが追加され、キャンセル時に非対象ページの処理がスキップされることを確認している
-- [ ] 既存の `tests/redact_hidden.rs`・投機キャンセルテスト・`tests/speculative.rs` がすべてパスする
-- [ ] `CHANGELOG.md` に修正を記載し、`RUSTC_WRAPPER="" make ci` が全パスする
+- [x] `load_and_analyze` 相当の入力段階（`apply_input_orientation`、`detect`/`analyze_document` のページ走査）が `Option<&AtomicBool>` を受け取り、ページ境界で `PdfukeiError::CleanCancelled` を返す
+- [x] `redact_pages`（または `_with_cancel` 派生 API）が redaction 対象ページ境界でキャンセルを検査し、キャンセル時は `CleanCancelled` を返す
+- [x] 既存の公開 API `split_pdf_bytes` と `split_pdf_bytes_with_cancel` の互換性を維持し、キャンセルなし経路の結果が変わらない
+- [x] 解析中・redaction 中のキャンセルを検証する決定的テストが追加され、キャンセル時に非対象ページの処理がスキップされることを確認している
+- [x] 既存の `tests/redact_hidden.rs`・投機キャンセルテスト・`tests/speculative.rs` がすべてパスする
+- [x] `CHANGELOG.md` に修正を記載し、`RUSTC_WRAPPER="" make ci` が全パスする
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -99,9 +99,9 @@ grep -n "pub(crate) fn load_and_analyze\|apply_input_orientation\|analyze_docume
 
 ## Definition of Done
 
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `RUSTC_WRAPPER="" make ci` が通る
-- [ ] コードレビュー完了
-- [ ] リファクタリング完了（グリーン後）
-- [ ] ドキュメント更新済み（`CHANGELOG.md`）
+- [x] 全BDDシナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `RUSTC_WRAPPER="" make ci` が通る
+- [x] コードレビュー完了
+- [x] リファクタリング完了（グリーン後）
+- [x] ドキュメント更新済み（`CHANGELOG.md`）
