@@ -173,7 +173,7 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <tr>
 <td><code>--redact-hidden</code></td>
 <td><code>false</code></td>
-<td>左のみ／右のみにしたページの非表示側の画像データをPDFから除去する。可逆再符号化（JPEGは境界ブロックのみ非可逆再エンコード）を行う。未対応の画像形式・配置・既存テキスト層・注釈などは理由つきエラーになる</td>
+<td>左のみ／右のみにしたページの非表示側の画像データをPDFから除去する。可逆再符号化（JPEGは境界ブロックのみ非可逆再エンコード）とページ /Thumb・/Metadata の除去を行う。未対応形式（progressive/CMYK JPEG・JPEG 2000・JBIG2・CCITT G3）・配置・既存テキスト層（OCR透明テキストを含む）・注釈などは理由つきエラーになる</td>
 </tr>
 <tr>
 <td><code>--auto-rotate</code></td>

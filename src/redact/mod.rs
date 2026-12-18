@@ -206,9 +206,13 @@ fn redact_page(
     let draws = parse_image_draws(&content.operations, page_number)?;
     ensure_no_pattern_or_soft_mask_resources(doc, &resources, page_number)?;
 
-    // Always drop the page thumbnail (it can expose the hidden half).
+    // Always drop page thumbnails and page-level XMP metadata: both can expose
+    // hidden-side content independently of the image streams.
     let mut new_page_dict = page_dict.clone();
     if let Some(Object::Reference(id)) = new_page_dict.remove(b"Thumb") {
+        candidates.push(id);
+    }
+    if let Some(Object::Reference(id)) = new_page_dict.remove(b"Metadata") {
         candidates.push(id);
     }
 
