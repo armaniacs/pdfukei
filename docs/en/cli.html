@@ -226,6 +226,26 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <td>Comma-separated 1-based output page numbers to skip clean composition (e.g. 1,3)</td>
 </tr>
 <tr>
+<td><code>--whiten</code></td>
+<td><code>false</code></td>
+<td>Opt-in Layer 2 background whitening (flattens vignette, spine shadow, and gray paper to pure white and re-encodes pages as pure-Rust JPEG; old images and unreachable objects are removed; applied to Step 2 split output when used alone)</td>
+</tr>
+<tr>
+<td><code>--whiten-strength &lt;FLOAT&gt;</code></td>
+<td><code>0.5</code></td>
+<td>Whitening strength (0.0..=1.0; higher pushes the paper background toward pure white)</td>
+</tr>
+<tr>
+<td><code>--clean-mode &lt;MODE&gt;</code></td>
+<td><code>auto</code></td>
+<td>Layer 2 output mode (auto: grayscale JPEG for achromatic pages and RGB JPEG for pages with color / gray: grayscale JPEG for every page)</td>
+</tr>
+<tr>
+<td><code>--clean-dpi &lt;DPI&gt;</code></td>
+<td><code>300</code></td>
+<td>Layer 2 rasterization DPI cap (72..=600; long side is capped at 4200px to suppress pointless upscaling)</td>
+</tr>
+<tr>
 <td><code>--no-split</code></td>
 <td>-</td>
 <td>Keep pages single without spread splitting (for OCR on single-page scans)</td>

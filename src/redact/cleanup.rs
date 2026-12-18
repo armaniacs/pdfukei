@@ -38,7 +38,7 @@ fn collect_refs(obj: &Object, doc: &Document, seen: &mut HashSet<ObjectId>, dept
     }
 }
 
-pub(super) fn reachable_objects(doc: &Document) -> HashSet<ObjectId> {
+pub(crate) fn reachable_objects(doc: &Document) -> HashSet<ObjectId> {
     let mut seen = HashSet::new();
     for (_, value) in doc.trailer.iter() {
         collect_refs(value, doc, &mut seen, 0);

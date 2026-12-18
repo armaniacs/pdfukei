@@ -1,0 +1,808 @@
+//! Layer 2 opt-in background whitening, illumination estimation, color classification,
+//! and pure-Rust JPEG page re-encoding.
+
+use std::collections::{HashSet, VecDeque};
+use std::sync::Arc;
+
+use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_syntax::Pdf;
+use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+use lopdf::{Document, Object, ObjectId};
+
+use crate::geometry::{PdfRect, Rotation};
+use crate::ocr::render::rgba_premul_to_rgb_on_white;
+use crate::pdf_obj::deref_object;
+use crate::splitter::OutputPageLayout;
+use crate::{PdfukeiError, Result};
+
+use super::compose::page_has_non_empty_annots;
+use super::encode::{
+    EncodedPageImage, dict_image_dimension, encode_jpeg_gray, encode_jpeg_rgb,
+    replace_page_with_image,
+};
+use super::{
+    CleanMode, CleanOptions, CleanPageDto, CleanReport, CleanSkipReason, CleanSummaryDto,
+    ColorClass, PageCleanModeOverride,
+};
+
+/// Maximum rendered long side for Layer 2 rasterization (memory bound).
+const MAX_RENDER_LONG_SIDE_PX: f64 = 4200.0;
+/// Estimated native DPI below which upscaling is allowed (and above which it is capped).
+const NATIVE_DPI_CAP_THRESHOLD: f64 = 150.0;
+/// Fraction of chromatic pixels at or above which `Auto` selects color JPEG.
+const COLOR_RATIO_THRESHOLD: f64 = 0.001;
+
+/// Apply opt-in Layer 2 background whitening (`--whiten` and friends) across output pages.
+pub(crate) fn apply_layer2_whiten(
+    doc: &mut Document,
+    output_layout: &mut [OutputPageLayout],
+    clean: &CleanOptions,
+) -> Result<CleanReport> {
+    let ordered_page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
+    if ordered_page_ids.len() != output_layout.len() {
+        return Err(PdfukeiError::PdfStructure(format!(
+            "Layer 2 page count mismatch (doc={}, layout={})",
+            ordered_page_ids.len(),
+            output_layout.len()
+        )));
+    }
+
+    let reachable_before = crate::redact::reachable_objects(doc);
+
+    let mut pdf_bytes = Vec::new();
+    doc.save_to(&mut pdf_bytes).map_err(|e| {
+        PdfukeiError::VisualRender(format!(
+            "Failed to serialize split PDF for Layer 2 whitening: {e}"
+        ))
+    })?;
+    let pdf = Pdf::new(Arc::new(pdf_bytes)).map_err(|e| {
+        PdfukeiError::VisualRender(format!(
+            "Failed to parse split PDF with hayro for Layer 2 whitening: {e:?}"
+        ))
+    })?;
+
+    let mut dto_pages = Vec::with_capacity(output_layout.len());
+    let mut warnings = Vec::new();
+    let pages = pdf.pages();
+    let cache = RenderCache::new();
+    let interpreter = InterpreterSettings::default();
+    let render_settings = RenderSettings::default();
+
+    for (idx, layout) in output_layout.iter_mut().enumerate() {
+        let out_num = layout.output_page_number;
+        let page_id = ordered_page_ids[idx];
+
+        if let Some(reason) = page_skip_reason(doc, page_id, out_num, clean)? {
+            if reason == CleanSkipReason::Annotations {
+                warnings.push(format!(
+                    "Warning: output page {out_num} (from input page {}) contains /Annots; skipped background whitening",
+                    layout.source_input_page
+                ));
+            }
+            dto_pages.push(CleanPageDto {
+                output_page_number: out_num,
+                source_input_page: layout.source_input_page,
+                skew_deg: 0.0,
+                content_box: None,
+                detected_color_space: None,
+                effective_clean_mode: None,
+                skipped_reason: Some(reason),
+            });
+            continue;
+        }
+
+        let (disp_w, disp_h) = layout.crop_box.display_size(layout.rotation);
+        let max_side_pt = disp_w.max(disp_h);
+        let native_dpi = estimate_native_dpi(doc, page_id, max_side_pt);
+        let target_dpi = effective_target_dpi(f64::from(clean.dpi), native_dpi, max_side_pt);
+        let scale = (target_dpi / 72.0).clamp(0.25, 4.0) as f32;
+
+        let page = pages.get(idx).ok_or(PdfukeiError::PageOutOfRange {
+            page: idx + 1,
+            total: pages.len(),
+        })?;
+        let pixmap = render(
+            page,
+            &cache,
+            &interpreter,
+            &render_settings,
+            &PixmapSettings {
+                x_scale: scale,
+                y_scale: scale,
+                ..Default::default()
+            },
+        );
+        let width = u32::from(pixmap.width());
+        let height = u32::from(pixmap.height());
+        if width == 0 || height == 0 {
+            return Err(PdfukeiError::CleanEncode(format!(
+                "output page {out_num} rendered to an empty image"
+            )));
+        }
+        let mut rgb =
+            rgba_premul_to_rgb_on_white(pixmap.data_as_u8_slice(), width, height).into_raw();
+        drop(pixmap);
+
+        if clean.whiten {
+            whiten_rgb_in_place(
+                &mut rgb,
+                width as usize,
+                height as usize,
+                clean.whiten_strength,
+            );
+        }
+
+        let color_class = classify_color(&rgb);
+        let mode = effective_mode_for_page(clean, out_num);
+        let (encoded, effective_mode): (EncodedPageImage, CleanMode) = match mode {
+            CleanMode::Auto => match color_class {
+                ColorClass::Gray => (
+                    encode_jpeg_gray(&rgb_to_luma(&rgb), width, height)?,
+                    CleanMode::Gray,
+                ),
+                ColorClass::Color => (encode_jpeg_rgb(&rgb, width, height)?, CleanMode::Auto),
+            },
+            CleanMode::Gray => (
+                encode_jpeg_gray(&rgb_to_luma(&rgb), width, height)?,
+                CleanMode::Gray,
+            ),
+            CleanMode::Mono => {
+                return Err(PdfukeiError::CleanEncode(format!(
+                    "output page {out_num}: mono mode is not supported yet"
+                )));
+            }
+        };
+
+        replace_page_with_image(doc, page_id, disp_w, disp_h, &encoded)?;
+        layout.crop_box = PdfRect::new(0.0, 0.0, disp_w, disp_h);
+        layout.rotation = Rotation::Deg0;
+
+        dto_pages.push(CleanPageDto {
+            output_page_number: out_num,
+            source_input_page: layout.source_input_page,
+            skew_deg: 0.0,
+            content_box: None,
+            detected_color_space: Some(color_class),
+            effective_clean_mode: Some(effective_mode),
+            skipped_reason: None,
+        });
+    }
+
+    drop(cache);
+    drop(pdf);
+
+    let reachable_after = crate::redact::reachable_objects(doc);
+    for id in reachable_before.difference(&reachable_after) {
+        doc.objects.remove(id);
+    }
+
+    Ok(CleanReport {
+        summary: CleanSummaryDto {
+            layer1_enabled: false,
+            layer2_enabled: true,
+            pages: dto_pages,
+        },
+        warnings,
+    })
+}
+
+fn page_skip_reason(
+    doc: &Document,
+    page_id: ObjectId,
+    out_num: usize,
+    clean: &CleanOptions,
+) -> Result<Option<CleanSkipReason>> {
+    if let Some(ov) = clean.page_overrides.get(&out_num) {
+        if ov.no_clean {
+            return Ok(Some(CleanSkipReason::UserOverride));
+        }
+        if matches!(ov.mode, Some(PageCleanModeOverride::Off)) {
+            return Ok(Some(CleanSkipReason::UserOverride));
+        }
+    }
+    if page_has_non_empty_annots(doc, page_id)? {
+        return Ok(Some(CleanSkipReason::Annotations));
+    }
+    Ok(None)
+}
+
+fn effective_mode_for_page(clean: &CleanOptions, out_num: usize) -> CleanMode {
+    match clean.page_overrides.get(&out_num).and_then(|o| o.mode) {
+        Some(PageCleanModeOverride::Auto) => CleanMode::Auto,
+        Some(PageCleanModeOverride::Gray) => CleanMode::Gray,
+        Some(PageCleanModeOverride::Mono) => CleanMode::Mono,
+        Some(PageCleanModeOverride::Off) | None => clean.mode,
+    }
+}
+
+/// Compute the render DPI for a page, suppressing pointless upscaling and capping
+/// the rendered long side to `MAX_RENDER_LONG_SIDE_PX`.
+pub(crate) fn effective_target_dpi(
+    requested_dpi: f64,
+    native_dpi: Option<f64>,
+    max_side_pt: f64,
+) -> f64 {
+    let mut target = match native_dpi {
+        Some(native) if native >= NATIVE_DPI_CAP_THRESHOLD => requested_dpi.min(native * 1.15),
+        _ => requested_dpi,
+    };
+    if max_side_pt > 0.0 {
+        target = target.min(MAX_RENDER_LONG_SIDE_PX / max_side_pt * 72.0);
+    }
+    target.max(18.0)
+}
+
+fn estimate_native_dpi(doc: &Document, page_id: ObjectId, max_side_pt: f64) -> Option<f64> {
+    if max_side_pt <= 0.0 {
+        return None;
+    }
+    let page_dict = doc.get_dictionary(page_id).ok()?;
+    let resources = page_dict.get(b"Resources").ok()?;
+    let mut visited = HashSet::new();
+    let mut max_px = 0u32;
+    collect_max_image_pixels(doc, resources, &mut visited, 0, &mut max_px);
+    if max_px == 0 {
+        return None;
+    }
+    Some(f64::from(max_px) / max_side_pt * 72.0)
+}
+
+fn collect_max_image_pixels(
+    doc: &Document,
+    object: &Object,
+    visited: &mut HashSet<ObjectId>,
+    depth: usize,
+    max_px: &mut u32,
+) {
+    if depth > 16 {
+        return;
+    }
+    if let Object::Reference(id) = object
+        && !visited.insert(*id)
+    {
+        return;
+    }
+    let Ok(resolved) = deref_object(doc, object) else {
+        return;
+    };
+    let Ok(resources) = resolved.as_dict() else {
+        return;
+    };
+    let Ok(xobjects) = resources.get(b"XObject") else {
+        return;
+    };
+    let Ok(xobjects) = deref_object(doc, xobjects) else {
+        return;
+    };
+    let Ok(xdict) = xobjects.as_dict() else {
+        return;
+    };
+    for (_, value) in xdict.iter() {
+        if let Object::Reference(id) = value
+            && !visited.insert(*id)
+        {
+            continue;
+        }
+        let Ok(child) = deref_object(doc, value) else {
+            continue;
+        };
+        if let Ok(stream) = child.as_stream() {
+            match stream.dict.get(b"Subtype").and_then(|o| o.as_name()) {
+                Ok(name) if name == b"Image" => {
+                    let w = dict_image_dimension(&stream.dict, b"Width").unwrap_or(0);
+                    let h = dict_image_dimension(&stream.dict, b"Height").unwrap_or(0);
+                    *max_px = (*max_px).max(w.max(h));
+                }
+                Ok(name) if name == b"Form" => {
+                    if let Ok(form_resources) = stream.dict.get(b"Resources") {
+                        collect_max_image_pixels(doc, form_resources, visited, depth + 1, max_px);
+                    }
+                }
+                _ => {}
+            }
+        } else if let Ok(dict) = child.as_dict()
+            && let Ok(Object::Name(name)) = dict.get(b"Subtype")
+            && name == b"Image"
+        {
+            let w = dict_image_dimension(dict, b"Width").unwrap_or(0);
+            let h = dict_image_dimension(dict, b"Height").unwrap_or(0);
+            *max_px = (*max_px).max(w.max(h));
+        }
+    }
+}
+
+/// Classify an RGB buffer as `Color` when enough chromatic pixels are present.
+pub(crate) fn classify_color(rgb: &[u8]) -> ColorClass {
+    let total = rgb.len() / 3;
+    if total == 0 {
+        return ColorClass::Gray;
+    }
+    let mut chromatic = 0usize;
+    for px in rgb.as_chunks::<3>().0 {
+        let max = px[0].max(px[1]).max(px[2]);
+        let min = px[0].min(px[1]).min(px[2]);
+        if max - min > 24 && min < 220 {
+            chromatic += 1;
+        }
+    }
+    if chromatic as f64 / total as f64 >= COLOR_RATIO_THRESHOLD {
+        ColorClass::Color
+    } else {
+        ColorClass::Gray
+    }
+}
+
+/// Convert RGB8 to luminance (`0.299 R + 0.587 G + 0.114 B`).
+pub(crate) fn rgb_to_luma(rgb: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(rgb.len() / 3);
+    for px in rgb.as_chunks::<3>().0 {
+        let y = 0.299 * f64::from(px[0]) + 0.587 * f64::from(px[1]) + 0.114 * f64::from(px[2]);
+        out.push(y.round().clamp(0.0, 255.0) as u8);
+    }
+    out
+}
+
+/// Soft whitening tone curve: maps normalized luminance `y_norm` to `[0, 255]`.
+pub(crate) fn soft_tone_curve(y_norm: f64, strength: f64) -> f64 {
+    let white_point = 250.0 - 30.0 * strength;
+    let black_point = 15.0 * strength;
+    let denom = (white_point - black_point).max(1e-6);
+    ((y_norm - black_point) / denom).clamp(0.0, 1.0) * 255.0
+}
+
+/// Whiten paper background in place: estimate illumination surface via 1/8-scale
+/// morphological closing, divide-normalize, and apply strength-scaled soft white/black points.
+pub(crate) fn whiten_rgb_in_place(rgb: &mut [u8], width: usize, height: usize, strength: f64) {
+    if width == 0 || height == 0 {
+        return;
+    }
+    let (background, w8, h8) = estimate_illumination_map(rgb, width, height);
+    let strength = strength.clamp(0.0, 1.0);
+    for y in 0..height {
+        for x in 0..width {
+            let idx = (y * width + x) * 3;
+            let r = f64::from(rgb[idx]);
+            let g = f64::from(rgb[idx + 1]);
+            let b = f64::from(rgb[idx + 2]);
+            let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+            let bg = sample_bilinear(&background, w8, h8, x, y).max(32.0);
+            let y_norm = (luma * 255.0 / bg).min(255.0);
+            let y_out = soft_tone_curve(y_norm, strength);
+            let gain = y_out / y_norm.max(1.0);
+            let scale = 255.0 / bg * gain;
+            let rn = r * scale;
+            let gn = g * scale;
+            let bn = b * scale;
+            let t = ((y_out - 238.0) / 17.0).clamp(0.0, 1.0);
+            let out_r = rn * (1.0 - t) + y_out * t;
+            let out_g = gn * (1.0 - t) + y_out * t;
+            let out_b = bn * (1.0 - t) + y_out * t;
+            rgb[idx] = clamp_u8(out_r);
+            rgb[idx + 1] = clamp_u8(out_g);
+            rgb[idx + 2] = clamp_u8(out_b);
+        }
+    }
+}
+
+fn clamp_u8(v: f64) -> u8 {
+    v.round().clamp(0.0, 255.0) as u8
+}
+
+/// Build the 1/8-scale illumination map `B(x, y)` using a separable monotonic-deque
+/// morphological closing (dilation then erosion) of the downscaled luminance.
+pub(crate) fn estimate_illumination_map(
+    rgb: &[u8],
+    width: usize,
+    height: usize,
+) -> (Vec<f32>, usize, usize) {
+    let w8 = width.div_ceil(8).max(1);
+    let h8 = height.div_ceil(8).max(1);
+    let mut sums = vec![0.0f64; w8 * h8];
+    let mut counts = vec![0u32; w8 * h8];
+    for y in 0..height {
+        let by = y / 8;
+        for x in 0..width {
+            let bx = x / 8;
+            let idx = (y * width + x) * 3;
+            let luma = 0.299 * f64::from(rgb[idx])
+                + 0.587 * f64::from(rgb[idx + 1])
+                + 0.114 * f64::from(rgb[idx + 2]);
+            sums[by * w8 + bx] += luma;
+            counts[by * w8 + bx] += 1;
+        }
+    }
+    let luma8: Vec<f32> = sums
+        .iter()
+        .zip(counts.iter())
+        .map(|(s, c)| {
+            if *c > 0 {
+                (*s / f64::from(*c)) as f32
+            } else {
+                255.0
+            }
+        })
+        .collect();
+    let radius = ((w8 as f64) * 0.025).round().max(2.0) as usize;
+
+    // Closing = dilation (max) then erosion (min), separable horizontal then vertical.
+    let horiz_max = sliding_rows(&luma8, w8, h8, radius, true);
+    let vert_max = sliding_cols(&horiz_max, w8, h8, radius, true);
+    let horiz_min = sliding_rows(&vert_max, w8, h8, radius, false);
+    let closed = sliding_cols(&horiz_min, w8, h8, radius, false);
+    let repaired = repair_large_foreground(&closed, w8, h8);
+    (repaired, w8, h8)
+}
+
+/// Number of terms in the 2D cubic paper-surface polynomial.
+const SURFACE_TERMS: usize = 10;
+
+fn surface_basis(u: f64, v: f64) -> [f64; SURFACE_TERMS] {
+    [
+        1.0,
+        u,
+        v,
+        u * u,
+        u * v,
+        v * v,
+        u * u * u,
+        u * u * v,
+        u * v * v,
+        v * v * v,
+    ]
+}
+
+fn surface_eval(coef: &[f64; SURFACE_TERMS], u: f64, v: f64) -> f64 {
+    let phi = surface_basis(u, v);
+    let mut sum = 0.0;
+    for (c, p) in coef.iter().zip(phi.iter()) {
+        sum += c * p;
+    }
+    sum
+}
+
+fn norm_coord(index: usize, len: usize) -> f64 {
+    if len <= 1 {
+        0.0
+    } else {
+        2.0 * index as f64 / (len - 1) as f64 - 1.0
+    }
+}
+
+fn solve_surface_system(
+    mut a: [[f64; SURFACE_TERMS]; SURFACE_TERMS],
+    mut b: [f64; SURFACE_TERMS],
+) -> Option<[f64; SURFACE_TERMS]> {
+    for col in 0..SURFACE_TERMS {
+        let mut pivot = col;
+        for row in (col + 1)..SURFACE_TERMS {
+            if a[row][col].abs() > a[pivot][col].abs() {
+                pivot = row;
+            }
+        }
+        if a[pivot][col].abs() < 1e-12 {
+            return None;
+        }
+        a.swap(col, pivot);
+        b.swap(col, pivot);
+        let diag = a[col][col];
+        for cell in &mut a[col][col..] {
+            *cell /= diag;
+        }
+        b[col] /= diag;
+        for row in 0..SURFACE_TERMS {
+            if row == col {
+                continue;
+            }
+            let factor = a[row][col];
+            if factor == 0.0 {
+                continue;
+            }
+            for c in col..SURFACE_TERMS {
+                a[row][c] -= factor * a[col][c];
+            }
+            b[row] -= factor * b[col];
+        }
+    }
+    Some(b)
+}
+
+/// Repair large dark/colored foreground regions (thicker than the closing kernel)
+/// so the illumination estimate does not collapse onto the foreground itself.
+///
+/// A robust cubic paper-surface is fitted to non-foreground cells and substituted
+/// only where the closing result is significantly below the surface; paper cells
+/// (including vignetted corners) keep their local closing value.
+fn repair_large_foreground(closed: &[f32], w8: usize, h8: usize) -> Vec<f32> {
+    let n = closed.len();
+    if w8 < 2 || h8 < 2 || n == 0 {
+        return closed.to_vec();
+    }
+    let mut active = vec![true; n];
+    let mut surface: Option<Vec<f64>> = None;
+    for _ in 0..4 {
+        let mut ata = [[0.0f64; SURFACE_TERMS]; SURFACE_TERMS];
+        let mut atb = [0.0f64; SURFACE_TERMS];
+        let mut count = 0usize;
+        for y in 0..h8 {
+            let v = norm_coord(y, h8);
+            for x in 0..w8 {
+                let i = y * w8 + x;
+                if !active[i] {
+                    continue;
+                }
+                let u = norm_coord(x, w8);
+                let phi = surface_basis(u, v);
+                let value = f64::from(closed[i]);
+                for r in 0..SURFACE_TERMS {
+                    atb[r] += phi[r] * value;
+                    for c in 0..SURFACE_TERMS {
+                        ata[r][c] += phi[r] * phi[c];
+                    }
+                }
+                count += 1;
+            }
+        }
+        if count < SURFACE_TERMS {
+            break;
+        }
+        let Some(coef) = solve_surface_system(ata, atb) else {
+            break;
+        };
+        let mut preds = Vec::with_capacity(n);
+        for y in 0..h8 {
+            let v = norm_coord(y, h8);
+            for x in 0..w8 {
+                let u = norm_coord(x, w8);
+                preds.push(surface_eval(&coef, u, v));
+            }
+        }
+        for i in 0..n {
+            active[i] = f64::from(closed[i]) >= preds[i] - 8.0;
+        }
+        surface = Some(preds);
+    }
+    let Some(preds) = surface else {
+        return closed.to_vec();
+    };
+    let mut out = closed.to_vec();
+    for i in 0..n {
+        let pred = preds[i].clamp(1.0, 255.0);
+        let c = f64::from(closed[i]);
+        if c < pred * 0.92 {
+            out[i] = pred as f32;
+        }
+    }
+    out
+}
+
+fn sliding_rows(src: &[f32], w: usize, h: usize, radius: usize, take_max: bool) -> Vec<f32> {
+    let mut out = vec![0.0f32; src.len()];
+    for y in 0..h {
+        let row = &src[y * w..(y + 1) * w];
+        let res = sliding_extreme_1d(row, radius, take_max);
+        out[y * w..(y + 1) * w].copy_from_slice(&res);
+    }
+    out
+}
+
+fn sliding_cols(src: &[f32], w: usize, h: usize, radius: usize, take_max: bool) -> Vec<f32> {
+    let mut out = vec![0.0f32; src.len()];
+    let mut col = vec![0.0f32; h];
+    for x in 0..w {
+        for (y, slot) in col.iter_mut().enumerate() {
+            *slot = src[y * w + x];
+        }
+        let res = sliding_extreme_1d(&col, radius, take_max);
+        for (y, value) in res.into_iter().enumerate() {
+            out[y * w + x] = value;
+        }
+    }
+    out
+}
+
+/// Sliding window max/min with edge clamping using a monotonic deque (`O(N)`).
+pub(crate) fn sliding_extreme_1d(src: &[f32], radius: usize, take_max: bool) -> Vec<f32> {
+    let n = src.len();
+    let mut out = vec![0.0f32; n];
+    if n == 0 {
+        return out;
+    }
+    let mut deque: VecDeque<usize> = VecDeque::new();
+    let mut added: isize = -1;
+    for (i, slot) in out.iter_mut().enumerate() {
+        let want_right = (i + radius).min(n - 1) as isize;
+        while added < want_right {
+            added += 1;
+            let idx = added as usize;
+            while let Some(&back) = deque.back() {
+                let dominated = if take_max {
+                    src[back] <= src[idx]
+                } else {
+                    src[back] >= src[idx]
+                };
+                if dominated {
+                    deque.pop_back();
+                } else {
+                    break;
+                }
+            }
+            deque.push_back(idx);
+        }
+        let left_bound = i.saturating_sub(radius);
+        while let Some(&front) = deque.front() {
+            if front < left_bound {
+                deque.pop_front();
+            } else {
+                break;
+            }
+        }
+        if let Some(&best) = deque.front() {
+            *slot = src[best];
+        }
+    }
+    out
+}
+
+/// Bilinear interpolation of the 1/8-scale map at full-resolution pixel `(x, y)`.
+pub(crate) fn sample_bilinear(map: &[f32], w8: usize, h8: usize, x: usize, y: usize) -> f64 {
+    if w8 == 0 || h8 == 0 || map.is_empty() {
+        return 255.0;
+    }
+    let fx = ((x as f64 + 0.5) / 8.0 - 0.5).clamp(0.0, (w8 - 1) as f64);
+    let fy = ((y as f64 + 0.5) / 8.0 - 0.5).clamp(0.0, (h8 - 1) as f64);
+    let x0 = fx.floor() as usize;
+    let y0 = fy.floor() as usize;
+    let x1 = (x0 + 1).min(w8 - 1);
+    let y1 = (y0 + 1).min(h8 - 1);
+    let tx = fx - x0 as f64;
+    let ty = fy - y0 as f64;
+    let v00 = f64::from(map[y0 * w8 + x0]);
+    let v10 = f64::from(map[y0 * w8 + x1]);
+    let v01 = f64::from(map[y1 * w8 + x0]);
+    let v11 = f64::from(map[y1 * w8 + x1]);
+    let top = v00 * (1.0 - tx) + v10 * tx;
+    let bottom = v01 * (1.0 - tx) + v11 * tx;
+    top * (1.0 - ty) + bottom * ty
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn naive_extreme(src: &[f32], radius: usize, take_max: bool) -> Vec<f32> {
+        let n = src.len();
+        let mut out = vec![0.0f32; n];
+        for (i, slot) in out.iter_mut().enumerate() {
+            let lo = i.saturating_sub(radius);
+            let hi = (i + radius).min(n - 1);
+            let mut best = src[lo];
+            for &v in &src[lo..=hi] {
+                if take_max {
+                    if v > best {
+                        best = v;
+                    }
+                } else if v < best {
+                    best = v;
+                }
+            }
+            *slot = best;
+        }
+        out
+    }
+
+    #[test]
+    fn monotonic_deque_matches_naive_reference_for_min_and_max() {
+        let mut src = Vec::new();
+        let mut x = 12345u64;
+        for i in 0..137 {
+            x = x
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let v = ((x >> 33) % 256) as f32 + ((i % 7) as f32) * 3.5;
+            src.push(v);
+        }
+        for radius in [0usize, 1, 2, 3, 5, 11] {
+            assert_eq!(
+                sliding_extreme_1d(&src, radius, true),
+                naive_extreme(&src, radius, true),
+                "max mismatch at radius {radius}"
+            );
+            assert_eq!(
+                sliding_extreme_1d(&src, radius, false),
+                naive_extreme(&src, radius, false),
+                "min mismatch at radius {radius}"
+            );
+        }
+    }
+
+    #[test]
+    fn soft_tone_curve_boundaries_at_strength_extremes() {
+        // Background reaches pure white at any strength.
+        for strength in [0.0, 0.5, 1.0] {
+            assert!((soft_tone_curve(255.0, strength) - 255.0).abs() < 1e-9);
+        }
+        // strength 0.0: no black-point clipping, middle tones preserved.
+        assert!((soft_tone_curve(100.0, 0.0) - 102.0).abs() < 1e-6);
+        // strength 1.0: black point clips dark pixels and lifts bright midtones.
+        assert_eq!(soft_tone_curve(10.0, 1.0), 0.0);
+        let lifted = soft_tone_curve(150.0, 1.0);
+        assert!(lifted > 160.0 && lifted < 175.0, "lifted={lifted}");
+    }
+
+    #[test]
+    fn classify_color_uses_chromatic_ratio_threshold() {
+        let gray = vec![200u8; 100 * 3];
+        assert_eq!(classify_color(&gray), ColorClass::Gray);
+
+        // Fewer than 0.1% chromatic pixels stays gray.
+        let mut sparse = vec![200u8; 2000 * 3];
+        sparse[..3].copy_from_slice(&[220, 20, 20]);
+        assert_eq!(classify_color(&sparse), ColorClass::Gray);
+
+        // Clearly chromatic page (red block) is color.
+        let mut colored = vec![250u8; 100 * 3];
+        for px in colored.as_chunks_mut::<3>().0.iter_mut().take(30) {
+            px.copy_from_slice(&[200, 30, 30]);
+        }
+        assert_eq!(classify_color(&colored), ColorClass::Color);
+    }
+
+    #[test]
+    fn effective_target_dpi_suppresses_upscale_and_caps_long_side() {
+        // Native 300 DPI caps requested 600 to 345.
+        let capped = effective_target_dpi(600.0, Some(300.0), 842.0);
+        assert!((capped - 345.0).abs() < 1e-6);
+        // Low native DPI (<150) uses requested DPI.
+        assert_eq!(effective_target_dpi(300.0, Some(72.0), 595.0), 300.0);
+        // Huge page: 4200px long side limit.
+        let huge = effective_target_dpi(300.0, None, 4200.0);
+        assert!((huge - 72.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rgb_to_luma_handles_gray_and_white() {
+        assert_eq!(rgb_to_luma(&[255, 255, 255, 0, 0, 0]), vec![255, 0]);
+    }
+
+    #[test]
+    fn whiten_preserves_large_red_block_against_vignette() {
+        let (w, h) = (240usize, 320usize);
+        let mut rgb = vec![0u8; w * h * 3];
+        for y in 0..h {
+            for x in 0..w {
+                let fx = x as f64 / (w - 1) as f64 - 0.5;
+                let fy = y as f64 / (h - 1) as f64 - 0.5;
+                let r = ((fx * fx + fy * fy).sqrt() / std::f64::consts::FRAC_1_SQRT_2).min(1.0);
+                let illum = (235.0 - 75.0 * r).round() as u8;
+                let (px, py) = (x as f64 / w as f64, y as f64 / h as f64);
+                let (rr, gg, bb) = if (0.12..0.30).contains(&px) && (0.08..0.22).contains(&py) {
+                    (205, 30, 30)
+                } else {
+                    (illum, illum, illum)
+                };
+                let idx = (y * w + x) * 3;
+                rgb[idx] = rr;
+                rgb[idx + 1] = gg;
+                rgb[idx + 2] = bb;
+            }
+        }
+        whiten_rgb_in_place(&mut rgb, w, h, 0.5);
+        let idx = (45 * w + 50) * 3;
+        let (red_r, red_g) = (i32::from(rgb[idx]), i32::from(rgb[idx + 1]));
+        assert!(
+            red_r > red_g + 80,
+            "large red block must keep its hue: r={red_r}, g={red_g}"
+        );
+        assert_eq!(&rgb[..3], &[255, 255, 255], "vignetted corner must whiten");
+        assert_eq!(classify_color(&rgb), ColorClass::Color);
+    }
+
+    #[test]
+    fn bilinear_sample_clamps_edges_and_matches_map_center() {
+        let map = vec![10.0f32, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0];
+        let (w8, h8) = (3, 3);
+        assert!((sample_bilinear(&map, w8, h8, 12, 12) - 52.5).abs() < 1e-4);
+        assert!((sample_bilinear(&map, w8, h8, 0, 0) - 10.0).abs() < 1e-6);
+        assert!((sample_bilinear(&map, w8, h8, 400, 400) - 90.0).abs() < 1e-6);
+    }
+}

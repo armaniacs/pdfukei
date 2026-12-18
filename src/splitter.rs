@@ -357,6 +357,14 @@ pub fn split_pdf_bytes(
         }
         base_dict.set("Parent", Object::Reference(pages_root_id));
 
+        // Layer 2 physically replaces pages it processes in Step 4, so Step 2
+        // redaction can be skipped for those pages (but not for skipped ones).
+        let page_has_annots = if options.redact_hidden && options.clean.is_layer2_enabled() {
+            crate::clean::compose::page_has_non_empty_annots(&doc, info.page_id)?
+        } else {
+            false
+        };
+
         let split_frac = detection.split_frac.unwrap_or(0.5);
         match detection.decision {
             SplitDecision::SplitSpread(_) => {
@@ -414,7 +422,10 @@ pub fn split_pdf_bytes(
                     crop_box: left_box,
                     rotation: info.rotation,
                 });
-                if options.redact_hidden {
+                let out_num = new_kids.len();
+                if options.redact_hidden
+                    && !layer2_replaces_page(&options.clean, out_num, page_has_annots)
+                {
                     redact_targets.push(crate::redact::RedactPageTarget {
                         page_id: info.page_id,
                         page_number: info.page_number,
@@ -440,7 +451,10 @@ pub fn split_pdf_bytes(
                     crop_box: right_box,
                     rotation: info.rotation,
                 });
-                if options.redact_hidden {
+                let out_num = new_kids.len();
+                if options.redact_hidden
+                    && !layer2_replaces_page(&options.clean, out_num, page_has_annots)
+                {
                     redact_targets.push(crate::redact::RedactPageTarget {
                         page_id: info.page_id,
                         page_number: info.page_number,
@@ -483,12 +497,26 @@ pub fn split_pdf_bytes(
         crate::redact::redact_pages(&mut doc, &redact_targets)?;
     }
 
-    let clean = if options.clean.is_layer1_enabled() {
+    let layer1 = if options.clean.is_layer1_enabled() {
         Some(crate::clean::compose::apply_layer1_clean(
             &mut doc,
             &mut output_layout,
             &options.clean,
         )?)
+    } else {
+        None
+    };
+    let layer2 = if options.clean.is_layer2_enabled() {
+        Some(crate::clean::enhance::apply_layer2_whiten(
+            &mut doc,
+            &mut output_layout,
+            &options.clean,
+        )?)
+    } else {
+        None
+    };
+    let clean = if layer1.is_some() || layer2.is_some() {
+        crate::clean::merge_clean_reports(layer1, layer2, &output_layout)
     } else if options.clean.is_any_enabled() {
         Some(crate::clean::build_pass_through_clean_report(
             &output_layout,
@@ -523,6 +551,21 @@ pub fn split_pdf_bytes(
     };
 
     Ok((doc, report))
+}
+
+/// Return `true` when Layer 2 will physically replace the given output page
+/// (so Step 2 `--redact-hidden` does not need to process it first).
+fn layer2_replaces_page(clean: &CleanOptions, out_num: usize, page_has_annots: bool) -> bool {
+    if !clean.is_layer2_enabled() || page_has_annots {
+        return false;
+    }
+    let Some(ov) = clean.page_overrides.get(&out_num) else {
+        return true;
+    };
+    if ov.no_clean {
+        return false;
+    }
+    !matches!(ov.mode, Some(crate::clean::PageCleanModeOverride::Off))
 }
 
 /// Read the effective `CropBox` (or fallback `MediaBox`) of a page from a `lopdf::Document`.

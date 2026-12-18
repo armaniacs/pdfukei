@@ -164,6 +164,22 @@ pub struct Cli {
     #[arg(long, value_delimiter = ',')]
     pub no_clean_pages: Vec<usize>,
 
+    /// Opt-in Layer 2 background whitening (flattens vignette and gray paper to white; re-encodes pages)
+    #[arg(long)]
+    pub whiten: bool,
+
+    /// Soft whitening strength in [0.0, 1.0] (higher pushes paper background to pure white)
+    #[arg(long, default_value_t = 0.5, allow_hyphen_values = true)]
+    pub whiten_strength: f64,
+
+    /// Layer 2 output mode (`auto` preserves detected color pages and grayscales, `gray` forces grayscale)
+    #[arg(long, value_enum, default_value_t = CliCleanMode::Auto)]
+    pub clean_mode: CliCleanMode,
+
+    /// Maximum rasterization DPI for Layer 2 whitening (72..=600)
+    #[arg(long, default_value_t = 300.0)]
+    pub clean_dpi: f32,
+
     /// Run on-device Japanese OCR on each output page (engine: --ocr-engine)
     #[arg(long)]
     pub ocr: bool,
@@ -263,6 +279,25 @@ pub enum CliMarginMode {
     A4,
     /// Fit onto JIS B5 canvas
     B5,
+}
+
+/// Layer 2 output mode selector for `--clean-mode`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
+pub enum CliCleanMode {
+    /// Preserve detected color pages and encode grayscale pages as 1-channel gray
+    #[default]
+    Auto,
+    /// Force 1-channel grayscale output for every page
+    Gray,
+}
+
+impl From<CliCleanMode> for crate::clean::CleanMode {
+    fn from(value: CliCleanMode) -> Self {
+        match value {
+            CliCleanMode::Auto => crate::clean::CleanMode::Auto,
+            CliCleanMode::Gray => crate::clean::CleanMode::Gray,
+        }
+    }
 }
 
 impl From<CliMarginMode> for MarginMode {
@@ -427,6 +462,10 @@ impl Cli {
             }
             opts.clean.page_overrides.entry(p).or_default().no_clean = true;
         }
+        opts.clean.whiten = self.whiten;
+        opts.clean.whiten_strength = self.whiten_strength;
+        opts.clean.mode = self.clean_mode.into();
+        opts.clean.dpi = self.clean_dpi;
         opts.validate()?;
         Ok(opts)
     }

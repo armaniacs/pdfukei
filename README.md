@@ -101,6 +101,10 @@ pdfukei [OPTIONS] <INPUT>...
 | `--margin-mode <MODE>` | `keep-size` | Layer 1 余白統一の基準サイズ方式（`keep-size`: 分割後ページ中央値 / `trim`: 版面周囲へトリム / `a4`: A4 / `b5`: JIS B5） |
 | `--content-box <P:X0,Y0,X1,Y1>` | (なし) | 1 始まりの出力ページ番号に対する表示空間の版面正規化矩形 `[0..1]`（`;` 区切りまたは複数回指定、自動検出より優先） |
 | `--no-clean-pages <PAGES>` | (なし) | カンマ区切り 1 始まりの出力ページ番号で `--clean` 等の Form XObject 清書をスキップする（例: `1,3`） |
+| `--whiten` | `false` | オプトインの Layer 2 背景白地化（周辺減光・ノド影・グレー地色を純白へ平坦化。ページ画像を純 Rust JPEG で再エンコードし、旧画像・未到達オブジェクトは除去。単独指定時は Step 2 分割結果へ適用） |
+| `--whiten-strength <FLOAT>` | `0.5` | `--whiten` の白点引き上げの強さ（範囲 `0.0..=1.0`、大きいほど背景を純白へ寄せる） |
+| `--clean-mode <MODE>` | `auto` | Layer 2 出力モード（`auto`: 無彩色ページはグレースケール JPEG・カラー要素を含むページは RGB JPEG / `gray`: 全ページをグレースケール JPEG） |
+| `--clean-dpi <DPI>` | `300` | Layer 2 ラスタライズ上限 DPI（正の有限値、範囲 `72..=600`、長辺上限 4200px で過剰拡大を抑制） |
 | `--no-split` | `false` | 見開きの自動分割を行わず単ページ維持（単ページスキャンの OCR 用） |
 | `--ocr` | `false` | オンデバイス日本語 OCR を各出力ページに実行（エンジンは `--ocr-engine`。`--dry-run --format json` で抽出結果を確認可） |
 | `--ocr-engine <ID>` | `orono-tiny`（推奨） | OCR エンジン ID。`orono-tiny` は縦書き・横書き混在向けの既定エンジン（環境変数 `PDFUKEI_OCR_ENGINE` でも指定可。一覧は `--list-ocr-engines`） |

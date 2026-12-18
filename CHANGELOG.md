@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- オプトインの Layer 2 背景白地化を追加（`--whiten` / `--whiten-strength <0.0..1.0>` / `--clean-mode <auto|gray>` / `--clean-dpi <72..=600>`）。`hayro` で 1 パス ラスタライズ後に 1/8 縮小画像の単調デキュー閉操作で照明面を推定し、周辺減光・ノド影・薄グレー地色を純白 `#FFFFFF` へ正規化しつつ赤字・中間調の色相と階調を保持する。`auto` は無彩色ページを `/DeviceGray`、カラー要素を含むページを `/DeviceRGB` の純 Rust JPEG でエンコードし、旧 Form・旧画像を含む未到達オブジェクトを `lopdf` 到達性走査で除去する（`--redact-hidden` 併用時は Step 4 で物理置換されるページの Step 2 redaction を省き、`/Annots` などのスキップ対象ページは従来どおり Step 2 で保護）
 - 無劣化 Layer 1 清書を追加（`--clean` / `--deskew` / `--crop-border` / `--unify-margins` / `--margin-mode <keep-size|trim|a4|b5>` / `--content-box <P:X0,Y0,X1,Y1>` / `--no-clean-pages <PAGES>`。元画像ストリームを再圧縮せず Form XObject + CTM + クリップパスで傾き補正・外周黒枠除去・解答外枠保護・余白サイズ統一を実行し、`/Annots` を含むページは安全スキップして `--dry-run --format json` の `clean` フィールドへ記録）
 - 入力ページ向き補正・適応ノド分割を追加（`--auto-rotate` で 90°/270° 横倒し孤立ページの向きを多数派・文字方向へ自動統一、`--rotate-pages <P:DEG,...>` で既存 `/Rotate` への時計回り追加回転を手動指定、`--adaptive-gutter` で中央 ±5% 範囲の最小分散ノド位置へ分割を微調整。無劣化クロップ分割を維持し、オプション未指定時は従来動作と完全互換）
 
