@@ -262,14 +262,31 @@ fn estimate_result_bytes(
     report: &SplitReport,
     ocr: Option<&OcrDocumentResult>,
 ) -> usize {
-    let doc_est = document.objects.len().saturating_mul(16 * 1024);
-    let page_est = report.output_pages.saturating_mul(4 * 1024 * 1024);
+    // Estimate retained memory from the actual parsed document streams and
+    // small per-object/report overhead. Avoid a flat per-page multiplier:
+    // large scanned PDFs keep their compressed streams in memory and would
+    // otherwise exceed the 256 MiB cache budget by page count alone.
+    let stream_bytes: usize = document
+        .objects
+        .values()
+        .map(|obj| match obj {
+            lopdf::Object::Stream(stream) => stream.content.len(),
+            _ => 0,
+        })
+        .sum();
+    let doc_bytes = input_bytes.max(stream_bytes);
+    let object_overhead = document.objects.len().saturating_mul(512);
+    let report_bytes = report
+        .output_layout
+        .len()
+        .saturating_add(report.detections.len())
+        .saturating_mul(256);
     let ocr_est = ocr
-        .map(|o| o.pages.len().saturating_mul(256 * 1024))
+        .map(|o| o.pages.len().saturating_mul(64 * 1024))
         .unwrap_or(0);
-    input_bytes
-        .saturating_add(doc_est)
-        .saturating_add(page_est)
+    doc_bytes
+        .saturating_add(object_overhead)
+        .saturating_add(report_bytes)
         .saturating_add(ocr_est)
 }
 
@@ -284,7 +301,7 @@ pub struct SpeculativeCache {
 #[derive(Debug)]
 struct CacheEntry {
     key: SpeculativeKey,
-    result: SpeculativeResult,
+    result: Arc<Mutex<Option<SpeculativeResult>>>,
     approx_bytes: usize,
 }
 
@@ -319,10 +336,25 @@ impl SpeculativeCache {
         self.entries.iter().any(|e| &e.key == key)
     }
 
+    /// Whether a single result can be retained within the cache limits.
+    fn can_fit(&self, approx_bytes: usize) -> bool {
+        self.max_entries > 0 && approx_bytes <= self.max_bytes
+    }
+
     /// Insert a result, evicting the oldest entries until both caps are met.
     pub fn insert(&mut self, key: SpeculativeKey, result: SpeculativeResult) {
-        self.entries.retain(|e| e.key != key);
         let approx_bytes = result.approx_bytes;
+        let cell = Arc::new(Mutex::new(Some(result)));
+        self.insert_shared(key, cell, approx_bytes);
+    }
+
+    fn insert_shared(
+        &mut self,
+        key: SpeculativeKey,
+        result: Arc<Mutex<Option<SpeculativeResult>>>,
+        approx_bytes: usize,
+    ) {
+        self.entries.retain(|e| e.key != key);
         self.entries.push_back(CacheEntry {
             key,
             result,
@@ -338,17 +370,27 @@ impl SpeculativeCache {
     /// Remove and return a cached result (cache hit path).
     pub fn take(&mut self, key: &SpeculativeKey) -> Option<SpeculativeResult> {
         let pos = self.entries.iter().position(|e| &e.key == key)?;
-        self.entries.remove(pos).map(|e| e.result)
+        let entry = self.entries.remove(pos)?;
+        entry
+            .result
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
     }
 
-    /// Borrow a cached result and mark it most-recently used.
-    pub fn peek_mut(&mut self, key: &SpeculativeKey) -> Option<&mut SpeculativeResult> {
+    /// Run `f` with a cached result and mark it most-recently used.
+    pub fn with_cached_mut<R>(
+        &mut self,
+        key: &SpeculativeKey,
+        f: impl FnOnce(&mut SpeculativeResult) -> R,
+    ) -> Option<R> {
         let pos = self.entries.iter().position(|e| &e.key == key)?;
         let entry = self.entries.remove(pos)?;
         self.entries.push_back(entry);
-        let last = self.entries.back_mut()?;
-        debug_assert_eq!(&last.key, key);
-        Some(&mut last.result)
+        let cell = &self.entries.back()?.result;
+        let mut guard = cell.lock().unwrap_or_else(|e| e.into_inner());
+        let result = guard.as_mut()?;
+        Some(f(result))
     }
 
     /// Remove all cached entries whose input path matches `path`.
@@ -403,6 +445,10 @@ struct RunningJob {
     cancel: Arc<AtomicBool>,
     outcome: Mutex<Option<JobOutcome>>,
     cvar: Condvar,
+    /// Shared result slot. The cache holds an `Arc` to the same slot when the
+    /// result fits; a waiting joiner still gets it even if LRU evicts the
+    /// cache entry before the joiner wakes up.
+    result: Arc<Mutex<Option<SpeculativeResult>>>,
 }
 
 impl RunningJob {
@@ -527,6 +573,7 @@ impl SpeculativeManager {
                 cancel: Arc::new(AtomicBool::new(false)),
                 outcome: Mutex::new(None),
                 cvar: Condvar::new(),
+                result: Arc::new(Mutex::new(None)),
             });
             inner.running.insert(key.clone(), Arc::clone(&job));
             (job, key)
@@ -541,6 +588,14 @@ impl SpeculativeManager {
             } else {
                 match result {
                     Ok(result) => {
+                        let approx_bytes = result.approx_bytes;
+                        {
+                            let mut slot = job_for_task
+                                .result
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner());
+                            *slot = Some(result);
+                        }
                         let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
                         if guard
                             .running
@@ -549,11 +604,17 @@ impl SpeculativeManager {
                         {
                             guard.running.remove(&run_key);
                         }
-                        if !job_for_task.cancel.load(Ordering::SeqCst) {
-                            guard.cache.insert(run_key.clone(), result);
-                            JobOutcome::Success
-                        } else {
+                        if job_for_task.cancel.load(Ordering::SeqCst) {
                             JobOutcome::Cancelled
+                        } else {
+                            if guard.cache.can_fit(approx_bytes) {
+                                guard.cache.insert_shared(
+                                    run_key.clone(),
+                                    Arc::clone(&job_for_task.result),
+                                    approx_bytes,
+                                );
+                            }
+                            JobOutcome::Success
                         }
                     }
                     Err(PdfukeiError::CleanCancelled) => JobOutcome::Cancelled,
@@ -596,10 +657,14 @@ impl SpeculativeManager {
         match job.wait_outcome() {
             JobOutcome::Success => {
                 let mut inner = self.lock_inner();
-                match inner.cache.take(key) {
+                if let Some(result) = inner.cache.take(key) {
+                    return Some(Ok(result));
+                }
+                drop(inner);
+                match job.result.lock().unwrap_or_else(|e| e.into_inner()).take() {
                     Some(result) => Some(Ok(result)),
                     None => Some(Err(PdfukeiError::Speculative(
-                        "cached result was evicted before join completed".to_string(),
+                        "speculative result was already consumed".to_string(),
                     ))),
                 }
             }
@@ -661,14 +726,13 @@ impl SpeculativeManager {
                 flag: "output_page_number",
             }));
         }
-        let mut bytes = Vec::new();
-        {
+        let bytes = {
             let mut inner = self.lock_inner();
-            let cached = inner.cache.peek_mut(key)?;
-            if cached.document.save_to(&mut bytes).is_err() {
-                return None;
-            }
-        }
+            inner.cache.with_cached_mut(key, |cached| {
+                let mut bytes = Vec::new();
+                cached.document.save_to(&mut bytes).ok().map(|()| bytes)
+            })?
+        }?;
         Some(crate::preview::render_pdf_bytes_to_preview(
             bytes,
             output_page_number,
@@ -843,5 +907,19 @@ pub fn empty_split_report() -> SplitReport {
         detections: Vec::new(),
         output_layout: Vec::new(),
         clean: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn estimate_result_bytes_does_not_overcount_pages() {
+        let mut report = empty_split_report();
+        report.output_pages = 70;
+        let est = estimate_result_bytes(1024 * 1024, &Document::new(), &report, None);
+        assert!(est < SPECULATIVE_MAX_BYTES);
+        assert!(est < 70 * 4 * 1024 * 1024);
     }
 }

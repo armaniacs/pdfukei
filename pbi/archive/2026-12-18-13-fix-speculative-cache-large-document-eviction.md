@@ -36,12 +36,12 @@ Scenario: 通常の LRU 上限（2 件 / 256MB）は維持される
 
 ## 受け入れ基準
 
-- [ ] `src/speculative.rs` の `estimate_result_bytes` が一律 4MB/ページの過大推定をやめ、実際のドキュメント/結果に基づく現実的な推定（または上限超過時の直接返却）にする
-- [ ] 単一結果が 256MB を超えてキャッシュに保持できない場合でも、`RunningJob` が結果を合流待ちの呼び出し元へ返せる（`JobOutcome::Success` なのにキャッシュから消えている状態を発生させない）
-- [ ] `SpeculativeCache` の最大 2 件 / 256MB LRU 上限は既存どおり維持される
-- [ ] 64 ページ超相当の結果が `take_or_join` で Ok になる統合テストと、上限超過単一結果の合流テストを `tests/speculative.rs` に追加する
-- [ ] 既存のキャッシュ LRU・合流・キャンセル・外部通信ゼロテストがパスする
-- [ ] `CHANGELOG.md` に修正を記載し、`RUSTC_WRAPPER="" make ci` が全パスする
+- [x] `src/speculative.rs` の `estimate_result_bytes` が一律 4MB/ページの過大推定をやめ、実際のドキュメント/結果に基づく現実的な推定（または上限超過時の直接返却）にする
+- [x] 単一結果が 256MB を超えてキャッシュに保持できない場合でも、`RunningJob` が結果を合流待ちの呼び出し元へ返せる（`JobOutcome::Success` なのにキャッシュから消えている状態を発生させない）
+- [x] `SpeculativeCache` の最大 2 件 / 256MB LRU 上限は既存どおり維持される
+- [x] 64 ページ超相当の結果が `take_or_join` で Ok になる統合テストと、上限超過単一結果の合流テストを `tests/speculative.rs` に追加する
+- [x] 既存のキャッシュ LRU・合流・キャンセル・外部通信ゼロテストがパスする
+- [x] `CHANGELOG.md` に修正を記載し、`RUSTC_WRAPPER="" make ci` が全パスする
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -100,9 +100,9 @@ grep -n "fn estimate_result_bytes\|4 \* 1024 \* 1024\|fn insert(&mut self\|fn ta
 
 ## Definition of Done
 
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `RUSTC_WRAPPER="" make ci` が通る
-- [ ] コードレビュー完了
-- [ ] リファクタリング完了（グリーン後）
-- [ ] ドキュメント更新済み（`CHANGELOG.md`）
+- [x] 全BDDシナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `RUSTC_WRAPPER="" make ci` が通る
+- [x] コードレビュー完了
+- [x] リファクタリング完了（グリーン後）
+- [x] ドキュメント更新済み（`CHANGELOG.md`）
