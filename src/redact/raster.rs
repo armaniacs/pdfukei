@@ -167,7 +167,7 @@ pub(super) fn parse_image_draws(ops: &[Operation], page_number: usize) -> Result
             "Tj" | "TJ" | "'" | "\"" => {
                 return Err(err(
                     page_number,
-                    "page has existing text operators; hidden-side text redaction is not supported yet",
+                    "page has existing text operators (including OCR transparent text); hidden-side text redaction is not supported yet",
                 ));
             }
             "BI" => {

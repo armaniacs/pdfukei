@@ -142,6 +142,12 @@ fn parse_jpeg_meta(jpeg: &[u8]) -> Result<JpegMeta> {
             "JPEG lacks a baseline SOF frame".to_string(),
         ));
     }
+    if sampling.len() != 1 && sampling.len() != 3 {
+        return Err(PdfukeiError::Redact(format!(
+            "unsupported JPEG component count {} (CMYK/4-component JPEG is not supported)",
+            sampling.len()
+        )));
+    }
     validate_dimensions(width, height)?;
     let mut components = Vec::with_capacity(sampling.len());
     for (id, h, v, tq) in sampling {
