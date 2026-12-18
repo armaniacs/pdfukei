@@ -2,14 +2,14 @@
 
 use lopdf::{Dictionary, Document, Object, Stream};
 
-use super::raster::{CropInfo, VisibleRect, dict_usize, pixel_crop_bounds, validate_dimensions};
+use super::raster::{CropInfo, VisibleSet, dict_usize, pixel_crop_bounds, validate_dimensions};
 use super::{err, redact_message};
 use crate::Result;
 
 pub(super) fn ccitt_redact_stream(
     doc: &Document,
     stream: &Stream,
-    visible: VisibleRect,
+    visible: &VisibleSet,
     crop: bool,
     page_number: usize,
 ) -> Result<(Stream, Option<CropInfo>)> {
@@ -84,8 +84,8 @@ pub(super) fn ccitt_redact_stream(
         return Err(err(page_number, "cannot decode CCITT G4 image data"));
     }
 
-    let (new_w, new_h, crop_info) = if crop {
-        let (cs, ce, rs, re) = pixel_crop_bounds(visible, width, height);
+    let (new_w, new_h, crop_info) = if crop && let Some(rect) = visible.uniform() {
+        let (cs, ce, rs, re) = pixel_crop_bounds(rect, width, height);
         if ce <= cs || re <= rs {
             return Err(err(
                 page_number,
@@ -96,6 +96,7 @@ pub(super) fn ccitt_redact_stream(
         for row in &rows[rs..re] {
             cropped.push(row[cs..ce].to_vec());
         }
+        rows = cropped;
         (
             ce - cs,
             re - rs,
@@ -162,16 +163,17 @@ pub(super) fn ccitt_redact_stream(
 
 #[cfg(test)]
 mod tests {
+    use super::super::raster::VisibleRect;
     use super::*;
     use lopdf::dictionary;
 
-    fn visible_all() -> VisibleRect {
-        VisibleRect {
+    fn visible_all() -> VisibleSet {
+        VisibleSet::new(vec![VisibleRect {
             u0: 0.0,
             u1: 1.0,
             t0: 0.0,
             t1: 1.0,
-        }
+        }])
     }
 
     fn ccitt_stream(width: i64, height: i64) -> Stream {
@@ -194,7 +196,7 @@ mod tests {
     fn rejects_huge_height_before_allocating_rows() {
         let doc = Document::new();
         let stream = ccitt_stream(100, 200_000);
-        let err = ccitt_redact_stream(&doc, &stream, visible_all(), true, 3).unwrap_err();
+        let err = ccitt_redact_stream(&doc, &stream, &visible_all(), true, 3).unwrap_err();
         let msg = err.to_string();
         assert!(matches!(err, crate::PdfukeiError::Redact(_)));
         assert!(
@@ -207,7 +209,7 @@ mod tests {
     fn rejects_huge_width_before_calling_fax_decoder() {
         let doc = Document::new();
         let stream = ccitt_stream(200_000, 10);
-        let err = ccitt_redact_stream(&doc, &stream, visible_all(), true, 4).unwrap_err();
+        let err = ccitt_redact_stream(&doc, &stream, &visible_all(), true, 4).unwrap_err();
         let msg = err.to_string();
         assert!(matches!(err, crate::PdfukeiError::Redact(_)));
         assert!(
@@ -220,7 +222,7 @@ mod tests {
     fn rejects_excessive_pixel_count_before_calling_fax_decoder() {
         let doc = Document::new();
         let stream = ccitt_stream(100_000, 2_000);
-        let err = ccitt_redact_stream(&doc, &stream, visible_all(), true, 5).unwrap_err();
+        let err = ccitt_redact_stream(&doc, &stream, &visible_all(), true, 5).unwrap_err();
         let msg = err.to_string();
         assert!(matches!(err, crate::PdfukeiError::Redact(_)));
         assert!(msg.contains("page 5") && msg.contains("pixels"), "{msg}");

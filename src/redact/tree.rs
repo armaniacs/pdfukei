@@ -6,7 +6,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 use super::ccitt::ccitt_redact_stream;
 use super::jpeg::redact_jpeg_stream;
 use super::raster::{
-    CropInfo, ImageKind, VisibleRect, dict_usize, image_kind, redact_generic_stream,
+    CropInfo, ImageKind, VisibleSet, dict_usize, image_kind, redact_generic_stream,
 };
 use super::{err, redact_message};
 use crate::Result;
@@ -44,7 +44,7 @@ pub(super) fn redact_image_tree(
     doc: &mut Document,
     page_number: usize,
     old_stream: &Stream,
-    visible: VisibleRect,
+    visible: &VisibleSet,
 ) -> Result<(ObjectId, Vec<ObjectId>, Option<CropInfo>)> {
     let kind = image_kind(&old_stream.dict).map_err(|e| err(page_number, redact_message(e)))?;
     let base_crop = kind != ImageKind::Jpeg;
@@ -62,6 +62,7 @@ pub(super) fn redact_image_tree(
         }
         ImageKind::Jpeg => (redact_jpeg_stream(old_stream, visible, page_number)?, None),
     };
+    let base_was_cropped = base_crop_info.is_some();
     let new_w = dict_usize(&new_stream.dict, b"Width")
         .map_err(|e| err(page_number, format!("redacted image: {e}")))?;
     let new_h = dict_usize(&new_stream.dict, b"Height")
@@ -76,7 +77,7 @@ pub(super) fn redact_image_tree(
         };
         let attr_kind =
             image_kind(&old_attr_stream.dict).map_err(|e| err(page_number, redact_message(e)))?;
-        let attr_is_crop = if base_crop {
+        let attr_is_crop = if base_was_cropped {
             if attr_kind == ImageKind::Jpeg {
                 return Err(err(
                     page_number,

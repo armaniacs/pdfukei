@@ -1,5 +1,7 @@
 //! Page resource resolution and fail-closed resource inspection.
 
+use std::collections::HashSet;
+
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
 use super::err;
@@ -130,28 +132,28 @@ pub(super) fn ensure_no_pattern_or_soft_mask_resources(
     Ok(())
 }
 
-pub(super) fn ensure_only_target_xobject(
+pub(super) fn ensure_xobjects_accounted_for(
     doc: &Document,
     xobjects: &Dictionary,
-    target_name: &[u8],
-    old_image_id: Option<ObjectId>,
+    drawn_names: &HashSet<Vec<u8>>,
+    drawn_ids: &HashSet<ObjectId>,
     page_number: usize,
 ) -> Result<()> {
     for (name, value) in xobjects.iter() {
-        if name.as_slice() == target_name {
+        if drawn_names.contains(name.as_slice()) {
             continue;
         }
-        let same_old_image = old_image_id.is_some_and(|id| {
-            if matches!(value, Object::Reference(actual) if *actual == id) {
+        let same_drawn_image = drawn_ids.iter().any(|id| {
+            if matches!(value, Object::Reference(actual) if actual == id) {
                 return true;
             }
             let resolved = match value {
                 Object::Reference(actual) => doc.get_object(*actual).ok(),
                 other => Some(other),
             };
-            matches!(resolved, Some(Object::Reference(actual)) if *actual == id)
+            matches!(resolved, Some(Object::Reference(actual)) if actual == id)
         });
-        if same_old_image {
+        if same_drawn_image {
             continue;
         }
         return Err(err(

@@ -58,9 +58,14 @@ impl Matrix {
     }
 }
 
+pub(super) enum DrawSource {
+    XObject(Vec<u8>),
+    Inline(Stream),
+}
+
 pub(super) struct ImageDraw {
     pub(super) op_index: usize,
-    pub(super) name: Vec<u8>,
+    pub(super) source: DrawSource,
     pub(super) transform: Matrix,
 }
 
@@ -77,6 +82,43 @@ pub(super) struct VisibleRect {
 impl VisibleRect {
     pub(super) fn contains_center(self, x: f64, y: f64) -> bool {
         x >= self.u0 && x <= self.u1 && y >= self.t0 && y <= self.t1
+    }
+
+    fn approx_eq(self, other: Self) -> bool {
+        (self.u0 - other.u0).abs() < 1e-9
+            && (self.u1 - other.u1).abs() < 1e-9
+            && (self.t0 - other.t0).abs() < 1e-9
+            && (self.t1 - other.t1).abs() < 1e-9
+    }
+}
+
+/// One or more visible image-space rectangles for a shared image XObject.
+#[derive(Clone, Debug)]
+pub(super) struct VisibleSet {
+    rects: Vec<VisibleRect>,
+}
+
+impl VisibleSet {
+    pub(super) fn new(rects: Vec<VisibleRect>) -> Self {
+        Self { rects }
+    }
+
+    pub(super) fn rects(&self) -> &[VisibleRect] {
+        &self.rects
+    }
+
+    /// The single visible rectangle when every draw sees the same region.
+    pub(super) fn uniform(&self) -> Option<VisibleRect> {
+        let first = *self.rects.first()?;
+        if self.rects[1..].iter().all(|r| r.approx_eq(first)) {
+            Some(first)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn contains_center(&self, x: f64, y: f64) -> bool {
+        self.rects.iter().any(|rect| rect.contains_center(x, y))
     }
 }
 
@@ -129,7 +171,20 @@ pub(super) fn parse_image_draws(ops: &[Operation], page_number: usize) -> Result
                 ));
             }
             "BI" => {
-                return Err(err(page_number, "inline images are not supported yet"));
+                let inline = match op.operands.as_slice() {
+                    [Object::Stream(stream)] => stream.clone(),
+                    _ => {
+                        return Err(err(
+                            page_number,
+                            "inline image could not be extracted safely (unsupported or malformed inline image data)",
+                        ));
+                    }
+                };
+                draws.push(ImageDraw {
+                    op_index: idx,
+                    source: DrawSource::Inline(inline),
+                    transform: ctm,
+                });
             }
             "Do" => {
                 let name = op
@@ -140,7 +195,7 @@ pub(super) fn parse_image_draws(ops: &[Operation], page_number: usize) -> Result
                     .to_vec();
                 draws.push(ImageDraw {
                     op_index: idx,
-                    name,
+                    source: DrawSource::XObject(name),
                     transform: ctm,
                 });
             }
@@ -172,31 +227,106 @@ fn matrix_from_operands(operands: &[Object]) -> Option<Matrix> {
     })
 }
 
+/// Validate that a draw placement is a degenerate-free axis-aligned transform,
+/// including mirroring and rotations by multiples of 90 degrees.
+pub(super) fn validate_placement(matrix: Matrix, page_number: usize) -> Result<()> {
+    let linear = matrix
+        .a
+        .abs()
+        .max(matrix.b.abs())
+        .max(matrix.c.abs())
+        .max(matrix.d.abs());
+    if !linear.is_finite() || linear <= 0.0 {
+        return Err(err(page_number, "degenerate image placement matrix"));
+    }
+    let det = matrix.a * matrix.d - matrix.b * matrix.c;
+    if !det.is_finite() || det.abs() < 1e-9 {
+        return Err(err(page_number, "degenerate image placement matrix"));
+    }
+    let tol = 1e-6 * linear.max(1.0);
+    let axis_aligned = matrix.b.abs() <= tol
+        && matrix.c.abs() <= tol
+        && matrix.a.abs() > tol
+        && matrix.d.abs() > tol;
+    let rotated_90 = matrix.a.abs() <= tol
+        && matrix.d.abs() <= tol
+        && matrix.b.abs() > tol
+        && matrix.c.abs() > tol;
+    if !axis_aligned && !rotated_90 {
+        return Err(err(
+            page_number,
+            "sheared or non-90-degree rotated image placement is not supported",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn visible_rect(
     matrix: Matrix,
     kept: PdfRect,
     page_number: usize,
-) -> Result<VisibleRect> {
-    let ux0 = (kept.x0 - matrix.e) / matrix.a;
-    let ux1 = (kept.x1 - matrix.e) / matrix.a;
-    let (u0, u1) = if ux0 <= ux1 { (ux0, ux1) } else { (ux1, ux0) };
-    let ty0 = 1.0 - (kept.y0 - matrix.f) / matrix.d;
-    let ty1 = 1.0 - (kept.y1 - matrix.f) / matrix.d;
-    let (t0, t1) = if ty0 <= ty1 { (ty0, ty1) } else { (ty1, ty0) };
+) -> Result<Option<VisibleRect>> {
+    validate_placement(matrix, page_number)?;
+    let inv = matrix
+        .invert()
+        .ok_or_else(|| err(page_number, "cannot invert image placement matrix"))?;
+    let corners = [
+        (kept.x0, kept.y0),
+        (kept.x1, kept.y0),
+        (kept.x0, kept.y1),
+        (kept.x1, kept.y1),
+    ];
+    let mut min_u = f64::INFINITY;
+    let mut max_u = f64::NEG_INFINITY;
+    let mut min_t = f64::INFINITY;
+    let mut max_t = f64::NEG_INFINITY;
+    for (x, y) in corners {
+        let u = inv.a * x + inv.c * y + inv.e;
+        let image_y = inv.b * x + inv.d * y + inv.f;
+        let t = 1.0 - image_y;
+        min_u = min_u.min(u);
+        max_u = max_u.max(u);
+        min_t = min_t.min(t);
+        max_t = max_t.max(t);
+    }
     let clamp = |v: f64| v.clamp(0.0, 1.0);
     let visible = VisibleRect {
-        u0: clamp(u0),
-        u1: clamp(u1),
-        t0: clamp(t0),
-        t1: clamp(t1),
+        u0: clamp(min_u),
+        u1: clamp(max_u),
+        t0: clamp(min_t),
+        t1: clamp(max_t),
     };
     if visible.u1 - visible.u0 <= 1e-9 || visible.t1 - visible.t0 <= 1e-9 {
-        return Err(err(
-            page_number,
-            "visible image area is empty after mapping the kept CropBox",
-        ));
+        return Ok(None);
     }
-    Ok(visible)
+    Ok(Some(visible))
+}
+
+/// Convert an inline image stream's abbreviated dictionary keys into a regular
+/// image XObject dictionary so the shared redaction pipeline can process it.
+pub(super) fn normalize_inline_image(mut stream: Stream) -> Stream {
+    const ABBREVIATIONS: &[(&[u8], &str)] = &[
+        (b"BPC", "BitsPerComponent"),
+        (b"CS", "ColorSpace"),
+        (b"D", "Decode"),
+        (b"DP", "DecodeParms"),
+        (b"F", "Filter"),
+        (b"H", "Height"),
+        (b"IM", "ImageMask"),
+        (b"I", "Interpolate"),
+        (b"W", "Width"),
+    ];
+    for &(abbr, full) in ABBREVIATIONS {
+        if let Ok(value) = stream.dict.get(abbr).cloned() {
+            stream.dict.remove(abbr);
+            if stream.dict.get(full.as_bytes()).is_err() {
+                stream.dict.set(full, value);
+            }
+        }
+    }
+    stream.dict.set("Type", Object::Name(b"XObject".to_vec()));
+    stream.dict.set("Subtype", Object::Name(b"Image".to_vec()));
+    stream
 }
 
 fn filter_names(dict: &Dictionary) -> Result<Vec<Vec<u8>>> {
@@ -521,7 +651,7 @@ pub(super) fn pixel_crop_bounds(
 fn rewrite_generic_samples(
     raw: &[u8],
     spec: &ImageSpec,
-    visible: VisibleRect,
+    visible: &VisibleSet,
     crop: bool,
     page_number: usize,
 ) -> Result<(Vec<u8>, Option<CropInfo>)> {
@@ -538,8 +668,8 @@ fn rewrite_generic_samples(
             ),
         ));
     }
-    if crop {
-        let (cs, ce, rs, re) = pixel_crop_bounds(visible, spec.width, spec.height);
+    if crop && let Some(rect) = visible.uniform() {
+        let (cs, ce, rs, re) = pixel_crop_bounds(rect, spec.width, spec.height);
         if ce <= cs || re <= rs {
             return Err(err(
                 page_number,
@@ -596,7 +726,7 @@ fn rewrite_generic_samples(
 pub(super) fn redact_generic_stream(
     doc: &Document,
     stream: &Stream,
-    visible: VisibleRect,
+    visible: &VisibleSet,
     crop: bool,
     page_number: usize,
 ) -> Result<(Stream, Option<CropInfo>)> {
@@ -659,13 +789,13 @@ mod tests {
         dict.set("Height", 2i64);
         dict.set("ColorSpace", Object::Reference((999, 0)));
         let stream = Stream::new(dict, vec![0u8; 4]);
-        let visible = VisibleRect {
+        let visible = VisibleSet::new(vec![VisibleRect {
             u0: 0.0,
             u1: 0.5,
             t0: 0.0,
             t1: 1.0,
-        };
-        let err = redact_generic_stream(&doc, &stream, visible, false, 7).unwrap_err();
+        }]);
+        let err = redact_generic_stream(&doc, &stream, &visible, false, 7).unwrap_err();
         assert!(matches!(err, PdfukeiError::Redact(_)));
         let msg = format!("{err}");
         assert!(
@@ -775,13 +905,13 @@ mod tests {
             components: 3,
             bpc: 8,
         };
-        let visible = VisibleRect {
+        let visible = VisibleSet::new(vec![VisibleRect {
             u0: 0.0,
             u1: 1.0,
             t0: 0.0,
             t1: 1.0,
-        };
-        let err = rewrite_generic_samples(&[], &spec, visible, false, 9).unwrap_err();
+        }]);
+        let err = rewrite_generic_samples(&[], &spec, &visible, false, 9).unwrap_err();
         assert!(matches!(err, PdfukeiError::Redact(_)), "{err}");
         let msg = format!("{err}");
         assert!(msg.contains("page 9") && msg.contains("overflows"), "{msg}");

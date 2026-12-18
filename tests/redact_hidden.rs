@@ -615,15 +615,16 @@ fn unsupported_images_and_pages_fail_with_page_reason() {
     let err = split_pdf_bytes(pdf, &left_only(true)).unwrap_err();
     assert!(err.to_string().contains("text"), "{err}");
 
-    // Two image draws are not supported in Slice 1.
+    // Multiple draws of the same image are supported and redacted.
     let (pdf, _) = build_pdf_with_image_stream(image, "q 100 0 0 40 0 0 cm /Im0 Do Q");
-    let err = split_pdf_bytes(pdf, &left_only(true)).unwrap_err();
-    assert!(err.to_string().contains("single page-wide image"), "{err}");
+    let (out, _) = split_pdf_bytes(pdf, &left_only(true)).unwrap();
+    assert_rgb_has_no_hidden_left(&out);
 }
 
 #[test]
-fn partial_placement_and_annotations_fail() {
-    // Image covers only the left half of the page.
+fn partial_placement_succeeds_and_annotations_fail() {
+    // Image covers only the left half of the page, fully inside the kept
+    // CropBox: partial placement now succeeds without touching hidden data.
     let mut doc = Document::with_version("1.5");
     let pages_id = doc.new_object_id();
     let image_id = doc.add_object(Object::Stream(generic_image_stream(rgb_spread(), W, H)));
@@ -653,8 +654,12 @@ fn partial_placement_and_annotations_fail() {
     doc.trailer.set("Root", catalog_id);
     let mut pdf = Vec::new();
     doc.save_to(&mut pdf).unwrap();
-    let err = split_pdf_bytes(pdf, &left_only(true)).unwrap_err();
-    assert!(err.to_string().contains("does not cover the page"), "{err}");
+    let (out, _) = split_pdf_bytes(pdf, &left_only(true)).unwrap();
+    let (x0, y0, x1, y1) = draw_bbox_in_user_space(&out);
+    assert!((x0 - 0.0).abs() < 1e-6, "{x0}");
+    assert!((x1 - 50.0).abs() < 1e-6, "{x1}");
+    assert!((y0 - 0.0).abs() < 1e-6, "{y0}");
+    assert!((y1 - 40.0).abs() < 1e-6, "{y1}");
 }
 
 #[test]

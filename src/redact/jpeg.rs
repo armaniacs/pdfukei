@@ -4,7 +4,7 @@
 use dct_io::{JpegCoefficients, inspect as dct_inspect, read_coefficients, write_coefficients};
 use lopdf::Stream;
 
-use super::raster::{VisibleRect, dict_usize, validate_dimensions};
+use super::raster::{VisibleSet, dict_usize, validate_dimensions};
 use super::{err, redact_message};
 use crate::{PdfukeiError, Result};
 
@@ -234,7 +234,7 @@ fn block_vec_index(bx: usize, by: usize, h: usize, v: usize, mcu_cols: usize) ->
 
 fn redact_jpeg_coefficients(
     jpeg: &[u8],
-    visible: VisibleRect,
+    visible: &VisibleSet,
     page_number: usize,
 ) -> Result<Vec<u8>> {
     dct_inspect(jpeg).map_err(|e| err(page_number, format!("unsupported JPEG image: {e}")))?;
@@ -248,10 +248,20 @@ fn redact_jpeg_coefficients(
     let max_v = meta.components.iter().map(|c| c.v).max().unwrap_or(1);
     let mcu_cols = meta.width.div_ceil(max_h * 8);
     let mcu_rows = meta.height.div_ceil(max_v * 8);
-    let x0f = visible.u0 * meta.width as f64;
-    let x1f = visible.u1 * meta.width as f64;
-    let y0f = visible.t0 * meta.height as f64;
-    let y1f = visible.t1 * meta.height as f64;
+    let full_w = meta.width as f64;
+    let full_h = meta.height as f64;
+    let rects: Vec<(f64, f64, f64, f64)> = visible
+        .rects()
+        .iter()
+        .map(|rect| {
+            (
+                rect.u0 * full_w,
+                rect.t0 * full_h,
+                rect.u1 * full_w,
+                rect.t1 * full_h,
+            )
+        })
+        .collect();
     let cos = cos_table();
     let eps = 1e-6;
 
@@ -284,15 +294,17 @@ fn redact_jpeg_coefficients(
                 let fx1 = (bx + 1) as f64 * block_w_full;
                 let fy0 = by as f64 * block_h_full;
                 let fy1 = (by + 1) as f64 * block_h_full;
-                let overlap =
-                    fx1 > x0f + eps && fx0 < x1f - eps && fy1 > y0f + eps && fy0 < y1f - eps;
+                let overlap = rects.iter().any(|&(x0f, y0f, x1f, y1f)| {
+                    fx1 > x0f + eps && fx0 < x1f - eps && fy1 > y0f + eps && fy0 < y1f - eps
+                });
                 let idx = block_vec_index(bx, by, h, v, mcu_cols);
                 if !overlap {
                     comp.blocks[idx] = [0i16; 64];
                     continue;
                 }
-                let fully_visible =
-                    fx0 >= x0f - eps && fx1 <= x1f + eps && fy0 >= y0f - eps && fy1 <= y1f + eps;
+                let fully_visible = rects.iter().any(|&(x0f, y0f, x1f, y1f)| {
+                    fx0 >= x0f - eps && fx1 <= x1f + eps && fy0 >= y0f - eps && fy1 <= y1f + eps
+                });
                 if fully_visible {
                     continue;
                 }
@@ -307,10 +319,12 @@ fn redact_jpeg_coefficients(
                         // sample centers scale by max_h/h).
                         let full_cx = ((bx * 8 + x) as f64 + 0.5) * max_h as f64 / h as f64;
                         let full_cy = ((by * 8 + y) as f64 + 0.5) * max_v as f64 / v as f64;
-                        let is_visible = full_cx >= x0f - eps
-                            && full_cx <= x1f + eps
-                            && full_cy >= y0f - eps
-                            && full_cy <= y1f + eps;
+                        let is_visible = rects.iter().any(|&(x0f, y0f, x1f, y1f)| {
+                            full_cx >= x0f - eps
+                                && full_cx <= x1f + eps
+                                && full_cy >= y0f - eps
+                                && full_cy <= y1f + eps
+                        });
                         if is_visible {
                             visible_samples.push((x, y, pixels[y][x]));
                         }
@@ -325,10 +339,12 @@ fn redact_jpeg_coefficients(
                     for x in 0..8 {
                         let full_cx = ((bx * 8 + x) as f64 + 0.5) * max_h as f64 / h as f64;
                         let full_cy = ((by * 8 + y) as f64 + 0.5) * max_v as f64 / v as f64;
-                        let is_visible = full_cx >= x0f - eps
-                            && full_cx <= x1f + eps
-                            && full_cy >= y0f - eps
-                            && full_cy <= y1f + eps;
+                        let is_visible = rects.iter().any(|&(x0f, y0f, x1f, y1f)| {
+                            full_cx >= x0f - eps
+                                && full_cx <= x1f + eps
+                                && full_cy >= y0f - eps
+                                && full_cy <= y1f + eps
+                        });
                         if !is_visible {
                             let (nx, ny, val) = *visible_samples
                                 .iter()
@@ -421,7 +437,7 @@ fn strip_jpeg_metadata_segments(jpeg: &[u8]) -> Result<Vec<u8>> {
 
 pub(super) fn redact_jpeg_stream(
     stream: &Stream,
-    visible: VisibleRect,
+    visible: &VisibleSet,
     page_number: usize,
 ) -> Result<Stream> {
     let meta = parse_jpeg_meta(&stream.content).map_err(|e| err(page_number, redact_message(e)))?;
