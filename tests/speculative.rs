@@ -390,8 +390,22 @@ fn manager_cancel_stops_running_job_and_removes_cached_entry() {
     });
     assert_eq!(outcome, ScheduleOutcome::Started);
     started_rx.recv().unwrap();
+    // Join while the job is still running so cancellation cannot race with
+    // the worker removing its running-map entry before take_or_join starts.
+    let mgr = Arc::clone(&manager);
+    let join_key = key.clone();
+    let (join_started_tx, join_started_rx) = mpsc::channel::<()>();
+    let joiner = std::thread::spawn(move || {
+        join_started_tx.send(()).unwrap();
+        mgr.take_or_join(&join_key)
+    });
+    join_started_rx.recv().unwrap();
+    std::thread::sleep(Duration::from_millis(30));
     assert!(manager.cancel(&key));
-    let joined = manager.take_or_join(&key).expect("join cancelled job");
+    let joined = joiner
+        .join()
+        .unwrap()
+        .expect("join cancelled job");
     assert!(matches!(joined, Err(pdfukei::PdfukeiError::CleanCancelled)));
     assert_eq!(manager.cached_len(), 0);
 
