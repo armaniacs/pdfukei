@@ -329,9 +329,19 @@ PostProcess:
   - 本
   - 語
 ";
-    std::fs::write(det_dir.join("inference.onnx"), build_synthetic_det_onnx()).unwrap();
+    static DET_ONNX: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    static REC_ONNX: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    std::fs::write(
+        det_dir.join("inference.onnx"),
+        DET_ONNX.get_or_init(build_synthetic_det_onnx),
+    )
+    .unwrap();
     std::fs::write(det_dir.join("inference.yml"), det_yml).unwrap();
-    std::fs::write(rec_dir.join("inference.onnx"), build_synthetic_rec_onnx()).unwrap();
+    std::fs::write(
+        rec_dir.join("inference.onnx"),
+        REC_ONNX.get_or_init(build_synthetic_rec_onnx),
+    )
+    .unwrap();
     std::fs::write(rec_dir.join("inference.yml"), rec_yml).unwrap();
 }
 
@@ -339,6 +349,13 @@ PostProcess:
 /// one low-confidence smudge on the right page, and a clean center gutter so `pdfukei`
 /// splits it into 2 pages.
 pub fn build_spread_scan_pdf() -> Vec<u8> {
+    static PDF_BYTES: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    PDF_BYTES
+        .get_or_init(build_spread_scan_pdf_uncached)
+        .clone()
+}
+
+fn build_spread_scan_pdf_uncached() -> Vec<u8> {
     let mut doc = Document::with_version("1.5");
     let pages_id = doc.new_object_id();
     let mut ops = Vec::new();

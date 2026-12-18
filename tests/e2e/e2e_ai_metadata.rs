@@ -12,10 +12,7 @@ use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, Stream, dictionary};
 use pdfukei::metadata::{read_info_metadata_string, read_xmp_metadata};
 
-#[path = "common_ocr_model.rs"]
-mod common_ocr_model;
-
-use common_ocr_model::{build_spread_scan_pdf, write_synthetic_ppocrv6_dir};
+use crate::common::ocr_model::{build_spread_scan_pdf, write_synthetic_ppocrv6_dir};
 
 fn pdfukei_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_pdfukei"))

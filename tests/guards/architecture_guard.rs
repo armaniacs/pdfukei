@@ -774,3 +774,43 @@ fn cli_flags_cover_every_margin_mode_variant() {
         assert_eq!(opts.clean.margin_mode, expected);
     }
 }
+
+/// Guard: all loopback mock TCP servers must use the non-blocking, timeout-bounded
+/// RAII helpers (`src/net.rs` for unit tests, `tests/common/test_server.rs` for E2E).
+#[test]
+fn test_tcp_servers_use_only_shared_nonblocking_helpers() {
+    fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("read dir").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect_rs_files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    let root = manifest_dir();
+    let needle = format!("{}{}", "TcpListener", "::bind");
+    let mut files = Vec::new();
+    collect_rs_files(&root.join("src"), &mut files);
+    collect_rs_files(&root.join("tests"), &mut files);
+
+    for file in files {
+        let rel = file
+            .strip_prefix(&root)
+            .expect("file under repo root")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let text = std::fs::read_to_string(&file).expect("read rs file");
+        let count = text.matches(&needle).count();
+        let expected = match rel.as_str() {
+            "src/net.rs" | "tests/common/test_server.rs" => 1,
+            _ => 0,
+        };
+        assert_eq!(
+            count, expected,
+            "{rel} must contain {expected} occurrence(s) of {needle} (found {count})"
+        );
+    }
+}

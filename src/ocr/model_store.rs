@@ -1008,13 +1008,13 @@ fn bytes_to_lower_hex(bytes: &[u8]) -> String {
 pub(crate) mod test_support {
     use std::collections::BTreeMap;
     use std::io::{BufRead, BufReader, Write};
-    use std::net::{SocketAddr, TcpListener};
+    use std::net::SocketAddr;
     use std::path::{Path, PathBuf};
-    use std::thread::JoinHandle;
 
     use sha2::{Digest, Sha256};
 
     use super::bytes_to_lower_hex;
+    use crate::net::test_server::TestTcpServer;
 
     enum TestHttpResponse {
         /// `200 OK` with an optional `Content-Length` header.
@@ -1027,64 +1027,60 @@ pub(crate) mod test_support {
     fn serve_with_handler(
         max_requests: usize,
         handler: impl Fn(&str) -> TestHttpResponse + Send + 'static,
-    ) -> (SocketAddr, JoinHandle<()>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let handle = std::thread::spawn(move || {
-            for stream in listener.incoming().take(max_requests) {
-                let Ok(mut stream) = stream else { break };
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut req_line = String::new();
-                if reader.read_line(&mut req_line).is_err() {
+    ) -> (SocketAddr, TestTcpServer) {
+        let server = TestTcpServer::spawn(max_requests, move |mut stream| {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut req_line = String::new();
+            if reader.read_line(&mut req_line).is_err() {
+                return;
+            }
+            loop {
+                let mut h = String::new();
+                if reader.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
                     break;
                 }
-                loop {
-                    let mut h = String::new();
-                    if reader.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
-                        break;
-                    }
+            }
+            let path = req_line.split_whitespace().nth(1).unwrap_or("/");
+            match handler(path) {
+                TestHttpResponse::Ok {
+                    body,
+                    content_length: true,
+                } => {
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(header.as_bytes());
+                    let _ = stream.write_all(&body);
                 }
-                let path = req_line.split_whitespace().nth(1).unwrap_or("/");
-                match handler(path) {
-                    TestHttpResponse::Ok {
-                        body,
-                        content_length: true,
-                    } => {
-                        let header = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            body.len()
-                        );
-                        let _ = stream.write_all(header.as_bytes());
-                        let _ = stream.write_all(&body);
-                    }
-                    TestHttpResponse::Ok {
-                        body,
-                        content_length: false,
-                    } => {
-                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
-                        for chunk in body.chunks(4 * 1024) {
-                            if stream.write_all(chunk).is_err() {
-                                break;
-                            }
+                TestHttpResponse::Ok {
+                    body,
+                    content_length: false,
+                } => {
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+                    for chunk in body.chunks(4 * 1024) {
+                        if stream.write_all(chunk).is_err() {
+                            break;
                         }
-                        let _ = stream.flush();
                     }
-                    TestHttpResponse::NotFound => {
-                        let _ = stream.write_all(
-                            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                        );
-                    }
+                    let _ = stream.flush();
+                }
+                TestHttpResponse::NotFound => {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
                 }
             }
         });
-        (addr, handle)
+        let addr = server.addr();
+        (addr, server)
     }
 
     /// Serve an in-memory map of `path without leading '/' -> body`; unknown paths return 404.
     pub(crate) fn serve_bodies(
         files: BTreeMap<String, Vec<u8>>,
         max_requests: usize,
-    ) -> (SocketAddr, JoinHandle<()>) {
+    ) -> (SocketAddr, TestTcpServer) {
         serve_with_handler(max_requests, move |path| {
             let key = path.trim_start_matches('/');
             match files.get(key) {
@@ -1098,7 +1094,7 @@ pub(crate) mod test_support {
     }
 
     /// Serve files from `<root>/<path without leading '/'>`; missing files return 404.
-    pub(crate) fn serve_files(root: PathBuf, max_requests: usize) -> (SocketAddr, JoinHandle<()>) {
+    pub(crate) fn serve_files(root: PathBuf, max_requests: usize) -> (SocketAddr, TestTcpServer) {
         serve_with_handler(max_requests, move |path| {
             let name = path.trim_start_matches('/');
             match std::fs::read(root.join(name)) {
@@ -1115,7 +1111,7 @@ pub(crate) mod test_support {
     pub(crate) fn serve_without_content_length(
         body: Vec<u8>,
         max_requests: usize,
-    ) -> (SocketAddr, JoinHandle<()>) {
+    ) -> (SocketAddr, TestTcpServer) {
         serve_with_handler(max_requests, move |_| TestHttpResponse::Ok {
             body: body.clone(),
             content_length: false,
@@ -1989,22 +1985,5 @@ mod tests {
             "{err}"
         );
         assert_no_part_or_target(&bad_cache.join("eng"), &bad_cache.join("eng/a.bin"));
-    }
-
-    #[test]
-    fn single_test_http_server_implementation_is_shared() {
-        let needle = format!("{}{}", "TcpListener", "::bind");
-        let model_store_src = include_str!("model_store.rs");
-        let orono_store_src = include_str!("orono_model_store.rs");
-        assert_eq!(
-            model_store_src.matches(&needle).count(),
-            1,
-            "all model store tests must use the single shared test HTTP server"
-        );
-        assert_eq!(
-            orono_store_src.matches(&needle).count(),
-            0,
-            "orono-tiny tests must reuse model_store::test_support"
-        );
     }
 }

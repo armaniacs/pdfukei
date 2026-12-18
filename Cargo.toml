@@ -22,11 +22,12 @@ exclude = [
   "skills/",
   "bucket/",
   ".github/",
+  ".config/",
   "Makefile",
   "CONTRIBUTING.md",
   "AGENTS.md",
   ".DS_Store",
-  "tests/docs_site.rs",
+  "tests/guards/",
 ]
 
 [dependencies]
@@ -59,3 +60,92 @@ tempfile = "3"
 # Backtraces keep file:line; lldb variable inspection is reduced while this is on.
 [profile.dev]
 debug = "line-tables-only"
+
+# Optimize only compute-heavy PDF rendering, image codecs, OCR inference, and
+# crypto crates in dev/test builds. Workspace crates stay at -O0 for fast
+# incremental rebuilds, and GUI/build-macro crates stay at -O0 to avoid
+# inflating cold builds and CI caches.
+[profile.dev.package.dct-io]
+opt-level = 2
+[profile.dev.package.fax]
+opt-level = 2
+[profile.dev.package.fdeflate]
+opt-level = 2
+[profile.dev.package.flate2]
+opt-level = 2
+[profile.dev.package.hayro]
+opt-level = 2
+[profile.dev.package.hayro-ccitt]
+opt-level = 2
+[profile.dev.package.hayro-cmap]
+opt-level = 2
+[profile.dev.package.hayro-font]
+opt-level = 2
+[profile.dev.package.hayro-interpret]
+opt-level = 2
+[profile.dev.package.hayro-jbig2]
+opt-level = 2
+[profile.dev.package.hayro-jpeg2000]
+opt-level = 2
+[profile.dev.package.hayro-postscript]
+opt-level = 2
+[profile.dev.package.hayro-syntax]
+opt-level = 2
+[profile.dev.package.image]
+opt-level = 2
+[profile.dev.package.image-webp]
+opt-level = 2
+[profile.dev.package.imageproc]
+opt-level = 2
+[profile.dev.package.kurbo]
+opt-level = 2
+[profile.dev.package.lopdf]
+opt-level = 2
+[profile.dev.package.matrixmultiply]
+opt-level = 2
+[profile.dev.package.miniz_oxide]
+opt-level = 2
+[profile.dev.package.ndarray]
+opt-level = 2
+[profile.dev.package.orono-tiny]
+opt-level = 2
+[profile.dev.package.png]
+opt-level = 2
+[profile.dev.package.pure-onnx-ocr]
+opt-level = 2
+[profile.dev.package.ring]
+opt-level = 2
+[profile.dev.package.sha2]
+opt-level = 2
+[profile.dev.package.skrifa]
+opt-level = 2
+[profile.dev.package.tract-core]
+opt-level = 2
+[profile.dev.package.tract-data]
+opt-level = 2
+[profile.dev.package.tract-extra]
+opt-level = 2
+[profile.dev.package.tract-hir]
+opt-level = 2
+[profile.dev.package.tract-linalg]
+opt-level = 2
+[profile.dev.package.tract-nnef]
+opt-level = 2
+[profile.dev.package.tract-onnx]
+opt-level = 2
+[profile.dev.package.tract-onnx-opl]
+opt-level = 2
+[profile.dev.package.tract-transformers]
+opt-level = 2
+[profile.dev.package.vello_common]
+opt-level = 2
+[profile.dev.package.vello_cpu]
+opt-level = 2
+[profile.dev.package.weezl]
+opt-level = 2
+[profile.dev.package.zune-core]
+opt-level = 2
+[profile.dev.package.zune-inflate]
+opt-level = 2
+[profile.dev.package.zune-jpeg]
+opt-level = 2
