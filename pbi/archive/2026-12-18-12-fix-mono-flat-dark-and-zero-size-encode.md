@@ -35,12 +35,12 @@ Scenario: 幅 0 の CCITT G4 エンコード要求は panic せずエラーに�
 
 ## 受け入れ基準
 
-- [ ] `src/clean/enhance.rs` の `flat_dark_region` が画素自身の輝度（および局所平均との関係）を考慮し、平均が 128 未満でも明るい紙面画素を黒にしない。具体的には低輝度紙面（例: 115 前後）を白、濃い文字（例: 25）を黒に保つ境界テストを追加する
-- [ ] 既存の「太い文字帯の内部が黒のまま保持される」単体テストが引き続きパスする
-- [ ] `src/clean/encode.rs` の `encode_ccitt_g4` が `width == 0 || height == 0` を `PdfukeiError::CleanEncode` で拒否し、`dark.chunks(0)` panic を起こさない
-- [ ] 低輝度境界（照明ムラ 100〜240）と幅 0 エンコードの単体テストが追加されている（レビュー Suggestion #7・#9 を同時に解消）
-- [ ] `tests/clean_mono_despeckle.rs` の既存 CCITT 極性・デスペックル・上書きテストがすべてパスする
-- [ ] `CHANGELOG.md` に修正を記載し、`RUSTC_WRAPPER="" make ci` が全パスする
+- [x] `src/clean/enhance.rs` の `flat_dark_region` が画素自身の輝度（および局所平均との関係）を考慮し、平均が 128 未満でも明るい紙面画素を黒にしない。具体的には低輝度紙面（例: 115 前後）を白、濃い文字（例: 25）を黒に保つ境界テストを追加する
+- [x] 既存の「太い文字帯の内部が黒のまま保持される」単体テストが引き続きパスする
+- [x] `src/clean/encode.rs` の `encode_ccitt_g4` が `width == 0 || height == 0` を `PdfukeiError::CleanEncode` で拒否し、`dark.chunks(0)` panic を起こさない
+- [x] 低輝度境界（照明ムラ 100〜240）と幅 0 エンコードの単体テストが追加されている（レビュー Suggestion #7・#9 を同時に解消）
+- [x] `tests/clean_mono_despeckle.rs` の既存 CCITT 極性・デスペックル・上書きテストがすべてパスする
+- [x] `CHANGELOG.md` に修正を記載し、`RUSTC_WRAPPER="" make ci` が全パスする
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -98,9 +98,9 @@ grep -n "flat_dark_region\|stddev < 12.0\|mean < 128.0\|chunks(width as usize)" 
 
 ## Definition of Done
 
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `RUSTC_WRAPPER="" make ci` が通る
-- [ ] コードレビュー完了
-- [ ] リファクタリング完了（グリーン後）
-- [ ] ドキュメント更新済み（`CHANGELOG.md`、必要なら mono の注意書き）
+- [x] 全BDDシナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `RUSTC_WRAPPER="" make ci` が通る
+- [x] コードレビュー完了
+- [x] リファクタリング完了（グリーン後）
+- [x] ドキュメント更新済み（`CHANGELOG.md`、必要なら mono の注意書き）

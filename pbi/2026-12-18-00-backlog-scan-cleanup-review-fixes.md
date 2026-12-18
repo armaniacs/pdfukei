@@ -22,7 +22,7 @@
 |---|---|---:|---:|---:|---:|---:|---|
 | 1 | [2026-12-18-08-fix-clean-dpi-scale-cap.md](archive/2026-12-18-08-fix-clean-dpi-scale-cap.md)（DONE） | 9（白地化で解像度指定する利用者） | 3（最大：既定 300/最大 600 が実効 288 固定） | 1.0 | 1 | **27.0** | なし |
 | 2 | [2026-12-18-11-fix-cached-preview-zero-page-panic.md](archive/2026-12-18-11-fix-cached-preview-zero-page-panic.md)（DONE） | 5（GUI プレビュー・API 呼出し） | 3（最大：debug panic / 不正ページ描画） | 1.0 | 1 | **15.0** | なし |
-| 3 | [2026-12-18-12-fix-mono-flat-dark-and-zero-size-encode.md](2026-12-18-12-fix-mono-flat-dark-and-zero-size-encode.md) | 6（モノクロ/デスペックル利用者） | 2（大：暗部紙面の黒ベタ化・panic） | 0.9 | 1 | **10.8** | 08完了後（`enhance.rs`） |
+| 3 | [2026-12-18-12-fix-mono-flat-dark-and-zero-size-encode.md](archive/2026-12-18-12-fix-mono-flat-dark-and-zero-size-encode.md)（DONE） | 6（モノクロ/デスペックル利用者） | 2（大：暗部紙面の黒ベタ化・panic） | 0.9 | 1 | **10.8** | 08完了後（`enhance.rs`） |
 | 4 | [2026-12-18-10-fix-clean-input-decompression-and-page-size-bounds.md](2026-12-18-10-fix-clean-input-decompression-and-page-size-bounds.md) | 6（異常 PDF・大判ページを扱う利用者） | 3（最大：OOM/DoS 防御） | 0.95 | 2 | **8.55** | 09完了後（`enhance.rs` / `compose.rs`） |
 | 5 | [2026-12-18-09-fix-whiten-large-foreground-preservation.md](2026-12-18-09-fix-whiten-large-foreground-preservation.md) | 9（写真・地図を含むスキャン利用者） | 3（最大：全面写真・大面積地図の白飛び） | 0.85 | 3 | **7.65** | 08完了後（`enhance.rs`） |
 | 6 | [2026-12-18-13-fix-speculative-cache-large-document-eviction.md](2026-12-18-13-fix-speculative-cache-large-document-eviction.md) | 8（大容量スキャン PDF の GUI 利用者） | 2（大：大容量でキャッシュ即追い出し） | 0.9 | 2 | **7.2** | 11完了後（`speculative.rs`） |

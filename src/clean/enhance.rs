@@ -457,8 +457,10 @@ pub(crate) fn sauvola_dark_mask(
             let threshold = mean * (1.0 + 0.25 * (stddev / 128.0 - 1.0));
             let lum = f64::from(luma[y * width + x]);
             // Sauvola's local threshold falls below the mean in flat regions;
-            // keep thick dark stroke interiors (uniform dark, low variance) black.
-            let flat_dark_region = stddev < 12.0 && mean < 128.0;
+            // keep thick dark stroke interiors (uniform dark, low variance) black,
+            // but never classify genuinely bright paper (e.g. a dark vignette
+            // corner around luminance 115) as ink just because its mean is low.
+            let flat_dark_region = stddev < 12.0 && mean < 80.0 && lum < 96.0;
             dark[y * width + x] = lum < threshold || flat_dark_region;
         }
     }
@@ -1057,6 +1059,44 @@ mod tests {
             dark.iter().all(|&d| !d),
             "uniform paper must never be binarized as dark ink"
         );
+    }
+
+    #[test]
+    fn sauvola_low_luminance_vignette_does_not_blacken_dark_paper() {
+        let (w, h) = (160usize, 120usize);
+        let mut rgb = vec![0u8; w * h * 3];
+        for y in 0..h {
+            for x in 0..w {
+                let v = (100.0 + 140.0 * (x as f64 / (w - 1) as f64)).round() as u8;
+                set_gray(&mut rgb, w, x, y, v);
+            }
+        }
+        // Uniform dark-paper corner region (~100-120) must stay light.
+        let flat = sauvola_dark_mask(&rgb, w, h, 300.0);
+        for &(x, y) in &[(2, 2), (10, 10), (20, 60), (5, 110)] {
+            assert!(
+                !flat[y * w + x],
+                "dark vignette paper must stay light at ({x},{y})"
+            );
+        }
+        // Add a dark text bar; it must be detected while dark corners remain light.
+        for y in 50..56 {
+            for x in 60..100 {
+                set_gray(&mut rgb, w, x, y, 25);
+            }
+        }
+        let dark = sauvola_dark_mask(&rgb, w, h, 300.0);
+        for y in 51..55 {
+            for x in 65..95 {
+                assert!(dark[y * w + x], "text must be dark at ({x},{y})");
+            }
+        }
+        for &(x, y) in &[(2, 2), (10, 10), (20, 60), (5, 110)] {
+            assert!(
+                !dark[y * w + x],
+                "dark vignette paper must stay light with text at ({x},{y})"
+            );
+        }
     }
 
     #[test]
