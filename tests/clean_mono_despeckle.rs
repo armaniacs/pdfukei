@@ -398,6 +398,58 @@ fn despeckle_removes_isolated_dust_and_keeps_punctuation_dots() {
 }
 
 #[test]
+fn mono_mode_keeps_dark_vignette_paper_light_and_text_dark() {
+    let (w, h) = (160u32, 120u32);
+    let mut rgb = gray_rgb(w, h, 0);
+    for y in 0..h {
+        for x in 0..w {
+            let v = (100.0 + 140.0 * f64::from(x) / f64::from(w - 1)).round() as u8;
+            set_px(&mut rgb, w as usize, x as usize, y as usize, (v, v, v));
+        }
+    }
+    for y in 50..56 {
+        for x in 60..100 {
+            set_px(&mut rgb, w as usize, x as usize, y as usize, (25, 25, 25));
+        }
+    }
+    let input = build_image_pdf(&[ImagePage {
+        w_pt: 160.0,
+        h_pt: 120.0,
+        px_w: w,
+        px_h: h,
+        rgb,
+    }]);
+    let mut opts = SplitOptions::default();
+    opts.clean.mode = CleanMode::Mono;
+    opts.clean.dpi = 72.0;
+    // Keep whitening off so Sauvola sees the raw dark vignette paper.
+    opts.clean.page_overrides.insert(
+        1,
+        PageCleanOverride {
+            mode: Some(PageCleanModeOverride::Mono),
+            ..Default::default()
+        },
+    );
+    let (mut doc, _report) = split_pdf_bytes(input, &opts).unwrap();
+    let page_id = *doc.get_pages().values().next().unwrap();
+    let img = page_first_image(&doc, page_id);
+    assert_eq!(
+        img.dict.get(b"Filter").unwrap().as_name().unwrap(),
+        b"CCITTFaxDecode"
+    );
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+    let (rw, rh, luma) = render_page_luma(&bytes, 0, 1.0);
+    let corner = region_mean_luma(&luma, rw, rh, (0.01, 0.10), (0.01, 0.10));
+    assert!(
+        corner > 200.0,
+        "dark vignette paper must stay light, got {corner}"
+    );
+    let text = region_mean_luma(&luma, rw, rh, (0.42, 0.58), (0.43, 0.46));
+    assert!(text < 100.0, "dark text must stay dark, got {text}");
+}
+
+#[test]
 fn clean_mode_pages_off_skips_whitening_but_redacts_hidden_half() {
     let (w, h) = (1000u32, 600u32);
     let mut rgb = gray_rgb(w, h, 225);

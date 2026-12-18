@@ -104,6 +104,11 @@ pub(crate) fn encode_jpeg_gray(gray: &[u8], width: u32, height: u32) -> Result<E
 /// Encode a 1-bit dark-pixel map (`true` = black) as CCITT Group 4 with
 /// `/BlackIs1 false` (PDF default 1-bit convention: 0 = black, 1 = white).
 pub(crate) fn encode_ccitt_g4(dark: &[bool], width: u32, height: u32) -> Result<EncodedPageImage> {
+    if width == 0 || height == 0 {
+        return Err(PdfukeiError::CleanEncode(
+            "CCITT G4 image dimensions must be positive".to_string(),
+        ));
+    }
     let expected = (width as usize)
         .checked_mul(height as usize)
         .ok_or_else(|| PdfukeiError::CleanEncode("image dimensions overflow".to_string()))?;
@@ -285,6 +290,22 @@ mod tests {
     fn ccitt_g4_rejects_mismatched_map_length() {
         assert!(matches!(
             encode_ccitt_g4(&[true; 3], 2, 2),
+            Err(PdfukeiError::CleanEncode(_))
+        ));
+    }
+
+    #[test]
+    fn ccitt_g4_rejects_zero_dimensions_without_panicking() {
+        assert!(matches!(
+            encode_ccitt_g4(&[], 0, 0),
+            Err(PdfukeiError::CleanEncode(_))
+        ));
+        assert!(matches!(
+            encode_ccitt_g4(&[], 0, 4),
+            Err(PdfukeiError::CleanEncode(_))
+        ));
+        assert!(matches!(
+            encode_ccitt_g4(&[], 4, 0),
             Err(PdfukeiError::CleanEncode(_))
         ));
     }
