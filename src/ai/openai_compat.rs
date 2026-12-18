@@ -9,8 +9,6 @@
 
 #[cfg(test)]
 use std::io::{Read, Write};
-#[cfg(test)]
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -978,33 +976,29 @@ type SeenRequests =
 fn serve_canned(
     count: usize,
     responder: fn(&str, &std::collections::BTreeMap<String, String>) -> (u16, String),
-) -> (String, SeenRequests, std::thread::JoinHandle<()>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let base_url = format!("http://{}", listener.local_addr().unwrap());
+) -> (String, SeenRequests, crate::net::test_server::TestTcpServer) {
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen_thread = Arc::clone(&seen);
-    let handle = std::thread::spawn(move || {
-        for _ in 0..count {
-            let (mut stream, _) = listener.accept().unwrap();
-            let (request_line, headers, body) = read_http_request(&mut stream);
-            seen_thread
-                .lock()
-                .unwrap()
-                .push((request_line, headers, body));
-            let seen_now = seen_thread.lock().unwrap();
-            let (status, payload) =
-                responder(&seen_now.last().unwrap().2, &seen_now.last().unwrap().1);
-            drop(seen_now);
-            let reason = if status == 200 { "OK" } else { "Error" };
-            let response = format!(
-                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
-                payload.len()
-            );
-            stream.write_all(response.as_bytes()).unwrap();
-            stream.flush().unwrap();
-        }
+    let server = crate::net::test_server::TestTcpServer::spawn(count, move |mut stream| {
+        let (request_line, headers, body) = read_http_request(&mut stream);
+        seen_thread
+            .lock()
+            .unwrap()
+            .push((request_line, headers, body));
+        let seen_now = seen_thread.lock().unwrap();
+        let (status, payload) =
+            responder(&seen_now.last().unwrap().2, &seen_now.last().unwrap().1);
+        drop(seen_now);
+        let reason = if status == 200 { "OK" } else { "Error" };
+        let response = format!(
+            "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            payload.len()
+        );
+        let _ = stream.write_all(response.as_bytes());
+        let _ = stream.flush();
     });
-    (base_url, seen, handle)
+    let base_url = format!("http://{}", server.addr());
+    (base_url, seen, server)
 }
 
 #[cfg(test)]
@@ -1567,14 +1561,11 @@ mod tests {
     #[test]
     #[allow(deprecated)]
     fn https_endpoint_connects_with_ring_provider_and_returns_error_instead_of_panicking() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let handle = std::thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                // Close immediately after the TLS ClientHello so the handshake fails.
-                let _ = stream.write_all(b"not tls");
-            }
+        let handle = crate::net::test_server::TestTcpServer::spawn(1, |mut stream| {
+            // Close immediately after the TLS ClientHello so the handshake fails.
+            let _ = stream.write_all(b"not tls");
         });
+        let addr = handle.addr();
         let dir = tempfile::tempdir().unwrap();
         let log_path = dir.path().join("comm.jsonl");
         let mut config = test_config(CommLogTarget::SingleFile(log_path));
