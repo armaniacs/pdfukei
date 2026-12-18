@@ -662,6 +662,48 @@ pub(crate) fn validate_nonempty_files<'a>(
     Ok(())
 }
 
+/// Whether a PP-OCRv6 variant is already present locally without downloading.
+pub(crate) fn is_pp_ocr_model_available_locally(
+    variant: OcrModelVariant,
+    ctx: &ModelStoreContext,
+) -> bool {
+    let stage_files_ok = |det: &Path, rec: &Path| validate_stage_files(det, rec).is_ok();
+    let root_ok = |root: &Path, allow_direct: bool| {
+        let official_det = root.join(variant.official_det_dir_name());
+        let official_rec = root.join(variant.official_rec_dir_name());
+        if stage_files_ok(&official_det, &official_rec) {
+            return true;
+        }
+        let sub = root.join(variant.as_code());
+        if stage_files_ok(&sub.join("det"), &sub.join("rec")) {
+            return true;
+        }
+        allow_direct && stage_files_ok(&root.join("det"), &root.join("rec"))
+    };
+    if ctx.explicit_dir.is_some() {
+        return ctx
+            .explicit_dir
+            .as_deref()
+            .is_some_and(|root| root_ok(root, true));
+    }
+    if ctx
+        .env_dir
+        .as_deref()
+        .is_some_and(|root| root_ok(root, true))
+    {
+        return true;
+    }
+    if ctx.bundled_dirs.iter().any(|root| root_ok(root, false)) {
+        return true;
+    }
+    ctx.cache_dir.as_deref().is_some_and(|root| {
+        stage_files_ok(
+            &root.join(variant.official_det_dir_name()),
+            &root.join(variant.official_rec_dir_name()),
+        )
+    })
+}
+
 /// Whether every pinned asset exists as a regular file directly under `dir`.
 pub(crate) fn assets_present_in_dir(dir: &Path, assets: &[ModelAsset]) -> bool {
     assets.iter().all(|a| dir.join(a.file_name).is_file())

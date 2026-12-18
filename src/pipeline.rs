@@ -4,27 +4,34 @@
 //! output-name decisions, but the OCR extraction + measurement, transparent
 //! text embedding, and metadata page collection live here once.
 
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use lopdf::Document;
 
+use crate::PdfukeiError;
 use crate::Result;
-use crate::ai::MetadataSuggestion;
+use crate::ai::heuristic::sanitize_filename;
+use crate::ai::{MetadataSuggestion, SuggestionRequest, metadata_context, suggest_for_request};
+use crate::cli::{ensure_writable_output, resolve_renamed_output};
 use crate::metadata::embed_ai_metadata;
 use crate::ocr::measurement::OcrMeasurement;
 use crate::ocr::{
     OcrBackend, OcrDocumentResult, OcrOptions, extract_ocr_on_split_document_with_progress,
 };
 use crate::pdf_text::{TextEmbedMode, embed_transparent_text_layer, extract_document_text};
-use crate::splitter::{OutputPageLayout, save_split_document};
+use crate::splitter::{
+    OutputPageLayout, SplitOptions, SplitReport, save_split_document, split_pdf_bytes,
+};
 
 /// Run OCR on an already-split document, accumulating elapsed time into the
 /// caller-owned measurement slot. Returns the extraction result.
-pub fn extract_ocr_after_split(
+pub fn extract_ocr_after_split<B: OcrBackend + ?Sized>(
     doc: &mut Document,
     output_layout: &[OutputPageLayout],
     ocr_options: &OcrOptions,
-    backend: &mut dyn OcrBackend,
+    backend: &mut B,
     progress: Option<&dyn Fn(usize, usize)>,
     ocr_measurement: &mut Option<OcrMeasurement>,
 ) -> Result<OcrDocumentResult> {
@@ -72,5 +79,197 @@ pub fn metadata_pages(ocr_result: Option<&OcrDocumentResult>, doc: &Document) ->
     match ocr_result {
         Some(ocr) => ocr.pages.iter().map(|p| p.full_text()).collect(),
         None => extract_document_text(doc),
+    }
+}
+
+/// Split result prepared for OCR extraction and finalization.
+#[derive(Debug)]
+pub struct PreparedSplitDocument {
+    pub doc: Document,
+    pub report: SplitReport,
+    pub ocr: Option<OcrDocumentResult>,
+}
+
+/// Read, split and optionally OCR-extract one input file (shared CLI/GUI core).
+pub fn split_pdf_file_with_ocr<B: OcrBackend + ?Sized>(
+    input: &Path,
+    options: &SplitOptions,
+    ocr_options: Option<&OcrOptions>,
+    ocr_backend: Option<&mut B>,
+    ocr_progress: Option<&dyn Fn(usize, usize)>,
+    ocr_measurement: &mut Option<OcrMeasurement>,
+) -> Result<PreparedSplitDocument> {
+    options.validate()?;
+    let raw_bytes = std::fs::read(input).map_err(|source| PdfukeiError::Io {
+        path: input.to_path_buf(),
+        source,
+    })?;
+    let (mut doc, report) = split_pdf_bytes(raw_bytes, options)?;
+    let ocr = match (ocr_backend, ocr_options) {
+        (Some(backend), Some(ocr_options)) => Some(extract_ocr_after_split(
+            &mut doc,
+            &report.output_layout,
+            ocr_options,
+            backend,
+            ocr_progress,
+            ocr_measurement,
+        )?),
+        _ => None,
+    };
+    Ok(PreparedSplitDocument { doc, report, ocr })
+}
+
+/// Rename decision for one output file, shared by CLI and GUI adapters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RenameAction {
+    KeepDefault,
+    Rename(String),
+}
+
+/// Decide whether an explicit override or AI suggestion changes the output stem.
+pub fn resolve_rename_decision(
+    override_name: Option<&str>,
+    suggested: Option<&str>,
+    apply_rename: bool,
+) -> RenameAction {
+    match override_name {
+        Some(custom) if custom.trim().is_empty() => RenameAction::KeepDefault,
+        Some(custom) => RenameAction::Rename(sanitize_filename(custom.trim())),
+        None => match (apply_rename, suggested) {
+            (true, Some(name)) => RenameAction::Rename(name.to_string()),
+            _ => RenameAction::KeepDefault,
+        },
+    }
+}
+
+/// Resolve the final output path after applying a rename decision and collision policy.
+pub fn resolve_output_path(
+    input: &Path,
+    default_output: &Path,
+    action: RenameAction,
+    used_names: &mut HashSet<String>,
+    force: bool,
+) -> Result<(PathBuf, bool)> {
+    match action {
+        RenameAction::KeepDefault => Ok((default_output.to_path_buf(), false)),
+        RenameAction::Rename(stem) => {
+            let renamed = resolve_renamed_output(input, default_output, &stem, used_names, force)?;
+            Ok((renamed, true))
+        }
+    }
+}
+
+/// Resolve one metadata suggestion from sampled page texts through the shared provider policy.
+pub fn suggest_metadata_for_pages(
+    pages: &[String],
+    request: &SuggestionRequest,
+) -> Result<MetadataSuggestion> {
+    let context = metadata_context(pages);
+    suggest_for_request(&context, request)
+}
+
+/// Validate the final output target (overwrite guard) before committing a document.
+pub fn validate_output_target(input: &Path, output: &Path, force: bool) -> Result<()> {
+    ensure_writable_output(input, output, force)
+}
+
+/// Embed OCR text + AI metadata and atomically save the document.
+///
+/// Ordering is fixed here so CLI and GUI cannot drift: OCR text embedding
+/// happens before metadata application, and saving is the final atomic step.
+pub fn commit_document(
+    input: &Path,
+    output: &Path,
+    doc: &mut Document,
+    report: &SplitReport,
+    ocr_result: Option<&OcrDocumentResult>,
+    metadata: Option<&MetadataSuggestion>,
+    text_mode: TextEmbedMode,
+) -> Result<()> {
+    if let Some(ocr) = ocr_result {
+        embed_ocr_text_layer(doc, &report.output_layout, &ocr.pages, text_mode)?;
+    }
+    apply_ai_metadata(doc, metadata);
+    save_document(input, output, doc)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lopdf::dictionary;
+
+    #[test]
+    fn rename_decision_override_and_sanitization() {
+        assert_eq!(
+            resolve_rename_decision(Some("  見積_2026  "), Some("請求書"), true),
+            RenameAction::Rename("見積_2026".to_string())
+        );
+        assert_eq!(
+            resolve_rename_decision(Some("   "), Some("請求書"), true),
+            RenameAction::KeepDefault
+        );
+        assert_eq!(
+            resolve_rename_decision(None, Some("請求書"), true),
+            RenameAction::Rename("請求書".to_string())
+        );
+        assert_eq!(
+            resolve_rename_decision(None, Some("請求書"), false),
+            RenameAction::KeepDefault
+        );
+        assert!(matches!(
+            resolve_rename_decision(Some("../etc"), None, false),
+            RenameAction::Rename(s) if !s.contains("..") && !s.contains('/')
+        ));
+    }
+
+    #[test]
+    fn commit_document_embeds_metadata_and_saves_atomically() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("in.pdf");
+        let output = dir.path().join("out.pdf");
+        let mut doc = Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        doc.objects.insert(
+            pages_id,
+            lopdf::Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => Vec::<lopdf::Object>::new(),
+                "Count" => 0,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", catalog_id);
+        std::fs::write(&input, b"%PDF-1.7 placeholder").unwrap();
+        let report = crate::splitter::SplitReport {
+            input_pages: 0,
+            output_pages: 0,
+            split_count: 0,
+            dropped_count: 0,
+            detected_direction: crate::detector::DetectedDirection::Unknown,
+            effective_rtl: false,
+            direction_reason: String::new(),
+            detections: Vec::new(),
+            output_layout: Vec::new(),
+            clean: None,
+        };
+        let metadata = MetadataSuggestion {
+            suggested_filename: "x".to_string(),
+            category: "その他・一時保管".to_string(),
+            summary: "要約".to_string(),
+            provider_used: "heuristic".to_string(),
+            fallback_reason: None,
+        };
+        commit_document(
+            &input,
+            &output,
+            &mut doc,
+            &report,
+            None,
+            Some(&metadata),
+            TextEmbedMode::KeepExisting,
+        )
+        .unwrap();
+        assert!(output.is_file());
     }
 }

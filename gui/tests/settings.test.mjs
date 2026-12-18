@@ -218,3 +218,15 @@ test("resetting options and outputDir overwrites persisted values cleanly", () =
     outputDir: null,
   });
 });
+
+
+test("sanitizeCleanOptions covers exactly the DEFAULT_CLEAN_OPTIONS schema keys", () => {
+  assert.deepEqual(
+    Object.keys(sanitizeCleanOptions({})).sort(),
+    Object.keys(DEFAULT_CLEAN_OPTIONS).sort()
+  );
+  assert.deepEqual(
+    Object.keys(sanitizeOptions({})).sort(),
+    Object.keys(DEFAULT_OPTIONS).sort()
+  );
+});

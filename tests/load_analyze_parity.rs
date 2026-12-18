@@ -5,7 +5,7 @@
 
 use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, Stream, dictionary};
-use pdfukei::preview::inspect_pdf_bytes;
+use pdfukei::preview::{inspect_pdf_bytes, inspect_pdf_bytes_with_text_layer};
 use pdfukei::splitter::{SplitOptions, split_pdf_bytes};
 
 fn push_gray_rect(ops: &mut Vec<Operation>, gray: f64, x: f64, y: f64, w: f64, h: f64) {
@@ -274,3 +274,86 @@ fn page_box_failure_classification_matches_between_split_and_preview() {
 // golden change, never as part of a behaviour-preserving refactor.
 // The /Producer stamp embeds the crate version ("pdfukei 0.9.8"), so the pin moves on every version bump.
 const GOLDEN_PARITY_PDF_FNV1A64: u64 = 10525577761614506145;
+
+fn build_partial_image_pdf() -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let rgb = vec![128u8; 4 * 4 * 3];
+    let mut image = Stream::new(
+        dictionary! {
+            "Type" => "XObject",
+            "Subtype" => "Image",
+            "Width" => 4,
+            "Height" => 4,
+            "ColorSpace" => "DeviceRGB",
+            "BitsPerComponent" => 8,
+        },
+        rgb,
+    );
+    let _ = image.compress();
+    let img_id = doc.add_object(image);
+    let ops = vec![
+        Operation::new("q", vec![]),
+        Operation::new(
+            "cm",
+            vec![
+                Object::Real(200.0),
+                0.into(),
+                0.into(),
+                Object::Real(600.0),
+                0.into(),
+                0.into(),
+            ],
+        ),
+        Operation::new("Do", vec![Object::Name(b"Im0".to_vec())]),
+        Operation::new("Q", vec![]),
+    ];
+    let content = Content { operations: ops }.encode().unwrap();
+    let content_id = doc.add_object(Stream::new(dictionary! {}, content));
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 400.into(), 600.into()],
+        "Contents" => content_id,
+        "Resources" => dictionary! {
+            "XObject" => dictionary! { "Im0" => Object::Reference(img_id) },
+        },
+    });
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(page_id)],
+            "Count" => 1,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog_id);
+    let mut out = Vec::new();
+    doc.save_to(&mut out).unwrap();
+    out
+}
+
+#[test]
+fn layer2_redact_preview_skips_redundant_redaction_and_matches_split() {
+    let pdf = build_partial_image_pdf();
+    let mut opts = SplitOptions {
+        redact_hidden: true,
+        clean: pdfukei::clean::CleanOptions {
+            whiten: true,
+            dpi: 72.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    opts.page_overrides
+        .insert(1, pdfukei::detector::PageOverride::ForceLeftOnly);
+    let (doc, report) = split_pdf_bytes(pdf.clone(), &opts).expect("split succeeds");
+    assert_eq!(report.output_pages, 1);
+    assert_eq!(doc.get_pages().len(), report.output_pages);
+    let preview = inspect_pdf_bytes_with_text_layer(pdf, &opts).expect("inspect succeeds");
+    let text_layer = preview
+        .text_layer
+        .expect("layer2 replacement must not turn preview text-layer summary into None");
+    assert_eq!(text_layer.total_output_pages, report.output_pages);
+}

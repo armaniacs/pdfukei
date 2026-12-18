@@ -25,6 +25,8 @@ pub struct EngineDescriptor {
     pub build: BackendFactory,
     /// Build a backend using only locally present models (never downloads).
     pub build_local: BackendFactory,
+    /// Whether the engine's model files are already present locally (no download).
+    pub is_locally_ready: fn(&OcrOptions) -> bool,
 }
 
 /// Engines compiled into this build. Optional engines are appended behind `#[cfg(feature = ...)]`.
@@ -178,12 +180,17 @@ pub(crate) mod test_support {
         }))
     }
 
+    fn dummy_local_ready(_options: &OcrOptions) -> bool {
+        false
+    }
+
     pub const DUMMY: EngineDescriptor = EngineDescriptor {
         id: "dummy",
         variants: &["tiny", "big"],
         default_variant: "tiny",
         build: build_dummy,
         build_local: build_dummy,
+        is_locally_ready: dummy_local_ready,
     };
 }
 

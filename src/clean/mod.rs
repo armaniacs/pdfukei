@@ -13,6 +13,10 @@ pub use deskew::detect_skew_deg;
 use std::collections::BTreeMap;
 use std::str::FromStr;
 
+use sha2::{Digest, Sha256};
+
+use crate::fingerprint::{digest_bool, digest_f64, digest_str};
+
 use crate::geometry::Rotation;
 use crate::{PdfukeiError, Result};
 
@@ -236,6 +240,94 @@ impl CleanOptions {
             || !self.rotate_pages.is_empty()
             || self.is_layer1_enabled()
             || self.is_layer2_enabled()
+    }
+}
+
+fn margin_mode_fingerprint_code(mode: MarginMode) -> &'static str {
+    match mode {
+        MarginMode::KeepSize => "keep-size",
+        MarginMode::Trim => "trim",
+        MarginMode::A4 => "a4",
+        MarginMode::B5 => "b5",
+    }
+}
+
+fn clean_mode_fingerprint_code(mode: CleanMode) -> &'static str {
+    match mode {
+        CleanMode::Auto => "auto",
+        CleanMode::Gray => "gray",
+        CleanMode::Mono => "mono",
+    }
+}
+
+fn page_mode_fingerprint_code(mode: PageCleanModeOverride) -> &'static str {
+    match mode {
+        PageCleanModeOverride::Auto => "auto",
+        PageCleanModeOverride::Gray => "gray",
+        PageCleanModeOverride::Mono => "mono",
+        PageCleanModeOverride::Off => "off",
+    }
+}
+
+impl CleanOptions {
+    /// Feed the canonical split/clean fingerprint representation of these
+    /// options. Exhaustive destructuring intentionally fails to compile when a
+    /// new field is added until it is included here.
+    pub(crate) fn fingerprint(&self, h: &mut Sha256) {
+        let CleanOptions {
+            auto_rotate,
+            adaptive_gutter,
+            deskew,
+            crop_border,
+            unify_margins,
+            margin_mode,
+            whiten,
+            whiten_strength,
+            despeckle,
+            mode,
+            dpi,
+            rotate_pages,
+            page_overrides,
+        } = self;
+        for flag in [
+            *auto_rotate,
+            *adaptive_gutter,
+            *deskew,
+            *crop_border,
+            *unify_margins,
+            *whiten,
+            *despeckle,
+        ] {
+            digest_bool(h, flag);
+        }
+        digest_str(h, margin_mode_fingerprint_code(*margin_mode));
+        digest_f64(h, *whiten_strength);
+        digest_str(h, clean_mode_fingerprint_code(*mode));
+        digest_f64(h, f64::from(*dpi));
+        for (&page, rotation) in rotate_pages {
+            h.update((page as u64).to_le_bytes());
+            h.update(rotation.degrees().to_le_bytes());
+        }
+        for (&page, ov) in page_overrides {
+            h.update((page as u64).to_le_bytes());
+            match ov.content_box {
+                Some(rect) => {
+                    h.update([1]);
+                    for value in [rect.x0, rect.y0, rect.x1, rect.y1] {
+                        digest_f64(h, value);
+                    }
+                }
+                None => h.update([0]),
+            }
+            digest_bool(h, ov.no_clean);
+            match ov.mode {
+                Some(mode) => {
+                    h.update([1]);
+                    digest_str(h, page_mode_fingerprint_code(mode));
+                }
+                None => h.update([0]),
+            }
+        }
     }
 }
 

@@ -7,7 +7,9 @@ use orono_tiny::{OronoConfig, OronoOcr, PagesOptions, TextLine};
 
 use crate::ocr::engine::EngineDescriptor;
 use crate::ocr::model_store::{ModelProgressFn, OcrModelSource};
-use crate::ocr::orono_model_store::{OronoStoreContext, resolve_orono_model_dir_with_progress};
+use crate::ocr::orono_model_store::{
+    OronoStoreContext, is_orono_model_available_locally, resolve_orono_model_dir_with_progress,
+};
 use crate::ocr::{OcrBackend, OcrOptions, OcrRawLine};
 use crate::{PdfukeiError, Result};
 
@@ -24,7 +26,13 @@ pub const DESCRIPTOR: EngineDescriptor = EngineDescriptor {
     default_variant: VARIANT,
     build: build_backend,
     build_local: build_backend_local,
+    is_locally_ready,
 };
+
+fn is_locally_ready(options: &OcrOptions) -> bool {
+    let ctx = OronoStoreContext::from_process_env(options.model_dir.clone());
+    is_orono_model_available_locally(&ctx)
+}
 
 fn build_backend(
     options: &OcrOptions,
