@@ -27,8 +27,8 @@
 
 | 順位 | PBI | Reach | Impact | Conf. | Effort | RICE | 依存・備考 |
 |---|---|---:|---:|---:|---:|---:|---|
-| 1 | 進行中 [2026-12-15-02-feat-redact-hidden-half.md](2026-12-15-02-feat-redact-hidden-half.md) Slice2（配置・共有・インライン・複数画像・CCITTステンシル・鏡像）（**DONE・PBI本体はSlice3継続中**） | 4 | 3 | 0.8 | 5 | 1.92 | 既存継続PBI。実在サンプルB必須。ユーザー指定で最優先 |
-| 2 | 進行中 [2026-12-15-02-feat-redact-hidden-half.md](2026-12-15-02-feat-redact-hidden-half.md) Slice3（追加形式・残留経路・OCR透明テキスト・MSRV技術検証）（**未着手・継続PBI**） | 4 | 3 | 0.5 | 5 | 1.20 | 既存継続PBI。技術検証により Effort/Conf 変動。Slice2と並行調査可 |
+| 1 | [2026-12-15-02 Slice2（完了・アーカイブ）](archive/2026-12-15-02-feat-redact-hidden-half.md) | 4 | 3 | 0.8 | 5 | 1.92 | 既存継続PBIのSlice2。ユーザー指定で最優先・DONE | 4 | 3 | 0.8 | 5 | 1.92 | 既存継続PBI。実在サンプルB必須。ユーザー指定で最優先 |
+| 2 | Slice3 分割先: [PBI-28 追加形式](2026-12-18-28-feat-redact-hidden-additional-formats.md) / [PBI-29 残留経路](2026-12-18-29-fix-redact-hidden-text-and-metadata-leaks.md)（**次ラウンド送り**） | 4 | 3 | 0.5 | 5 | 1.20 | 既存 PBI を2026-12-18に分割。技術検証により Effort/Conf 変動 |
 | 3 | [2026-12-18-22-test-decouple-real-apple-e2e.md](archive/2026-12-18-22-test-decouple-real-apple-e2e.md)（DONE） | 9 | 2 | 0.9 | 1 | **16.20** | なし。実機 Apple E2E の決定論化・opt-in 化 |
 | 4 | [2026-12-18-23-fix-preview-layer2-redact-text-summary.md](archive/2026-12-18-23-fix-preview-layer2-redact-text-summary.md)（DONE） | 6 | 2 | 0.95 | 1 | **11.40** | なし。preview の Layer2/redaction 条件差分修正 |
 | 5 | [2026-12-18-24-refactor-ocr-local-readiness-seam.md](archive/2026-12-18-24-refactor-ocr-local-readiness-seam.md)（DONE） | 4 | 2 | 0.9 | 1 | **7.20** | なし。OCR ローカル準備判定を EngineDescriptor へ |
@@ -65,16 +65,16 @@
 ## 台帳送りと再検討トリガー
 
 - `pbi/2026-12-04-01-backlog-macos-codesign-notarization.md` / `02` は ON HOLD 継続。
-- 本レビューで出力制限による積み残しはなし。
+- Slice3 は PBI-28（追加形式・MSRV技術検証）と PBI-29（OCR透明テキスト・/Metadata 等の残留経路）へ分割し、次ラウンドの READY バックログとして `pbi/` に登録した（再検討トリガー: 次ラウンド開始時）。
 - テーマ3（オプション SSOT）実装時に canonical 指紋形式を変更した場合、セッション内キャッシュの挙動変化がないことをテストで固定すること。
 - テーマ5（Apple E2E）の実機検証は opt-in 手順として文書化し、通常 `make ci` では実行しない。実機での `--ai-provider apple` 動作確認はリリース前の任意確認とする。
 
 ## 実装状況（2026-12-18）
 
-- **既存 `2026-12-15-02` Slice2**: DONE（`src/redact/**` 拡張、`tests/redact_hidden_slice2.rs` 12テスト、既存含め36 passed）。PBI 本体は Slice3 残りのため継続中。
+- **既存 `2026-12-15-02` Slice2**: DONE（`src/redact/**` 拡張、`tests/redact_hidden_slice2.rs` 12テスト、既存含め36 passed）。オリジナル PBI はアーカイブし、Slice3 は PBI-28 / PBI-29 に分割して次ラウンド送り。
 - **PBI-22〜27**: 全6件 DONE・アーカイブ済み（`pbi/archive/2026-12-18-22`〜`27`）。
 - 最終ゲート: `RUSTC_WRAPPER="" make ci` green（ローカル、190秒。実機 Apple E2E opt-in 化により短縮）。
 
 ## 積み残しセクション
 
-なし（改善テーマ TOP 5 を候補 6 件 + 進行中 PBI 2 スライスで網羅）。
+- 次ラウンド送り: [PBI-28](2026-12-18-28-feat-redact-hidden-additional-formats.md)（`--redact-hidden` 追加形式・色空間・MSRV技術検証）と [PBI-29](2026-12-18-29-fix-redact-hidden-text-and-metadata-leaks.md)（OCR透明テキスト・/Metadata 等の残留経路）。Slice3 を分割したもの。

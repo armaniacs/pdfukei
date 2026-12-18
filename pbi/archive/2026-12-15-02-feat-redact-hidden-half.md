@@ -1,6 +1,6 @@
 # PBI: 非表示側の画像データを PDF から除去するオプション（--redact-hidden）
 
-状態: スパイク（`2026-12-15-01-feat-redact-hidden-spike.md`）完了。結果は [調査メモ](2026-12-15-01-redact-hidden-spike-results.md)。2026-12-16 に利用者方針を決定済み（下記「決定事項」）。同日、Slice 1（コア + CLI/GUI 共通オプション）を実装済み。Slice 2（配置・共有・インライン・複数画像・ステンシル）と Slice 3（追加形式・残留経路の完全対応）は未着手。
+状態: Slice 1（2026-12-16 実装）・Slice 2（2026-12-18 実装）完了。Slice 3 は次ラウンド用に [PBI-28 追加形式](2026-12-18-28-feat-redact-hidden-additional-formats.md) と [PBI-29 残留経路](2026-12-18-29-fix-redact-hidden-text-and-metadata-leaks.md) へ分割済み。
 
 ## ユーザーストーリー
 
@@ -59,7 +59,7 @@
 - [x] `--redact-hidden` なしでは元の画像ストリームがバイト単位で不変である回帰テスト
 - [x] トップレベル README / `docs/cli.html` / `docs/en/cli.html` / GUI ガイド / CHANGELOG 同期
 - 残り（Slice 2）: 部分描画の配置対応、インライン画像、複数画像・タイル分割、CCITT ステンシル（実在サンプル B の `/Rotate 90` + 35 ステンシル）、鏡像
-- 残り（Slice 3）: JPEG progressive / JPEG 2000 / JBIG2、CCITT G3、CMYK/16bit/Indexed の追加検証、OCR 透明テキストの非表示側除去、`/Metadata` の扱い、MSRV と純 Rust エンコーダの技術検証
+- Slice 3 は [PBI-28](2026-12-18-28-feat-redact-hidden-additional-formats.md)（JPEG progressive / JPEG 2000 / JBIG2、CCITT G3、CMYK/16bit/Indexed、MSRV と純 Rust エンコーダの技術検証）と [PBI-29](2026-12-18-29-fix-redact-hidden-text-and-metadata-leaks.md)（OCR 透明テキスト・`/Metadata` 等の残留経路）へ分割して次ラウンドへ送る
 - 2026-12-16 コードレビュー指摘 10 件（PBI 06〜15）を修正済み: Pattern/ExtGState/追加 XObject の fail-closed、旧リソース配下の未参照オブジェクト削除、展開上限、JPEG 寸法検証・メタデータ除去、CCITT DecodeParms 検証と BlackIs1 保持、オブジェクト走査の深さ上限、配置行列テスト、フィクスチャ生成手順、エラー二重ラップ解消
 
 ### Slice 2 実装進捗（2026-12-18）
@@ -70,7 +70,7 @@
 - [x] Flate インライン画像（`BI ... ID ... EI`）の XObject 化と redaction 統合。抽出不能なインライン CCITT 画像は理由付き fail-closed
 - [x] CCITT の右側 crop / 回転後行 crop で crop 済み行をエンコードへ渡していなかった既存バグ修正
 - [x] Slice 2 テスト 12 件を新規追加（`tests/redact_hidden_slice2.rs`、既存 `tests/redact_hidden.rs` と合わせて 36 passed）
-- 残り（Slice 3）: JPEG progressive / JPEG 2000 / JBIG2、CCITT G3、CMYK/16bit/Indexed の追加検証、OCR 透明テキストの非表示側除去、`/Metadata` の扱い、MSRV と純 Rust エンコーダの技術検証
+- Slice 3 は [PBI-28](2026-12-18-28-feat-redact-hidden-additional-formats.md)（JPEG progressive / JPEG 2000 / JBIG2、CCITT G3、CMYK/16bit/Indexed、MSRV と純 Rust エンコーダの技術検証）と [PBI-29](2026-12-18-29-fix-redact-hidden-text-and-metadata-leaks.md)（OCR 透明テキスト・`/Metadata` 等の残留経路）へ分割して次ラウンドへ送る
 
 ### 決定事項（2026-12-16）
 
@@ -111,15 +111,15 @@ Scenario: オプションなしでは従来どおりに動く
 
 ## 受け入れ基準
 
-- [ ] `--redact-hidden` なしの出力が従来とバイト単位で同じである（回帰テスト）
-- [ ] 除去したページで、画像抽出の結果に非表示側のピクセルが含まれない
-- [ ] 除去したあと、古い画像オブジェクトが出力 PDF に残らない
-- [ ] 除去できない画像は成功扱いにならず、原因つきのエラーになる
-- [ ] 共有画像、`/SMask`、複数画像のページの扱いがスパイクの結論どおりである
-- [ ] README のオプション表、`docs/cli.html`、`docs/en/cli.html` を同期する（`tests/cli_help_parity.rs`）
-- [ ] 「左のみ／右のみ」の説明に、`--redact-hidden` なしでは非表示側が PDF に残ることを明記する
-- [ ] GUI にも `--redact-hidden` 相当の共通オプションを最初から表示し、既定オフ・有効化時の警告・失敗理由（ページ・画像）を表示する。CLI と core の同じオプション/処理を共有する
-- [ ] 決定 2 の JPEG 境界ブロック再エンコードと CropBox 調整が、SOF 書き換えデコードでも非表示側が復元されないことをテストで固定する
+- [x] `--redact-hidden` なしの出力が従来とバイト単位で同じである（回帰テスト）
+- [x] 除去したページで、画像抽出の結果に非表示側のピクセルが含まれない
+- [x] 除去したあと、古い画像オブジェクトが出力 PDF に残らない
+- [x] 除去できない画像は成功扱いにならず、原因つきのエラーになる
+- [x] 共有画像、`/SMask`、複数画像のページの扱いがスパイクの結論どおりである
+- [x] README のオプション表、`docs/cli.html`、`docs/en/cli.html` を同期する（`tests/cli_help_parity.rs`）
+- [x] 「左のみ／右のみ」の説明に、`--redact-hidden` なしでは非表示側が PDF に残ることを明記する
+- [x] GUI にも `--redact-hidden` 相当の共通オプションを最初から表示し、既定オフ・有効化時の警告・失敗理由（ページ・画像）を表示する。CLI と core の同じオプション/処理を共有する
+- [x] 決定 2 の JPEG 境界ブロック再エンコードと CropBox 調整が、SOF 書き換えデコードでも非表示側が復元されないことをテストで固定する
 
 ## テスト戦略（t_wada スタイル）
 
@@ -171,7 +171,7 @@ grep -rn "redact" src/
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] `make ci` が通る
-- [ ] README・CLI ドキュメント・CHANGELOG を更新済み
-- [ ] コードレビュー完了
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] `make ci` が通る
+- [x] README・CLI ドキュメント・CHANGELOG を更新済み
+- [x] コードレビュー完了
