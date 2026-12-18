@@ -475,6 +475,139 @@ fn scheduling_a_new_key_for_same_file_cancels_the_old_job() {
 }
 
 #[test]
+fn rescheduling_a_cancelled_key_a_after_b_starts_a_fresh_job() {
+    let manager = Arc::new(SpeculativeManager::new());
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("aba.pdf");
+    std::fs::write(&input, tiny_pdf_bytes()).unwrap();
+    let opts_a = SplitOptions::default();
+    let mut opts_b = opts_a.clone();
+    opts_b.clean.whiten = true;
+    let key_a = SpeculativeKey::new(&input, &opts_a, None).unwrap();
+    let key_b = SpeculativeKey::new(&input, &opts_b, None).unwrap();
+
+    let (started_tx, started_rx) = mpsc::channel::<()>();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    assert_eq!(
+        manager.schedule(key_a.clone(), move |cancel| {
+            started_tx.send(()).unwrap();
+            while !cancel.load(Ordering::Relaxed) {
+                std::thread::yield_now();
+            }
+            release_rx.recv().unwrap();
+            done_tx.send(()).unwrap();
+            Ok(dummy_result(111))
+        }),
+        ScheduleOutcome::Started
+    );
+    started_rx.recv().unwrap();
+
+    assert_eq!(
+        manager.schedule(key_b.clone(), |_| Ok(dummy_result(333))),
+        ScheduleOutcome::Started
+    );
+    // A was superseded by B; rescheduling A must not return AlreadyRunning.
+    assert_eq!(
+        manager.schedule(key_a.clone(), |_| Ok(dummy_result(222))),
+        ScheduleOutcome::Started
+    );
+    release_tx.send(()).unwrap();
+    done_rx.recv().unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+
+    let joined = manager
+        .take_or_join(&key_a)
+        .expect("join fresh A")
+        .expect("fresh A result");
+    assert_eq!(
+        joined.approx_bytes, 222,
+        "old cancelled A must not overwrite fresh A"
+    );
+}
+
+#[test]
+fn cancelled_old_job_result_does_not_pollute_cache() {
+    let manager = Arc::new(SpeculativeManager::new());
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("pollute.pdf");
+    std::fs::write(&input, tiny_pdf_bytes()).unwrap();
+    let opts_a = SplitOptions::default();
+    let mut opts_b = opts_a.clone();
+    opts_b.clean.whiten = true;
+    let key_a = SpeculativeKey::new(&input, &opts_a, None).unwrap();
+    let key_b = SpeculativeKey::new(&input, &opts_b, None).unwrap();
+
+    let (started_tx, started_rx) = mpsc::channel::<()>();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    assert_eq!(
+        manager.schedule(key_a.clone(), move |cancel| {
+            started_tx.send(()).unwrap();
+            while !cancel.load(Ordering::Relaxed) {
+                std::thread::yield_now();
+            }
+            release_rx.recv().unwrap();
+            done_tx.send(()).unwrap();
+            Ok(dummy_result(111))
+        }),
+        ScheduleOutcome::Started
+    );
+    started_rx.recv().unwrap();
+    assert_eq!(
+        manager.schedule(key_b.clone(), |_| Ok(dummy_result(333))),
+        ScheduleOutcome::Started
+    );
+    release_tx.send(()).unwrap();
+    done_rx.recv().unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(
+        manager.take_or_join(&key_a).is_none(),
+        "cancelled old A result must not be cached"
+    );
+}
+
+#[test]
+fn panicking_speculative_job_fails_join_without_hanging_and_allows_next_job() {
+    let manager = Arc::new(SpeculativeManager::new());
+    let key = key_for(40);
+    assert_eq!(
+        manager.schedule(key.clone(), |_| {
+            panic!("intentional speculative panic");
+        }),
+        ScheduleOutcome::Started
+    );
+
+    let mgr = Arc::clone(&manager);
+    let join_key = key.clone();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        tx.send(mgr.take_or_join(&join_key)).unwrap();
+    });
+    let joined = rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("join must wake after job panic")
+        .expect("join handle")
+        .expect_err("panicking job must return Speculative error");
+    assert!(
+        format!("{joined}").contains("panicked"),
+        "unexpected panic error: {joined}"
+    );
+    assert_eq!(manager.status(&key), SpeculativeStatus::Missing);
+
+    // The same key can be scheduled again and completes successfully.
+    assert_eq!(
+        manager.schedule(key.clone(), |_| Ok(dummy_result(444))),
+        ScheduleOutcome::Started
+    );
+    let result = manager
+        .take_or_join(&key)
+        .expect("join retry")
+        .expect("retry result");
+    assert_eq!(result.approx_bytes, 444);
+}
+
+#[test]
 fn pool_thread_count_is_half_cores_minimum_one() {
     let expected = (std::thread::available_parallelism()
         .map(|n| n.get())

@@ -36,12 +36,12 @@ Scenario: キャンセル済みジョブの結果が新しいキャッシュを�
 
 ## 受け入れ基準
 
-- [ ] `SpeculativeManager::schedule` で旧キーをキャンセルしたとき、`running` マップの扱いを修正して、同一キーの再スケジュールが新しいジョブを開始できるようにする（旧ジョブは世代 ID 等で結果破棄）
-- [ ] `job_fn` が panic した場合でも `RunningJob` の終了状態が設定され、`take_or_join` の待機が解除されてエラーが返る。`running` マップのエントリも解放される
-- [ ] キャンセル済み旧ジョブが後から成功結果を返してもキャッシュへ挿入されず、世代の異なる新ジョブの結果を上書きしない
-- [ ] A→B→A 再スケジュール、panic ジョブの有限時間 join、キャンセル済み結果の非汚染を検証するテストを `tests/speculative.rs` に追加する
-- [ ] 既存の合流・キャンセル・LRU・外部通信ゼロテストがパスする
-- [ ] `CHANGELOG.md` に修正を記載し、`RUSTC_WRAPPER="" make ci` が全パスする
+- [x] `SpeculativeManager::schedule` で旧キーをキャンセルしたとき、`running` マップの扱いを修正して、同一キーの再スケジュールが新しいジョブを開始できるようにする（旧ジョブは世代 ID 等で結果破棄）
+- [x] `job_fn` が panic した場合でも `RunningJob` の終了状態が設定され、`take_or_join` の待機が解除されてエラーが返る。`running` マップのエントリも解放される
+- [x] キャンセル済み旧ジョブが後から成功結果を返してもキャッシュへ挿入されず、世代の異なる新ジョブの結果を上書きしない
+- [x] A→B→A 再スケジュール、panic ジョブの有限時間 join、キャンセル済み結果の非汚染を検証するテストを `tests/speculative.rs` に追加する
+- [x] 既存の合流・キャンセル・LRU・外部通信ゼロテストがパスする
+- [x] `CHANGELOG.md` に修正を記載し、`RUSTC_WRAPPER="" make ci` が全パスする
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -101,9 +101,9 @@ grep -n "pub fn schedule<F>\|contains_key(&key)\|old_job.cancel.store\|inner.run
 
 ## Definition of Done
 
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
-- [ ] `RUSTC_WRAPPER="" make ci` が通る
-- [ ] コードレビュー完了
-- [ ] リファクタリング完了（グリーン後）
-- [ ] ドキュメント更新済み（`CHANGELOG.md`）
+- [x] 全BDDシナリオが自動テストとして実装されパスする
+- [x] テストカバレッジが基準を満たす（E2E/統合/単体すべて）
+- [x] `RUSTC_WRAPPER="" make ci` が通る
+- [x] コードレビュー完了
+- [x] リファクタリング完了（グリーン後）
+- [x] ドキュメント更新済み（`CHANGELOG.md`）
