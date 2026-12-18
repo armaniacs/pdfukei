@@ -256,6 +256,16 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <td>Per-output-page Layer 2 mode overrides separated by commas (auto / gray / mono / off; off skips Layer 2 on that page and still protects --redact-hidden via Step 2 redaction)</td>
 </tr>
 <tr>
+<td><code>--dewarp-mesh &lt;P:SPEC&gt;</code></td>
+<td>-</td>
+<td>Per-output-page cylindrical surface dewarp mesh (<code>&lt;P:top x0,y0,...|bot x0,y0,...[|depth]&gt;</code>, normalized top-left coords <code>[0,1]^2</code>, repeatable or <code>;</code>-separated; non-target pages stay lossless)</td>
+</tr>
+<tr>
+<td><code>--dewarp-depth &lt;FLOAT&gt;</code></td>
+<td><code>2.0</code></td>
+<td>Default cylindrical depth perception factor for <code>--dewarp-mesh</code> when per-mesh depth is omitted (<code>0.5..=5.0</code>)</td>
+</tr>
+<tr>
 <td><code>--no-split</code></td>
 <td>-</td>
 <td>Keep pages single without spread splitting (for OCR on single-page scans)</td>

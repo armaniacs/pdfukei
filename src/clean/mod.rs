@@ -3,12 +3,17 @@
 pub(crate) mod border;
 pub(crate) mod compose;
 pub(crate) mod deskew;
+pub mod dewarp;
 pub(crate) mod encode;
 pub(crate) mod enhance;
 pub(crate) mod orientation;
 
 pub use border::detect_content_box;
 pub use deskew::detect_skew_deg;
+pub use dewarp::{
+    DEFAULT_DEWARP_DEPTH, DewarpEstimate, DewarpEstimator, DewarpMesh, DewarpMode, DewarpStatus,
+    parse_dewarp_meshes, validate_dewarp_depth,
+};
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
@@ -137,6 +142,7 @@ pub struct PageCleanOverride {
     pub content_box: Option<NormalizedRect>,
     pub no_clean: bool,
     pub mode: Option<PageCleanModeOverride>,
+    pub dewarp_mesh: Option<DewarpMesh>,
 }
 
 /// Scan-cleanup options attached to [`crate::splitter::SplitOptions`].
@@ -153,6 +159,7 @@ pub struct CleanOptions {
     pub despeckle: bool,
     pub mode: CleanMode,
     pub dpi: f32,
+    pub dewarp_depth: f64,
     /// 1-based input page -> additional clockwise `/Rotate` delta (multiple of 90°).
     pub rotate_pages: BTreeMap<usize, Rotation>,
     /// 1-based output page -> scan-cleanup override.
@@ -173,6 +180,7 @@ impl Default for CleanOptions {
             despeckle: false,
             mode: CleanMode::default(),
             dpi: 300.0,
+            dewarp_depth: DEFAULT_DEWARP_DEPTH,
             rotate_pages: BTreeMap::new(),
             page_overrides: BTreeMap::new(),
         }
@@ -180,7 +188,7 @@ impl Default for CleanOptions {
 }
 
 impl CleanOptions {
-    /// Validate numeric bounds, 1-based keys, and normalized content boxes.
+    /// Validate numeric bounds, 1-based keys, normalized content boxes, and dewarp meshes.
     pub fn validate(&self) -> Result<()> {
         if !self.whiten_strength.is_finite() || !(0.0..=1.0).contains(&self.whiten_strength) {
             return Err(PdfukeiError::InvalidWhitenStrength(self.whiten_strength));
@@ -188,6 +196,7 @@ impl CleanOptions {
         if !self.dpi.is_finite() || !(72.0..=600.0).contains(&self.dpi) {
             return Err(PdfukeiError::InvalidCleanDpi(self.dpi));
         }
+        validate_dewarp_depth(self.dewarp_depth)?;
         if self.rotate_pages.contains_key(&0) {
             return Err(PdfukeiError::ZeroPageNumber {
                 flag: "--rotate-pages",
@@ -202,8 +211,50 @@ impl CleanOptions {
             if let Some(rect) = ov.content_box {
                 rect.validate()?;
             }
+            if let Some(mesh) = &ov.dewarp_mesh {
+                mesh.validate()?;
+            }
         }
         Ok(())
+    }
+
+    /// Return `true` when page `out_num` (1-based) has an active dewarp override.
+    pub fn has_page_dewarp(&self, out_num: usize) -> bool {
+        self.page_overrides.get(&out_num).is_some_and(|ov| {
+            !ov.no_clean
+                && ov.dewarp_mesh.is_some()
+                && !matches!(ov.mode, Some(PageCleanModeOverride::Off))
+        })
+    }
+
+    /// Return `true` when any output page requests dewarping.
+    pub fn is_dewarp_enabled(&self) -> bool {
+        self.page_overrides
+            .values()
+            .any(|ov| ov.dewarp_mesh.is_some())
+    }
+
+    /// Return `true` when page `out_num` (1-based) requires Layer 2 rasterization/re-encoding.
+    pub fn page_needs_layer2(&self, out_num: usize) -> bool {
+        let ov = self.page_overrides.get(&out_num);
+        if ov.is_some_and(|o| o.no_clean || matches!(o.mode, Some(PageCleanModeOverride::Off))) {
+            return false;
+        }
+        if ov.is_some_and(|o| o.dewarp_mesh.is_some()) {
+            return true;
+        }
+        self.whiten
+            || self.despeckle
+            || ov.is_some_and(|o| {
+                matches!(
+                    o.mode,
+                    Some(
+                        PageCleanModeOverride::Auto
+                            | PageCleanModeOverride::Gray
+                            | PageCleanModeOverride::Mono
+                    )
+                )
+            })
     }
 
     /// Return `true` when lossless Layer 1 geometry composition is active.
@@ -217,10 +268,11 @@ impl CleanOptions {
                 .any(|o| o.content_box.is_some())
     }
 
-    /// Return `true` when opt-in Layer 2 background whitening/despeckle is active.
+    /// Return `true` when opt-in Layer 2 background whitening/despeckle/dewarp is active.
     pub fn is_layer2_enabled(&self) -> bool {
         self.whiten
             || self.despeckle
+            || self.is_dewarp_enabled()
             || self.page_overrides.values().any(|o| {
                 matches!(
                     o.mode,
@@ -286,6 +338,7 @@ impl CleanOptions {
             despeckle,
             mode,
             dpi,
+            dewarp_depth,
             rotate_pages,
             page_overrides,
         } = self;
@@ -304,6 +357,7 @@ impl CleanOptions {
         digest_f64(h, *whiten_strength);
         digest_str(h, clean_mode_fingerprint_code(*mode));
         digest_f64(h, f64::from(*dpi));
+        digest_f64(h, *dewarp_depth);
         for (&page, rotation) in rotate_pages {
             h.update((page as u64).to_le_bytes());
             h.update(rotation.degrees().to_le_bytes());
@@ -324,6 +378,23 @@ impl CleanOptions {
                 Some(mode) => {
                     h.update([1]);
                     digest_str(h, page_mode_fingerprint_code(mode));
+                }
+                None => h.update([0]),
+            }
+            match &ov.dewarp_mesh {
+                Some(mesh) => {
+                    h.update([1]);
+                    h.update((mesh.top_pts.len() as u64).to_le_bytes());
+                    for [x, y] in &mesh.top_pts {
+                        digest_f64(h, *x);
+                        digest_f64(h, *y);
+                    }
+                    h.update((mesh.bottom_pts.len() as u64).to_le_bytes());
+                    for [x, y] in &mesh.bottom_pts {
+                        digest_f64(h, *x);
+                        digest_f64(h, *y);
+                    }
+                    digest_f64(h, mesh.depth_perception);
                 }
                 None => h.update([0]),
             }
@@ -359,6 +430,8 @@ pub struct CleanPageDto {
     pub detected_color_space: Option<ColorClass>,
     pub effective_clean_mode: Option<CleanMode>,
     pub skipped_reason: Option<CleanSkipReason>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dewarp_status: Option<DewarpStatus>,
 }
 
 /// Document-level scan-cleanup telemetry DTO (`camelCase`; CLI converts keys to `snake_case`).
@@ -401,6 +474,7 @@ pub(crate) fn build_pass_through_clean_report(
             detected_color_space: None,
             effective_clean_mode: None,
             skipped_reason: None,
+            dewarp_status: None,
         })
         .collect();
     CleanReport {
@@ -448,13 +522,21 @@ pub(crate) fn merge_clean_reports(
                 detected_color_space: None,
                 effective_clean_mode: None,
                 skipped_reason: None,
+                dewarp_status: None,
             });
         if let Some(l2_page) = l2_pages.and_then(|pages| pages.get(idx))
             && l2_page.output_page_number == page.output_page_number
         {
+            if l2_page.content_box.is_some() {
+                page.content_box = l2_page.content_box;
+            }
+            if l2_page.skew_deg != 0.0 {
+                page.skew_deg = l2_page.skew_deg;
+            }
             page.detected_color_space = l2_page.detected_color_space;
             page.effective_clean_mode = l2_page.effective_clean_mode;
             page.skipped_reason = page.skipped_reason.or(l2_page.skipped_reason);
+            page.dewarp_status = l2_page.dewarp_status.or(page.dewarp_status);
         }
         pages.push(page);
     }
@@ -786,6 +868,7 @@ mod tests {
                 detected_color_space: Some(ColorClass::Gray),
                 effective_clean_mode: None,
                 skipped_reason: Some(CleanSkipReason::Annotations),
+                dewarp_status: None,
             }],
         };
         let json = dto.to_json();
@@ -796,5 +879,36 @@ mod tests {
         assert_eq!(json["pages"][0]["skew_deg"], -1.25);
         assert_eq!(json["pages"][0]["detected_color_space"], "gray");
         assert_eq!(json["pages"][0]["skipped_reason"], "annotations");
+    }
+
+    #[test]
+    fn fingerprint_reflects_dewarp_depth_and_mesh_changes() {
+        let hash_of = |opts: &CleanOptions| -> Vec<u8> {
+            let mut h = Sha256::new();
+            opts.fingerprint(&mut h);
+            h.finalize().to_vec()
+        };
+
+        let base = CleanOptions::default();
+        let diff_depth = CleanOptions {
+            dewarp_depth: 3.25,
+            ..Default::default()
+        };
+        assert_ne!(hash_of(&base), hash_of(&diff_depth));
+
+        let mut page_overrides = BTreeMap::new();
+        page_overrides.insert(
+            1,
+            PageCleanOverride {
+                dewarp_mesh: Some(DewarpMesh::identity()),
+                ..Default::default()
+            },
+        );
+        let with_mesh = CleanOptions {
+            page_overrides,
+            ..Default::default()
+        };
+        assert_ne!(hash_of(&base), hash_of(&with_mesh));
+        assert_ne!(hash_of(&diff_depth), hash_of(&with_mesh));
     }
 }

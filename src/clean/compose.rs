@@ -27,7 +27,7 @@ pub(crate) type Affine2D = [f64; 6];
 
 const ANALYSIS_DPI: f32 = 150.0;
 const MAX_ANALYSIS_DIM_PX: f32 = 2048.0;
-const SKEW_APPLY_MIN_ABS_DEG: f64 = 0.20;
+pub(crate) const SKEW_APPLY_MIN_ABS_DEG: f64 = 0.20;
 /// Upper bound for a single decompressed page content stream (memory/DoS guard).
 const MAX_DECOMPRESSED_PAGE_BYTES: usize = 512 * 1024 * 1024;
 
@@ -164,7 +164,10 @@ pub(crate) fn apply_layer1_clean(
             None
         };
 
-        if skipped.is_none() && (clean.deskew || (clean.crop_border && manual_box.is_none())) {
+        if skipped.is_none()
+            && !clean.has_page_dewarp(out_num)
+            && (clean.deskew || (clean.crop_border && manual_box.is_none()))
+        {
             need_render_indices.push(idx);
         }
 
@@ -201,6 +204,21 @@ pub(crate) fn apply_layer1_clean(
                 detected_color_space: None,
                 effective_clean_mode: None,
                 skipped_reason: Some(reason),
+                dewarp_status: None,
+            });
+            continue;
+        }
+        if clean.has_page_dewarp(plan.output_page_number) {
+            // Dewarped pages run Layer 1 geometry (deskew/crop/unify) after unrolling in Layer 2.
+            dto_pages.push(CleanPageDto {
+                output_page_number: layout.output_page_number,
+                source_input_page: layout.source_input_page,
+                skew_deg: 0.0,
+                content_box: None,
+                detected_color_space: None,
+                effective_clean_mode: None,
+                skipped_reason: None,
+                dewarp_status: None,
             });
             continue;
         }
@@ -236,6 +254,7 @@ fn clean_page_dto(
         detected_color_space: None,
         effective_clean_mode: None,
         skipped_reason,
+        dewarp_status: None,
     }
 }
 
@@ -351,6 +370,9 @@ pub(crate) fn apply_layer1_preview_page(
     if page_has_non_default_user_unit(doc, page_id)? {
         return Ok(Some(CleanSkipReason::UserUnit));
     }
+    if clean.has_page_dewarp(out_num) {
+        return Ok(None);
+    }
     let mut plan = PlannedPage {
         page_id,
         output_page_number: out_num,
@@ -366,29 +388,8 @@ pub(crate) fn apply_layer1_preview_page(
     if clean.deskew || (clean.crop_border && manual_box.is_none()) {
         analyze_single_page_150dpi(doc, idx, &mut plan, clean)?;
     }
-    let mut dims: Vec<(f64, f64)> = Vec::new();
-    for (i, l) in output_layout.iter().enumerate() {
-        let out_num = l.output_page_number;
-        let skipped = clean
-            .page_overrides
-            .get(&out_num)
-            .is_some_and(|o| o.no_clean)
-            || page_has_non_empty_annots(doc, ordered_page_ids[i])?
-            || page_has_non_default_user_unit(doc, ordered_page_ids[i])?;
-        if clean.margin_mode == MarginMode::KeepSize
-            && (single_kept.get(i).copied().unwrap_or(false) || skipped)
-        {
-            continue;
-        }
-        dims.push(l.crop_box.display_size(l.rotation));
-    }
-    if dims.is_empty() {
-        dims = output_layout
-            .iter()
-            .map(|l| l.crop_box.display_size(l.rotation))
-            .collect();
-    }
-    let unified_canvas = unified_target_size_for_dims(&dims, clean.margin_mode);
+    let unified_canvas =
+        unified_target_size_for_layout(doc, output_layout, &ordered_page_ids, single_kept, clean)?;
     let layout_mut = &mut output_layout[idx];
     compose_planned_page(doc, layout_mut, &plan, unified_canvas, clean)?;
     Ok(None)
@@ -534,6 +535,40 @@ fn unified_target_size(plans: &[PlannedPage], mode: MarginMode) -> (f64, f64) {
         dims = plans.iter().map(|p| (p.w_disp, p.h_disp)).collect();
     }
     unified_target_size_for_dims(&dims, mode)
+}
+
+/// Compute the unified target canvas `(width_pt, height_pt)` across `output_layout`,
+/// excluding single-kept and skipped pages in `MarginMode::KeepSize` mode.
+pub(crate) fn unified_target_size_for_layout(
+    doc: &Document,
+    output_layout: &[OutputPageLayout],
+    ordered_page_ids: &[ObjectId],
+    single_kept: &[bool],
+    clean: &CleanOptions,
+) -> Result<(f64, f64)> {
+    let mut dims: Vec<(f64, f64)> = Vec::new();
+    for (i, l) in output_layout.iter().enumerate() {
+        let out_num = l.output_page_number;
+        let skipped = clean
+            .page_overrides
+            .get(&out_num)
+            .is_some_and(|o| o.no_clean)
+            || page_has_non_empty_annots(doc, ordered_page_ids[i])?
+            || page_has_non_default_user_unit(doc, ordered_page_ids[i])?;
+        if clean.margin_mode == MarginMode::KeepSize
+            && (single_kept.get(i).copied().unwrap_or(false) || skipped)
+        {
+            continue;
+        }
+        dims.push(l.crop_box.display_size(l.rotation));
+    }
+    if dims.is_empty() {
+        dims = output_layout
+            .iter()
+            .map(|l| l.crop_box.display_size(l.rotation))
+            .collect();
+    }
+    Ok(unified_target_size_for_dims(&dims, clean.margin_mode))
 }
 
 fn unified_target_size_for_dims(dims: &[(f64, f64)], mode: MarginMode) -> (f64, f64) {

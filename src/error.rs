@@ -170,6 +170,14 @@ pub enum PdfukeiError {
     #[error("Invalid --clean-mode-pages specification '{0}'")]
     InvalidCleanModePageSpec(String),
 
+    /// Malformed or geometrically invalid `--dewarp-mesh` specification.
+    #[error("Invalid --dewarp-mesh specification '{0}'")]
+    InvalidDewarpMeshSpec(String),
+
+    /// `--dewarp-depth` is non-finite or outside `[0.5, 5.0]`.
+    #[error("--dewarp-depth must be in the range [0.5, 5.0] (got {0})")]
+    InvalidDewarpDepth(f64),
+
     /// Cooperative cancellation of background/speculative cleanup.
     #[error("Scan cleanup was cancelled")]
     CleanCancelled,

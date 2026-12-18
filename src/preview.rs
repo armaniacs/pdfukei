@@ -325,6 +325,7 @@ pub fn render_cleaned_page_preview_png_bytes(
             &mut doc,
             &mut layout,
             idx,
+            &single_kept,
             &options.clean,
         )?;
     }

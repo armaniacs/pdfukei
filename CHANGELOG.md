@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **湾曲補正コア & 手動メッシュ CLI (`--dewarp-mesh`, `--dewarp-depth`)**: 純 Rust の円筒曲面モデル（上下 natural cubic spline・4点射影ホモグラフィ・256分割弧長 LUT・Catmull-Rom 補間）を Layer 2 パイプラインに統合し、対象ページのみを単一パスで補正・無劣化ページ保持を実現（`--clean` 系オプションおよび `--rotate-pages` / `--redact-hidden` / `--ocr` と整合）。
 - GUI 投機実行（バックグラウンド先読み）を追加（`src/speculative.rs` に `SpeculativeKey` 指紋・`SpeculativeCache` 最大 2 件 / 推定 256MB LRU・`AtomicBool` 協調キャンセル・`take_or_join` 途中合流・専用 rayon プール `(論理コア/2).max(1)` を実装。PDF 登録後 300ms デバウンスでローカル分割・清書・取得済みモデルのローカル OCR のみ先読みし、設定変更・ページ上書き・ファイル削除・ウィンドウ終了で即時キャンセル・キャッシュ解放。OpenAI 互換 API や未取得 OCR モデルのダウンロードは投機実行せず、実行ボタン押下前に出力先へファイルを作成しない。「分割を実行」はキャッシュ再利用／進行中ジョブへの合流を行い、After プレビューも投機キャッシュを再利用）
 - GUI に「スキャン清書」統合を追加（サイドバーの無劣化清書・背景白地化チェックと「清書詳細設定」、プレビューの Before / After 切替トグル、ページ単位の 90° 左右回転・版面枠 4 辺ドラッグ＋リセット・無劣化清書オフ・白地化モード上書き。バックエンドに `GuiCleanOptions` / `GuiCleanPageOverride` / `GuiCleanFileOverrides` と `render_cleaned_page_preview` IPC を追加し、対象 1 ページだけを解析・エンコードする高速プレビューを提供。`gui/dist/settings.js` は旧設定 JSON からの `clean` 既定値補完と範囲サニタイズに対応し、DOM 非依存の `gui/dist/clean_controls.js` と Node 単体テストを追加）
 - Layer 2 にモノクロ CCITT G4 出力・保守的デスペックル・ページ別モード上書きを追加（`--clean-mode mono` で積分画像相当の O(W×H) Sauvola 局所適応二値化＋既存 `fax` クレートによる `/CCITTFaxDecode` `/K -1` `/BlackIs1 false` 1bit 出力、`--despeckle` で 300 DPI 換算 3×3 px 以下の完全孤立黒点のみ除去し句読点・濁点・ルビを保護、`--clean-mode-pages <P:auto|gray|mono|off,...>` で出力ページごとにモード切替／`off` スキップ。`off` ページは `--redact-hidden` と併用時に Step 2 の無劣化 redaction 対象として保護）

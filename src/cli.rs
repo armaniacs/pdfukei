@@ -190,6 +190,19 @@ pub struct Cli {
     #[arg(long, value_name = "P:MODE", value_delimiter = ',')]
     pub clean_mode_pages: Vec<String>,
 
+    /// Per-page cylindrical dewarp mesh (`<P:top x0,y0,...|bot x0,y0,...[|depth]>`; normalized top-left coords)
+    #[arg(long, value_name = "P:SPEC", action = clap::ArgAction::Append)]
+    pub dewarp_mesh: Vec<String>,
+
+    /// Default cylindrical depth perception factor for `--dewarp-mesh` (`0.5..=5.0`)
+    #[arg(
+        long,
+        value_name = "FLOAT",
+        default_value_t = crate::clean::DEFAULT_DEWARP_DEPTH,
+        allow_hyphen_values = true
+    )]
+    pub dewarp_depth: f64,
+
     /// Run on-device Japanese OCR on each output page (engine: --ocr-engine)
     #[arg(long)]
     pub ocr: bool,
@@ -480,8 +493,17 @@ impl Cli {
         opts.clean.mode = self.clean_mode.into();
         opts.clean.dpi = self.clean_dpi;
         opts.clean.despeckle = self.despeckle;
+        opts.clean.dewarp_depth = self.dewarp_depth;
         for (page, mode) in parse_clean_mode_pages(&self.clean_mode_pages)? {
             opts.clean.page_overrides.entry(page).or_default().mode = Some(mode);
+        }
+        for (page, mesh) in crate::clean::parse_dewarp_meshes(&self.dewarp_mesh, self.dewarp_depth)?
+        {
+            opts.clean
+                .page_overrides
+                .entry(page)
+                .or_default()
+                .dewarp_mesh = Some(mesh);
         }
         opts.validate()?;
         Ok(opts)
