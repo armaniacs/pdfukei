@@ -17,6 +17,7 @@ import {
   getPageDewarpMode,
   getPageRotation,
   inputPageToOutputPage,
+  isFigureProtectionControlEnabled,
   isNoCleanPage,
   normalizeRotation,
   normalizeSelectedOutputPage,
@@ -323,6 +324,25 @@ test("backend clean-options payload carries darkenInk and inkStrength", () => {
   const payload = sanitizeCleanOptions({ darkenInk: true, inkStrength: 0.65 });
   assert.equal(payload.darkenInk, true);
   assert.equal(payload.inkStrength, 0.65);
+  assert.equal(payload.protectFigures, true);
+
+  const disabledPayload = sanitizeCleanOptions({ darkenInk: true, protectFigures: false });
+  assert.equal(disabledPayload.protectFigures, false);
+});
+
+test("figure protection control enablement and CLI arg mapping", () => {
+  assert.equal(isFigureProtectionControlEnabled({ whiten: false, darkenInk: false }), false);
+  assert.equal(isFigureProtectionControlEnabled({ whiten: true, darkenInk: false }), true);
+  assert.equal(isFigureProtectionControlEnabled({ whiten: false, darkenInk: true }), true);
+  assert.equal(isFigureProtectionControlEnabled({ whiten: true, darkenInk: true }), true);
+  assert.deepEqual(cleanOptionsToCliArgs({ darkenInk: true }), ["--darken-ink"]);
+  assert.deepEqual(cleanOptionsToCliArgs({ darkenInk: true, protectFigures: true }), [
+    "--darken-ink",
+  ]);
+  assert.deepEqual(cleanOptionsToCliArgs({ darkenInk: true, protectFigures: false }), [
+    "--darken-ink",
+    "--no-protect-figures",
+  ]);
 });
 
 test("dewarp page mode and manual mesh stay exclusive, serialize, and prune", () => {

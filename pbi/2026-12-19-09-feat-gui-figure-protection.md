@@ -33,12 +33,12 @@ Scenario: protectFigures がない旧バージョンの設定 JSON でも安全�
 ```
 
 ## 受け入れ基準
-- [ ] `gui/src-tauri/src/main.rs` の `GuiCleanOptions` に `#[serde(default = "default_true")] protect_figures: bool`（JSON 名 `protectFigures`）を追加し、`Default::default()` で `true`、`to_core()` で `CleanOptions::protect_figures` へそのまま変換する（重複ロジックなし、`I5` 維持）
-- [ ] `gui/dist/settings.js` の `DEFAULT_CLEAN_OPTIONS` / `sanitizeCleanOptions` に `protectFigures: true` を追加し、フィールド欠落・非 boolean 値を `true` へ安全に補完する
-- [ ] `gui/dist/{index.html,app.js}` の「清書詳細設定」に「写真・図を保護する」チェックボックスを追加する。`whiten || darkenInk` がオンのときだけ活性にし、切り替え時に `変更あり` バッジを点灯させる
-- [ ] 切り替えで `render_cleaned_page_preview` の After プレビューが更新され、`cancelSpeculativeJob` / `scheduleSpeculativeJob` で投機実行が作り直される
-- [ ] `tests/integration/speculative.rs` で `protect_figures` の変更が `SpeculativeKey`（`preview_digest` / `options_digest`）を変えることを確認する
-- [ ] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` を更新し、`docs/guide.html` と `docs/en/guide.html` の `id` 属性一致を守り、`make ci` および `make e2e-app` が全緑で通る
+- [x] `gui/src-tauri/src/main.rs` の `GuiCleanOptions` に `#[serde(default = "default_true")] protect_figures: bool`（JSON 名 `protectFigures`）を追加し、`Default::default()` で `true`、`to_core()` で `CleanOptions::protect_figures` へそのまま変換する（重複ロジックなし、`I5` 維持）
+- [x] `gui/dist/settings.js` の `DEFAULT_CLEAN_OPTIONS` / `sanitizeCleanOptions` に `protectFigures: true` を追加し、フィールド欠落・非 boolean 値を `true` へ安全に補完する
+- [x] `gui/dist/{index.html,app.js}` の「清書詳細設定」に「写真・図を保護する」チェックボックスを追加する。`whiten || darkenInk` がオンのときだけ活性にし、切り替え時に `変更あり` バッジを点灯させる
+- [x] 切り替えで `render_cleaned_page_preview` の After プレビューが更新され、`cancelSpeculativeJob` / `scheduleSpeculativeJob` で投機実行が作り直される
+- [x] `tests/integration/speculative.rs` で `protect_figures` の変更が `SpeculativeKey`（`preview_digest` / `options_digest`）を変えることを確認する
+- [x] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` を更新し、`docs/guide.html` と `docs/en/guide.html` の `id` 属性一致を守り、`make ci` および `make e2e-app` が全緑で通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -92,7 +92,7 @@ grep -rn "darkenInk\|whitenStrength\|GuiCleanOptions\|default_ink_strength" gui/
 - **プレビューの After 切替挙動**: 既存の清書設定変更時と同じ After プレビュー切替フロー（`427950e` の規約）に合わせ、変更がすぐ視覚確認できるようにすること。
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが E2E / 統合 / 単体テストとして実装されパスする
-- [ ] `make ci` および `make e2e-app` が全緑で通る
-- [ ] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` 更新済み
-- [ ] コードレビュー・リファクタリング完了
+- [x] 全 BDD シナリオが E2E / 統合 / 単体テストとして実装されパスする
+- [x] `make ci` および `make e2e-app` が全緑で通る
+- [x] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` 更新済み
+- [x] コードレビュー・リファクタリング完了

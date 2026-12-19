@@ -11,6 +11,7 @@ export const DEFAULT_CLEAN_OPTIONS = Object.freeze({
   whitenStrength: 0.5,
   darkenInk: false,
   inkStrength: 0.5,
+  protectFigures: true,
   despeckle: false,
   cleanMode: "auto",
   cleanDpi: 300,
@@ -81,6 +82,10 @@ export function sanitizeCleanOptions(raw) {
       1.0,
       DEFAULT_CLEAN_OPTIONS.inkStrength
     ),
+    protectFigures:
+      typeof src.protectFigures === "boolean"
+        ? src.protectFigures
+        : DEFAULT_CLEAN_OPTIONS.protectFigures,
     despeckle:
       typeof src.despeckle === "boolean" ? src.despeckle : DEFAULT_CLEAN_OPTIONS.despeckle,
     cleanMode: VALID_CLEAN_MODES.has(src.cleanMode)
