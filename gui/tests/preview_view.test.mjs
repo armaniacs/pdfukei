@@ -4,9 +4,12 @@ import test from "node:test";
 import {
   ACTUAL_SIZE_CSS_PX_PER_PT,
   PREVIEW_RESOLUTION_BUCKETS,
+  PREVIEW_SPREAD_GAP_PX,
   PREVIEW_ZOOM_PRESETS,
   canStepPreviewZoom,
   computeFitScale,
+  computeSpreadFitScale,
+  computeSpreadLayout,
   pageCssSize,
   panScrollOffset,
   previewResolutionBucket,
@@ -188,4 +191,75 @@ test("shift + wheel maps vertical delta to horizontal and drag pans scroll offse
     }),
     { scrollLeft: 150, scrollTop: 40 }
   );
+});
+
+test("spread fit and layout handle row, column, unequal sizes, gap deduction, and zero viewports", () => {
+  assert.equal(PREVIEW_SPREAD_GAP_PX, 16);
+
+  const rowFit = computeSpreadFitScale({
+    viewportWidth: 1000,
+    viewportHeight: 600,
+    pages: [
+      { widthPt: 595, heightPt: 842 },
+      { widthPt: 595, heightPt: 842 },
+    ],
+    layout: "row",
+    padding: 24,
+  });
+  assert.ok(rowFit.width <= 1000 - 48 + 1e-6);
+  assert.ok(rowFit.height <= 600 - 48 + 1e-6);
+  assert.equal(rowFit.gap, 16);
+  closeTo(rowFit.width, rowFit.items[0].width + rowFit.items[1].width + 16, 1e-6);
+  closeTo(rowFit.items[0].width / rowFit.items[0].height, 595 / 842, 1e-6);
+
+  const colFit = computeSpreadFitScale({
+    viewportWidth: 800,
+    viewportHeight: 900,
+    pages: [
+      { widthPt: 595, heightPt: 420 },
+      { widthPt: 500, heightPt: 520 },
+    ],
+    layout: "column",
+    padding: 24,
+  });
+  assert.ok(colFit.width <= 800 - 48 + 1e-6);
+  assert.ok(colFit.height <= 900 - 48 + 1e-6);
+  closeTo(colFit.height, colFit.items[0].height + colFit.items[1].height + 16, 1e-6);
+  closeTo(colFit.width, Math.max(colFit.items[0].width, colFit.items[1].width), 1e-6);
+  closeTo(colFit.items[0].width / colFit.items[0].height, 595 / 420, 1e-6);
+  closeTo(colFit.items[1].width / colFit.items[1].height, 500 / 520, 1e-6);
+
+  const single = computeSpreadLayout({
+    pages: [{ widthPt: 600, heightPt: 800 }],
+    layout: "single",
+    zoomPercent: 100,
+  });
+  assert.equal(single.gap, 0);
+  assert.equal(single.items.length, 1);
+  closeTo(single.width, 800);
+
+  const zeroVp = computeSpreadFitScale({
+    viewportWidth: 0,
+    viewportHeight: 500,
+    pages: [
+      { widthPt: 400, heightPt: 600 },
+      { widthPt: 400, heightPt: 600 },
+    ],
+    layout: "row",
+    padding: 24,
+  });
+  assert.equal(zeroVp.scale, 1);
+  assert.equal(zeroVp.items.length, 2);
+
+  const invalid = computeSpreadFitScale({
+    viewportWidth: 800,
+    viewportHeight: 600,
+    pages: [
+      { widthPt: 0, heightPt: 600 },
+      { widthPt: 400, heightPt: 600 },
+    ],
+    layout: "row",
+  });
+  assert.equal(invalid.items.length, 0);
+  assert.equal(invalid.width, 0);
 });

@@ -90,26 +90,31 @@ pub(crate) fn apply_layer2_whiten(
     )
 }
 
-/// Apply Layer 2 processing to a single output page for previews without
+/// Apply Layer 2 processing to selected output pages for previews without
 /// encoding any other page in the document.
-pub(crate) fn apply_layer2_preview_page(
+pub(crate) fn apply_layer2_preview_pages(
     doc: &mut Document,
     output_layout: &mut [OutputPageLayout],
-    idx: usize,
+    indices: &[usize],
     single_kept: &[bool],
     clean: &CleanOptions,
     resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
 ) -> Result<()> {
-    if idx >= output_layout.len() {
-        return Err(PdfukeiError::PageOutOfRange {
-            page: idx + 1,
-            total: output_layout.len(),
-        });
+    if indices.is_empty() {
+        return Ok(());
+    }
+    for &idx in indices {
+        if idx >= output_layout.len() {
+            return Err(PdfukeiError::PageOutOfRange {
+                page: idx + 1,
+                total: output_layout.len(),
+            });
+        }
     }
     apply_layer2_pages(
         doc,
         output_layout,
-        &[idx],
+        indices,
         clean,
         single_kept,
         resolved_dewarp,

@@ -281,7 +281,24 @@ pub fn render_cleaned_page_preview_png(
     options: &SplitOptions,
     max_width: f32,
 ) -> Result<RenderedPreview> {
-    if output_page_number == 0 {
+    let mut rendered =
+        render_cleaned_pages_preview_png(input, &[output_page_number], options, max_width)?;
+    Ok(rendered.remove(0))
+}
+
+/// Render the cleaned (Layer 1 + Layer 2) form of multiple 1-based output pages
+/// in a single load/split/analysis pass, returning previews in the exact caller
+/// order (supporting RTL reverse order and duplicate indices).
+pub fn render_cleaned_pages_preview_png(
+    input: &Path,
+    output_page_numbers: &[usize],
+    options: &SplitOptions,
+    max_width: f32,
+) -> Result<Vec<RenderedPreview>> {
+    if output_page_numbers.is_empty() {
+        return Ok(Vec::new());
+    }
+    if output_page_numbers.contains(&0) {
         return Err(PdfukeiError::ZeroPageNumber {
             flag: "output_page_number",
         });
@@ -291,7 +308,7 @@ pub fn render_cleaned_page_preview_png(
         path: input.to_path_buf(),
         source,
     })?;
-    render_cleaned_page_preview_png_bytes(raw_bytes, output_page_number, options, max_width)
+    render_cleaned_pages_preview_png_bytes(raw_bytes, output_page_numbers, options, max_width)
 }
 
 /// In-memory variant of [`render_cleaned_page_preview_png`].
@@ -301,14 +318,33 @@ pub fn render_cleaned_page_preview_png_bytes(
     options: &SplitOptions,
     max_width: f32,
 ) -> Result<RenderedPreview> {
-    if output_page_number == 0 {
+    let mut rendered = render_cleaned_pages_preview_png_bytes(
+        raw_bytes,
+        &[output_page_number],
+        options,
+        max_width,
+    )?;
+    Ok(rendered.remove(0))
+}
+
+/// In-memory variant of [`render_cleaned_pages_preview_png`].
+pub fn render_cleaned_pages_preview_png_bytes(
+    raw_bytes: Vec<u8>,
+    output_page_numbers: &[usize],
+    options: &SplitOptions,
+    max_width: f32,
+) -> Result<Vec<RenderedPreview>> {
+    if output_page_numbers.is_empty() {
+        return Ok(Vec::new());
+    }
+    if output_page_numbers.contains(&0) {
         return Err(PdfukeiError::ZeroPageNumber {
             flag: "output_page_number",
         });
     }
     options.validate()?;
     // Run the split stage with only pre-layer options (orientation/gutter and
-    // splitter overrides). Layer 1/2 are applied solely to the target page.
+    // splitter overrides). Layer 1/2 are applied solely to the requested pages.
     let mut base_opts = options.clone();
     base_opts.clean = crate::clean::CleanOptions {
         auto_rotate: options.clean.auto_rotate,
@@ -321,35 +357,40 @@ pub fn render_cleaned_page_preview_png_bytes(
     let single_kept =
         crate::splitter::single_kept_flags_for_layout(&report.output_layout, &report.detections);
     let mut layout = report.output_layout;
-    let idx = output_page_number - 1;
-    if idx >= layout.len() {
-        return Err(PdfukeiError::PageOutOfRange {
-            page: output_page_number,
-            total: layout.len(),
-        });
+    let mut unique_indices = std::collections::BTreeSet::new();
+    for &page_num in output_page_numbers {
+        let idx = page_num - 1;
+        if idx >= layout.len() {
+            return Err(PdfukeiError::PageOutOfRange {
+                page: page_num,
+                total: layout.len(),
+            });
+        }
+        unique_indices.insert(idx);
     }
+    let target_indices: Vec<usize> = unique_indices.into_iter().collect();
     let resolved_dewarp = crate::clean::dewarp::resolve_dewarp_for_pages(
         &mut doc,
         &layout,
-        &[idx],
+        &target_indices,
         &options.clean,
         None,
     )?;
     if options.clean.is_layer1_enabled() {
-        let _ = crate::clean::compose::apply_layer1_preview_page(
+        let _ = crate::clean::compose::apply_layer1_preview_pages(
             &mut doc,
             &mut layout,
-            idx,
+            &target_indices,
             &single_kept,
             &options.clean,
             &resolved_dewarp,
         )?;
     }
     if options.clean.is_layer2_enabled() {
-        crate::clean::enhance::apply_layer2_preview_page(
+        crate::clean::enhance::apply_layer2_preview_pages(
             &mut doc,
             &mut layout,
-            idx,
+            &target_indices,
             &single_kept,
             &options.clean,
             &resolved_dewarp,
@@ -359,7 +400,7 @@ pub fn render_cleaned_page_preview_png_bytes(
     doc.save_to(&mut bytes).map_err(|e| {
         PdfukeiError::VisualRender(format!("Failed to serialize cleaned preview PDF: {e}"))
     })?;
-    render_pdf_bytes_to_preview(bytes, output_page_number, max_width)
+    render_pdf_bytes_to_previews(bytes, output_page_numbers, max_width)
 }
 
 /// One-page dewarping decision (auto-estimated or manual mesh) for GUI editors.
@@ -449,7 +490,19 @@ pub(crate) fn render_pdf_bytes_to_preview(
     page_number: usize,
     max_width: f32,
 ) -> Result<RenderedPreview> {
-    if page_number == 0 {
+    let mut rendered = render_pdf_bytes_to_previews(raw_bytes, &[page_number], max_width)?;
+    Ok(rendered.remove(0))
+}
+
+pub(crate) fn render_pdf_bytes_to_previews(
+    raw_bytes: Vec<u8>,
+    page_numbers: &[usize],
+    max_width: f32,
+) -> Result<Vec<RenderedPreview>> {
+    if page_numbers.is_empty() {
+        return Ok(Vec::new());
+    }
+    if page_numbers.contains(&0) {
         return Err(PdfukeiError::ZeroPageNumber {
             flag: "page_number",
         });
@@ -458,47 +511,50 @@ pub(crate) fn render_pdf_bytes_to_preview(
         PdfukeiError::VisualRender(format!("Failed to parse PDF for preview rendering: {e:?}"))
     })?;
     let pages = pdf.pages();
-    let page = pages
-        .get(page_number - 1)
-        .ok_or(PdfukeiError::PageOutOfRange {
-            page: page_number,
-            total: pages.len(),
-        })?;
-
-    let (base_w, base_h) = page.render_dimensions();
     let target_w = max_width.clamp(200.0, 2400.0);
-    let scale = if base_w > 0.0 {
-        (target_w / base_w).clamp(0.4, 2.0)
-    } else {
-        1.0
-    };
-
     let cache = RenderCache::new();
-    let pixmap = render(
-        page,
-        &cache,
-        &InterpreterSettings::default(),
-        &RenderSettings::default(),
-        &PixmapSettings {
-            x_scale: scale,
-            y_scale: scale,
-            ..Default::default()
-        },
-    );
+    let interpreter = InterpreterSettings::default();
+    let render_settings = RenderSettings::default();
 
-    let width = pixmap.width() as u32;
-    let height = pixmap.height() as u32;
-    let png_bytes = pixmap
-        .into_png()
-        .map_err(|e| PdfukeiError::VisualRender(format!("Failed to encode preview PNG: {e:?}")))?;
-
-    Ok(RenderedPreview {
-        png_bytes,
-        width,
-        height,
-        width_pt: f64::from(base_w),
-        height_pt: f64::from(base_h),
-    })
+    let mut out = Vec::with_capacity(page_numbers.len());
+    for &page_number in page_numbers {
+        let page = pages
+            .get(page_number - 1)
+            .ok_or(PdfukeiError::PageOutOfRange {
+                page: page_number,
+                total: pages.len(),
+            })?;
+        let (base_w, base_h) = page.render_dimensions();
+        let scale = if base_w > 0.0 {
+            (target_w / base_w).clamp(0.4, 2.0)
+        } else {
+            1.0
+        };
+        let pixmap = render(
+            page,
+            &cache,
+            &interpreter,
+            &render_settings,
+            &PixmapSettings {
+                x_scale: scale,
+                y_scale: scale,
+                ..Default::default()
+            },
+        );
+        let width = pixmap.width() as u32;
+        let height = pixmap.height() as u32;
+        let png_bytes = pixmap.into_png().map_err(|e| {
+            PdfukeiError::VisualRender(format!("Failed to encode preview PNG: {e:?}"))
+        })?;
+        out.push(RenderedPreview {
+            png_bytes,
+            width,
+            height,
+            width_pt: f64::from(base_w),
+            height_pt: f64::from(base_h),
+        });
+    }
+    Ok(out)
 }
 
 /// One inspected page serialized for the GUI (`camelCase`).
@@ -1007,6 +1063,124 @@ mod tests {
         assert!(matches!(
             estimate_cleaned_page_dewarp_bytes(pdf, 99, &plain),
             Err(PdfukeiError::PageOutOfRange { .. })
+        ));
+    }
+
+    #[test]
+    fn render_cleaned_pages_preview_matches_single_and_preserves_caller_order() {
+        use lopdf::content::{Content, Operation};
+        use lopdf::{Document, Object, Stream, dictionary};
+
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let ops = vec![
+            Operation::new("g", vec![Object::Real(0.1)]),
+            Operation::new(
+                "re",
+                vec![
+                    Object::Real(40.0),
+                    Object::Real(40.0),
+                    Object::Real(220.0),
+                    Object::Real(420.0),
+                ],
+            ),
+            Operation::new("f", vec![]),
+            Operation::new("g", vec![Object::Real(0.4)]),
+            Operation::new(
+                "re",
+                vec![
+                    Object::Real(440.0),
+                    Object::Real(60.0),
+                    Object::Real(320.0),
+                    Object::Real(380.0),
+                ],
+            ),
+            Operation::new("f", vec![]),
+        ];
+        let content_id = doc.add_object(Stream::new(
+            dictionary! {},
+            Content { operations: ops }.encode().unwrap(),
+        ));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 800.into(), 500.into()],
+            "Contents" => content_id,
+            "Resources" => dictionary! {},
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![Object::Reference(page_id)],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", catalog_id);
+        let mut spread_pdf = Vec::new();
+        doc.save_to(&mut spread_pdf).unwrap();
+
+        let mut opts = SplitOptions {
+            no_visual: true,
+            ..SplitOptions::default()
+        };
+        opts.page_overrides
+            .insert(1, crate::detector::PageOverride::ForceSplit);
+        opts.clean.deskew = true;
+        opts.clean.crop_border = true;
+        opts.clean.whiten = true;
+        opts.clean.dpi = 72.0;
+
+        assert!(
+            render_cleaned_pages_preview_png_bytes(spread_pdf.clone(), &[], &opts, 320.0)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(matches!(
+            render_cleaned_pages_preview_png_bytes(spread_pdf.clone(), &[1, 0], &opts, 320.0),
+            Err(PdfukeiError::ZeroPageNumber {
+                flag: "output_page_number"
+            })
+        ));
+        assert!(matches!(
+            render_cleaned_pages_preview_png_bytes(spread_pdf.clone(), &[1, 99], &opts, 320.0),
+            Err(PdfukeiError::PageOutOfRange { .. })
+        ));
+
+        let single_1 =
+            render_cleaned_page_preview_png_bytes(spread_pdf.clone(), 1, &opts, 320.0).unwrap();
+        let single_2 =
+            render_cleaned_page_preview_png_bytes(spread_pdf.clone(), 2, &opts, 320.0).unwrap();
+
+        let pair =
+            render_cleaned_pages_preview_png_bytes(spread_pdf.clone(), &[1, 2], &opts, 320.0)
+                .unwrap();
+        assert_eq!(pair.len(), 2);
+        assert_eq!(pair[0].png_bytes, single_1.png_bytes);
+        assert_eq!(pair[1].png_bytes, single_2.png_bytes);
+
+        let rev = render_cleaned_pages_preview_png_bytes(spread_pdf.clone(), &[2, 1], &opts, 320.0)
+            .unwrap();
+        assert_eq!(rev[0].png_bytes, single_2.png_bytes);
+        assert_eq!(rev[1].png_bytes, single_1.png_bytes);
+
+        let dup =
+            render_cleaned_pages_preview_png_bytes(spread_pdf, &[1, 1], &opts, 320.0).unwrap();
+        assert_eq!(dup.len(), 2);
+        assert_eq!(dup[0].png_bytes, single_1.png_bytes);
+        assert_eq!(dup[1].png_bytes, single_1.png_bytes);
+
+        assert!(
+            render_pdf_bytes_to_previews(Vec::new(), &[], 320.0)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(matches!(
+            render_pdf_bytes_to_previews(Vec::new(), &[1, 0], 320.0),
+            Err(PdfukeiError::ZeroPageNumber {
+                flag: "page_number"
+            })
         ));
     }
 }
