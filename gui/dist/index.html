@@ -195,6 +195,11 @@
             <span>背景を白地化する（周辺減光・裏写り軽減）</span>
           </label>
 
+          <label class="checkbox-row" for="opt-clean-dewarp">
+            <input type="checkbox" id="opt-clean-dewarp" />
+            <span>湾曲を補正する（ノド湾曲・撮影歪み）</span>
+          </label>
+
           <details id="clean-advanced-options" class="advanced-options">
             <summary class="advanced-options-summary">
               <span class="advanced-options-title">清書詳細設定</span>
@@ -251,6 +256,13 @@
               <div class="field-row">
                 <label for="opt-clean-dpi">解像度（DPI）</label>
                 <input type="number" id="opt-clean-dpi" class="text-input" min="72" max="600" step="1" value="300" />
+              </div>
+              <div class="slider-row" id="dewarp-depth-row">
+                <div class="slider-label">
+                  <label for="opt-clean-dewarp-depth">湾曲の奥行き係数</label>
+                  <output id="val-clean-dewarp-depth" class="tabular-num" for="opt-clean-dewarp-depth">2.0</output>
+                </div>
+                <input type="range" id="opt-clean-dewarp-depth" min="0.5" max="5" step="0.1" value="2" />
               </div>
             </div>
           </details>
@@ -457,8 +469,8 @@
               <span id="clean-rotation-label" class="clean-rotation-label tabular-num">0°</span>
             </div>
             <div class="field-row" id="output-page-select-row" hidden>
-              <label for="output-page-select">After 出力ページ</label>
-              <select id="output-page-select" class="text-input" aria-label="After プレビューの出力ページ"></select>
+              <label for="output-page-select">出力ページ</label>
+              <select id="output-page-select" class="text-input" aria-label="プレビュー対象の出力ページ"></select>
             </div>
             <label class="checkbox-row" for="opt-clean-page-disable">
               <input type="checkbox" id="opt-clean-page-disable" />
@@ -474,7 +486,17 @@
                 <option value="off">オフ</option>
               </select>
             </div>
+            <div class="field-row" id="dewarp-page-mode-row">
+              <label for="opt-dewarp-page-mode">このページの湾曲補正</label>
+              <select id="opt-dewarp-page-mode" class="text-input">
+                <option value="" selected>既定</option>
+                <option value="auto">自動</option>
+                <option value="manual">手動メッシュ</option>
+                <option value="off">オフ</option>
+              </select>
+            </div>
             <button type="button" id="btn-clean-box-reset" class="text-action">版面枠をリセット</button>
+            <button type="button" id="btn-dewarp-reset" class="text-action">湾曲メッシュをリセット</button>
           </div>
 
           <div id="page-verdict-banner" class="verdict-bar" hidden>
@@ -564,6 +586,12 @@
                   <button type="button" class="clean-box-handle handle-left" data-edge="left" aria-label="版面枠の左辺をドラッグ"></button>
                   <button type="button" class="clean-box-handle handle-right" data-edge="right" aria-label="版面枠の右辺をドラッグ"></button>
                 </div>
+              </div>
+              <div id="dewarp-overlay" class="dewarp-overlay" hidden>
+                <svg id="dewarp-mesh-svg" class="dewarp-mesh-svg" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
+                  <g id="dewarp-grid-lines"></g>
+                </svg>
+                <div id="dewarp-handles" class="dewarp-handles"></div>
               </div>
             </div>
             </div>

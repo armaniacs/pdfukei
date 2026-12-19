@@ -12,6 +12,8 @@ import {
   dragContentBoxEdge,
   getCleanModePage,
   getContentBox,
+  getPageDewarpMesh,
+  getPageDewarpMode,
   getPageRotation,
   isNoCleanPage,
   normalizeSelectedOutputPage,
@@ -19,11 +21,21 @@ import {
   pruneCleanState,
   removeFileCleanState,
   resetContentBox,
+  resetPageDewarp,
   rotatePage,
   setCleanModePage,
   setNoCleanPage,
+  setPageDewarpMesh,
+  setPageDewarpMode,
   toCleanBackendPayload,
 } from "./clean_controls.js";
+import {
+  createDewarpMesh,
+  dragMeshPoint,
+  fromBackendMesh,
+  halfOverlayRect,
+  meshGridLines,
+} from "./dewarp_mesh.js";
 import {
   DEFAULT_AI_METADATA_SETTINGS,
   DEFAULT_OCR_SETTINGS,
@@ -140,6 +152,10 @@ const state = {
   previewBaseKey: null,
   previewContext: null,
   previewRenderBucket: DEFAULT_PREVIEW_RENDER_WIDTH,
+  /** Cached auto-estimated dewarp meshes keyed by path::outputPage::signature. */
+  dewarpEstimates: new Map(),
+  /** In-flight estimate requests (key set) so pointer moves never duplicate IPC. */
+  dewarpEstimatePending: new Set(),
 };
 
 // DOM references
@@ -221,6 +237,9 @@ const el = {
   inkStrengthRow: document.getElementById("ink-strength-row"),
   cleanAdvancedOptionsBadge: document.getElementById("clean-advanced-options-badge"),
   optCleanDpi: document.getElementById("opt-clean-dpi"),
+  optCleanDewarp: document.getElementById("opt-clean-dewarp"),
+  optCleanDewarpDepth: document.getElementById("opt-clean-dewarp-depth"),
+  valCleanDewarpDepth: document.getElementById("val-clean-dewarp-depth"),
 
   cleanPageControls: document.getElementById("clean-page-controls"),
   btnCleanRotateLeft: document.getElementById("btn-clean-rotate-left"),
@@ -230,6 +249,12 @@ const el = {
   optCleanPageMode: document.getElementById("opt-clean-page-mode"),
   outputPageSelectRow: document.getElementById("output-page-select-row"),
   outputPageSelect: document.getElementById("output-page-select"),
+  optDewarpPageMode: document.getElementById("opt-dewarp-page-mode"),
+  btnDewarpReset: document.getElementById("btn-dewarp-reset"),
+  dewarpOverlay: document.getElementById("dewarp-overlay"),
+  dewarpMeshSvg: document.getElementById("dewarp-mesh-svg"),
+  dewarpGridLines: document.getElementById("dewarp-grid-lines"),
+  dewarpHandles: document.getElementById("dewarp-handles"),
   btnCleanBoxReset: document.getElementById("btn-clean-box-reset"),
   cleanBoxOverlay: document.getElementById("clean-box-overlay"),
   cleanBoxRect: document.getElementById("clean-box-rect"),
@@ -427,6 +452,11 @@ function applyCleanOptionsToDom() {
     el.valCleanInkStrength.textContent = Number(c.inkStrength).toFixed(2);
   }
   if (el.optCleanDpi) el.optCleanDpi.value = String(c.cleanDpi);
+  if (el.optCleanDewarp) el.optCleanDewarp.checked = c.dewarp === true;
+  if (el.optCleanDewarpDepth) el.optCleanDewarpDepth.value = String(c.dewarpDepth);
+  if (el.valCleanDewarpDepth) {
+    el.valCleanDewarpDepth.textContent = Number(c.dewarpDepth).toFixed(1);
+  }
   if (el.cleanAdvancedOptionsBadge) {
     const modified =
       c.enabled !== DEFAULT_CLEAN_OPTIONS.enabled ||
@@ -439,7 +469,9 @@ function applyCleanOptionsToDom() {
       Math.abs(c.inkStrength - DEFAULT_CLEAN_OPTIONS.inkStrength) > 1e-6 ||
       c.despeckle !== DEFAULT_CLEAN_OPTIONS.despeckle ||
       c.cleanMode !== DEFAULT_CLEAN_OPTIONS.cleanMode ||
-      Math.abs(c.cleanDpi - DEFAULT_CLEAN_OPTIONS.cleanDpi) > 1e-6;
+      Math.abs(c.cleanDpi - DEFAULT_CLEAN_OPTIONS.cleanDpi) > 1e-6 ||
+      c.dewarp !== DEFAULT_CLEAN_OPTIONS.dewarp ||
+      Math.abs(c.dewarpDepth - DEFAULT_CLEAN_OPTIONS.dewarpDepth) > 1e-6;
     el.cleanAdvancedOptionsBadge.hidden = !modified;
   }
 }
@@ -457,6 +489,8 @@ function readCleanOptionsFromDom() {
     despeckle: el.optCleanDespeckle?.checked === true,
     cleanMode: el.optCleanMode?.value || DEFAULT_CLEAN_OPTIONS.cleanMode,
     cleanDpi: Number(el.optCleanDpi?.value),
+    dewarp: el.optCleanDewarp?.checked === true,
+    dewarpDepth: Number(el.optCleanDewarpDepth?.value),
   });
 }
 
@@ -680,6 +714,9 @@ function removeFile(path) {
   for (const key of Object.keys(state.selectedOutputPages)) {
     if (key.startsWith(`${path}::`)) delete state.selectedOutputPages[key];
   }
+  for (const key of [...state.dewarpEstimates.keys()]) {
+    if (key.startsWith(`${path}::`)) state.dewarpEstimates.delete(key);
+  }
   if (state.selectedPath === path) {
     state.selectedPath = state.queue[0]?.path ?? null;
     state.currentPage = 1;
@@ -704,6 +741,7 @@ function clearPreview() {
   el.verdictBanner.hidden = true;
   el.previewCanvasWrap.hidden = true;
   el.previewLoading.hidden = true;
+  hideDewarpOverlay();
   el.previewEmpty.hidden = false;
   updatePreviewZoomControls();
   el.pageSelect.innerHTML = "";
@@ -1007,6 +1045,156 @@ function updateCleanBoxOverlay(item, outputPageNumber) {
   el.cleanBoxRect.style.height = `${(box.y1 - box.y0) * 100}%`;
 }
 
+/* ---- Dewarp mesh editor (blue grid + red control points) ---- */
+
+function dewarpHalfFor(item, pageInfo, outputPage) {
+  const pages = outputPagesForInputPage(item?.inspection, pageInfo?.pageNumber);
+  const entry = pages.find((p) => p.outputPageNumber === outputPage);
+  let half = entry?.half ?? "single";
+  // A split emits both halves, but RTL output order lists the right half
+  // first; the Before preview still shows the full spread image.
+  if (
+    pages.length === 2 &&
+    (half === "left" || half === "right") &&
+    getEffectiveRtl(item, state.options.directionMode)
+  ) {
+    half = half === "left" ? "right" : "left";
+  }
+  return half;
+}
+
+function dewarpEstimateKey(item, outputPage) {
+  return `${item.path}::${outputPage}::${cleanPreviewSignature(item, outputPage)}`;
+}
+
+function pageDewarpIsActive(item, outputPage) {
+  if (!item || outputPage == null) return false;
+  const mode = getPageDewarpMode(state.cleanControls, item.path, outputPage);
+  if (mode === "off") return false;
+  if (getPageDewarpMesh(state.cleanControls, item.path, outputPage) != null) return true;
+  return state.options.clean.dewarp || mode === "auto";
+}
+
+/** Manual mesh if set, otherwise the cached auto-estimated mesh (null when off). */
+function displayedDewarpMesh(item, outputPage) {
+  if (!pageDewarpIsActive(item, outputPage)) return null;
+  const manual = getPageDewarpMesh(state.cleanControls, item.path, outputPage);
+  if (manual) return manual;
+  return state.dewarpEstimates.get(dewarpEstimateKey(item, outputPage)) ?? null;
+}
+
+function hideDewarpOverlay() {
+  if (!el.dewarpOverlay) return;
+  el.dewarpOverlay.hidden = true;
+}
+
+function drawDewarpOverlay(item, pageInfo, outputPage, mesh) {
+  if (!el.dewarpOverlay || !el.dewarpGridLines || !el.dewarpHandles || !mesh) {
+    hideDewarpOverlay();
+    return;
+  }
+  const after = state.previewMode === "after";
+  const rect = after
+    ? { left: 0, top: 0, width: 1, height: 1 }
+    : halfOverlayRect(dewarpHalfFor(item, pageInfo, outputPage));
+  el.dewarpOverlay.hidden = false;
+  el.dewarpOverlay.style.left = `${rect.left * 100}%`;
+  el.dewarpOverlay.style.top = `${rect.top * 100}%`;
+  el.dewarpOverlay.style.width = `${rect.width * 100}%`;
+  el.dewarpOverlay.style.height = `${rect.height * 100}%`;
+  el.dewarpOverlay.classList.toggle("is-readonly", after);
+
+  const grid = meshGridLines(mesh, { columns: 8, rows: 5 });
+  const polyline = (points, boundary) => {
+    const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+    line.setAttribute("points", points.map(([x, y]) => `${x},${y}`).join(" "));
+    line.setAttribute(
+      "class",
+      boundary ? "dewarp-grid-line dewarp-grid-boundary" : "dewarp-grid-line"
+    );
+    return line;
+  };
+  const lines = [];
+  grid.horizontals.forEach((points, i) =>
+    lines.push(polyline(points, i === 0 || i === grid.horizontals.length - 1))
+  );
+  grid.verticals.forEach((points) => lines.push(polyline(points, false)));
+  el.dewarpGridLines.replaceChildren(...lines);
+
+  const handles = [];
+  for (const curve of ["top", "bottom"]) {
+    mesh[curve].forEach(([x, y], index) => {
+      const handle = document.createElement("button");
+      handle.type = "button";
+      handle.className = "dewarp-handle";
+      handle.dataset.curve = curve;
+      handle.dataset.index = String(index);
+      handle.style.left = `${x * 100}%`;
+      handle.style.top = `${y * 100}%`;
+      handle.setAttribute(
+        "aria-label",
+        `${curve === "top" ? "上辺" : "下辺"}の湾曲制御点 ${index + 1}`
+      );
+      handles.push(handle);
+    });
+  }
+  el.dewarpHandles.replaceChildren(...handles);
+}
+
+/**
+ * Redraw the mesh for the selected output page. Auto meshes are fetched once
+ * per configuration signature and cached; no IPC runs while dragging.
+ */
+async function refreshDewarpOverlay(item, pageInfo) {
+  if (!el.dewarpOverlay) return;
+  if (!item || !pageInfo || el.previewCanvasWrap.hidden) {
+    hideDewarpOverlay();
+    return;
+  }
+  const outputPage = selectedOutputPageFor(item, pageInfo);
+  if (outputPage == null || !pageDewarpIsActive(item, outputPage)) {
+    hideDewarpOverlay();
+    return;
+  }
+  const mesh = displayedDewarpMesh(item, outputPage);
+  if (mesh) {
+    drawDewarpOverlay(item, pageInfo, outputPage, mesh);
+    return;
+  }
+  hideDewarpOverlay();
+  if (!invoke) return;
+  const key = dewarpEstimateKey(item, outputPage);
+  if (state.dewarpEstimates.has(key) || state.dewarpEstimatePending.has(key)) return;
+  state.dewarpEstimatePending.add(key);
+  const modeAtRequest = state.previewMode;
+  try {
+    const res = await invoke("estimate_dewarp_mesh", {
+      path: item.path,
+      outputPageNumber: outputPage,
+      options: state.options,
+      pageOverrides: item.overrides,
+      cleanOverrides: toCleanBackendPayload(state.cleanControls, item.path),
+    });
+    const estimated = fromBackendMesh(res?.mesh);
+    if (estimated) state.dewarpEstimates.set(key, estimated);
+  } catch {
+    // The preview error path already reports failures; a missing mesh just
+    // hides the editor overlay.
+  } finally {
+    state.dewarpEstimatePending.delete(key);
+  }
+  if (
+    state.selectedPath === item.path &&
+    state.currentPage === pageInfo.pageNumber &&
+    state.previewMode === modeAtRequest
+  ) {
+    const current = displayedDewarpMesh(item, outputPage);
+    if (current && dewarpEstimateKey(item, outputPage) === key) {
+      drawDewarpOverlay(item, pageInfo, outputPage, current);
+    }
+  }
+}
+
 function selectedOutputPageFor(item, pageInfo) {
   if (!item || !pageInfo) return null;
   const pages = outputPagesForInputPage(item.inspection, pageInfo.pageNumber);
@@ -1019,6 +1207,7 @@ function updateCleanPageControls(item, pageInfo) {
   if (!item || !pageInfo || !item.inspection) {
     el.cleanPageControls.hidden = true;
     updateCleanBoxOverlay(null, null);
+    hideDewarpOverlay();
     return;
   }
   el.cleanPageControls.hidden = false;
@@ -1026,7 +1215,7 @@ function updateCleanPageControls(item, pageInfo) {
   const outputPages = outputPagesForInputPage(item.inspection, inputPage);
   const outputPage = selectedOutputPageFor(item, pageInfo);
   if (el.outputPageSelect && el.outputPageSelectRow) {
-    const show = state.previewMode === "after" && outputPages.length > 1;
+    const show = outputPages.length > 1;
     el.outputPageSelectRow.hidden = !show;
     el.outputPageSelect.disabled = !show;
     el.outputPageSelect.replaceChildren(
@@ -1054,8 +1243,21 @@ function updateCleanPageControls(item, pageInfo) {
       outputPage == null ? "" : getCleanModePage(state.cleanControls, item.path, outputPage);
     el.optCleanPageMode.disabled = outputPage == null;
   }
+  if (el.optDewarpPageMode) {
+    const manual =
+      outputPage == null ? null : getPageDewarpMesh(state.cleanControls, item.path, outputPage);
+    el.optDewarpPageMode.value =
+      manual != null
+        ? "manual"
+        : outputPage == null
+          ? ""
+          : getPageDewarpMode(state.cleanControls, item.path, outputPage);
+    el.optDewarpPageMode.disabled = outputPage == null;
+  }
   if (el.btnCleanBoxReset) el.btnCleanBoxReset.disabled = outputPage == null;
+  if (el.btnDewarpReset) el.btnDewarpReset.disabled = outputPage == null;
   updateCleanBoxOverlay(item, outputPage);
+  refreshDewarpOverlay(item, pageInfo);
 }
 
 function cleanPreviewSignature(item, outputPageNumber) {
@@ -1768,6 +1970,7 @@ function wireEvents() {
     state.selectedPath = null;
     state.previewCache.clear();
     state.cleanControls = createCleanState();
+    state.dewarpEstimates.clear();
     renderQueue();
     updateDirectionStatus();
     clearPreview();
@@ -1801,6 +2004,7 @@ function wireEvents() {
     el.optCleanMode,
     el.optCleanDespeckle,
     el.optCleanDarkenInk,
+    el.optCleanDewarp,
   ]) {
     input?.addEventListener("change", onCleanOptionChange);
   }
@@ -1825,6 +2029,17 @@ function wireEvents() {
       ).toFixed(2);
     }
     ensureAfterPreviewForCleanEdit();
+    persistSettings();
+    scheduleReinspect();
+  });
+
+  el.optCleanDewarpDepth?.addEventListener("input", () => {
+    state.options.clean = readCleanOptionsFromDom();
+    if (el.valCleanDewarpDepth) {
+      el.valCleanDewarpDepth.textContent = Number(
+        state.options.clean.dewarpDepth
+      ).toFixed(1);
+    }
     persistSettings();
     scheduleReinspect();
   });
@@ -2316,6 +2531,94 @@ function wireEvents() {
       ctx.outputPage
     );
     refreshAfterCleanOverride();
+  });
+
+  el.optDewarpPageMode?.addEventListener("change", () => {
+    const ctx = selectedCleanContext();
+    if (!ctx || ctx.outputPage == null) return;
+    const value = el.optDewarpPageMode.value;
+    if (value === "manual") {
+      const current =
+        displayedDewarpMesh(ctx.item, ctx.outputPage) ??
+        createDewarpMesh(state.options.clean.dewarpDepth);
+      state.cleanControls = setPageDewarpMesh(
+        state.cleanControls,
+        ctx.item.path,
+        ctx.outputPage,
+        current
+      );
+    } else if (value === "auto" || value === "off") {
+      state.cleanControls = setPageDewarpMode(
+        state.cleanControls,
+        ctx.item.path,
+        ctx.outputPage,
+        value
+      );
+    } else {
+      state.cleanControls = resetPageDewarp(
+        state.cleanControls,
+        ctx.item.path,
+        ctx.outputPage
+      );
+    }
+    refreshAfterCleanOverride();
+  });
+
+  el.btnDewarpReset?.addEventListener("click", () => {
+    const ctx = selectedCleanContext();
+    if (!ctx || ctx.outputPage == null) return;
+    state.cleanControls = resetPageDewarp(
+      state.cleanControls,
+      ctx.item.path,
+      ctx.outputPage
+    );
+    refreshAfterCleanOverride();
+  });
+
+  // Dragging redraws the SVG grid at animation-frame rate; the expensive IPC
+  // (After preview + speculative reschedule) fires once on pointerup.
+  el.dewarpHandles?.addEventListener("pointerdown", (e) => {
+    const handle =
+      e.target instanceof Element ? e.target.closest(".dewarp-handle") : null;
+    if (!handle || state.previewMode !== "before") return;
+    const ctx = selectedCleanContext();
+    if (!ctx || ctx.outputPage == null) return;
+    const startMesh = displayedDewarpMesh(ctx.item, ctx.outputPage);
+    if (!startMesh) return;
+    const overlayRect = el.dewarpOverlay?.getBoundingClientRect();
+    if (!overlayRect || overlayRect.width <= 0 || overlayRect.height <= 0) return;
+    e.preventDefault();
+    let draft = startMesh;
+    let frame = null;
+    const target = {
+      curve: handle.dataset.curve,
+      index: Number(handle.dataset.index),
+    };
+    const onMove = (ev) => {
+      const x = (ev.clientX - overlayRect.left) / overlayRect.width;
+      const y = (ev.clientY - overlayRect.top) / overlayRect.height;
+      draft = dragMeshPoint(draft, target, { x, y });
+      if (frame == null) {
+        frame = requestAnimationFrame(() => {
+          frame = null;
+          drawDewarpOverlay(ctx.item, ctx.pageInfo, ctx.outputPage, draft);
+        });
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      if (frame != null) cancelAnimationFrame(frame);
+      state.cleanControls = setPageDewarpMesh(
+        state.cleanControls,
+        ctx.item.path,
+        ctx.outputPage,
+        draft
+      );
+      refreshAfterCleanOverride();
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
   });
 
   for (const handle of document.querySelectorAll(".clean-box-handle")) {

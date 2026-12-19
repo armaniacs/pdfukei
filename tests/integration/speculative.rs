@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, Stream, dictionary};
-use pdfukei::clean::{CleanMode, CleanOptions, NormalizedRect, PageCleanOverride};
+use pdfukei::clean::{CleanMode, CleanOptions, DewarpMesh, NormalizedRect, PageCleanOverride};
 use pdfukei::ocr::OcrOptions;
 use pdfukei::speculative::{
     SPECULATIVE_MAX_BYTES, ScheduleOutcome, SpeculativeCache, SpeculativeKey, SpeculativeManager,
@@ -857,4 +857,73 @@ fn manager_renders_cached_preview_without_recomputing() {
         })
     ));
     assert!(manager.status(&key) == SpeculativeStatus::Ready);
+}
+
+#[test]
+fn dewarp_changes_invalidate_speculative_fingerprint_and_cancel_old_job() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("dewarp.pdf");
+    std::fs::write(&input, tiny_pdf_bytes()).unwrap();
+    let base = SplitOptions::default();
+    let key_base = SpeculativeKey::new(&input, &base, None).unwrap();
+
+    // Enabling automatic dewarping changes both digests.
+    let mut opts_auto = base.clone();
+    opts_auto.clean.dewarp = true;
+    let key_auto = SpeculativeKey::new(&input, &opts_auto, None).unwrap();
+    assert_ne!(key_base.preview_digest, key_auto.preview_digest);
+    assert_ne!(key_base.options_digest, key_auto.options_digest);
+
+    // A manual mesh (and its depth) is part of the fingerprint too.
+    let with_mesh = |mesh: DewarpMesh| {
+        let mut opts = opts_auto.clone();
+        opts.clean.page_overrides.insert(
+            1,
+            PageCleanOverride {
+                dewarp_mesh: Some(mesh),
+                ..Default::default()
+            },
+        );
+        opts
+    };
+    let mesh_a = DewarpMesh::identity();
+    let mut mesh_b = mesh_a.clone();
+    mesh_b.depth_perception = 3.0;
+    let key_mesh_a = SpeculativeKey::new(&input, &with_mesh(mesh_a), None).unwrap();
+    let key_mesh_b = SpeculativeKey::new(&input, &with_mesh(mesh_b), None).unwrap();
+    assert_ne!(key_mesh_a.preview_digest, key_mesh_b.preview_digest);
+
+    // Scheduling the new dewarp key cooperatively cancels the old in-flight job.
+    let manager = Arc::new(SpeculativeManager::new());
+    let saw_cancel = Arc::new(AtomicBool::new(false));
+    let (started_tx, started_rx) = mpsc::channel::<()>();
+    let saw = Arc::clone(&saw_cancel);
+    assert_eq!(
+        manager.schedule(key_base.clone(), move |cancel| {
+            started_tx.send(()).unwrap();
+            while !cancel.load(Ordering::Relaxed) {
+                std::thread::yield_now();
+            }
+            saw.store(true, Ordering::SeqCst);
+            Err(pdfukei::PdfukeiError::CleanCancelled)
+        }),
+        ScheduleOutcome::Started
+    );
+    started_rx.recv().unwrap();
+    assert_eq!(
+        manager.schedule(key_auto.clone(), |_| Ok(dummy_result(2048))),
+        ScheduleOutcome::Started
+    );
+    for _ in 0..200 {
+        if saw_cancel.load(Ordering::SeqCst) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        saw_cancel.load(Ordering::SeqCst),
+        "old dewarp-off job must be cancelled"
+    );
+    let ready = manager.take_or_join(&key_auto).unwrap().unwrap();
+    assert_eq!(ready.approx_bytes, 2048);
 }

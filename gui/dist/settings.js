@@ -14,6 +14,8 @@ export const DEFAULT_CLEAN_OPTIONS = Object.freeze({
   despeckle: false,
   cleanMode: "auto",
   cleanDpi: 300,
+  dewarp: false,
+  dewarpDepth: 2.0,
 });
 
 export const DEFAULT_OPTIONS = Object.freeze({
@@ -85,6 +87,13 @@ export function sanitizeCleanOptions(raw) {
       ? src.cleanMode
       : DEFAULT_CLEAN_OPTIONS.cleanMode,
     cleanDpi: clampFinite(src.cleanDpi, 72.0, 600.0, DEFAULT_CLEAN_OPTIONS.cleanDpi),
+    dewarp: typeof src.dewarp === "boolean" ? src.dewarp : DEFAULT_CLEAN_OPTIONS.dewarp,
+    dewarpDepth: clampFinite(
+      src.dewarpDepth,
+      0.5,
+      5.0,
+      DEFAULT_CLEAN_OPTIONS.dewarpDepth
+    ),
   };
 }
 

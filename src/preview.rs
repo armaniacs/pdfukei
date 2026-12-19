@@ -362,6 +362,88 @@ pub fn render_cleaned_page_preview_png_bytes(
     render_pdf_bytes_to_preview(bytes, output_page_number, max_width)
 }
 
+/// One-page dewarping decision (auto-estimated or manual mesh) for GUI editors.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageDewarpInfo {
+    /// `"applied"`, `"flat_skipped"`, or `"skipped"`.
+    pub status: crate::clean::DewarpStatus,
+    /// Estimated maximum curvature in normalized page units (`applied` only).
+    pub curvature: Option<f64>,
+    /// Manual override mesh or the auto-estimated surface mesh.
+    pub mesh: Option<crate::clean::DewarpMesh>,
+}
+
+/// Estimate (or read back the manual override for) the dewarp mesh of one
+/// 1-based output page without encoding a PNG. Only that page is analyzed.
+pub fn estimate_cleaned_page_dewarp(
+    input: &Path,
+    output_page_number: usize,
+    options: &SplitOptions,
+) -> Result<PageDewarpInfo> {
+    if output_page_number == 0 {
+        return Err(PdfukeiError::ZeroPageNumber {
+            flag: "output_page_number",
+        });
+    }
+    options.validate()?;
+    let raw_bytes = std::fs::read(input).map_err(|source| PdfukeiError::Io {
+        path: input.to_path_buf(),
+        source,
+    })?;
+    estimate_cleaned_page_dewarp_bytes(raw_bytes, output_page_number, options)
+}
+
+/// In-memory variant of [`estimate_cleaned_page_dewarp`].
+pub fn estimate_cleaned_page_dewarp_bytes(
+    raw_bytes: Vec<u8>,
+    output_page_number: usize,
+    options: &SplitOptions,
+) -> Result<PageDewarpInfo> {
+    if output_page_number == 0 {
+        return Err(PdfukeiError::ZeroPageNumber {
+            flag: "output_page_number",
+        });
+    }
+    options.validate()?;
+    let mut base_opts = options.clone();
+    base_opts.clean = crate::clean::CleanOptions {
+        auto_rotate: options.clean.auto_rotate,
+        adaptive_gutter: options.clean.adaptive_gutter,
+        rotate_pages: options.clean.rotate_pages.clone(),
+        ..Default::default()
+    };
+    base_opts.redact_hidden = false;
+    let (mut doc, report) = crate::splitter::split_pdf_bytes(raw_bytes, &base_opts)?;
+    let layout = report.output_layout;
+    let idx = output_page_number - 1;
+    if idx >= layout.len() {
+        return Err(PdfukeiError::PageOutOfRange {
+            page: output_page_number,
+            total: layout.len(),
+        });
+    }
+    let resolved = crate::clean::dewarp::resolve_dewarp_for_pages(
+        &mut doc,
+        &layout,
+        &[idx],
+        &options.clean,
+        None,
+    )?;
+    Ok(match resolved.get(&output_page_number) {
+        Some(page) => PageDewarpInfo {
+            status: page.status,
+            curvature: page.curvature,
+            mesh: page.mesh.clone(),
+        },
+        None => PageDewarpInfo {
+            status: crate::clean::DewarpStatus::Skipped,
+            curvature: None,
+            mesh: None,
+        },
+    })
+}
+
 pub(crate) fn render_pdf_bytes_to_preview(
     raw_bytes: Vec<u8>,
     page_number: usize,
@@ -883,6 +965,48 @@ mod tests {
             PdfukeiError::ZeroPageNumber {
                 flag: "page_number"
             }
+        ));
+    }
+
+    #[test]
+    fn estimate_cleaned_page_dewarp_returns_manual_mesh_and_rejects_bad_pages() {
+        let pdf = build_inspect_pdf(false);
+        let mesh = crate::clean::DewarpMesh::identity();
+        let options = SplitOptions {
+            no_visual: true,
+            clean: crate::clean::CleanOptions {
+                page_overrides: std::collections::BTreeMap::from([(
+                    1,
+                    crate::clean::PageCleanOverride {
+                        dewarp_mesh: Some(mesh.clone()),
+                        ..Default::default()
+                    },
+                )]),
+                ..Default::default()
+            },
+            ..SplitOptions::default()
+        };
+        let info = estimate_cleaned_page_dewarp_bytes(pdf.clone(), 1, &options).unwrap();
+        assert_eq!(info.status, crate::clean::DewarpStatus::Applied);
+        assert_eq!(info.mesh, Some(mesh));
+        assert!(info.curvature.is_some());
+
+        // No dewarp intent at all -> skipped without a mesh.
+        let plain = SplitOptions {
+            no_visual: true,
+            ..SplitOptions::default()
+        };
+        let skipped = estimate_cleaned_page_dewarp_bytes(pdf.clone(), 1, &plain).unwrap();
+        assert_eq!(skipped.status, crate::clean::DewarpStatus::Skipped);
+        assert!(skipped.mesh.is_none());
+
+        assert!(matches!(
+            estimate_cleaned_page_dewarp_bytes(pdf.clone(), 0, &plain),
+            Err(PdfukeiError::ZeroPageNumber { .. })
+        ));
+        assert!(matches!(
+            estimate_cleaned_page_dewarp_bytes(pdf, 99, &plain),
+            Err(PdfukeiError::PageOutOfRange { .. })
         ));
     }
 }

@@ -32,19 +32,19 @@ Scenario: 旧バージョンの保存設定を読み込んでもエラーにな�
 ```
 
 ## 受け入れ基準
-- [ ] `gui/src-tauri/src/main.rs` に以下を実装し、重複ロジックを持たずコア `pdfukei` クレートを呼び出す（I5 維持）:
+- [x] `gui/src-tauri/src/main.rs` に以下を実装し、重複ロジックを持たずコア `pdfukei` クレートを呼び出す（I5 維持）:
   - `GuiCleanOptions`・`GuiCleanPageOverride` へ湾曲補正フィールド（`dewarp`, `dewarpDepth`, `dewarpMode`, `dewarpMesh`）を追加し、コア `CleanOptions` へ厳密変換する
   - 選択中の 1 出力ページに対する自動推定メッシュ（および曲率・状態）を返す軽量 IPC コマンドを追加する
   - 既存の `render_cleaned_page_preview` が手動/自動の湾曲補正を含む After PNG を 1 ページ単位で返却する
-- [ ] `gui/dist/settings.js` の `DEFAULT_CLEAN_OPTIONS` / `sanitizeCleanOptions` に後方互換の `dewarp` / `dewarpDepth` を追加する
-- [ ] `gui/dist/dewarp_mesh.js`（DOM 非依存の純粋 ES Module）を新設し、上下 3 次スプライン補間・青い格子メッシュ線分生成・赤い制御点ドラッグの境界クランプ（`[0..1]` 範囲・上下曲線非交差）・CLI `--dewarp-mesh` 文字列変換を実装する（バンドラ不使用 I4 維持）
-- [ ] `gui/dist/{clean_controls.js,index.html,styles.css,app.js}` に以下を実装する:
+- [x] `gui/dist/settings.js` の `DEFAULT_CLEAN_OPTIONS` / `sanitizeCleanOptions` に後方互換の `dewarp` / `dewarpDepth` を追加する
+- [x] `gui/dist/dewarp_mesh.js`（DOM 非依存の純粋 ES Module）を新設し、上下 3 次スプライン補間・青い格子メッシュ線分生成・赤い制御点ドラッグの境界クランプ（`[0..1]` 範囲・上下曲線非交差）・CLI `--dewarp-mesh` 文字列変換を実装する（バンドラ不使用 I4 維持）
+- [x] `gui/dist/{clean_controls.js,index.html,styles.css,app.js}` に以下を実装する:
   - 左サイドバー「スキャン清書」に「湾曲を補正する（ノド湾曲・撮影歪み）」チェック＋詳細設定に奥行き係数スライダ
   - プレビュー上に SVG 青い格子メッシュ＋ドラッグ可能な赤い制御点（上下曲線制御点・4 隅）＋出力ページ別 `自動 / 手動 / オフ` 切替＋リセットボタン
   - Before（メッシュ編集）↔ After（展開結果確認）切替と 2 分割ページ時の出力ページ切替連携
-- [ ] `src/speculative.rs` の指紋（`preview_digest` / `options_digest`）・300ms デバウンス再スケジュール・ページ境界キャンセル・LRU 256 MiB 上限と整合させ、`dewarp` 設定や手動メッシュ変更時に旧投機ジョブが協調キャンセル・破棄されることを確認する
-- [ ] `gui/tests/dewarp_mesh.test.mjs` を新設し、`gui/tests/{settings,clean_controls,speculative}.test.mjs` と `tests/speculative.rs` を拡張、`Makefile` の `check:` ターゲットへ `node --check gui/dist/dewarp_mesh.js` と `node --test gui/tests/dewarp_mesh.test.mjs` を追加する
-- [ ] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` を更新し、`make ci`（`e2e-gui` 含む）が全緑で通る
+- [x] `src/speculative.rs` の指紋（`preview_digest` / `options_digest`）・300ms デバウンス再スケジュール・ページ境界キャンセル・LRU 256 MiB 上限と整合させ、`dewarp` 設定や手動メッシュ変更時に旧投機ジョブが協調キャンセル・破棄されることを確認する
+- [x] `gui/tests/dewarp_mesh.test.mjs` を新設し、`gui/tests/{settings,clean_controls,speculative}.test.mjs` と `tests/speculative.rs` を拡張、`Makefile` の `check:` ターゲットへ `node --check gui/dist/dewarp_mesh.js` と `node --test gui/tests/dewarp_mesh.test.mjs` を追加する
+- [x] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` を更新し、`make ci`（`e2e-gui` 含む）が全緑で通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -96,7 +96,25 @@ grep -rn "DEFAULT_CLEAN_OPTIONS\|render_cleaned_page_preview\|cleanOverridesToCl
 - **`Makefile` の登録漏れ**: 新規 `gui/dist/*.js` と `gui/tests/*.test.mjs` を追加したら `Makefile` の `check:` ターゲットに追加し忘れないこと。
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが E2E / 統合 / 単体テストとして実装されパスする
-- [ ] `Makefile` の `check` に新規 JS 構文チェック・単体テストが組み込まれ、`make ci`（`e2e-gui` 含む）が全パスする
-- [ ] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` 更新済み
-- [ ] コードレビュー・リファクタリング完了
+- [x] 全 BDD シナリオが E2E / 統合 / 単体テストとして実装されパスする
+- [x] `Makefile` の `check` に新規 JS 構文チェック・単体テストが組み込まれ、`make ci`（`e2e-gui` 含む）が全パスする
+- [x] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` 更新済み
+- [x] コードレビュー・リファクタリング完了
+
+## 実施記録（2026-12-19）
+- **フロントエンド（ゼロビルド ES Module）**:
+  - `gui/dist/dewarp_mesh.js`（新規・DOM 非依存純粋モジュール）: 単調 3 次 Hermite 補間（PCHIP）、青い格子線分生成、制御点ドラッグの `[0,1]^2`・上下非交差・隣接点順序クランプ、バックエンド DTO（`topPts` / `bottomPts` / `depthPerception`）と CLI `--dewarp-mesh` 文字列の相互変換、2 分割ハーフのオーバーレイ矩形。`gui/tests/dewarp_mesh.test.mjs` で 9 テスト。
+  - `gui/dist/settings.js`: `DEFAULT_CLEAN_OPTIONS` に `dewarp=false` / `dewarpDepth=2.0` を追加し、`sanitizeCleanOptions` で深度を `[0.5, 5.0]` にクランプ。旧設定 JSON は既定値で後方互換補完。
+  - `gui/dist/clean_controls.js`: `dewarpModePages`（`auto` / `off`）と `dewarpMeshes` をページ単位状態へ追加し、モードと手動メッシュを排他管理。`toCleanBackendPayload` が `dewarpMode` / `dewarpMesh` を、`cleanOverridesToCliArgs` が `--dewarp-pages` / `--dewarp-mesh` を、`cleanOptionsToCliArgs` が `--dewarp` / `--dewarp-depth` を出力。clone / prune / remove も同期。
+  - `gui/dist/{index.html,styles.css,app.js}`: サイドバーの湾曲チェック＋奥行きスライダ、プレビュー上の SVG 青い格子＋赤い制御点（上下曲線・四隅）、出力ページ別 自動 / 手動 / オフ、リセット、Before / After 連携、2 分割時の出力ページセレクタ同期とハーフ領域クリップ。ドラッグ中は `requestAnimationFrame` で SVG のみ再描画し、`pointerup` で 1 回だけメッシュ確定 → プレビュー更新＋投機再スケジュール。
+- **Tauri バックエンド・コア共有**:
+  - `gui/src-tauri/src/main.rs`: `GuiCleanOptions`（`dewarp` / `dewarpDepth`）・`GuiCleanPageOverride`（`dewarpMode` / `dewarpMesh`）・`GuiDewarpMesh` をコア `CleanOptions` / `PageCleanOverride` / `DewarpMesh` へ厳密変換。軽量 IPC `estimate_dewarp_mesh` を追加し、1 出力ページの推定メッシュ・曲率・状態のみ返却。`render_cleaned_page_preview` は既存の単一ページ経路で湾曲 After PNG を返却。
+  - `src/preview.rs`: `PageDewarpInfo` と `estimate_cleaned_page_dewarp(_bytes)` を追加し、PBI-32 の `resolve_dewarp_for_pages` を再利用（重複ロジックなし・I5 維持）。
+- **投機実行・テスト**:
+  - `tests/integration/speculative.rs`: `--dewarp` 有効化・手動メッシュ/深度変更で `preview_digest` / `options_digest` が変化し、新キー投入時に旧ジョブが協調キャンセルされることを検証。
+  - `gui/tests/speculative.test.mjs`: ドラッグ中の IPC 呼び出しゼロ（rAF 再描画のみ）・`pointerup` でのみ確定/再スケジュールされる契約を固定。
+- **ドキュメント**: `docs/guide.html` / `docs/en/guide.html` に `dewarp-editor` 節を追加（JA/EN 同 id）、`CHANGELOG.md` を更新。
+- **検証結果**:
+  - `RUSTC_WRAPPER="" make ci`: 全緑（JS 98 テスト・Rust 556 テスト、`fmt` / `clippy -D warnings` / `docs_site` JA/EN パリティ含む）。
+  - `RUSTC_WRAPPER="" make e2e-app`: macOS `.app` バンドル生成＋`scripts/e2e-gui.sh` スモーク検証パス。
+  - `Makefile`: 既存の `gui/dist/*.js` 構文チェックと `gui/tests/*.test.mjs` グロブが新規ファイルを自動対象にするため追加変更なし。

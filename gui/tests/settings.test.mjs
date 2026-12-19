@@ -53,6 +53,8 @@ test("roundtrips custom options and outputDir", () => {
         despeckle: true,
         cleanMode: "mono",
         cleanDpi: 200,
+        dewarp: true,
+        dewarpDepth: 3.5,
       },
     },
     outputDir: "/Users/example/output",
@@ -175,6 +177,37 @@ test("sanitizes clean options: clamps ranges and validates enums and booleans", 
   assert.equal(sanitizeCleanOptions({ despeckle: "yes" }).despeckle, false);
   assert.equal(sanitizeCleanOptions({ autoRotate: true }).autoRotate, true);
   assert.equal(sanitizeCleanOptions({ adaptiveGutter: true }).adaptiveGutter, true);
+  assert.equal(sanitizeCleanOptions({ dewarp: true }).dewarp, true);
+  assert.equal(sanitizeCleanOptions({ dewarp: "yes" }).dewarp, false);
+  assert.equal(sanitizeCleanOptions({ dewarpDepth: 0.1 }).dewarpDepth, 0.5);
+  assert.equal(sanitizeCleanOptions({ dewarpDepth: 9 }).dewarpDepth, 5);
+  assert.equal(sanitizeCleanOptions({ dewarpDepth: Number.NaN }).dewarpDepth, 2);
+});
+
+test("migrates legacy clean JSON without dewarp fields to safe defaults", () => {
+  const legacyClean = {
+    enabled: true,
+    autoRotate: false,
+    adaptiveGutter: false,
+    marginMode: "trim",
+    whiten: true,
+    whitenStrength: 0.4,
+    despeckle: false,
+    cleanMode: "gray",
+    cleanDpi: 200,
+  };
+  const storage = createMemoryStorage({
+    [SETTINGS_STORAGE_KEY]: JSON.stringify({
+      version: 1,
+      options: { ...DEFAULT_OPTIONS, clean: legacyClean },
+      outputDir: null,
+    }),
+  });
+  const restored = loadSettings(storage);
+  assert.equal(restored.options.clean.dewarp, false);
+  assert.equal(restored.options.clean.dewarpDepth, 2);
+  assert.equal(restored.options.clean.enabled, true);
+  assert.equal(restored.options.clean.cleanMode, "gray");
 });
 
 test("roundtrips clean settings through save and load", () => {
@@ -194,6 +227,8 @@ test("roundtrips clean settings through save and load", () => {
         despeckle: true,
         cleanMode: "gray",
         cleanDpi: 150,
+        dewarp: true,
+        dewarpDepth: 1.5,
       },
     },
     outputDir: "/tmp/clean",
