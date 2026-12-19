@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  afterPreviewSlots,
   inferAxis,
   matchesSplitFilter,
   overlayState,
@@ -132,4 +133,74 @@ test("recalcInspectionCounts counts top/bottom overrides like left/right ones", 
   assert.equal(item.inspection.outputPages, 5);
   assert.equal(item.inspection.pages[0].shouldSplit, true);
   assert.equal(item.inspection.pages[1].manualOverride, "top");
+});
+
+test("afterPreviewSlots mirrors Before placement across all actions and reading orders", () => {
+  const two = [
+    { outputPageNumber: 4, half: "left" },
+    { outputPageNumber: 5, half: "right" },
+  ];
+  assert.deepEqual(
+    afterPreviewSlots({ action: "split" }, two, {}, { effectiveRtl: false }),
+    {
+      layout: "row",
+      slots: [
+        { outputPageNumber: 4, side: "left", label: "出力 4・左" },
+        { outputPageNumber: 5, side: "right", label: "出力 5・右" },
+      ],
+    }
+  );
+  assert.deepEqual(
+    afterPreviewSlots({ action: "split" }, two, {}, { effectiveRtl: true }),
+    {
+      layout: "row",
+      slots: [
+        { outputPageNumber: 5, side: "left", label: "出力 5・左" },
+        { outputPageNumber: 4, side: "right", label: "出力 4・右" },
+      ],
+    }
+  );
+  assert.deepEqual(
+    afterPreviewSlots({ action: "split_tb" }, two, { verticalOrder: "ttb" }),
+    {
+      layout: "column",
+      slots: [
+        { outputPageNumber: 4, side: "top", label: "出力 4・上" },
+        { outputPageNumber: 5, side: "bottom", label: "出力 5・下" },
+      ],
+    }
+  );
+  assert.deepEqual(
+    afterPreviewSlots({ action: "split_tb" }, two, { verticalOrder: "btt" }),
+    {
+      layout: "column",
+      slots: [
+        { outputPageNumber: 5, side: "top", label: "出力 5・上" },
+        { outputPageNumber: 4, side: "bottom", label: "出力 4・下" },
+      ],
+    }
+  );
+  assert.deepEqual(afterPreviewSlots({ action: "left" }, [{ outputPageNumber: 3, half: "left" }]), {
+    layout: "single",
+    slots: [{ outputPageNumber: 3, side: "left", label: "出力 3・左" }],
+  });
+  assert.deepEqual(afterPreviewSlots({ action: "right" }, [{ outputPageNumber: 3, half: "right" }]), {
+    layout: "single",
+    slots: [{ outputPageNumber: 3, side: "right", label: "出力 3・右" }],
+  });
+  assert.deepEqual(afterPreviewSlots({ action: "top" }, [{ outputPageNumber: 3, half: "single" }]), {
+    layout: "single",
+    slots: [{ outputPageNumber: 3, side: "top", label: "出力 3・上" }],
+  });
+  assert.deepEqual(afterPreviewSlots({ action: "bottom" }, [{ outputPageNumber: 3, half: "single" }]), {
+    layout: "single",
+    slots: [{ outputPageNumber: 3, side: "bottom", label: "出力 3・下" }],
+  });
+  assert.deepEqual(afterPreviewSlots({ action: "keep" }, [{ outputPageNumber: 2, half: "single" }]), {
+    layout: "single",
+    slots: [{ outputPageNumber: 2, side: "single", label: "出力 2" }],
+  });
+  assert.deepEqual(afterPreviewSlots({ action: "drop" }, two), { layout: "none", slots: [] });
+  assert.deepEqual(afterPreviewSlots({ action: "split" }, []), { layout: "none", slots: [] });
+  assert.deepEqual(afterPreviewSlots(null, two), { layout: "none", slots: [] });
 });

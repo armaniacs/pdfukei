@@ -77,11 +77,14 @@ import {
   getFilteredPages,
   recalcInspectionCounts,
 } from "./queue.js";
-import { inferAxis, overlayState, overrideChoices } from "./split_controls.js";
+import { afterPreviewSlots, inferAxis, overlayState, overrideChoices } from "./split_controls.js";
 import {
   DEFAULT_PREVIEW_RENDER_WIDTH,
+  PREVIEW_SPREAD_GAP_PX,
   canStepPreviewZoom,
   computeFitScale,
+  computeSpreadFitScale,
+  computeSpreadLayout,
   pageCssSize,
   panScrollOffset,
   previewResolutionBucket,
@@ -149,6 +152,8 @@ const state = {
   },
   /** Physical page dimensions (pt) for the currently displayed preview. */
   previewPageSize: { widthPt: 0, heightPt: 0, hasPhysicalSize: false },
+  /** Currently rendered After spread card metadata ({ layout, slots, selectedOutputPage }). */
+  previewAfterState: null,
   /** Base cache key, request snapshot, and render bucket of the current preview. */
   previewBaseKey: null,
   previewContext: null,
@@ -296,6 +301,7 @@ const el = {
   previewLoading: document.getElementById("preview-loading"),
   previewCanvasWrap: document.getElementById("preview-canvas-wrap"),
   previewImg: document.getElementById("preview-img"),
+  afterSpreadWrap: document.getElementById("after-spread-wrap"),
   previewZoomBar: document.getElementById("preview-zoom-bar"),
   btnPreviewZoomOut: document.getElementById("btn-preview-zoom-out"),
   btnPreviewActualSize: document.getElementById("btn-preview-actual-size"),
@@ -339,6 +345,7 @@ let speculativeTimer = null;
 let previewHighResTimer = null;
 let previewStageObserver = null;
 let previewPanState = null;
+let previewPanMoved = false;
 let previewRequestSeq = 0;
 
 function cancelSpeculativeJob(path = state.selectedPath) {
@@ -750,8 +757,16 @@ function clearPreview() {
   clearPreviewHighResTimer();
   state.previewBaseKey = null;
   state.previewContext = null;
+  state.previewAfterState = null;
   state.previewPageSize = { widthPt: 0, heightPt: 0, hasPhysicalSize: false };
   finishPreviewPan();
+  attachCleanOverlaysToTarget(el.previewCanvasWrap);
+  if (el.afterSpreadWrap) {
+    el.afterSpreadWrap.hidden = true;
+    el.afterSpreadWrap.replaceChildren();
+  }
+  el.previewCanvasWrap?.classList.remove("is-after-spread");
+  if (el.previewImg) el.previewImg.hidden = false;
   el.summaryStrip.hidden = true;
   el.verdictBanner.hidden = true;
   el.previewCanvasWrap.hidden = true;
@@ -1044,6 +1059,50 @@ function updateSplitOverlay(item, pageInfo) {
   if (view.second) el.badgeRight.textContent = view.second.text;
 }
 
+function attachCleanOverlaysToTarget(targetEl) {
+  if (!targetEl) return;
+  for (const overlay of [el.cleanBoxOverlay, el.dewarpOverlay]) {
+    if (overlay && overlay.parentElement !== targetEl) {
+      targetEl.appendChild(overlay);
+    }
+  }
+}
+
+function activeAfterCard(outputPageNumber = null) {
+  if (!el.afterSpreadWrap || el.afterSpreadWrap.hidden) return null;
+  if (outputPageNumber != null) {
+    return el.afterSpreadWrap.querySelector(
+      `.preview-page-card[data-output-page="${outputPageNumber}"]`
+    );
+  }
+  return (
+    el.afterSpreadWrap.querySelector(".preview-page-card.is-selected") ??
+    el.afterSpreadWrap.querySelector(".preview-page-card")
+  );
+}
+
+function activeCleanBoxTargetImg() {
+  if (state.previewMode === "after" && state.previewAfterState) {
+    return activeAfterCard()?.querySelector("img") ?? el.previewImg;
+  }
+  return el.previewImg;
+}
+
+function syncAfterCardSelection(outputPage) {
+  if (!el.afterSpreadWrap || !state.previewAfterState) return null;
+  const multi = state.previewAfterState.slots.length > 1;
+  let selectedCard = null;
+  for (const card of el.afterSpreadWrap.querySelectorAll(".preview-page-card")) {
+    const isMatch = Number(card.dataset.outputPage) === outputPage;
+    card.classList.toggle("is-selected", multi && isMatch);
+    card.classList.toggle("is-single", !multi);
+    card.setAttribute("aria-pressed", multi ? String(isMatch) : "false");
+    if (isMatch) selectedCard = card;
+  }
+  state.previewAfterState.selectedOutputPage = outputPage;
+  return selectedCard;
+}
+
 function updateCleanBoxOverlay(item, outputPageNumber) {
   if (!el.cleanBoxOverlay || !el.cleanBoxRect) return;
   const visible =
@@ -1051,6 +1110,12 @@ function updateCleanBoxOverlay(item, outputPageNumber) {
     item &&
     outputPageNumber != null &&
     !el.previewCanvasWrap.hidden;
+  if (visible && state.previewAfterState) {
+    const card = syncAfterCardSelection(outputPageNumber);
+    attachCleanOverlaysToTarget(card ?? el.previewCanvasWrap);
+  } else {
+    attachCleanOverlaysToTarget(el.previewCanvasWrap);
+  }
   el.cleanBoxOverlay.hidden = !visible;
   if (!visible) return;
   const box = getContentBox(state.cleanControls, item.path, outputPageNumber);
@@ -1229,6 +1294,10 @@ function updateCleanPageControls(item, pageInfo) {
   const inputPage = pageInfo.pageNumber;
   const outputPages = outputPagesForInputPage(item.inspection, inputPage);
   const outputPage = selectedOutputPageFor(item, pageInfo);
+  const slotSpec = afterPreviewSlots(pageInfo, outputPages, state.options, {
+    effectiveRtl: getEffectiveRtl(item, state.options.directionMode),
+  });
+  const slotLabelByPage = new Map(slotSpec.slots.map((s) => [s.outputPageNumber, s.label]));
   if (el.outputPageSelect && el.outputPageSelectRow) {
     const show = outputPages.length > 1;
     el.outputPageSelectRow.hidden = !show;
@@ -1237,10 +1306,7 @@ function updateCleanPageControls(item, pageInfo) {
       ...outputPages.map((entry) => {
         const opt = document.createElement("option");
         opt.value = String(entry.outputPageNumber);
-        const half = entry.half === "left" ? "前半" : entry.half === "right" ? "後半" : "";
-        opt.textContent = half
-          ? `出力 ${entry.outputPageNumber}（${half}）`
-          : `出力 ${entry.outputPageNumber}`;
+        opt.textContent = slotLabelByPage.get(entry.outputPageNumber) ?? `出力 ${entry.outputPageNumber}`;
         return opt;
       })
     );
@@ -1275,13 +1341,23 @@ function updateCleanPageControls(item, pageInfo) {
   refreshDewarpOverlay(item, pageInfo);
 }
 
-function cleanPreviewSignature(item, outputPageNumber) {
+function cleanPreviewSignatureForPage(item, outputPageNumber) {
+  const payload = toCleanBackendPayload(state.cleanControls, item.path);
   return JSON.stringify({
     options: state.options,
     overrides: item.overrides,
-    cleanOverrides: toCleanBackendPayload(state.cleanControls, item.path),
+    rotatePages: payload.rotatePages,
+    pageOverride: payload.pageOverrides[String(outputPageNumber)] ?? null,
     outputPageNumber,
   });
+}
+
+function cleanPreviewSignature(item, outputPageNumber) {
+  return cleanPreviewSignatureForPage(item, outputPageNumber);
+}
+
+function afterSlotBaseKey(item, inputPageNumber, outputPageNumber) {
+  return `${item.path}::${inputPageNumber}::after::${outputPageNumber}::${cleanPreviewSignatureForPage(item, outputPageNumber)}`;
 }
 
 const PREVIEW_FIT_PADDING = 24;
@@ -1340,8 +1416,83 @@ function isTextEditingTarget(target) {
 
 function applyPreviewLayout({ preserveCenter = false, resetScroll = false } = {}) {
   const stage = el.previewScroll;
+  if (!stage || !el.previewCanvasWrap) {
+    updatePreviewZoomControls();
+    return;
+  }
+  const afterState = state.previewMode === "after" ? state.previewAfterState : null;
+  if (afterState && afterState.slots.length > 0) {
+    const pages = afterState.slots.map((slot) => slot.pageSize);
+    if (pages.some((p) => !(p.widthPt > 0) || !(p.heightPt > 0))) {
+      updatePreviewZoomControls();
+      return;
+    }
+    let spread;
+    if (state.previewZoom.mode === "fit") {
+      spread = computeSpreadFitScale({
+        viewportWidth: stage.clientWidth,
+        viewportHeight: stage.clientHeight,
+        pages,
+        layout: afterState.layout,
+        padding: PREVIEW_FIT_PADDING,
+        gap: PREVIEW_SPREAD_GAP_PX,
+      });
+      state.previewZoom.fitPercent = spread.percent;
+      state.previewZoom.percent = spread.percent;
+    } else {
+      spread = computeSpreadLayout({
+        pages,
+        layout: afterState.layout,
+        zoomPercent: state.previewZoom.percent,
+        gap: PREVIEW_SPREAD_GAP_PX,
+      });
+    }
+    if (spread.items.length === 0) {
+      updatePreviewZoomControls();
+      return;
+    }
+    let centerX = 0.5;
+    let centerY = 0.5;
+    if (preserveCenter && !el.previewCanvasWrap.hidden) {
+      const stageRect = stage.getBoundingClientRect();
+      const rect = el.previewCanvasWrap.getBoundingClientRect();
+      if (rect.width > 0) {
+        centerX = (stageRect.left + stage.clientWidth / 2 - rect.left) / rect.width;
+      }
+      if (rect.height > 0) {
+        centerY = (stageRect.top + stage.clientHeight / 2 - rect.top) / rect.height;
+      }
+    }
+    el.previewCanvasWrap.style.width = `${spread.width}px`;
+    el.previewCanvasWrap.style.height = `${spread.height}px`;
+    if (el.afterSpreadWrap) {
+      el.afterSpreadWrap.style.gap = `${spread.gap}px`;
+      const cards = el.afterSpreadWrap.querySelectorAll(".preview-page-card");
+      cards.forEach((card, index) => {
+        const dim = spread.items[index];
+        if (dim) {
+          card.style.width = `${dim.width}px`;
+          card.style.height = `${dim.height}px`;
+        }
+      });
+    }
+    if (resetScroll) {
+      stage.scrollLeft = 0;
+      stage.scrollTop = 0;
+    } else if (preserveCenter) {
+      const stageRect = stage.getBoundingClientRect();
+      const rect = el.previewCanvasWrap.getBoundingClientRect();
+      const deltaX = rect.left + centerX * rect.width - (stageRect.left + stage.clientWidth / 2);
+      const deltaY = rect.top + centerY * rect.height - (stageRect.top + stage.clientHeight / 2);
+      stage.scrollLeft += deltaX;
+      stage.scrollTop += deltaY;
+    }
+    updatePreviewZoomControls();
+    return;
+  }
+
   const size = state.previewPageSize;
-  if (!stage || !el.previewCanvasWrap || !(size.widthPt > 0) || !(size.heightPt > 0)) {
+  if (!(size.widthPt > 0) || !(size.heightPt > 0)) {
     updatePreviewZoomControls();
     return;
   }
@@ -1409,12 +1560,98 @@ function showPreviewResponse(res, item, pageInfo, { resetScroll = false } = {}) 
     renderedWidth: res.width,
     renderedHeight: res.height,
   });
+  state.previewAfterState = null;
   state.previewPageSize = size;
+  attachCleanOverlaysToTarget(el.previewCanvasWrap);
+  el.previewCanvasWrap.classList.remove("is-after-spread");
+  if (el.afterSpreadWrap) {
+    el.afterSpreadWrap.hidden = true;
+    el.afterSpreadWrap.replaceChildren();
+  }
+  el.previewImg.hidden = false;
   el.previewLoading.hidden = true;
   el.previewCanvasWrap.hidden = false;
   el.previewImg.src = res.dataUrl;
   applyPreviewLayout({ resetScroll, preserveCenter: !resetScroll });
   updateSplitOverlay(item, pageInfo);
+  updateCleanPageControls(item, pageInfo);
+  updatePreviewZoomControls();
+}
+
+function showAfterSpreadResponse(slotResponses, slotSpec, item, pageInfo, { resetScroll = false } = {}) {
+  attachCleanOverlaysToTarget(el.previewCanvasWrap);
+  const slotEntries = slotSpec.slots.map((slot, idx) => {
+    const res = slotResponses[idx];
+    const pageSize = resolvePreviewPageSize({
+      pageWidthPt: res.pageWidthPt,
+      pageHeightPt: res.pageHeightPt,
+      renderedWidth: res.width,
+      renderedHeight: res.height,
+    });
+    return {
+      ...slot,
+      pageSize,
+      bucket: DEFAULT_PREVIEW_RENDER_WIDTH,
+      baseKey: afterSlotBaseKey(item, pageInfo.pageNumber, slot.outputPageNumber),
+    };
+  });
+  const selectedOutputPage = selectedOutputPageFor(item, pageInfo);
+  state.previewAfterState = {
+    layout: slotSpec.layout,
+    slots: slotEntries,
+    selectedOutputPage,
+  };
+  state.previewPageSize = {
+    widthPt:
+      slotSpec.layout === "row"
+        ? slotEntries.reduce((sum, s) => sum + s.pageSize.widthPt, 0)
+        : Math.max(...slotEntries.map((s) => s.pageSize.widthPt)),
+    heightPt:
+      slotSpec.layout === "column"
+        ? slotEntries.reduce((sum, s) => sum + s.pageSize.heightPt, 0)
+        : Math.max(...slotEntries.map((s) => s.pageSize.heightPt)),
+    hasPhysicalSize: slotEntries.every((s) => s.pageSize.hasPhysicalSize),
+  };
+
+  const multi = slotEntries.length > 1;
+  const cards = slotEntries.map((slot, idx) => {
+    const res = slotResponses[idx];
+    const card = document.createElement("div");
+    card.className = "preview-page-card";
+    if (!multi) card.classList.add("is-single");
+    if (multi && slot.outputPageNumber === selectedOutputPage) {
+      card.classList.add("is-selected");
+    }
+    card.dataset.outputPage = String(slot.outputPageNumber);
+    card.dataset.side = slot.side;
+    card.setAttribute("role", multi ? "button" : "group");
+    card.setAttribute("aria-label", slot.label);
+    if (multi) card.setAttribute("aria-pressed", String(slot.outputPageNumber === selectedOutputPage));
+
+    const img = document.createElement("img");
+    img.src = res.dataUrl;
+    img.alt = `${slot.label} プレビュー`;
+    img.draggable = false;
+
+    const badge = document.createElement("span");
+    badge.className = "side-label tabular-num";
+    badge.textContent = slot.label;
+
+    card.append(img, badge);
+    return card;
+  });
+
+  el.previewLoading.hidden = true;
+  el.previewImg.hidden = true;
+  el.splitOverlay.hidden = true;
+  el.previewCanvasWrap.classList.add("is-after-spread");
+  if (el.afterSpreadWrap) {
+    el.afterSpreadWrap.classList.toggle("is-column", slotSpec.layout === "column");
+    el.afterSpreadWrap.replaceChildren(...cards);
+    el.afterSpreadWrap.hidden = false;
+  }
+  el.previewCanvasWrap.hidden = false;
+  applyPreviewLayout({ resetScroll, preserveCenter: !resetScroll });
   updateCleanPageControls(item, pageInfo);
   updatePreviewZoomControls();
 }
@@ -1445,11 +1682,92 @@ function applyHighResPreview(res, baseKey, bucket) {
   return true;
 }
 
+function applyAfterHighResResponses(responses, baseKey, bucket) {
+  if (state.previewBaseKey !== baseKey || !state.previewAfterState || el.previewCanvasWrap.hidden) {
+    return false;
+  }
+  let changed = false;
+  for (const res of responses) {
+    const slot = state.previewAfterState.slots.find((s) => s.outputPageNumber === res.pageNumber);
+    if (!slot || bucket < slot.bucket) continue;
+    const size = resolvePreviewPageSize({
+      pageWidthPt: res.pageWidthPt,
+      pageHeightPt: res.pageHeightPt,
+      renderedWidth: res.width,
+      renderedHeight: res.height,
+    });
+    if (size.widthPt > 0 && size.heightPt > 0) slot.pageSize = size;
+    const img = activeAfterCard(res.pageNumber)?.querySelector("img");
+    if (img) img.src = res.dataUrl;
+    slot.bucket = bucket;
+    changed = true;
+  }
+  if (changed) applyPreviewLayout({ preserveCenter: true });
+  return changed;
+}
+
 function schedulePreviewHighRes() {
   clearPreviewHighResTimer();
   if (!invoke || !state.previewBaseKey || el.previewCanvasWrap.hidden) return;
   const z = state.previewZoom;
   if (z.mode !== "manual") return;
+  const baseKey = state.previewBaseKey;
+  const ctx = state.previewContext;
+  if (!ctx) return;
+
+  if (ctx.effectiveMode === "after" && state.previewAfterState) {
+    const dpr = window.devicePixelRatio || 1;
+    const bucketGroups = new Map();
+    for (const slot of state.previewAfterState.slots) {
+      const needed = previewResolutionBucket({
+        pageWidthPt: slot.pageSize.widthPt,
+        zoomPercent: z.percent,
+        mode: z.mode,
+        devicePixelRatio: dpr,
+      });
+      if (needed <= slot.bucket) continue;
+      if (!bucketGroups.has(needed)) bucketGroups.set(needed, []);
+      bucketGroups.get(needed).push(slot);
+    }
+    if (bucketGroups.size === 0) return;
+
+    previewHighResTimer = setTimeout(async () => {
+      previewHighResTimer = null;
+      if (!invoke || state.previewBaseKey !== baseKey || el.previewCanvasWrap.hidden) return;
+      for (const [needed, slots] of bucketGroups.entries()) {
+        const ready = [];
+        const missing = [];
+        for (const slot of slots) {
+          const bucketKey = `${slot.baseKey}::w${needed}`;
+          if (state.previewCache.has(bucketKey)) {
+            ready.push(state.previewCache.get(bucketKey));
+          } else {
+            missing.push(slot);
+          }
+        }
+        if (ready.length > 0) applyAfterHighResResponses(ready, baseKey, needed);
+        if (missing.length === 0) continue;
+        try {
+          const fetched = await invoke("render_cleaned_pages_preview", {
+            path: ctx.path,
+            outputPageNumbers: missing.map((s) => s.outputPageNumber),
+            options: ctx.options,
+            pageOverrides: ctx.pageOverrides,
+            cleanOverrides: ctx.cleanOverrides,
+            maxWidth: needed,
+          });
+          missing.forEach((slot, idx) => {
+            if (fetched[idx]) state.previewCache.set(`${slot.baseKey}::w${needed}`, fetched[idx]);
+          });
+          applyAfterHighResResponses(fetched, baseKey, needed);
+        } catch (err) {
+          appendLog(`[プレビュー高解像度化失敗] ${ctx.path}: ${err}`, "error");
+        }
+      }
+    }, 180);
+    return;
+  }
+
   const needed = previewResolutionBucket({
     pageWidthPt: state.previewPageSize.widthPt,
     zoomPercent: z.percent,
@@ -1457,9 +1775,6 @@ function schedulePreviewHighRes() {
     devicePixelRatio: window.devicePixelRatio || 1,
   });
   if (needed <= state.previewRenderBucket) return;
-  const baseKey = state.previewBaseKey;
-  const ctx = state.previewContext;
-  if (!ctx) return;
 
   previewHighResTimer = setTimeout(async () => {
     previewHighResTimer = null;
@@ -1470,23 +1785,11 @@ function schedulePreviewHighRes() {
       return;
     }
     try {
-      let res;
-      if (ctx.effectiveMode === "after") {
-        res = await invoke("render_cleaned_page_preview", {
-          path: ctx.path,
-          outputPageNumber: ctx.outputPageNumber,
-          options: ctx.options,
-          pageOverrides: ctx.pageOverrides,
-          cleanOverrides: ctx.cleanOverrides,
-          maxWidth: needed,
-        });
-      } else {
-        res = await invoke("render_page_preview", {
-          path: ctx.path,
-          pageNumber: ctx.pageNumber,
-          maxWidth: needed,
-        });
-      }
+      const res = await invoke("render_page_preview", {
+        path: ctx.path,
+        pageNumber: ctx.pageNumber,
+        maxWidth: needed,
+      });
       state.previewCache.set(bucketKey, res);
       applyHighResPreview(res, baseKey, needed);
     } catch (err) {
@@ -1505,26 +1808,105 @@ async function loadCurrentPagePreview() {
 
   const requestSeq = ++previewRequestSeq;
   clearPreviewHighResTimer();
-  const outputPageNumber = selectedOutputPageFor(item, pageInfo);
+  const outputPages = outputPagesForInputPage(item.inspection, pageInfo.pageNumber);
+  const slotSpec = afterPreviewSlots(pageInfo, outputPages, state.options, {
+    effectiveRtl: getEffectiveRtl(item, state.options.directionMode),
+  });
   const modeAtRequest = state.previewMode;
-  const effectiveMode = modeAtRequest === "after" && outputPageNumber != null ? "after" : "before";
-  const baseKey =
-    effectiveMode === "after"
-      ? `${item.path}::${pageInfo.pageNumber}::after::${outputPageNumber}::${cleanPreviewSignature(item, outputPageNumber)}`
-      : `${item.path}::${pageInfo.pageNumber}::before`;
+  const effectiveMode =
+    modeAtRequest === "after" && slotSpec.slots.length > 0 ? "after" : "before";
   const initialBucket = DEFAULT_PREVIEW_RENDER_WIDTH;
-  const cacheKey = `${baseKey}::w${initialBucket}`;
   const requestContext = {
-    baseKey,
     path: item.path,
     pageNumber: pageInfo.pageNumber,
-    outputPageNumber,
     effectiveMode,
     options: structuredClone(state.options),
     pageOverrides: { ...item.overrides },
     cleanOverrides: toCleanBackendPayload(state.cleanControls, item.path),
   };
   el.previewEmpty.hidden = true;
+
+  if (effectiveMode === "after") {
+    const slotKeys = slotSpec.slots.map((slot) =>
+      afterSlotBaseKey(item, pageInfo.pageNumber, slot.outputPageNumber)
+    );
+    const baseKey = `${item.path}::${pageInfo.pageNumber}::after::${slotSpec.layout}::${slotKeys.join("|")}`;
+    requestContext.baseKey = baseKey;
+    const responses = new Array(slotSpec.slots.length);
+    const missing = [];
+    slotSpec.slots.forEach((slot, idx) => {
+      const ck = `${slotKeys[idx]}::w${initialBucket}`;
+      if (state.previewCache.has(ck)) {
+        responses[idx] = state.previewCache.get(ck);
+      } else {
+        missing.push({ idx, slot, cacheKey: ck });
+      }
+    });
+
+    if (missing.length === 0) {
+      state.previewBaseKey = baseKey;
+      state.previewContext = requestContext;
+      state.previewRenderBucket = initialBucket;
+      showAfterSpreadResponse(responses, slotSpec, item, pageInfo, { resetScroll: true });
+      finishPreviewPan();
+      schedulePreviewHighRes();
+      return;
+    }
+
+    state.previewBaseKey = null;
+    state.previewContext = null;
+    state.previewAfterState = null;
+    attachCleanOverlaysToTarget(el.previewCanvasWrap);
+    el.previewCanvasWrap.hidden = true;
+    el.previewLoading.hidden = false;
+    updateCleanBoxOverlay(null, null);
+    updatePreviewZoomControls();
+
+    const requestedPath = item.path;
+    const requestedPage = pageInfo.pageNumber;
+    try {
+      const fetched = await invoke("render_cleaned_pages_preview", {
+        path: requestContext.path,
+        outputPageNumbers: missing.map((m) => m.slot.outputPageNumber),
+        options: requestContext.options,
+        pageOverrides: requestContext.pageOverrides,
+        cleanOverrides: requestContext.cleanOverrides,
+        maxWidth: initialBucket,
+      });
+      missing.forEach((m, i) => {
+        if (fetched[i]) {
+          state.previewCache.set(m.cacheKey, fetched[i]);
+          responses[m.idx] = fetched[i];
+        }
+      });
+      if (
+        requestSeq === previewRequestSeq &&
+        state.selectedPath === requestedPath &&
+        state.currentPage === requestedPage &&
+        state.previewMode === modeAtRequest
+      ) {
+        state.previewBaseKey = baseKey;
+        state.previewContext = requestContext;
+        state.previewRenderBucket = initialBucket;
+        showAfterSpreadResponse(responses, slotSpec, item, pageInfo, { resetScroll: true });
+        finishPreviewPan();
+        schedulePreviewHighRes();
+      }
+    } catch (err) {
+      if (requestSeq === previewRequestSeq && state.selectedPath === requestedPath) {
+        el.previewLoading.hidden = true;
+        el.previewEmpty.hidden = false;
+        updateCleanBoxOverlay(null, null);
+        updatePreviewZoomControls();
+      }
+      appendLog(`[プレビュー失敗] ${item.name} P.${requestedPage}: ${err}`, "error");
+    }
+    return;
+  }
+
+  const baseKey = `${item.path}::${pageInfo.pageNumber}::before`;
+  const cacheKey = `${baseKey}::w${initialBucket}`;
+  requestContext.baseKey = baseKey;
 
   if (state.previewCache.has(cacheKey)) {
     state.previewBaseKey = baseKey;
@@ -1538,6 +1920,8 @@ async function loadCurrentPagePreview() {
 
   state.previewBaseKey = null;
   state.previewContext = null;
+  state.previewAfterState = null;
+  attachCleanOverlaysToTarget(el.previewCanvasWrap);
   el.previewCanvasWrap.hidden = true;
   el.previewLoading.hidden = false;
   updateCleanBoxOverlay(null, null);
@@ -1547,23 +1931,11 @@ async function loadCurrentPagePreview() {
   const requestedPage = pageInfo.pageNumber;
 
   try {
-    let res;
-    if (effectiveMode === "after") {
-      res = await invoke("render_cleaned_page_preview", {
-        path: requestContext.path,
-        outputPageNumber,
-        options: requestContext.options,
-        pageOverrides: requestContext.pageOverrides,
-        cleanOverrides: requestContext.cleanOverrides,
-        maxWidth: initialBucket,
-      });
-    } else {
-      res = await invoke("render_page_preview", {
-        path: requestContext.path,
-        pageNumber: requestContext.pageNumber,
-        maxWidth: initialBucket,
-      });
-    }
+    const res = await invoke("render_page_preview", {
+      path: requestContext.path,
+      pageNumber: requestContext.pageNumber,
+      maxWidth: initialBucket,
+    });
     state.previewCache.set(cacheKey, res);
     if (
       requestSeq === previewRequestSeq &&
@@ -2392,9 +2764,10 @@ function wireEvents() {
   );
 
   el.previewCanvasWrap?.addEventListener("pointerdown", (event) => {
+    previewPanMoved = false;
     if (event.button !== 0) return;
     if (!(state.previewZoom.handTool === true || state.previewZoom.spaceHeld === true)) return;
-    if (event.target instanceof Element && event.target.closest(".clean-box-handle")) return;
+    if (event.target instanceof Element && event.target.closest(".clean-box-handle, .dewarp-handle")) return;
     if (!el.previewScroll) return;
     event.preventDefault();
     previewPanState = {
@@ -2411,6 +2784,11 @@ function wireEvents() {
   el.previewCanvasWrap?.addEventListener("pointermove", (event) => {
     if (!previewPanState || event.pointerId !== previewPanState.pointerId) return;
     if (!el.previewScroll) return;
+    if (
+      Math.hypot(event.clientX - previewPanState.startX, event.clientY - previewPanState.startY) > 4
+    ) {
+      previewPanMoved = true;
+    }
     const next = panScrollOffset({
       startScrollLeft: previewPanState.startScrollLeft,
       startScrollTop: previewPanState.startScrollTop,
@@ -2485,7 +2863,29 @@ function wireEvents() {
       state.selectedOutputPages[`${ctx.item.path}::${ctx.pageInfo.pageNumber}`] = value;
     }
     updateCleanPageControls(ctx.item, ctx.pageInfo);
-    loadCurrentPagePreview();
+    const alreadyDisplayed =
+      state.previewMode === "after" &&
+      state.previewAfterState?.slots.some((slot) => slot.outputPageNumber === value);
+    if (!alreadyDisplayed) loadCurrentPagePreview();
+  });
+
+  el.afterSpreadWrap?.addEventListener("click", (event) => {
+    if (state.previewMode !== "after") return;
+    if (previewPanMoved) {
+      previewPanMoved = false;
+      return;
+    }
+    if (state.previewZoom.handTool === true || state.previewZoom.spaceHeld === true) return;
+    if (!(event.target instanceof Element)) return;
+    if (event.target.closest(".clean-box-handle, .dewarp-handle")) return;
+    const card = event.target.closest(".preview-page-card");
+    if (!card) return;
+    const value = Number(card.dataset.outputPage);
+    if (!Number.isInteger(value) || value < 1) return;
+    const ctx = selectedCleanContext();
+    if (!ctx || ctx.outputPage === value) return;
+    state.selectedOutputPages[`${ctx.item.path}::${ctx.pageInfo.pageNumber}`] = value;
+    updateCleanPageControls(ctx.item, ctx.pageInfo);
   });
 
   el.btnCleanRotateLeft?.addEventListener("click", () => {
@@ -2645,7 +3045,9 @@ function wireEvents() {
       const edge = handle.dataset.edge;
       if (!edge) return;
       const onMove = (ev) => {
-        const rect = el.previewImg.getBoundingClientRect();
+        const targetImg = activeCleanBoxTargetImg();
+        if (!targetImg) return;
+        const rect = targetImg.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) return;
         const nx = (ev.clientX - rect.left) / rect.width;
         const ny = (ev.clientY - rect.top) / rect.height;

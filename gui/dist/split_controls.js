@@ -134,3 +134,81 @@ export function overlayState(pageInfo, options = {}, { effectiveRtl = false } = 
     second: labels.second,
   };
 }
+
+const SINGLE_SIDE_LABEL = Object.freeze({
+  left: "左",
+  right: "右",
+  top: "上",
+  bottom: "下",
+});
+
+/**
+ * Spatial slots for After preview cards matching Before placement:
+ * - `split`: horizontal row (`left`, `right`; RTL swaps output numbers)
+ * - `split_tb`: vertical column (`top`, `bottom`; BTT swaps output numbers)
+ * - single-side / `keep`: one card
+ * - `drop` / empty: `{ layout: "none", slots: [] }` (caller falls back to Before)
+ */
+export function afterPreviewSlots(
+  pageInfo,
+  outputPages,
+  options = {},
+  { effectiveRtl = false } = {}
+) {
+  if (
+    !pageInfo ||
+    pageInfo.action === "drop" ||
+    !Array.isArray(outputPages) ||
+    outputPages.length === 0
+  ) {
+    return { layout: "none", slots: [] };
+  }
+  const action = pageInfo.action;
+  if (action === "split" && outputPages.length >= 2) {
+    const p0 = outputPages[0].outputPageNumber;
+    const p1 = outputPages[1].outputPageNumber;
+    if (effectiveRtl) {
+      return {
+        layout: "row",
+        slots: [
+          { outputPageNumber: p1, side: "left", label: `出力 ${p1}・左` },
+          { outputPageNumber: p0, side: "right", label: `出力 ${p0}・右` },
+        ],
+      };
+    }
+    return {
+      layout: "row",
+      slots: [
+        { outputPageNumber: p0, side: "left", label: `出力 ${p0}・左` },
+        { outputPageNumber: p1, side: "right", label: `出力 ${p1}・右` },
+      ],
+    };
+  }
+  if (action === "split_tb" && outputPages.length >= 2) {
+    const p0 = outputPages[0].outputPageNumber;
+    const p1 = outputPages[1].outputPageNumber;
+    if ((options?.verticalOrder ?? "ttb") === "btt") {
+      return {
+        layout: "column",
+        slots: [
+          { outputPageNumber: p1, side: "top", label: `出力 ${p1}・上` },
+          { outputPageNumber: p0, side: "bottom", label: `出力 ${p0}・下` },
+        ],
+      };
+    }
+    return {
+      layout: "column",
+      slots: [
+        { outputPageNumber: p0, side: "top", label: `出力 ${p0}・上` },
+        { outputPageNumber: p1, side: "bottom", label: `出力 ${p1}・下` },
+      ],
+    };
+  }
+  const p0 = outputPages[0].outputPageNumber;
+  const side = Object.prototype.hasOwnProperty.call(SINGLE_SIDE_LABEL, action) ? action : "single";
+  const label = side === "single" ? `出力 ${p0}` : `出力 ${p0}・${SINGLE_SIDE_LABEL[side]}`;
+  return {
+    layout: "single",
+    slots: [{ outputPageNumber: p0, side, label }],
+  };
+}

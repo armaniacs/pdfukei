@@ -350,16 +350,16 @@ fn compose_planned_page(
     Ok(())
 }
 
-/// Apply Layer 1 geometry composition to a single output page for previews
-/// without rewriting the other pages in the document.
-pub(crate) fn apply_layer1_preview_page(
+/// Apply Layer 1 geometry composition to selected output pages in one analysis
+/// pass without rewriting the other pages in the document.
+pub(crate) fn apply_layer1_preview_pages(
     doc: &mut Document,
     output_layout: &mut [OutputPageLayout],
-    idx: usize,
+    indices: &[usize],
     single_kept: &[bool],
     clean: &CleanOptions,
     resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
-) -> Result<Option<CleanSkipReason>> {
+) -> Result<Vec<Option<CleanSkipReason>>> {
     let ordered_page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
     if ordered_page_ids.len() != output_layout.len() {
         return Err(PdfukeiError::PdfStructure(format!(
@@ -368,11 +368,16 @@ pub(crate) fn apply_layer1_preview_page(
             output_layout.len()
         )));
     }
-    if idx >= output_layout.len() {
-        return Err(PdfukeiError::PageOutOfRange {
-            page: idx + 1,
-            total: output_layout.len(),
-        });
+    if indices.is_empty() {
+        return Ok(Vec::new());
+    }
+    for &idx in indices {
+        if idx >= output_layout.len() {
+            return Err(PdfukeiError::PageOutOfRange {
+                page: idx + 1,
+                total: output_layout.len(),
+            });
+        }
     }
     let full_box = NormalizedRect {
         x0: 0.0,
@@ -380,47 +385,76 @@ pub(crate) fn apply_layer1_preview_page(
         x1: 1.0,
         y1: 1.0,
     };
-    let page_id = ordered_page_ids[idx];
-    let layout = &output_layout[idx];
-    let out_num = layout.output_page_number;
-    let (w_disp, h_disp) = layout.crop_box.display_size(layout.rotation);
-    let ov = clean.page_overrides.get(&out_num);
-    let manual_box = ov.and_then(|o| o.content_box);
-    if ov.is_some_and(|o| o.no_clean) {
-        return Ok(Some(CleanSkipReason::UserOverride));
+    let mut results = vec![None; indices.len()];
+    let mut plans: Vec<PlannedPage> = output_layout
+        .iter()
+        .zip(ordered_page_ids.iter())
+        .enumerate()
+        .map(|(i, (layout, &page_id))| {
+            let (w_disp, h_disp) = layout.crop_box.display_size(layout.rotation);
+            PlannedPage {
+                page_id,
+                output_page_number: layout.output_page_number,
+                single_kept: single_kept.get(i).copied().unwrap_or(false),
+                orig_crop: layout.crop_box,
+                orig_rot: layout.rotation,
+                w_disp,
+                h_disp,
+                skipped: None,
+                skew_deg: 0.0,
+                content_box: full_box,
+            }
+        })
+        .collect();
+    let mut active_indices = Vec::new();
+    let mut need_render_indices = Vec::new();
+    for (pos, &idx) in indices.iter().enumerate() {
+        let page_id = ordered_page_ids[idx];
+        let out_num = output_layout[idx].output_page_number;
+        let ov = clean.page_overrides.get(&out_num);
+        let manual_box = ov.and_then(|o| o.content_box);
+        if ov.is_some_and(|o| o.no_clean) {
+            results[pos] = Some(CleanSkipReason::UserOverride);
+            continue;
+        }
+        if page_has_non_empty_annots(doc, page_id)? {
+            results[pos] = Some(CleanSkipReason::Annotations);
+            continue;
+        }
+        if page_has_non_default_user_unit(doc, page_id)? {
+            results[pos] = Some(CleanSkipReason::UserUnit);
+            continue;
+        }
+        if resolved_dewarp
+            .get(&out_num)
+            .is_some_and(|d| d.status == DewarpStatus::Applied)
+        {
+            continue;
+        }
+        plans[idx].content_box = manual_box.unwrap_or(full_box);
+        if clean.deskew || (clean.crop_border && manual_box.is_none()) {
+            need_render_indices.push(idx);
+        }
+        active_indices.push(idx);
     }
-    if page_has_non_empty_annots(doc, page_id)? {
-        return Ok(Some(CleanSkipReason::Annotations));
+    if active_indices.is_empty() {
+        return Ok(results);
     }
-    if page_has_non_default_user_unit(doc, page_id)? {
-        return Ok(Some(CleanSkipReason::UserUnit));
-    }
-    if resolved_dewarp
-        .get(&out_num)
-        .is_some_and(|d| d.status == DewarpStatus::Applied)
-    {
-        return Ok(None);
-    }
-    let mut plan = PlannedPage {
-        page_id,
-        output_page_number: out_num,
-        single_kept: single_kept.get(idx).copied().unwrap_or(false),
-        orig_crop: layout.crop_box,
-        orig_rot: layout.rotation,
-        w_disp,
-        h_disp,
-        skipped: None,
-        skew_deg: 0.0,
-        content_box: manual_box.unwrap_or(full_box),
-    };
-    if clean.deskew || (clean.crop_border && manual_box.is_none()) {
-        analyze_single_page_150dpi(doc, idx, &mut plan, clean)?;
+    if !need_render_indices.is_empty() {
+        analyze_pages_150dpi(doc, &need_render_indices, &mut plans, clean, None)?;
     }
     let unified_canvas =
         unified_target_size_for_layout(doc, output_layout, &ordered_page_ids, single_kept, clean)?;
-    let layout_mut = &mut output_layout[idx];
-    compose_planned_page(doc, layout_mut, &plan, unified_canvas, clean)?;
-    Ok(None)
+    for idx in active_indices {
+        compose_planned_page(
+            doc,
+            &mut output_layout[idx],
+            &plans[idx],
+            unified_canvas,
+            clean,
+        )?;
+    }
+    Ok(results)
 }
 
 fn check_compose_cancel(cancel: Option<&AtomicBool>) -> Result<()> {
@@ -464,34 +498,6 @@ fn analyze_pages_150dpi(
     }
 
     Ok(())
-}
-
-fn analyze_single_page_150dpi(
-    doc: &mut Document,
-    idx: usize,
-    plan: &mut PlannedPage,
-    clean: &CleanOptions,
-) -> Result<()> {
-    let mut pdf_bytes = Vec::new();
-    doc.save_to(&mut pdf_bytes).map_err(|e| {
-        PdfukeiError::VisualRender(format!(
-            "Failed to serialize split PDF for Layer 1 analysis: {e}"
-        ))
-    })?;
-    let pdf = Pdf::new(Arc::new(pdf_bytes)).map_err(|e| {
-        PdfukeiError::VisualRender(format!(
-            "Failed to parse split PDF with hayro for Layer 1 analysis: {e:?}"
-        ))
-    })?;
-    let pages = pdf.pages();
-    let cache = RenderCache::new();
-    let interpreter = InterpreterSettings::default();
-    let render_settings = RenderSettings::default();
-    let page = pages.get(idx).ok_or(PdfukeiError::PageOutOfRange {
-        page: idx + 1,
-        total: pages.len(),
-    })?;
-    analyze_rendered_page(page, plan, clean, &cache, &interpreter, &render_settings)
 }
 
 fn analyze_rendered_page<'a>(

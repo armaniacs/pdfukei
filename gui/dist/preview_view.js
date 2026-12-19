@@ -164,3 +164,100 @@ export function panScrollOffset({
     scrollTop: finiteOr(startScrollTop, 0) - (finiteOr(currentY, 0) - finiteOr(startY, 0)),
   };
 }
+
+export const PREVIEW_SPREAD_GAP_PX = 16;
+
+/** CSS pixel sizes for 1 or more After preview cards plus their bounding box. */
+export function computeSpreadLayout({
+  pages,
+  layout = "single",
+  zoomPercent = 100,
+  gap = PREVIEW_SPREAD_GAP_PX,
+} = {}) {
+  if (!Array.isArray(pages) || pages.length === 0) {
+    return { width: 0, height: 0, gap: 0, items: [] };
+  }
+  const items = pages.map((page) => pageCssSize(page?.widthPt, page?.heightPt, zoomPercent));
+  if (items.some((item) => !(item.width > 0) || !(item.height > 0))) {
+    return { width: 0, height: 0, gap: 0, items: [] };
+  }
+  if (items.length === 1 || layout === "single") {
+    return { width: items[0].width, height: items[0].height, gap: 0, items: [items[0]] };
+  }
+  const effectiveGap = Math.max(0, finiteOr(gap, PREVIEW_SPREAD_GAP_PX));
+  const totalGap = effectiveGap * (items.length - 1);
+  if (layout === "column") {
+    return {
+      width: Math.max(...items.map((item) => item.width)),
+      height: items.reduce((sum, item) => sum + item.height, 0) + totalGap,
+      gap: effectiveGap,
+      items,
+    };
+  }
+  return {
+    width: items.reduce((sum, item) => sum + item.width, 0) + totalGap,
+    height: Math.max(...items.map((item) => item.height)),
+    gap: effectiveGap,
+    items,
+  };
+}
+
+/** Fit 1 or more After preview cards into a viewport while deducting fixed CSS gaps. */
+export function computeSpreadFitScale({
+  viewportWidth,
+  viewportHeight,
+  pages,
+  layout = "single",
+  padding = 0,
+  gap = PREVIEW_SPREAD_GAP_PX,
+} = {}) {
+  const base = computeSpreadLayout({ pages, layout, zoomPercent: 100, gap });
+  if (base.items.length === 0) {
+    return { scale: 1, percent: 100, width: 0, height: 0, gap: 0, items: [] };
+  }
+  if (base.items.length === 1) {
+    const fit = computeFitScale({
+      viewportWidth,
+      viewportHeight,
+      pageWidthPt: pages[0].widthPt,
+      pageHeightPt: pages[0].heightPt,
+      padding,
+    });
+    return {
+      scale: fit.scale,
+      percent: fit.percent,
+      width: fit.width,
+      height: fit.height,
+      gap: 0,
+      items: [{ width: fit.width, height: fit.height }],
+    };
+  }
+  const pad = Math.max(0, finiteOr(padding, 0));
+  const availableWidth = finiteOr(viewportWidth, 0) - pad * 2;
+  const availableHeight = finiteOr(viewportHeight, 0) - pad * 2;
+  const totalGap = base.gap * (base.items.length - 1);
+  let scale;
+  if (layout === "column") {
+    const contentW = Math.max(...base.items.map((item) => item.width));
+    const contentH = base.items.reduce((sum, item) => sum + item.height, 0);
+    const netAvailH = availableHeight - totalGap;
+    if (!(availableWidth > 0) || !(netAvailH > 0)) {
+      return { scale: 1, percent: 100, ...base };
+    }
+    scale = Math.min(availableWidth / contentW, netAvailH / contentH);
+  } else {
+    const contentW = base.items.reduce((sum, item) => sum + item.width, 0);
+    const contentH = Math.max(...base.items.map((item) => item.height));
+    const netAvailW = availableWidth - totalGap;
+    if (!(netAvailW > 0) || !(availableHeight > 0)) {
+      return { scale: 1, percent: 100, ...base };
+    }
+    scale = Math.min(netAvailW / contentW, availableHeight / contentH);
+  }
+  const percent = scale * 100;
+  return {
+    scale,
+    percent,
+    ...computeSpreadLayout({ pages, layout, zoomPercent: percent, gap }),
+  };
+}
