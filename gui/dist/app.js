@@ -185,6 +185,11 @@ const el = {
   optCleanDespeckle: document.getElementById("opt-clean-despeckle"),
   optCleanWhitenStrength: document.getElementById("opt-clean-whiten-strength"),
   valCleanWhitenStrength: document.getElementById("val-clean-whiten-strength"),
+  optCleanDarkenInk: document.getElementById("opt-clean-darken-ink"),
+  optCleanInkStrength: document.getElementById("opt-clean-ink-strength"),
+  valCleanInkStrength: document.getElementById("val-clean-ink-strength"),
+  inkStrengthRow: document.getElementById("ink-strength-row"),
+  cleanAdvancedOptionsBadge: document.getElementById("clean-advanced-options-badge"),
   optCleanDpi: document.getElementById("opt-clean-dpi"),
 
   cleanPageControls: document.getElementById("clean-page-controls"),
@@ -355,7 +360,32 @@ function applyCleanOptionsToDom() {
   if (el.valCleanWhitenStrength) {
     el.valCleanWhitenStrength.textContent = Number(c.whitenStrength).toFixed(2);
   }
+  if (el.optCleanDarkenInk) el.optCleanDarkenInk.checked = c.darkenInk === true;
+  const inkEnabled = c.darkenInk === true;
+  if (el.optCleanInkStrength) {
+    el.optCleanInkStrength.value = String(c.inkStrength);
+    el.optCleanInkStrength.disabled = !inkEnabled;
+  }
+  if (el.inkStrengthRow) el.inkStrengthRow.classList.toggle("disabled", !inkEnabled);
+  if (el.valCleanInkStrength) {
+    el.valCleanInkStrength.textContent = Number(c.inkStrength).toFixed(2);
+  }
   if (el.optCleanDpi) el.optCleanDpi.value = String(c.cleanDpi);
+  if (el.cleanAdvancedOptionsBadge) {
+    const modified =
+      c.enabled !== DEFAULT_CLEAN_OPTIONS.enabled ||
+      c.autoRotate !== DEFAULT_CLEAN_OPTIONS.autoRotate ||
+      c.adaptiveGutter !== DEFAULT_CLEAN_OPTIONS.adaptiveGutter ||
+      c.marginMode !== DEFAULT_CLEAN_OPTIONS.marginMode ||
+      c.whiten !== DEFAULT_CLEAN_OPTIONS.whiten ||
+      Math.abs(c.whitenStrength - DEFAULT_CLEAN_OPTIONS.whitenStrength) > 1e-6 ||
+      c.darkenInk !== DEFAULT_CLEAN_OPTIONS.darkenInk ||
+      Math.abs(c.inkStrength - DEFAULT_CLEAN_OPTIONS.inkStrength) > 1e-6 ||
+      c.despeckle !== DEFAULT_CLEAN_OPTIONS.despeckle ||
+      c.cleanMode !== DEFAULT_CLEAN_OPTIONS.cleanMode ||
+      Math.abs(c.cleanDpi - DEFAULT_CLEAN_OPTIONS.cleanDpi) > 1e-6;
+    el.cleanAdvancedOptionsBadge.hidden = !modified;
+  }
 }
 
 function readCleanOptionsFromDom() {
@@ -366,6 +396,8 @@ function readCleanOptionsFromDom() {
     marginMode: el.optCleanMarginMode?.value || DEFAULT_CLEAN_OPTIONS.marginMode,
     whiten: el.optCleanWhiten?.checked === true,
     whitenStrength: Number(el.optCleanWhitenStrength?.value),
+    darkenInk: el.optCleanDarkenInk?.checked === true,
+    inkStrength: Number(el.optCleanInkStrength?.value),
     despeckle: el.optCleanDespeckle?.checked === true,
     cleanMode: el.optCleanMode?.value || DEFAULT_CLEAN_OPTIONS.cleanMode,
     cleanDpi: Number(el.optCleanDpi?.value),
@@ -1441,6 +1473,7 @@ function wireEvents() {
     el.optCleanMarginMode,
     el.optCleanMode,
     el.optCleanDespeckle,
+    el.optCleanDarkenInk,
   ]) {
     input?.addEventListener("change", onCleanOptionChange);
   }
@@ -1450,6 +1483,17 @@ function wireEvents() {
     if (el.valCleanWhitenStrength) {
       el.valCleanWhitenStrength.textContent = Number(
         state.options.clean.whitenStrength
+      ).toFixed(2);
+    }
+    persistSettings();
+    scheduleReinspect();
+  });
+
+  el.optCleanInkStrength?.addEventListener("input", () => {
+    state.options.clean = readCleanOptionsFromDom();
+    if (el.valCleanInkStrength) {
+      el.valCleanInkStrength.textContent = Number(
+        state.options.clean.inkStrength
       ).toFixed(2);
     }
     persistSettings();

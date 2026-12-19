@@ -9,6 +9,8 @@ export const DEFAULT_CLEAN_OPTIONS = Object.freeze({
   marginMode: "keep-size",
   whiten: false,
   whitenStrength: 0.5,
+  darkenInk: false,
+  inkStrength: 0.5,
   despeckle: false,
   cleanMode: "auto",
   cleanDpi: 300,
@@ -64,6 +66,14 @@ export function sanitizeCleanOptions(raw) {
       0.0,
       1.0,
       DEFAULT_CLEAN_OPTIONS.whitenStrength
+    ),
+    darkenInk:
+      typeof src.darkenInk === "boolean" ? src.darkenInk : DEFAULT_CLEAN_OPTIONS.darkenInk,
+    inkStrength: clampFinite(
+      src.inkStrength,
+      0.0,
+      1.0,
+      DEFAULT_CLEAN_OPTIONS.inkStrength
     ),
     despeckle:
       typeof src.despeckle === "boolean" ? src.despeckle : DEFAULT_CLEAN_OPTIONS.despeckle,

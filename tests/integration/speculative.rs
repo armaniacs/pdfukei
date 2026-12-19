@@ -192,6 +192,33 @@ fn oversized_single_result_is_returned_to_inflight_joiner_without_caching() {
 }
 
 #[test]
+fn key_changes_with_darken_ink_and_ink_strength() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("ink.pdf");
+    std::fs::write(&input, tiny_pdf_bytes()).unwrap();
+    let base = SplitOptions::default();
+    let base_key = SpeculativeKey::new(&input, &base, None).unwrap();
+
+    let mut darken = base.clone();
+    darken.clean.darken_ink = true;
+    let mut strength = base.clone();
+    strength.clean.darken_ink = true;
+    strength.clean.ink_strength = 0.9;
+    let mut strength_only = base.clone();
+    strength_only.clean.ink_strength = 0.9;
+
+    for changed in [&darken, &strength, &strength_only] {
+        let key = SpeculativeKey::new(&input, changed, None).unwrap();
+        assert_ne!(base_key.options_digest, key.options_digest);
+        assert_ne!(base_key.preview_digest, key.preview_digest);
+        assert_ne!(base_key, key, "stale ink cache entries must not be reused");
+    }
+    let darken_key = SpeculativeKey::new(&input, &darken, None).unwrap();
+    let strength_key = SpeculativeKey::new(&input, &strength, None).unwrap();
+    assert_ne!(darken_key.preview_digest, strength_key.preview_digest);
+}
+
+#[test]
 fn key_changes_with_options_page_overrides_and_mtime() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("exam.pdf");

@@ -366,6 +366,10 @@ export function cleanOptionsToCliArgs(clean) {
   if (typeof c.whitenStrength === "number" && Number.isFinite(c.whitenStrength) && c.whitenStrength !== 0.5) {
     args.push("--whiten-strength", String(c.whitenStrength));
   }
+  if (c.darkenInk) args.push("--darken-ink");
+  if (typeof c.inkStrength === "number" && Number.isFinite(c.inkStrength) && c.inkStrength !== 0.5) {
+    args.push("--ink-strength", String(c.inkStrength));
+  }
   if (c.despeckle) args.push("--despeckle");
   if (VALID_CLEAN_MODES.has(c.cleanMode) && c.cleanMode !== "auto") {
     args.push("--clean-mode", c.cleanMode);

@@ -156,6 +156,10 @@ struct GuiCleanOptions {
     #[serde(default = "default_whiten_strength")]
     whiten_strength: f64,
     #[serde(default)]
+    darken_ink: bool,
+    #[serde(default = "default_ink_strength")]
+    ink_strength: f64,
+    #[serde(default)]
     despeckle: bool,
     #[serde(default = "default_clean_mode")]
     clean_mode: String,
@@ -175,6 +179,10 @@ fn default_whiten_strength() -> f64 {
     0.5
 }
 
+fn default_ink_strength() -> f64 {
+    pdfukei::clean::DEFAULT_INK_STRENGTH
+}
+
 fn default_clean_mode() -> String {
     "auto".to_string()
 }
@@ -192,6 +200,8 @@ impl Default for GuiCleanOptions {
             margin_mode: default_margin_mode(),
             whiten: false,
             whiten_strength: default_whiten_strength(),
+            darken_ink: false,
+            ink_strength: default_ink_strength(),
             despeckle: false,
             clean_mode: default_clean_mode(),
             clean_dpi: default_clean_dpi(),
@@ -248,8 +258,8 @@ impl GuiCleanOptions {
             margin_mode,
             whiten: self.whiten,
             whiten_strength: self.whiten_strength,
-            darken_ink: false,
-            ink_strength: pdfukei::clean::DEFAULT_INK_STRENGTH,
+            darken_ink: self.darken_ink,
+            ink_strength: self.ink_strength,
             despeckle: self.despeckle,
             mode,
             dpi: self.clean_dpi,
@@ -3128,6 +3138,8 @@ mod tests {
             "marginMode": "a4",
             "whiten": true,
             "whitenStrength": 0.7,
+            "darkenInk": true,
+            "inkStrength": 0.8,
             "despeckle": true,
             "cleanMode": "mono",
             "cleanDpi": 200,
@@ -3147,6 +3159,8 @@ mod tests {
         assert_eq!(core.margin_mode, MarginMode::A4);
         assert!(core.whiten && core.despeckle);
         assert!((core.whiten_strength - 0.7).abs() < 1e-12);
+        assert!(core.darken_ink);
+        assert!((core.ink_strength - 0.8).abs() < 1e-12);
         assert_eq!(core.mode, CleanMode::Mono);
         assert_eq!(core.dpi, 200.0);
         assert_eq!(core.rotate_pages.get(&1), Some(&Rotation::Deg90));
@@ -3175,6 +3189,18 @@ mod tests {
             },
             GuiCleanOptions {
                 whiten_strength: f64::NAN,
+                ..base.clone()
+            },
+            GuiCleanOptions {
+                ink_strength: -0.1,
+                ..base.clone()
+            },
+            GuiCleanOptions {
+                ink_strength: 1.5,
+                ..base.clone()
+            },
+            GuiCleanOptions {
+                ink_strength: f64::NAN,
                 ..base.clone()
             },
             GuiCleanOptions {
@@ -3221,6 +3247,29 @@ mod tests {
             .page_overrides
             .insert(0, GuiCleanPageOverride::default());
         assert!(zero_page.to_core().is_err());
+    }
+
+    #[test]
+    fn gui_clean_options_ink_contrast_deserializes_defaults_and_overrides() {
+        let legacy: GuiCleanOptions = serde_json::from_value(serde_json::json!({
+            "enabled": true,
+            "whiten": true,
+            "whitenStrength": 0.6
+        }))
+        .expect("legacy JSON without ink contrast fields");
+        assert!(!legacy.darken_ink);
+        assert!((legacy.ink_strength - pdfukei::clean::DEFAULT_INK_STRENGTH).abs() < 1e-12);
+        assert!(legacy.whiten);
+        assert!((legacy.whiten_strength - 0.6).abs() < 1e-12);
+
+        let configured: GuiCleanOptions = serde_json::from_value(serde_json::json!({
+            "darkenInk": true,
+            "inkStrength": 0.25
+        }))
+        .expect("configured ink contrast fields");
+        let core = configured.to_core().expect("valid ink contrast options");
+        assert!(core.darken_ink);
+        assert!((core.ink_strength - 0.25).abs() < 1e-12);
     }
 
     #[test]
