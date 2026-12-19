@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 1ファイル処理の共通段階として `pipeline::split_pdf_file_with_ocr` / `resolve_rename_decision` / `resolve_output_path` / `suggest_metadata_for_pages` / `validate_output_target` / `commit_document` を追加し、CLI と GUI の分割・OCR・リネーム・埋め込み・保存処理を共有パイプラインへ寄せた
 
 ### Fixed
+- `--whiten` と `--darken-ink` 併用時の文字濃化を単一照明正規化パスに統合し、紙地を保護したまま広域パワーガンマ＋`[210..236]` のソフト減衰テールと暗側専用 3×3 USM で明朝体の細画・ルビの白飛び（カスレ）を解消した。小凡例・色マーク向けの彩度減衰ゲートで高彩度の小要素を保持し、紙地テール限定の白地化と高輝度有彩色保護で暖色紙地・高輝度黄色・薄い裏写りの階調を維持する。Layer 2 の JPEG 再エンコード品質を 85 から 92 へ引き上げ、細画周辺のモスキートノイズを低減した
 - Layer 2 の `auto` 色判定しきい値を 0.1% から 0.05% に下げ、地図の赤線などページの一部にしかない色要素もグレースケール化されずカラーで保持するようにした
 
 ## [0.9.8] - 2026-12-17

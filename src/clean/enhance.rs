@@ -59,8 +59,18 @@ const INK_BLACK_POINT_CAP: f64 = 160.0;
 const INK_BLACK_POINT_FLOOR: f64 = 32.0;
 /// Black point at which the correction reaches full strength.
 const INK_BLACK_POINT_FULL: f64 = 128.0;
-/// Shadow knee above the black point; the tone curve is identity beyond it.
-const INK_KNEE_WIDTH: f64 = 48.0;
+/// Paper floor above which the ink gamma curve is not applied.
+const INK_PAPER_FLOOR: f64 = 236.0;
+/// Start of the soft attenuation tail in normalized luminance.
+const INK_SOFT_TAIL_START: f64 = 210.0;
+/// Maximum power-gamma exponent used by the broad ink tone curve.
+const INK_GAMMA_MAX: f64 = 5.0;
+/// Radius of the dark-side 3x3 unsharp mask box mean.
+const INK_USM_RADIUS: usize = 1;
+/// Strength of the dark-side 3x3 unsharp mask.
+const INK_USM_ALPHA: f64 = 0.9;
+/// Local valley threshold below which the unsharp mask does nothing.
+const INK_USM_NOISE_FLOOR: f64 = 10.0;
 
 /// Result of one page's ink-contrast pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -391,26 +401,27 @@ fn apply_layer2_pages(
             } else {
                 None
             };
-        if clean.whiten {
-            if let Some(map) = &protection {
-                whiten_rgb_in_place_with_protection(
-                    &mut rgb,
-                    width as usize,
-                    height as usize,
-                    clean.whiten_strength,
-                    map,
-                );
-            } else {
-                whiten_rgb_in_place(
-                    &mut rgb,
-                    width as usize,
-                    height as usize,
-                    clean.whiten_strength,
-                );
-            }
-        }
         let ink_outcome = if clean.darken_ink {
-            Some(if let Some(map) = &protection {
+            Some(if clean.whiten {
+                if let Some(map) = &protection {
+                    whiten_and_darken_ink_rgb_in_place_with_protection(
+                        &mut rgb,
+                        width as usize,
+                        height as usize,
+                        clean.whiten_strength,
+                        clean.ink_strength,
+                        map,
+                    )
+                } else {
+                    whiten_and_darken_ink_rgb_in_place(
+                        &mut rgb,
+                        width as usize,
+                        height as usize,
+                        clean.whiten_strength,
+                        clean.ink_strength,
+                    )
+                }
+            } else if let Some(map) = &protection {
                 darken_ink_rgb_in_place_with_protection(
                     &mut rgb,
                     width as usize,
@@ -427,6 +438,24 @@ fn apply_layer2_pages(
                 )
             })
         } else {
+            if clean.whiten {
+                if let Some(map) = &protection {
+                    whiten_rgb_in_place_with_protection(
+                        &mut rgb,
+                        width as usize,
+                        height as usize,
+                        clean.whiten_strength,
+                        map,
+                    );
+                } else {
+                    whiten_rgb_in_place(
+                        &mut rgb,
+                        width as usize,
+                        height as usize,
+                        clean.whiten_strength,
+                    );
+                }
+            }
             None
         };
         if clean.despeckle {
@@ -906,26 +935,86 @@ fn ink_correction_trust(black_point: f64) -> f64 {
 
 /// Ink contrast tone curve in illumination-normalized luminance space.
 ///
-/// Pulls `black_point` toward 0 by `strength` (faded by [`ink_correction_trust`]),
-/// pins 0 and 255, and is identity at or above the shadow knee so midtones and
-/// paper are untouched. Monotone for every input.
+/// Broad power gamma built from the estimated `black_point` and `strength`,
+/// with a smooth attenuation tail in `[INK_SOFT_TAIL_START, INK_PAPER_FLOOR]`
+/// so midtones darken uniformly while the paper floor stays untouched. Pins
+/// `0` and `255`, is identity at zero strength or `black_point <= 32`, and is
+/// monotone non-decreasing for every input.
 pub(crate) fn ink_tone_curve(y: f64, black_point: f64, strength: f64) -> f64 {
     let y = y.clamp(0.0, 255.0);
     let black_point = black_point.clamp(0.0, 255.0);
     let amount = (strength.clamp(0.0, 1.0) * ink_correction_trust(black_point)).clamp(0.0, 1.0);
-    if amount <= 0.0 || black_point <= 0.0 {
+    if amount <= 0.0 || black_point <= 0.0 || black_point >= INK_PAPER_FLOOR {
         return y;
     }
-    let target_black = black_point * (1.0 - amount);
-    let knee = (black_point + INK_KNEE_WIDTH).min(255.0);
-    if y >= knee {
+    let target_black = (black_point * (1.0 - amount)).max(1.0);
+    let gamma = ((target_black / INK_PAPER_FLOOR).ln() / (black_point / INK_PAPER_FLOOR).ln())
+        .clamp(1.0, INK_GAMMA_MAX);
+    if gamma <= 1.0 || y >= INK_PAPER_FLOOR {
         return y;
     }
-    if y <= black_point {
-        return (y * target_black / black_point).clamp(0.0, 255.0);
+    let yg = INK_PAPER_FLOOR * (y / INK_PAPER_FLOOR).powf(gamma);
+    let t = ((y - INK_SOFT_TAIL_START) / (INK_PAPER_FLOOR - INK_SOFT_TAIL_START)).clamp(0.0, 1.0);
+    let w = 1.0 - t * t * (3.0 - 2.0 * t);
+    (y + (yg - y) * w).clamp(0.0, 255.0)
+}
+
+/// Chroma-dependent ink weight: neutral ink gets full effect, saturated marks
+/// (small legends, color glyphs) are attenuated to 15% so hue and lightness
+/// stay close to the original.
+fn chroma_ink_weight(r: f64, g: f64, b: f64) -> f64 {
+    let chroma = r.max(g).max(b) - r.min(g).min(b);
+    ((56.0 - chroma) / 36.0).clamp(0.15, 1.0)
+}
+
+/// Separable box mean over a `width x height` f32 buffer with clamped edges.
+/// Uses per-row prefix sums plus a vertical sliding window so total work is
+/// `O(W * H)` and only one output buffer is allocated.
+fn box_mean_separable_f32(src: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
+    if width == 0 || height == 0 || src.len() < width.saturating_mul(height) {
+        return Vec::new();
     }
-    let t = (y - black_point) / (knee - black_point).max(1e-6);
-    (target_black + t * (knee - target_black)).clamp(0.0, 255.0)
+    let n = width * height;
+    let mut out = vec![0.0f32; n];
+    let mut prefix = vec![0.0f64; width + 1];
+    for y in 0..height {
+        let row = &src[y * width..(y + 1) * width];
+        prefix[0] = 0.0;
+        for x in 0..width {
+            prefix[x + 1] = prefix[x] + f64::from(row[x]);
+        }
+        for x in 0..width {
+            let x0 = x.saturating_sub(radius);
+            let x1 = (x + radius).min(width - 1);
+            let sum = prefix[x1 + 1] - prefix[x0];
+            out[y * width + x] = (sum / (x1 - x0 + 1) as f64) as f32;
+        }
+    }
+    let mut column = vec![0.0f32; height];
+    for x in 0..width {
+        for y in 0..height {
+            column[y] = out[y * width + x];
+        }
+        let mut window = 0.0f64;
+        for &v in &column[..=radius.min(height - 1)] {
+            window += f64::from(v);
+        }
+        for y in 0..height {
+            if y > 0 {
+                if y > radius {
+                    window -= f64::from(column[y - radius - 1]);
+                }
+                let add = y + radius;
+                if add < height {
+                    window += f64::from(column[add]);
+                }
+            }
+            let y0 = y.saturating_sub(radius);
+            let y1 = (y + radius).min(height - 1);
+            out[y * width + x] = (window / (y1 - y0 + 1) as f64) as f32;
+        }
+    }
+    out
 }
 
 /// Minimum fraction of bright, low-chroma pixels required to trust the page
@@ -1037,7 +1126,7 @@ pub(crate) fn darken_ink_rgb_in_place(
     height: usize,
     strength: f64,
 ) -> InkContrastOutcome {
-    darken_ink_rgb_impl(rgb, width, height, strength, None)
+    darken_ink_rgb_impl(rgb, width, height, false, 0.0, strength, None)
 }
 
 /// Apply the opt-in ink contrast curve in place with continuous figure protection:
@@ -1050,14 +1139,56 @@ pub(crate) fn darken_ink_rgb_in_place_with_protection(
     strength: f64,
     protection: &FigureProtectionMap,
 ) -> InkContrastOutcome {
-    darken_ink_rgb_impl(rgb, width, height, strength, Some(protection))
+    darken_ink_rgb_impl(rgb, width, height, false, 0.0, strength, Some(protection))
+}
+
+/// Unified single-pass whiten + darken-ink correction (no figure protection).
+pub(crate) fn whiten_and_darken_ink_rgb_in_place(
+    rgb: &mut [u8],
+    width: usize,
+    height: usize,
+    whiten_strength: f64,
+    ink_strength: f64,
+) -> InkContrastOutcome {
+    darken_ink_rgb_impl(
+        rgb,
+        width,
+        height,
+        true,
+        whiten_strength,
+        ink_strength,
+        None,
+    )
+}
+
+/// Unified single-pass whiten + darken-ink correction with continuous figure
+/// protection (`W1` blend) and the small-color chroma attenuation gate.
+pub(crate) fn whiten_and_darken_ink_rgb_in_place_with_protection(
+    rgb: &mut [u8],
+    width: usize,
+    height: usize,
+    whiten_strength: f64,
+    ink_strength: f64,
+    protection: &FigureProtectionMap,
+) -> InkContrastOutcome {
+    darken_ink_rgb_impl(
+        rgb,
+        width,
+        height,
+        true,
+        whiten_strength,
+        ink_strength,
+        Some(protection),
+    )
 }
 
 fn darken_ink_rgb_impl(
     rgb: &mut [u8],
     width: usize,
     height: usize,
-    strength: f64,
+    whiten_requested: bool,
+    whiten_strength: f64,
+    ink_strength: f64,
     protection: Option<&FigureProtectionMap>,
 ) -> InkContrastOutcome {
     let no_op = InkContrastOutcome {
@@ -1070,7 +1201,22 @@ fn darken_ink_rgb_impl(
     let (background, w8, h8) = estimate_illumination_map(rgb, width, height);
     let active_map = protection.filter(|m| !m.is_empty());
 
-    let black_point = if let Some(prot) = protection {
+    // Single illumination-normalized luminance pass shared by black-point
+    // estimation, the dark-side 3x3 USM, gamma, and paper-tail whitening.
+    let mut y_norm = vec![0.0f32; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let i = y * width + x;
+            let idx = i * 3;
+            let luma = 0.299 * f64::from(rgb[idx])
+                + 0.587 * f64::from(rgb[idx + 1])
+                + 0.114 * f64::from(rgb[idx + 2]);
+            let bg = sample_bilinear(&background, w8, h8, x, y).max(32.0);
+            y_norm[i] = (luma * 255.0 / bg).min(255.0) as f32;
+        }
+    }
+
+    let black_point = if protection.is_some() {
         let mut hist_unprot_np = [0u64; 256];
         let mut unprot_total = 0u64;
         let mut unprot_np = 0u64;
@@ -1080,69 +1226,101 @@ fn darken_ink_rgb_impl(
                 if p >= 0.5 {
                     continue;
                 }
-                let idx = (y * width + x) * 3;
-                let luma = 0.299 * f64::from(rgb[idx])
-                    + 0.587 * f64::from(rgb[idx + 1])
-                    + 0.114 * f64::from(rgb[idx + 2]);
-                let bg = sample_bilinear(&background, w8, h8, x, y).max(32.0);
-                let normalized = (luma * 255.0 / bg).clamp(0.0, 255.0);
+                let normalized = f64::from(y_norm[y * width + x]);
                 unprot_total += 1;
                 if normalized < INK_PAPER_CUTOFF_LUMA {
-                    hist_unprot_np[normalized.round() as usize] += 1;
+                    hist_unprot_np[normalized.round().clamp(0.0, 255.0) as usize] += 1;
                     unprot_np += 1;
                 }
             }
         }
-        let _ = prot;
-        let Some(bp) = estimate_protected_ink_black_point(&hist_unprot_np, unprot_total, unprot_np)
-        else {
-            return no_op;
-        };
-        bp
+        estimate_protected_ink_black_point(&hist_unprot_np, unprot_total, unprot_np)
     } else {
         let mut hist = [0u64; 256];
-        for y in 0..height {
-            for x in 0..width {
-                let idx = (y * width + x) * 3;
-                let luma = 0.299 * f64::from(rgb[idx])
-                    + 0.587 * f64::from(rgb[idx + 1])
-                    + 0.114 * f64::from(rgb[idx + 2]);
-                let bg = sample_bilinear(&background, w8, h8, x, y).max(32.0);
-                let normalized = (luma * 255.0 / bg).clamp(0.0, 255.0);
-                hist[normalized.round() as usize] += 1;
-            }
+        for &normalized in &y_norm {
+            hist[f64::from(normalized).round().clamp(0.0, 255.0) as usize] += 1;
         }
-        estimate_ink_black_point(&hist)
+        Some(estimate_ink_black_point(&hist))
+    };
+    let Some(black_point) = black_point else {
+        if whiten_requested {
+            whiten_rgb_impl(rgb, width, height, whiten_strength, protection);
+        }
+        return no_op;
     };
 
-    let amount = strength.clamp(0.0, 1.0) * ink_correction_trust(f64::from(black_point));
+    let amount = ink_strength.clamp(0.0, 1.0) * ink_correction_trust(f64::from(black_point));
     if amount <= 0.0 {
+        if whiten_requested {
+            whiten_rgb_impl(rgb, width, height, whiten_strength, protection);
+        }
         return InkContrastOutcome {
             black_point,
             applied: false,
         };
     }
 
+    let do_whiten = whiten_requested
+        && paper_candidate_fraction(rgb, width, height) >= MIN_PAPER_CANDIDATE_FRACTION;
+    let white_point = 252.0 - 10.0 * whiten_strength.clamp(0.0, 1.0);
+    let local_mean = box_mean_separable_f32(&y_norm, width, height, INK_USM_RADIUS);
+
     for y in 0..height {
         for x in 0..width {
-            let weight = active_map.map_or(1.0, |m| {
-                1.0 - f64::from(m.sample_bilinear(x, y, width, height))
-            });
-            if weight <= 0.0 {
-                continue;
-            }
-            let idx = (y * width + x) * 3;
+            let i = y * width + x;
+            let idx = i * 3;
             let r = f64::from(rgb[idx]);
             let g = f64::from(rgb[idx + 1]);
             let b = f64::from(rgb[idx + 2]);
             let luma = 0.299 * r + 0.587 * g + 0.114 * b;
-            let bg = sample_bilinear(&background, w8, h8, x, y).max(32.0);
-            let normalized = (luma * 255.0 / bg).clamp(0.0, 255.0);
-            let corrected = ink_tone_curve(normalized, f64::from(black_point), strength);
-            let delta = (corrected - luma) * weight;
-            rgb[idx] = clamp_u8(r + delta);
-            rgb[idx + 1] = clamp_u8(g + delta);
-            rgb[idx + 2] = clamp_u8(b + delta);
+            let chroma = r.max(g).max(b) - r.min(g).min(b);
+            let ink_weight = chroma_ink_weight(r, g, b);
+            let yn = f64::from(y_norm[i]);
+            let valley = (f64::from(local_mean[i]) - yn - INK_USM_NOISE_FLOOR).max(0.0);
+            let y_pre = (yn - INK_USM_ALPHA * amount * ink_weight * valley).max(0.0);
+            let y_out = if y_pre <= INK_PAPER_FLOOR {
+                let y_ink = ink_tone_curve(y_pre, f64::from(black_point), ink_strength);
+                yn + (y_ink - yn) * ink_weight
+            } else if do_whiten {
+                let t_w = ((y_pre - INK_PAPER_FLOOR) / (white_point - INK_PAPER_FLOOR).max(1e-6))
+                    .clamp(0.0, 1.0);
+                let s_w = t_w * t_w * (3.0 - 2.0 * t_w);
+                INK_PAPER_FLOOR + s_w * (255.0 - INK_PAPER_FLOOR)
+            } else {
+                y_pre
+            };
+
+            // High-luma chromatic guard: neutral paper is pushed to pure white
+            // while bright colored graphics (e.g. high-luma yellow) keep chroma.
+            let gate = ((40.0 - chroma) / 24.0).clamp(0.0, 1.0);
+            let t = ((y_out - 238.0) / 17.0).clamp(0.0, 1.0) * gate;
+            let (tr, tg, tb) = if luma < 1e-6 || (r == g && g == b) {
+                (y_out, y_out, y_out)
+            } else {
+                let scale = y_out / luma;
+                let rn = r * scale;
+                let gn = g * scale;
+                let bn = b * scale;
+                (
+                    rn * (1.0 - t) + y_out * t,
+                    gn * (1.0 - t) + y_out * t,
+                    bn * (1.0 - t) + y_out * t,
+                )
+            };
+
+            let (out_r, out_g, out_b) = if let Some(map) = active_map {
+                let p = f64::from(map.sample_bilinear(x, y, width, height));
+                (
+                    r * p + tr * (1.0 - p),
+                    g * p + tg * (1.0 - p),
+                    b * p + tb * (1.0 - p),
+                )
+            } else {
+                (tr, tg, tb)
+            };
+            rgb[idx] = clamp_u8(out_r);
+            rgb[idx + 1] = clamp_u8(out_g);
+            rgb[idx + 2] = clamp_u8(out_b);
         }
     }
     InkContrastOutcome {
@@ -2361,5 +2539,220 @@ mod tests {
         let outcome = darken_ink_rgb_in_place_with_protection(&mut d_buf, w, h, 1.0, &full);
         assert!(!outcome.applied);
         assert_eq!(d_buf, orig);
+    }
+
+    #[test]
+    fn ink_tone_curve_broad_gamma_soft_tail_and_knee_comparison() {
+        // Pinned constants.
+        assert_eq!(INK_PAPER_FLOOR, 236.0);
+        assert_eq!(INK_SOFT_TAIL_START, 210.0);
+        assert_eq!(INK_GAMMA_MAX, 5.0);
+
+        // Endpoints and identity conditions.
+        assert_eq!(ink_tone_curve(0.0, 120.0, 0.8), 0.0);
+        assert_eq!(ink_tone_curve(255.0, 120.0, 0.8), 255.0);
+        for y in 0..=255 {
+            let yf = f64::from(y);
+            assert_eq!(ink_tone_curve(yf, 120.0, 0.0), yf);
+            for bp in [0.0, 20.0, 32.0] {
+                assert_eq!(ink_tone_curve(yf, bp, 1.0), yf);
+            }
+        }
+
+        // Monotone non-decreasing over the whole range.
+        let mut prev = ink_tone_curve(0.0, 120.0, 0.8);
+        for y in 1..=255 {
+            let v = ink_tone_curve(f64::from(y), 120.0, 0.8);
+            assert!(v >= prev - 1e-9, "curve dropped at y={y}: {v} < {prev}");
+            prev = v;
+        }
+
+        // Old knee model for comparison.
+        let old_knee = |y: f64| -> f64 {
+            let amount = (0.8 * ink_correction_trust(120.0)).clamp(0.0, 1.0);
+            let target = 120.0 * (1.0 - amount);
+            let knee = (120.0_f64 + 48.0).min(255.0);
+            if y >= knee {
+                y
+            } else if y <= 120.0 {
+                (y * target / 120.0).clamp(0.0, 255.0)
+            } else {
+                let t = (y - 120.0) / (knee - 120.0);
+                (target + t * (knee - target)).clamp(0.0, 255.0)
+            }
+        };
+        let mut new_sum = 0.0;
+        let mut old_sum = 0.0;
+        for y in 155..=230 {
+            let yf = f64::from(y);
+            new_sum += ink_tone_curve(yf, 120.0, 0.8);
+            old_sum += old_knee(yf);
+        }
+        assert!(
+            new_sum < old_sum - 20.0 * 76.0,
+            "broad gamma must clearly darken the 155..230 band versus the old knee: new={new_sum} old={old_sum}"
+        );
+
+        // Soft attenuation tail [210..236]: effect fades to zero at the floor.
+        assert_eq!(ink_tone_curve(INK_PAPER_FLOOR, 120.0, 0.8), INK_PAPER_FLOOR);
+        for y in [236.0, 240.0, 255.0] {
+            assert_eq!(ink_tone_curve(y, 120.0, 0.8), y);
+        }
+        let d210 = 210.0 - ink_tone_curve(210.0, 120.0, 0.8);
+        let d220 = 220.0 - ink_tone_curve(220.0, 120.0, 0.8);
+        let d230 = 230.0 - ink_tone_curve(230.0, 120.0, 0.8);
+        assert!(
+            d210 > d220 && d220 > d230 && d230 > 0.0,
+            "soft tail must decay monotonically: d210={d210} d220={d220} d230={d230}"
+        );
+    }
+
+    #[test]
+    fn box_mean_separable_f32_matches_naive_reference_and_handles_boundaries() {
+        fn naive_box_mean(src: &[f32], w: usize, h: usize, radius: usize) -> Vec<f32> {
+            let mut out = vec![0.0f32; w * h];
+            for y in 0..h {
+                for x in 0..w {
+                    let y0 = y.saturating_sub(radius);
+                    let y1 = (y + radius).min(h - 1);
+                    let x0 = x.saturating_sub(radius);
+                    let x1 = (x + radius).min(w - 1);
+                    let mut sum = 0.0f64;
+                    let mut count = 0usize;
+                    for yy in y0..=y1 {
+                        for xx in x0..=x1 {
+                            sum += f64::from(src[yy * w + xx]);
+                            count += 1;
+                        }
+                    }
+                    out[y * w + x] = (sum / count as f64) as f32;
+                }
+            }
+            out
+        }
+
+        let (w, h) = (13usize, 9usize);
+        let mut src = vec![0.0f32; w * h];
+        let mut x = 0x1234_5678_9abc_def0u64;
+        for v in &mut src {
+            x = x
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            *v = ((x >> 33) % 1000) as f32 / 3.0;
+        }
+        let actual = box_mean_separable_f32(&src, w, h, 1);
+        let expected = naive_box_mean(&src, w, h, 1);
+        assert_eq!(actual.len(), expected.len());
+        for (i, (&a, &e)) in actual.iter().zip(expected.iter()).enumerate() {
+            assert!(
+                (a - e).abs() < 1e-4,
+                "box mean mismatch at {i}: actual={a} expected={e}"
+            );
+        }
+
+        for (bw, bh) in [(1usize, 1usize), (1, 9), (9, 1)] {
+            let small: Vec<f32> = (0..bw * bh).map(|i| i as f32 * 1.5).collect();
+            let a = box_mean_separable_f32(&small, bw, bh, 1);
+            let e = naive_box_mean(&small, bw, bh, 1);
+            assert_eq!(a.len(), e.len());
+            for i in 0..a.len() {
+                assert!((a[i] - e[i]).abs() < 1e-4, "boundary mismatch at {i}");
+            }
+        }
+        assert!(box_mean_separable_f32(&[], 0, 0, 1).is_empty());
+    }
+
+    #[test]
+    fn chroma_ink_weight_preserves_neutral_ink_and_suppresses_saturated_marks() {
+        assert_eq!(chroma_ink_weight(200.0, 200.0, 200.0), 1.0);
+        assert_eq!(chroma_ink_weight(200.0, 185.0, 180.0), 1.0);
+        let mid = chroma_ink_weight(200.0, 170.0, 170.0);
+        assert!((mid - 26.0 / 36.0).abs() < 1e-9);
+        assert!((chroma_ink_weight(240.0, 150.0, 60.0) - 0.15).abs() < 1e-9);
+        assert!((chroma_ink_weight(70.0, 140.0, 225.0) - 0.15).abs() < 1e-9);
+    }
+
+    #[test]
+    fn integrated_whiten_darken_is_gray_exact_and_falls_back_for_dark_pages() {
+        let (w, h) = (240usize, 320usize);
+        let mut gray = synthetic_scan(w, h, [245, 245, 245], [140, 140, 140]);
+        let outcome = whiten_and_darken_ink_rgb_in_place(&mut gray, w, h, 0.5, 0.8);
+        assert!(outcome.applied);
+        for px in gray.as_chunks::<3>().0 {
+            assert_eq!(px[0], px[1], "gray input must stay exact gray");
+            assert_eq!(px[1], px[2], "gray input must stay exact gray");
+        }
+
+        let original = synthetic_scan(w, h, [255, 255, 255], [20, 20, 20]);
+        let mut expected = original.clone();
+        whiten_rgb_in_place(&mut expected, w, h, 0.5);
+        let mut actual = original;
+        let outcome = whiten_and_darken_ink_rgb_in_place(&mut actual, w, h, 0.5, 0.8);
+        assert!(!outcome.applied);
+        assert!(outcome.black_point <= 32);
+        assert_eq!(
+            actual, expected,
+            "dark pages must fall back to legacy whitening when --whiten is on"
+        );
+    }
+
+    #[test]
+    fn integrated_whiten_darken_skips_fully_protected_photo() {
+        let (w, h) = (100usize, 80usize);
+        let original = synthetic_scan(w, h, [228, 228, 228], [140, 140, 140]);
+        let full = FigureProtectionMap::from_grid(1, 1, vec![1.0]);
+        let mut rgb = original.clone();
+        let outcome =
+            whiten_and_darken_ink_rgb_in_place_with_protection(&mut rgb, w, h, 0.5, 1.0, &full);
+        assert!(!outcome.applied);
+        assert_eq!(rgb, original, "fully protected photo must be untouched");
+    }
+
+    #[test]
+    fn integrated_whiten_darken_chroma_gate_keeps_color_and_darkens_gray() {
+        let (w, h) = (160usize, 120usize);
+        let mut rgb = synthetic_scan(w, h, [245, 245, 245], [140, 140, 140]);
+        for y in 8..22 {
+            for x in 40..54 {
+                let idx = (y * w + x) * 3;
+                rgb[idx..idx + 3].copy_from_slice(&[240, 150, 60]);
+            }
+        }
+        let orig_luma = 0.299 * 240.0 + 0.587 * 150.0 + 0.114 * 60.0;
+        let outcome = whiten_and_darken_ink_rgb_in_place(&mut rgb, w, h, 0.5, 0.8);
+        assert!(outcome.applied);
+
+        let gray_idx = (w + 10) * 3;
+        let gray_luma = pixel_luma(&rgb, gray_idx);
+        assert!(gray_luma <= 100.0, "gray ink must darken, got {gray_luma}");
+
+        let mut sum = [0.0f64; 3];
+        let mut n = 0.0f64;
+        for y in 10..20 {
+            for x in 42..52 {
+                let idx = (y * w + x) * 3;
+                for c in 0..3 {
+                    sum[c] += f64::from(rgb[idx + c]);
+                }
+                n += 1.0;
+            }
+        }
+        let (r, g, b) = (sum[0] / n, sum[1] / n, sum[2] / n);
+        let after_luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        let before_hue = hue_deg(240.0, 150.0, 60.0);
+        let after_hue = hue_deg(r, g, b);
+        assert!(
+            hue_diff(before_hue, after_hue) <= 5.0,
+            "mark hue drifted: before={before_hue} after={after_hue} ({r},{g},{b})"
+        );
+        assert!(
+            after_luma >= 0.70 * orig_luma,
+            "mark darkened too far: before={orig_luma} after={after_luma}"
+        );
+        let after_chroma = r.max(g).max(b) - r.min(g).min(b);
+        assert!(
+            after_chroma >= 0.65 * 180.0,
+            "mark lost chroma: {after_chroma} ({r},{g},{b})"
+        );
     }
 }
