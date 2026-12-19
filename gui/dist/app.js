@@ -64,6 +64,7 @@ import {
   getFilteredPages,
   recalcInspectionCounts,
 } from "./queue.js";
+import { inferAxis, overlayState, overrideChoices } from "./split_controls.js";
 import {
   DEFAULT_PREVIEW_RENDER_WIDTH,
   canStepPreviewZoom,
@@ -123,6 +124,8 @@ const state = {
   cleanControls: createCleanState(),
   /** Per-input-page selected output page for After preview (`${path}::${inputPage}`). */
   selectedOutputPages: {},
+  /** Per-input-page axis toggle choice (`${path}::${pageNumber}` -> "lr"|"tb"). Session-only. */
+  pageAxis: {},
   /** Preview zoom/pan state. Session-only; fit is the initial view. */
   previewZoom: {
     mode: "fit",
@@ -255,6 +258,9 @@ const el = {
   verdictReason: document.getElementById("verdict-reason"),
   verdictMeta: document.getElementById("verdict-meta"),
   pageOverrideGroup: document.getElementById("page-override-group"),
+  pageAxisGroup: document.getElementById("page-axis-group"),
+  optSplitAxis: document.getElementById("opt-split-axis"),
+  optVerticalOrder: document.getElementById("opt-vertical-order"),
 
   previewStage: document.getElementById("preview-stage"),
   previewScroll: document.getElementById("preview-scroll"),
@@ -373,7 +379,9 @@ function syncOptionLabels() {
     const modified =
       Math.abs(state.options.ratio - DEFAULT_OPTIONS.ratio) > 1e-6 ||
       Math.abs(state.options.overlap - DEFAULT_OPTIONS.overlap) > 1e-6 ||
-      Math.abs(state.options.gutterThreshold - DEFAULT_OPTIONS.gutterThreshold) > 1e-6;
+      Math.abs(state.options.gutterThreshold - DEFAULT_OPTIONS.gutterThreshold) > 1e-6 ||
+      state.options.splitAxis !== DEFAULT_OPTIONS.splitAxis ||
+      state.options.verticalOrder !== DEFAULT_OPTIONS.verticalOrder;
     el.advancedOptionsBadge.hidden = !modified;
   }
   updateDirectionStatus();
@@ -461,6 +469,8 @@ function applyOptionsToDom() {
   el.optDropBlank.checked = Boolean(state.options.dropBlankPages);
   el.optPruneDroppedPages.checked = Boolean(state.options.pruneDroppedPages);
   el.optRedactHidden.checked = Boolean(state.options.redactHidden);
+  el.optSplitAxis.value = state.options.splitAxis;
+  el.optVerticalOrder.value = state.options.verticalOrder;
   el.optRatio.value = String(state.options.ratio);
   el.optOverlap.value = String(state.options.overlap);
   el.optGutter.value = String(state.options.gutterThreshold);
@@ -859,6 +869,15 @@ function updateVerdictBanner(pageInfo) {
   } else if (action === "right") {
     el.verdictStatus.className = "verdict-status is-split";
     el.verdictStatus.textContent = "右のみ出力（左削除）";
+  } else if (action === "top") {
+    el.verdictStatus.className = "verdict-status is-split";
+    el.verdictStatus.textContent = "上のみ出力（下削除）";
+  } else if (action === "bottom") {
+    el.verdictStatus.className = "verdict-status is-split";
+    el.verdictStatus.textContent = "下のみ出力（上削除）";
+  } else if (action === "split_tb") {
+    el.verdictStatus.className = "verdict-status is-split";
+    el.verdictStatus.textContent = "上下2分割対象";
   } else if (action === "split") {
     el.verdictStatus.className = "verdict-status is-split";
     el.verdictStatus.textContent = "2分割対象";
@@ -869,9 +888,12 @@ function updateVerdictBanner(pageInfo) {
 
   const manualReasons = {
     split: "手動指定により2分割",
+    split_tb: "手動指定により上下2分割",
     keep: "手動指定により単ページ維持",
     left: "手動指定により左半分のみ出力（右半分を削除）",
     right: "手動指定により右半分のみ出力（左半分を削除）",
+    top: "手動指定により上半分のみ出力（下半分を削除）",
+    bottom: "手動指定により下半分のみ出力（上半分を削除）",
     drop: "手動指定によりページ削除",
   };
   if (pageInfo.manualOverride && manualReasons[pageInfo.manualOverride]) {
@@ -882,6 +904,10 @@ function updateVerdictBanner(pageInfo) {
       const side = pageInfo.rightHalfBlank ? "右半分" : "左半分";
       text += `（${side}はほぼ白紙）`;
     }
+    if (action === "split_tb" && (pageInfo.topHalfBlank || pageInfo.bottomHalfBlank)) {
+      const side = pageInfo.bottomHalfBlank ? "下半分" : "上半分";
+      text += `（${side}はほぼ白紙）`;
+    }
     el.verdictReason.textContent = text;
   }
 
@@ -890,71 +916,79 @@ function updateVerdictBanner(pageInfo) {
     ` / 比率 ${pageInfo.aspectRatio.toFixed(2)}` +
     (pageInfo.rotationDegrees ? ` / 回転 ${pageInfo.rotationDegrees}°` : "");
 
+  const axis = currentPageAxis(pageInfo);
+  const axisRadio = el.pageAxisGroup.querySelector(`input[name="page-axis"][value="${axis}"]`);
+  if (axisRadio) axisRadio.checked = true;
+
   const overrideVal = pageInfo.manualOverride ?? "auto";
-  const radio = el.pageOverrideGroup.querySelector(
-    `input[name="page-override"][value="${overrideVal}"]`
+  renderOverrideChoices(axis, overrideVal);
+}
+
+function pageAxisKey(pageInfo) {
+  return `${state.selectedPath}::${pageInfo.pageNumber}`;
+}
+
+function currentPageAxis(pageInfo) {
+  const manualAxis = pageInfo.manualOverride?.endsWith("_tb") ||
+    pageInfo.manualOverride === "top" ||
+    pageInfo.manualOverride === "bottom"
+    ? "tb"
+    : null;
+  return inferAxis(
+    pageInfo,
+    state.options.splitAxis,
+    state.pageAxis[pageAxisKey(pageInfo)] ?? manualAxis
   );
-  if (radio) radio.checked = true;
+}
+
+function renderOverrideChoices(axis, selected) {
+  const labels = overrideChoices(axis).map((choice) => {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "radio";
+    input.name = "page-override";
+    input.value = choice.value;
+    input.checked = choice.value === selected;
+    const span = document.createElement("span");
+    span.textContent = choice.label;
+    label.append(input, span);
+    return label;
+  });
+  const legend = el.pageOverrideGroup.querySelector("legend");
+  el.pageOverrideGroup.replaceChildren(...(legend ? [legend] : []), ...labels);
 }
 
 function updateSplitOverlay(item, pageInfo) {
-  if (state.previewMode === "after" || !pageInfo || pageInfo.action === "keep") {
+  const view = overlayState(pageInfo, state.options, {
+    effectiveRtl: getEffectiveRtl(item, state.options.directionMode),
+  });
+  if (state.previewMode === "after" || view.hidden) {
     el.splitOverlay.hidden = true;
     return;
   }
 
   el.splitOverlay.hidden = false;
-  const action = pageInfo.action;
-  const isWholeDrop = action === "drop";
+  el.splitOverlay.classList.toggle("is-vertical", view.isVertical);
+  el.splitOverlay.style.setProperty("--split-pos", `${view.lineOffsetPct}%`);
 
-  el.splitLine.hidden = isWholeDrop;
-  el.cropMarkTop.hidden = isWholeDrop;
-  el.cropMarkBottom.hidden = isWholeDrop;
+  el.splitLine.hidden = view.isWholeDrop;
+  el.cropMarkTop.hidden = view.isWholeDrop;
+  el.cropMarkBottom.hidden = view.isWholeDrop;
 
-  const bandPercent = Math.min(state.options.overlap * 2 * 100, 95);
-  el.overlapBand.style.width = `${bandPercent}%`;
-  el.overlapBand.hidden = isWholeDrop || state.options.overlap <= 0;
+  el.overlapBand.style.width = view.isVertical ? "" : `${view.overlapPct}%`;
+  el.overlapBand.style.height = view.isVertical ? `${view.overlapPct}%` : "";
+  el.overlapBand.hidden = !view.showOverlap;
 
-  // Deletion mask
   el.dropMask.className = "drop-mask";
-  if (action === "drop") {
-    el.dropMask.hidden = false;
-    el.dropMask.classList.add("mask-all");
-  } else if (action === "left") {
-    el.dropMask.hidden = false;
-    el.dropMask.classList.add("mask-right");
-  } else if (action === "right") {
-    el.dropMask.hidden = false;
-    el.dropMask.classList.add("mask-left");
-  } else {
-    el.dropMask.hidden = true;
-  }
+  el.dropMask.hidden = view.maskClass === "";
+  if (view.maskClass) el.dropMask.classList.add(view.maskClass);
 
-  // Side labels
-  el.badgeLeft.classList.remove("is-dropped");
-  el.badgeRight.classList.remove("is-dropped");
+  el.badgeLeft.classList.toggle("is-dropped", view.first.dropped);
+  el.badgeLeft.textContent = view.first.text;
   el.badgeLeft.hidden = false;
-  el.badgeRight.hidden = false;
-
-  if (action === "drop") {
-    el.badgeLeft.textContent = "このページは削除";
-    el.badgeLeft.classList.add("is-dropped");
-    el.badgeRight.hidden = true;
-  } else if (action === "left") {
-    el.badgeLeft.textContent = "出力・左";
-    el.badgeRight.textContent = "削除・右";
-    el.badgeRight.classList.add("is-dropped");
-  } else if (action === "right") {
-    el.badgeLeft.textContent = "削除・左";
-    el.badgeLeft.classList.add("is-dropped");
-    el.badgeRight.textContent = "出力・右";
-  } else if (getEffectiveRtl(item, state.options.directionMode)) {
-    el.badgeLeft.textContent = "出力 2・左";
-    el.badgeRight.textContent = "出力 1・右";
-  } else {
-    el.badgeLeft.textContent = "出力 1・左";
-    el.badgeRight.textContent = "出力 2・右";
-  }
+  el.badgeRight.hidden = view.second === null;
+  el.badgeRight.classList.toggle("is-dropped", view.second?.dropped === true);
+  if (view.second) el.badgeRight.textContent = view.second.text;
 }
 
 function updateCleanBoxOverlay(item, outputPageNumber) {
@@ -1984,11 +2018,7 @@ function wireEvents() {
     if (mode === "auto") {
       delete item.overrides[state.currentPage];
     } else if (
-      mode === "split" ||
-      mode === "keep" ||
-      mode === "left" ||
-      mode === "right" ||
-      mode === "drop"
+      ["split", "keep", "left", "right", "drop", "split_tb", "top", "bottom"].includes(mode)
     ) {
       item.overrides[state.currentPage] = mode;
     }
@@ -1998,6 +2028,34 @@ function wireEvents() {
     updatePreviewControls();
     loadCurrentPagePreview();
     scheduleSpeculativeJob();
+  });
+
+  el.pageAxisGroup.addEventListener("change", (e) => {
+    if (!(e.target instanceof HTMLInputElement) || e.target.name !== "page-axis") return;
+    const item = state.queue.find((q) => q.path === state.selectedPath);
+    const pg = item?.inspection?.pages.find((p) => p.pageNumber === state.currentPage);
+    if (!pg) return;
+    state.pageAxis[pageAxisKey(pg)] = e.target.value === "tb" ? "tb" : "lr";
+    updateVerdictBanner(pg);
+  });
+
+  el.optSplitAxis.addEventListener("change", () => {
+    state.options.splitAxis = el.optSplitAxis.value;
+    syncOptionLabels();
+    persistSettings();
+    cancelSpeculativeJob();
+    scheduleReinspect();
+  });
+
+  el.optVerticalOrder.addEventListener("change", () => {
+    state.options.verticalOrder = el.optVerticalOrder.value;
+    syncOptionLabels();
+    persistSettings();
+    cancelSpeculativeJob();
+    scheduleSpeculativeJob();
+    const item = state.queue.find((q) => q.path === state.selectedPath);
+    const pg = item?.inspection?.pages.find((p) => p.pageNumber === state.currentPage);
+    updateSplitOverlay(item, pg);
   });
 
   el.optOverlap.addEventListener("input", () => {

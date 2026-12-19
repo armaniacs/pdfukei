@@ -17,6 +17,20 @@ pub fn rgba_premul_to_grayscale_on_white(rgba: &[u8]) -> Vec<f64> {
     gray
 }
 
+/// Transpose a row-major `width x height` grayscale buffer into a `height x width` one
+/// (`out[x][y] = in[y][x]`), so a horizontal gutter becomes a vertical one for the
+/// column-based gutter analyzers.
+pub fn transpose_grayscale(gray: &[f64], width: usize, height: usize) -> Vec<f64> {
+    debug_assert_eq!(gray.len(), width * height);
+    let mut out = vec![0.0; gray.len()];
+    for y in 0..height {
+        for x in 0..width {
+            out[x * height + y] = gray[y * width + x];
+        }
+    }
+    out
+}
+
 /// Classify a rendered grayscale page image into `SplitSpread` or `KeepSingle`.
 ///
 /// Includes Japanese exam answer-sheet protection and cover-safe blank checks:
@@ -386,6 +400,17 @@ fn column_stddev(gray: &[f64], width: usize, x: usize, y_start: usize, y_end: us
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transpose_swaps_axes_and_round_trips_on_non_square_buffer() {
+        let (w, h) = (4usize, 3usize);
+        let src: Vec<f64> = (0..w * h).map(|i| i as f64).collect();
+        let t = transpose_grayscale(&src, w, h);
+        assert_eq!(t.len(), src.len());
+        // Source pixel (x=3, y=1) becomes (x=1, y=3) in a buffer of width `h`.
+        assert_eq!(t[3 * h + 1], src[w + 3]);
+        assert_eq!(transpose_grayscale(&t, h, w), src);
+    }
 
     #[test]
     fn blank_page_is_kept() {

@@ -1282,6 +1282,109 @@ progress {
   right: 12px;
 }
 
+/* Split position follows the detected gutter (set from JS, default centre). */
+.split-overlay {
+  --split-pos: 50%;
+}
+
+.split-line,
+.overlap-band,
+.crop-mark {
+  left: var(--split-pos);
+}
+
+.drop-mask.mask-left {
+  width: var(--split-pos);
+}
+
+.drop-mask.mask-right {
+  width: calc(100% - var(--split-pos));
+}
+
+/* Top/bottom split: horizontal dashed line, side tick marks, top/bottom masks. */
+.split-overlay.is-vertical .split-line {
+  top: var(--split-pos);
+  bottom: auto;
+  left: 0;
+  right: 0;
+  width: auto;
+  height: 0;
+  border-left: 0;
+  border-top: 2px dashed var(--split-color);
+  transform: translateY(-1px);
+}
+
+.split-overlay.is-vertical .overlap-band {
+  top: var(--split-pos);
+  bottom: auto;
+  left: 0;
+  right: 0;
+  transform: translateY(-50%);
+  border-left: 0;
+  border-right: 0;
+  border-top: 1px solid color-mix(in srgb, var(--split-color) 60%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--split-color) 60%, transparent);
+}
+
+.split-overlay.is-vertical .crop-mark {
+  top: var(--split-pos);
+  bottom: auto;
+  width: 8px;
+  height: 16px;
+  transform: translateY(-50%);
+  border: 0;
+  border-top: 1.5px solid var(--split-color);
+  border-bottom: 1.5px solid var(--split-color);
+}
+
+.split-overlay.is-vertical .crop-mark-top {
+  left: 0;
+  right: auto;
+  border-left: 2px solid var(--split-color);
+}
+
+.split-overlay.is-vertical .crop-mark-bottom {
+  left: auto;
+  right: 0;
+  border-right: 2px solid var(--split-color);
+}
+
+.split-overlay.is-vertical .drop-mask.mask-top {
+  top: 0;
+  bottom: auto;
+  left: 0;
+  right: 0;
+  width: auto;
+  height: var(--split-pos);
+}
+
+.split-overlay.is-vertical .drop-mask.mask-bottom {
+  top: auto;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  width: auto;
+  height: calc(100% - var(--split-pos));
+}
+
+.split-overlay.is-vertical .side-left {
+  top: 12px;
+  bottom: auto;
+  left: 12px;
+  right: auto;
+}
+
+.split-overlay.is-vertical .side-right {
+  top: auto;
+  bottom: 12px;
+  left: 12px;
+  right: auto;
+}
+
+.segmented-control.compact {
+  margin-right: 8px;
+}
+
 /* Logs Panel (monospace reserved strictly for technical log stream) */
 .logs-toolbar {
   display: flex;

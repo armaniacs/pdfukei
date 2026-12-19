@@ -20,7 +20,7 @@ use pdfukei::cli::{
     build_split_options, ensure_writable_output, file_name_of, find_duplicate_input,
     resolve_batch_output_path,
 };
-use pdfukei::detector::{DirectionMode, PageOverride};
+use pdfukei::detector::{DirectionMode, PageOverride, SplitAxisMode, VerticalOrder};
 use pdfukei::geometry::Rotation;
 use pdfukei::ocr::engine::DEFAULT_ENGINE_ID;
 use pdfukei::ocr::measurement::OcrMeasurement;
@@ -320,12 +320,24 @@ struct GuiSplitOptions {
     prune_dropped_pages: bool,
     #[serde(default)]
     redact_hidden: bool,
+    #[serde(default = "default_split_axis")]
+    split_axis: String,
+    #[serde(default = "default_vertical_order")]
+    vertical_order: String,
     #[serde(default)]
     clean: GuiCleanOptions,
 }
 
 fn default_direction_mode() -> String {
     "auto".to_string()
+}
+
+fn default_split_axis() -> String {
+    "auto".to_string()
+}
+
+fn default_vertical_order() -> String {
+    "ttb".to_string()
 }
 
 /// OCR options for the GUI batch flow (`None` = OCR disabled).
@@ -657,6 +669,10 @@ impl GuiSplitOptions {
             page_overrides,
         )
         .map_err(format_gui_error)?;
+        options.split_axis = SplitAxisMode::from_str(&self.split_axis)
+            .map_err(|()| format!("invalid splitAxis: {}", self.split_axis))?;
+        options.vertical_order = VerticalOrder::from_str(&self.vertical_order)
+            .map_err(|()| format!("invalid verticalOrder: {}", self.vertical_order))?;
         options.clean = self.clean.to_core()?;
         options.validate().map_err(format_gui_error)?;
         Ok(options)
@@ -2006,6 +2022,8 @@ mod tests {
             drop_blank_pages: true,
             prune_dropped_pages: false,
             redact_hidden: false,
+            split_axis: default_split_axis(),
+            vertical_order: default_vertical_order(),
             clean: GuiCleanOptions::default(),
         };
         let core = valid
@@ -2074,6 +2092,8 @@ mod tests {
             drop_blank_pages: true,
             prune_dropped_pages: true,
             redact_hidden: true,
+            split_axis: default_split_axis(),
+            vertical_order: default_vertical_order(),
             clean: GuiCleanOptions::default(),
         };
         let via_gui = gui.to_core(BTreeMap::new()).expect("valid options");
@@ -2222,6 +2242,46 @@ mod tests {
     }
 
     #[test]
+    fn parse_page_overrides_accepts_top_bottom_codes_and_rejects_garbage() {
+        let raw = BTreeMap::from([
+            (1, "split_tb".to_string()),
+            (2, "top".to_string()),
+            (3, "bottom".to_string()),
+        ]);
+        let parsed = parse_page_overrides(Some(raw)).expect("top/bottom codes parse");
+        assert_eq!(parsed.get(&1), Some(&PageOverride::ForceSplitTopBottom));
+        assert_eq!(parsed.get(&2), Some(&PageOverride::ForceTopOnly));
+        assert_eq!(parsed.get(&3), Some(&PageOverride::ForceBottomOnly));
+        assert!(parse_page_overrides(Some(BTreeMap::from([(1, "middle".to_string())]))).is_err());
+        assert!(parse_page_overrides(Some(BTreeMap::from([(0, "top".to_string())]))).is_err());
+    }
+
+    #[test]
+    fn gui_split_axis_and_vertical_order_reach_core_and_reject_invalid() {
+        let mut gui = default_gui_options();
+        gui.split_axis = "tb".to_string();
+        gui.vertical_order = "btt".to_string();
+        let core = gui.to_core(BTreeMap::new()).expect("valid options");
+        assert_eq!(core.split_axis, SplitAxisMode::TopBottom);
+        assert_eq!(core.vertical_order, VerticalOrder::BottomToTop);
+
+        let mut bad_axis = default_gui_options();
+        bad_axis.split_axis = "diagonal".to_string();
+        assert!(bad_axis.to_core(BTreeMap::new()).is_err());
+        let mut bad_order = default_gui_options();
+        bad_order.vertical_order = "up".to_string();
+        assert!(bad_order.to_core(BTreeMap::new()).is_err());
+
+        // Settings saved before these fields existed must still deserialize.
+        let legacy: GuiSplitOptions = serde_json::from_str(
+            r#"{"ratio":1.2,"overlap":0.0,"noVisual":false,"gutterThreshold":18.0}"#,
+        )
+        .expect("legacy JSON deserializes");
+        assert_eq!(legacy.split_axis, "auto");
+        assert_eq!(legacy.vertical_order, "ttb");
+    }
+
+    #[test]
     fn directory_exists_checks_directory_file_and_missing_paths() {
         let base =
             std::env::temp_dir().join(format!("pdfukei-gui-dir-test-{}", std::process::id()));
@@ -2321,6 +2381,8 @@ mod tests {
             drop_blank_pages: true,
             prune_dropped_pages: false,
             redact_hidden: false,
+            split_axis: default_split_axis(),
+            vertical_order: default_vertical_order(),
             clean: GuiCleanOptions::default(),
         }
     }

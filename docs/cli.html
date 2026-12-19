@@ -161,6 +161,31 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <td>右半分だけ残すページ（例: 2,5）。CropBox を書き換えるだけで、左半分の画像データは PDF に残る（表示・通常の印刷には出ないが、画像抽出などで取り出せる場合がある）。見える範囲を機密として配布する用途には使わないこと</td>
 </tr>
 <tr>
+<td><code>--split-tb-pages &lt;PAGES&gt;</code></td>
+<td>-</td>
+<td>上下 2 分割するページ（例: 2,5）。出力順は --vertical-order で指定</td>
+</tr>
+<tr>
+<td><code>--top-pages &lt;PAGES&gt;</code></td>
+<td>-</td>
+<td>上半分だけ残すページ（例: 2,5）。CropBox を書き換えるだけで、下半分の画像データは PDF に残る。除去するには --redact-hidden を併用</td>
+</tr>
+<tr>
+<td><code>--bottom-pages &lt;PAGES&gt;</code></td>
+<td>-</td>
+<td>下半分だけ残すページ（例: 2,5）。CropBox を書き換えるだけで、上半分の画像データは PDF に残る。除去するには --redact-hidden を併用</td>
+</tr>
+<tr>
+<td><code>--split-axis &lt;AXIS&gt;</code></td>
+<td><code>auto</code></td>
+<td>自動検出の分割軸。auto: 横長は左右、縦長は大判（短辺 680pt 以上かつ長辺 950pt 以上）・同ファイル内に半分サイズのページがある・高さ/幅 1.85 以上のいずれかを満たすページだけ水平ノドを判定して上下分割（--no-visual 時は縦長を分割しない）。lr: 左右のみ。tb: 上書きされていない全ページを上下で判定（--no-visual では比率のみで分割）</td>
+</tr>
+<tr>
+<td><code>--vertical-order &lt;ORDER&gt;</code></td>
+<td><code>ttb</code></td>
+<td>上下 2 分割ページの出力順（ttb: 上 → 下、btt: 下 → 上）</td>
+</tr>
+<tr>
 <td><code>--drop-pages &lt;PAGES&gt;</code></td>
 <td>-</td>
 <td>出力から外すページ（例: 1,10）</td>

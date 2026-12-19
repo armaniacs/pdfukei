@@ -39,6 +39,8 @@ test("roundtrips custom options and outputDir", () => {
       dropBlankPages: false,
       pruneDroppedPages: true,
       redactHidden: true,
+      splitAxis: "tb",
+      verticalOrder: "btt",
       clean: {
         enabled: true,
         autoRotate: true,
@@ -105,6 +107,16 @@ test("sanitizes out-of-range numbers, unknown directionMode, wrong types, and bl
   assert.equal(sanitizeOptions({}).pruneDroppedPages, false);
   assert.equal(sanitizeOptions({ pruneDroppedPages: true }).pruneDroppedPages, true);
   assert.equal(sanitizeOptions({ pruneDroppedPages: "yes" }).pruneDroppedPages, false);
+  // Settings saved before the split axis existed must gain safe defaults.
+  const legacy = sanitizeOptions({ ratio: 1.3, redactHidden: true });
+  assert.equal(legacy.splitAxis, "auto");
+  assert.equal(legacy.verticalOrder, "ttb");
+  assert.equal(legacy.ratio, 1.3);
+  assert.equal(legacy.redactHidden, true);
+  assert.equal(sanitizeOptions({ splitAxis: "diagonal" }).splitAxis, "auto");
+  assert.equal(sanitizeOptions({ verticalOrder: "up" }).verticalOrder, "ttb");
+  assert.equal(sanitizeOptions({ splitAxis: "tb" }).splitAxis, "tb");
+  assert.equal(sanitizeOptions({ verticalOrder: "btt" }).verticalOrder, "btt");
   assert.equal(sanitizeOptions({}).redactHidden, false);
   assert.equal(sanitizeOptions({ redactHidden: true }).redactHidden, true);
   assert.equal(sanitizeOptions({ redactHidden: "yes" }).redactHidden, false);

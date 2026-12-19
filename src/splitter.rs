@@ -13,9 +13,9 @@ use crate::fingerprint::{digest_bool, digest_f64, digest_str};
 use crate::clean::CleanOptions;
 use crate::detector::{
     DetectedDirection, DetectorConfig, DirectionMode, DocumentAnalysis, PageDetection, PageMetrics,
-    PageOverride, SplitDecision, analyze_document_with_cancel,
+    PageOverride, SplitAxisMode, SplitDecision, VerticalOrder, analyze_document_with_cancel,
 };
-use crate::geometry::{PdfRect, Rotation};
+use crate::geometry::{PdfRect, Rotation, SplitAxis};
 pub use crate::metadata::pdfukei_producer_tag;
 use crate::metadata::{preserve_file_metadata, stamp_pdfukei_producer};
 use crate::pdf_obj::{as_i64, deref_object, parse_pdf_rect};
@@ -42,6 +42,10 @@ pub struct SplitOptions {
     pub redact_hidden: bool,
     /// Per-page manual Split/Keep/LeftOnly/RightOnly/Drop overrides (1-based page number).
     pub page_overrides: BTreeMap<usize, PageOverride>,
+    /// Axis automatic detection may split along (`--split-axis`).
+    pub split_axis: SplitAxisMode,
+    /// Output order of top/bottom split pages (`--vertical-order`).
+    pub vertical_order: VerticalOrder,
     /// Scan-cleanup pipeline options (orientation, adaptive gutter, Layer 1/2).
     pub clean: CleanOptions,
 }
@@ -60,6 +64,8 @@ impl Default for SplitOptions {
             prune_dropped_pages: false,
             redact_hidden: false,
             page_overrides: BTreeMap::new(),
+            split_axis: SplitAxisMode::Auto,
+            vertical_order: VerticalOrder::TopToBottom,
             clean: CleanOptions::default(),
         }
     }
@@ -90,9 +96,13 @@ impl SplitOptions {
             prune_dropped_pages,
             redact_hidden,
             page_overrides,
+            split_axis,
+            vertical_order,
             clean,
         } = self;
         digest_str(h, "split-v1");
+        digest_str(h, split_axis.as_code());
+        digest_str(h, vertical_order.as_code());
         digest_bool(h, *rtl);
         digest_str(h, direction_mode_fingerprint_code(*direction_mode));
         digest_f64(h, *ratio);
@@ -161,6 +171,7 @@ impl SplitOptions {
             direction_mode: self.resolved_direction_mode(),
             drop_blank_pages: self.drop_blank_pages,
             page_overrides: self.page_overrides.clone(),
+            split_axis: self.split_axis,
         }
     }
 }
@@ -412,16 +423,28 @@ pub(crate) fn plan_output_pages(
         let split_frac = detection.split_frac.unwrap_or(0.5);
         match detection.decision {
             SplitDecision::DropPage(_) => {}
-            SplitDecision::SplitSpread(_) => {
-                let (left_box, right_box) = info.effective_box.split_visual_left_right_at(
-                    info.rotation,
-                    split_frac,
-                    options.overlap,
-                );
-                let ordered = if effective_rtl {
-                    [right_box, left_box]
+            SplitDecision::SplitSpread(_) | SplitDecision::SplitVerticalSpread(_) => {
+                let ordered = if detection.decision.axis() == SplitAxis::TopBottom {
+                    let (top_box, bottom_box) = info.effective_box.split_visual_top_bottom_at(
+                        info.rotation,
+                        split_frac,
+                        options.overlap,
+                    );
+                    match options.vertical_order {
+                        VerticalOrder::TopToBottom => [top_box, bottom_box],
+                        VerticalOrder::BottomToTop => [bottom_box, top_box],
+                    }
                 } else {
-                    [left_box, right_box]
+                    let (left_box, right_box) = info.effective_box.split_visual_left_right_at(
+                        info.rotation,
+                        split_frac,
+                        options.overlap,
+                    );
+                    if effective_rtl {
+                        [right_box, left_box]
+                    } else {
+                        [left_box, right_box]
+                    }
                 };
                 for (part, crop_box) in ordered.into_iter().enumerate() {
                     planned.push(PlannedOutputPage {
@@ -434,17 +457,31 @@ pub(crate) fn plan_output_pages(
                     });
                 }
             }
-            SplitDecision::KeepLeftOnly(_) | SplitDecision::KeepRightOnly(_) => {
+            SplitDecision::KeepLeftOnly(_)
+            | SplitDecision::KeepRightOnly(_)
+            | SplitDecision::KeepTopOnly(_)
+            | SplitDecision::KeepBottomOnly(_) => {
                 let out_num = planned.len() + 1;
-                let (left_box, right_box) = info.effective_box.split_visual_left_right_at(
-                    info.rotation,
-                    split_frac,
-                    options.overlap,
-                );
-                let crop_box = if matches!(detection.decision, SplitDecision::KeepLeftOnly(_)) {
-                    left_box
+                let (first_box, second_box) = if detection.decision.axis() == SplitAxis::TopBottom {
+                    info.effective_box.split_visual_top_bottom_at(
+                        info.rotation,
+                        split_frac,
+                        options.overlap,
+                    )
                 } else {
-                    right_box
+                    info.effective_box.split_visual_left_right_at(
+                        info.rotation,
+                        split_frac,
+                        options.overlap,
+                    )
+                };
+                let crop_box = if matches!(
+                    detection.decision,
+                    SplitDecision::KeepLeftOnly(_) | SplitDecision::KeepTopOnly(_)
+                ) {
+                    first_box
+                } else {
+                    second_box
                 };
                 let redaction = if options.redact_hidden {
                     let page_has_annots = if options.clean.is_layer2_enabled() {
@@ -563,8 +600,13 @@ pub fn split_pdf_bytes_with_cancel(
         base_dict.set("Parent", Object::Reference(pages_root_id));
 
         match detection.decision {
-            SplitDecision::SplitSpread(_) => split_count += 1,
-            SplitDecision::KeepLeftOnly(_) | SplitDecision::KeepRightOnly(_) => {
+            SplitDecision::SplitSpread(_) | SplitDecision::SplitVerticalSpread(_) => {
+                split_count += 1
+            }
+            SplitDecision::KeepLeftOnly(_)
+            | SplitDecision::KeepRightOnly(_)
+            | SplitDecision::KeepTopOnly(_)
+            | SplitDecision::KeepBottomOnly(_) => {
                 dropped_count += 1;
             }
             SplitDecision::KeepSingle(_) => {}
@@ -838,6 +880,41 @@ fn rect_to_pdf_array(r: PdfRect) -> Object {
 mod tests {
     use super::*;
     use lopdf::{Stream, dictionary};
+
+    fn fingerprint_hex(options: &SplitOptions) -> Vec<u8> {
+        let mut h = Sha256::new();
+        options.fingerprint(&mut h);
+        h.finalize().to_vec()
+    }
+
+    #[test]
+    fn fingerprint_changes_with_top_bottom_options() {
+        let base = fingerprint_hex(&SplitOptions::default());
+        let mut variants = Vec::new();
+        for page_override in [
+            PageOverride::ForceSplitTopBottom,
+            PageOverride::ForceTopOnly,
+            PageOverride::ForceBottomOnly,
+        ] {
+            let mut o = SplitOptions::default();
+            o.page_overrides.insert(1, page_override);
+            variants.push(fingerprint_hex(&o));
+        }
+        variants.push(fingerprint_hex(&SplitOptions {
+            vertical_order: VerticalOrder::BottomToTop,
+            ..SplitOptions::default()
+        }));
+        variants.push(fingerprint_hex(&SplitOptions {
+            split_axis: SplitAxisMode::TopBottom,
+            ..SplitOptions::default()
+        }));
+        for (i, v) in variants.iter().enumerate() {
+            assert_ne!(v, &base, "variant {i} must change the fingerprint");
+            for w in &variants[i + 1..] {
+                assert_ne!(v, w);
+            }
+        }
+    }
 
     fn tiny_doc() -> Document {
         let mut doc = Document::with_version("1.7");

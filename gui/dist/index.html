@@ -107,9 +107,9 @@
               <span>削除対象のページを出力PDFから完全に削除</span>
             </label>
 
-            <label class="checkbox-row" for="opt-redact-hidden" title="「左のみ／右のみ」で外した側の画像データをPDFから除去します。再符号化により画質が変わる場合があり、未対応の画像形式・配置ではエラーになります">
+            <label class="checkbox-row" for="opt-redact-hidden" title="片面出力（左／右／上／下のみ）で外した側の画像データをPDFから除去します。再符号化により画質が変わる場合があり、未対応の画像形式・配置ではエラーになります">
               <input type="checkbox" id="opt-redact-hidden" />
-              <span>左のみ／右のみで外した側の画像データを除去（再符号化・未対応形式はエラー）</span>
+              <span>片面出力（左/右/上/下のみ）で外した側の画像データを除去（再符号化・未対応形式はエラー）</span>
             </label>
 
             <details id="advanced-options" class="advanced-options">
@@ -118,6 +118,23 @@
                 <span id="advanced-options-badge" class="advanced-options-badge" hidden>変更あり</span>
               </summary>
               <div class="advanced-options-body">
+                <div class="field-row">
+                  <label for="opt-split-axis">分割方向</label>
+                  <select id="opt-split-axis" class="text-input">
+                    <option value="auto" selected>自動</option>
+                    <option value="lr">左右のみ</option>
+                    <option value="tb">上下</option>
+                  </select>
+                </div>
+
+                <div class="field-row">
+                  <label for="opt-vertical-order">上下分割の出力順</label>
+                  <select id="opt-vertical-order" class="text-input">
+                    <option value="ttb" selected>上 → 下</option>
+                    <option value="btt">下 → 上</option>
+                  </select>
+                </div>
+
                 <div class="slider-row">
                   <div class="slider-label">
                     <label for="opt-ratio">アスペクト比しきい値</label>
@@ -466,6 +483,17 @@
               <span id="verdict-reason" class="verdict-reason"></span>
               <span id="verdict-meta" class="verdict-meta tabular-num"></span>
             </div>
+            <fieldset id="page-axis-group" class="segmented-control compact" aria-label="このページの分割方向">
+              <legend class="sr-only">このページの分割方向</legend>
+              <label>
+                <input type="radio" name="page-axis" value="lr" checked />
+                <span>左右</span>
+              </label>
+              <label>
+                <input type="radio" name="page-axis" value="tb" />
+                <span>上下</span>
+              </label>
+            </fieldset>
             <fieldset id="page-override-group" class="segmented-control" aria-label="このページの出力指定">
               <legend class="sr-only">このページの出力指定</legend>
               <label>

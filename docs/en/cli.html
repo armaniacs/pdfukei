@@ -161,6 +161,31 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <td>Pages to keep the right half of (e.g. 2,5). Only the CropBox is changed; the left-half image data remains in the PDF (it is not shown or normally printed, but may be extracted with image extraction tools). Do not use this to distribute content whose visible area is confidential</td>
 </tr>
 <tr>
+<td><code>--split-tb-pages &lt;PAGES&gt;</code></td>
+<td>-</td>
+<td>Pages to split into top and bottom pages (e.g. 2,5). Output order is set by --vertical-order</td>
+</tr>
+<tr>
+<td><code>--top-pages &lt;PAGES&gt;</code></td>
+<td>-</td>
+<td>Pages to keep the top half of (e.g. 2,5). Only the CropBox is changed; the bottom-half image data remains in the PDF. Add --redact-hidden to remove it</td>
+</tr>
+<tr>
+<td><code>--bottom-pages &lt;PAGES&gt;</code></td>
+<td>-</td>
+<td>Pages to keep the bottom half of (e.g. 2,5). Only the CropBox is changed; the top-half image data remains in the PDF. Add --redact-hidden to remove it</td>
+</tr>
+<tr>
+<td><code>--split-axis &lt;AXIS&gt;</code></td>
+<td><code>auto</code></td>
+<td>Axis for automatic detection. auto: wide pages split left/right; tall pages are checked for a horizontal gutter only when they are large (short side at least 680pt and long side at least 950pt), have a half-size sibling page in the same file, or have height/width of 1.85 or more (tall pages are never split with --no-visual). lr: left/right only. tb: every page without an override is checked top/bottom (with --no-visual, split by ratio alone)</td>
+</tr>
+<tr>
+<td><code>--vertical-order &lt;ORDER&gt;</code></td>
+<td><code>ttb</code></td>
+<td>Output order of top/bottom split pages (ttb: top then bottom, btt: bottom then top)</td>
+</tr>
+<tr>
 <td><code>--drop-pages &lt;PAGES&gt;</code></td>
 <td>-</td>
 <td>Pages to remove (e.g. 1,10)</td>

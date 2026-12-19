@@ -31,6 +31,12 @@ pub struct PageInspection {
     pub whole_page_blank: bool,
     pub left_half_blank: bool,
     pub right_half_blank: bool,
+    pub top_half_blank: bool,
+    pub bottom_half_blank: bool,
+    /// Axis the page is cut along: `"lr"` or `"tb"`.
+    pub split_axis: &'static str,
+    /// Visual split position (from the left edge for `lr`, from the top edge for `tb`).
+    pub split_frac: Option<f64>,
     pub manual_override: Option<PageOverride>,
     pub reason_code: &'static str,
     pub reason_text: String,
@@ -140,6 +146,8 @@ fn inspection_from_loaded(loaded: &LoadedAnalysis) -> PdfInspection {
             SplitDecision::DropPage(_)
                 | SplitDecision::KeepLeftOnly(_)
                 | SplitDecision::KeepRightOnly(_)
+                | SplitDecision::KeepTopOnly(_)
+                | SplitDecision::KeepBottomOnly(_)
         ) {
             dropped_count += 1;
         }
@@ -159,6 +167,13 @@ fn inspection_from_loaded(loaded: &LoadedAnalysis) -> PdfInspection {
             whole_page_blank: det.whole_page_blank,
             left_half_blank: det.left_half_blank,
             right_half_blank: det.right_half_blank,
+            top_half_blank: det.top_half_blank,
+            bottom_half_blank: det.bottom_half_blank,
+            split_axis: match det.decision.axis() {
+                crate::geometry::SplitAxis::LeftRight => "lr",
+                crate::geometry::SplitAxis::TopBottom => "tb",
+            },
+            split_frac: det.split_frac,
             manual_override: det.manual_override,
             reason_code,
             reason_text,
@@ -420,6 +435,10 @@ pub struct PageInspectionDto {
     pub whole_page_blank: bool,
     pub left_half_blank: bool,
     pub right_half_blank: bool,
+    pub top_half_blank: bool,
+    pub bottom_half_blank: bool,
+    pub split_axis: &'static str,
+    pub split_frac: Option<f64>,
     pub manual_override: Option<&'static str>,
     pub reason_code: &'static str,
     pub reason_text: String,
@@ -443,6 +462,10 @@ impl From<&PageInspection> for PageInspectionDto {
             whole_page_blank,
             left_half_blank,
             right_half_blank,
+            top_half_blank,
+            bottom_half_blank,
+            split_axis,
+            split_frac,
             manual_override,
             reason_code,
             reason_text,
@@ -461,6 +484,10 @@ impl From<&PageInspection> for PageInspectionDto {
             whole_page_blank: *whole_page_blank,
             left_half_blank: *left_half_blank,
             right_half_blank: *right_half_blank,
+            top_half_blank: *top_half_blank,
+            bottom_half_blank: *bottom_half_blank,
+            split_axis,
+            split_frac: *split_frac,
             manual_override: manual_override.map(PageOverride::as_code),
             reason_code,
             reason_text: reason_text.clone(),
@@ -638,6 +665,10 @@ mod tests {
                     whole_page_blank: false,
                     left_half_blank: false,
                     right_half_blank: false,
+                    top_half_blank: false,
+                    bottom_half_blank: false,
+                    split_axis: "lr",
+                    split_frac: None,
                     manual_override: None,
                     reason_code: "keep_ratio",
                     reason_text: "単ページ維持".to_string(),
@@ -656,6 +687,10 @@ mod tests {
                     whole_page_blank: false,
                     left_half_blank: false,
                     right_half_blank: false,
+                    top_half_blank: false,
+                    bottom_half_blank: false,
+                    split_axis: "lr",
+                    split_frac: None,
                     manual_override: Some(PageOverride::ForceSplit),
                     reason_code: "split_manual",
                     reason_text: "手動指定により2分割".to_string(),

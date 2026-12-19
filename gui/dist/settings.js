@@ -25,6 +25,8 @@ export const DEFAULT_OPTIONS = Object.freeze({
   dropBlankPages: true,
   pruneDroppedPages: false,
   redactHidden: false,
+  splitAxis: "auto",
+  verticalOrder: "ttb",
   clean: DEFAULT_CLEAN_OPTIONS,
 });
 
@@ -34,6 +36,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
 });
 
 const VALID_DIRECTION_MODES = new Set(["auto", "rtl", "ltr"]);
+const VALID_SPLIT_AXES = new Set(["auto", "lr", "tb"]);
+const VALID_VERTICAL_ORDERS = new Set(["ttb", "btt"]);
 const VALID_MARGIN_MODES = new Set(["keep-size", "trim", "a4", "b5"]);
 const VALID_CLEAN_MODES = new Set(["auto", "gray", "mono"]);
 
@@ -108,6 +112,12 @@ export function sanitizeOptions(raw) {
       typeof src.redactHidden === "boolean"
         ? src.redactHidden
         : DEFAULT_OPTIONS.redactHidden,
+    splitAxis: VALID_SPLIT_AXES.has(src.splitAxis)
+      ? src.splitAxis
+      : DEFAULT_OPTIONS.splitAxis,
+    verticalOrder: VALID_VERTICAL_ORDERS.has(src.verticalOrder)
+      ? src.verticalOrder
+      : DEFAULT_OPTIONS.verticalOrder,
     clean: sanitizeCleanOptions(src.clean),
   };
 }

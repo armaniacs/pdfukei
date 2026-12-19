@@ -21,7 +21,7 @@ pub use direction::analyze_writing_direction_vote;
 use direction::{aggregate_direction_votes, detect_direction_from_pdf_metadata};
 pub use image::{
     analyze_grayscale_gutter, analyze_region_blankness, analyze_spread_halves_blankness,
-    find_adaptive_gutter_split, rgba_premul_to_grayscale_on_white,
+    find_adaptive_gutter_split, rgba_premul_to_grayscale_on_white, transpose_grayscale,
 };
 use image::{analyze_grayscale_gutter_adaptive, analyze_spread_halves_blankness_at};
 
@@ -101,10 +101,14 @@ pub enum PageOverride {
     ForceLeftOnly,
     ForceRightOnly,
     ForceDrop,
+    ForceSplitTopBottom,
+    ForceTopOnly,
+    ForceBottomOnly,
 }
 
 impl PageOverride {
-    /// Return the stable action string (`"split"`, `"keep"`, `"left"`, `"right"`, or `"drop"`).
+    /// Return the stable action string (`"split"`, `"keep"`, `"left"`, `"right"`, `"drop"`,
+    /// `"split_tb"`, `"top"`, or `"bottom"`).
     pub fn as_code(self) -> &'static str {
         match self {
             Self::ForceSplit => "split",
@@ -112,7 +116,18 @@ impl PageOverride {
             Self::ForceLeftOnly => "left",
             Self::ForceRightOnly => "right",
             Self::ForceDrop => "drop",
+            Self::ForceSplitTopBottom => "split_tb",
+            Self::ForceTopOnly => "top",
+            Self::ForceBottomOnly => "bottom",
         }
+    }
+
+    /// Whether this override cuts the page along a horizontal line.
+    pub fn is_top_bottom(self) -> bool {
+        matches!(
+            self,
+            Self::ForceSplitTopBottom | Self::ForceTopOnly | Self::ForceBottomOnly
+        )
     }
 }
 
@@ -126,6 +141,71 @@ impl FromStr for PageOverride {
             "left" => Ok(Self::ForceLeftOnly),
             "right" => Ok(Self::ForceRightOnly),
             "drop" => Ok(Self::ForceDrop),
+            "split_tb" => Ok(Self::ForceSplitTopBottom),
+            "top" => Ok(Self::ForceTopOnly),
+            "bottom" => Ok(Self::ForceBottomOnly),
+            _ => Err(()),
+        }
+    }
+}
+
+/// Which axis automatic detection may split along (`--split-axis`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SplitAxisMode {
+    /// Left/right for wide pages, top/bottom for qualifying tall pages.
+    #[default]
+    Auto,
+    LeftRight,
+    TopBottom,
+}
+
+impl SplitAxisMode {
+    pub fn as_code(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::LeftRight => "lr",
+            Self::TopBottom => "tb",
+        }
+    }
+}
+
+impl FromStr for SplitAxisMode {
+    type Err = ();
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        match s {
+            "auto" => Ok(Self::Auto),
+            "lr" => Ok(Self::LeftRight),
+            "tb" => Ok(Self::TopBottom),
+            _ => Err(()),
+        }
+    }
+}
+
+/// Output order of the two pages of a top/bottom split (`--vertical-order`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VerticalOrder {
+    #[default]
+    TopToBottom,
+    BottomToTop,
+}
+
+impl VerticalOrder {
+    pub fn as_code(self) -> &'static str {
+        match self {
+            Self::TopToBottom => "ttb",
+            Self::BottomToTop => "btt",
+        }
+    }
+}
+
+impl FromStr for VerticalOrder {
+    type Err = ();
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        match s {
+            "ttb" => Ok(Self::TopToBottom),
+            "btt" => Ok(Self::BottomToTop),
             _ => Err(()),
         }
     }
@@ -144,6 +224,8 @@ pub struct DetectorConfig {
     /// Automatically drop nearly-blank pages and nearly-blank halves of spreads.
     pub drop_blank_pages: bool,
     pub page_overrides: BTreeMap<usize, PageOverride>,
+    /// Axis automatic detection may split along.
+    pub split_axis: SplitAxisMode,
 }
 
 impl Default for DetectorConfig {
@@ -157,6 +239,7 @@ impl Default for DetectorConfig {
             direction_mode: DirectionMode::Auto,
             drop_blank_pages: false,
             page_overrides: BTreeMap::new(),
+            split_axis: SplitAxisMode::Auto,
         }
     }
 }
@@ -180,6 +263,79 @@ impl PageMetrics {
         } else {
             self.display_width / self.display_height
         }
+    }
+}
+
+/// Minimum short/long side (pt) for a single page to qualify as a top/bottom spread
+/// by size alone. Both are required: US Legal (612x1008) passes the long side only.
+const LARGE_SHORT_SIDE_PT: f64 = 680.0;
+const LARGE_LONG_SIDE_PT: f64 = 950.0;
+/// Display height / width at or above which a page is treated as a stacked 2-up.
+const TALL_2UP_RATIO: f64 = 1.85;
+/// Relative tolerance when matching a half-page to another page of the same file.
+const HALF_SIZE_TOLERANCE: f64 = 0.15;
+/// Pages smaller than this never qualify through the same-file half-size rule
+/// (keeps small memos and receipts single).
+const HALF_RULE_MIN_SHORT_SIDE_PT: f64 = 400.0;
+const HALF_RULE_MIN_LONG_SIDE_PT: f64 = 700.0;
+
+fn within_tolerance(actual: f64, expected: f64) -> bool {
+    expected > 0.0 && ((actual - expected).abs() / expected) <= HALF_SIZE_TOLERANCE
+}
+
+/// Whether page `idx` may be analysed as a top/bottom spread.
+///
+/// Safety gate for automatic top/bottom detection: `Auto` only admits tall pages
+/// that are large, are twice the size of another page of the same file, or are
+/// extremely elongated, and never without the visual check.
+pub fn is_portrait_split_candidate(
+    metrics: &[PageMetrics],
+    idx: usize,
+    config: &DetectorConfig,
+) -> bool {
+    let Some(m) = metrics.get(idx) else {
+        return false;
+    };
+    match config.split_axis {
+        SplitAxisMode::LeftRight => return false,
+        SplitAxisMode::TopBottom => return true,
+        SplitAxisMode::Auto => {}
+    }
+    if config.no_visual {
+        return false;
+    }
+    let (w, h) = (m.display_width, m.display_height);
+    // Wide pages (including squares at ratio 1.0 with the default threshold) stay left/right.
+    if !(w.is_finite() && h.is_finite()) || w <= 0.0 || h <= w || m.aspect_ratio() >= config.ratio {
+        return false;
+    }
+    let (short, long) = (w.min(h), w.max(h));
+    if short >= LARGE_SHORT_SIDE_PT && long >= LARGE_LONG_SIDE_PT {
+        return true;
+    }
+    if h / w >= TALL_2UP_RATIO {
+        return true;
+    }
+    if short < HALF_RULE_MIN_SHORT_SIDE_PT || long < HALF_RULE_MIN_LONG_SIDE_PT {
+        return false;
+    }
+    let half = h / 2.0;
+    metrics.iter().enumerate().any(|(j, o)| {
+        j != idx
+            && ((within_tolerance(o.display_width, w) && within_tolerance(o.display_height, half))
+                || (within_tolerance(o.display_width, half)
+                    && within_tolerance(o.display_height, w)))
+    })
+}
+
+/// Map a decision computed on the transposed image back to the top/bottom axis
+/// (transposed left is the original top, transposed right the original bottom).
+fn transposed_to_top_bottom(decision: SplitDecision) -> SplitDecision {
+    match decision {
+        SplitDecision::SplitSpread(r) => SplitDecision::SplitVerticalSpread(r),
+        SplitDecision::KeepLeftOnly(r) => SplitDecision::KeepTopOnly(r),
+        SplitDecision::KeepRightOnly(r) => SplitDecision::KeepBottomOnly(r),
+        other => other,
     }
 }
 
@@ -246,12 +402,25 @@ pub enum SplitDecision {
     KeepLeftOnly(HalfKeepReason),
     KeepRightOnly(HalfKeepReason),
     DropPage(DropReason),
+    SplitVerticalSpread(SplitReason),
+    KeepTopOnly(HalfKeepReason),
+    KeepBottomOnly(HalfKeepReason),
 }
 
 impl SplitDecision {
     /// Return `true` when this decision splits the page into two single pages.
     pub fn should_split(&self) -> bool {
-        matches!(self, Self::SplitSpread(_))
+        matches!(self, Self::SplitSpread(_) | Self::SplitVerticalSpread(_))
+    }
+
+    /// Axis the page is cut along (`LeftRight` for decisions that do not cut).
+    pub fn axis(&self) -> crate::geometry::SplitAxis {
+        match self {
+            Self::SplitVerticalSpread(_) | Self::KeepTopOnly(_) | Self::KeepBottomOnly(_) => {
+                crate::geometry::SplitAxis::TopBottom
+            }
+            _ => crate::geometry::SplitAxis::LeftRight,
+        }
     }
 
     /// Number of output pages produced for this input page (`0`, `1`, or `2`).
@@ -265,8 +434,12 @@ impl SplitDecision {
     /// ```
     pub fn output_page_count(&self) -> usize {
         match self {
-            Self::SplitSpread(_) => 2,
-            Self::KeepSingle(_) | Self::KeepLeftOnly(_) | Self::KeepRightOnly(_) => 1,
+            Self::SplitSpread(_) | Self::SplitVerticalSpread(_) => 2,
+            Self::KeepSingle(_)
+            | Self::KeepLeftOnly(_)
+            | Self::KeepRightOnly(_)
+            | Self::KeepTopOnly(_)
+            | Self::KeepBottomOnly(_) => 1,
             Self::DropPage(_) => 0,
         }
     }
@@ -279,6 +452,9 @@ impl SplitDecision {
             Self::KeepLeftOnly(_) => "left",
             Self::KeepRightOnly(_) => "right",
             Self::DropPage(_) => "drop",
+            Self::SplitVerticalSpread(_) => "split_tb",
+            Self::KeepTopOnly(_) => "top",
+            Self::KeepBottomOnly(_) => "bottom",
         }
     }
 
@@ -290,6 +466,9 @@ impl SplitDecision {
             Self::KeepLeftOnly(_) => "LEFT",
             Self::KeepRightOnly(_) => "RIGHT",
             Self::DropPage(_) => "DROP",
+            Self::SplitVerticalSpread(_) => "SPLITV",
+            Self::KeepTopOnly(_) => "TOP",
+            Self::KeepBottomOnly(_) => "BOTTOM",
         }
     }
 
@@ -349,6 +528,28 @@ impl SplitDecision {
                 format!("nearly blank page: stddev={page_stddev:.2}")
             }
             Self::DropPage(DropReason::ManualOverride) => "manual override".to_string(),
+            Self::SplitVerticalSpread(SplitReason::AspectRatioOnly) => {
+                "visual check skipped".to_string()
+            }
+            Self::SplitVerticalSpread(SplitReason::VisualGutter {
+                min_col_stddev,
+                page_stddev,
+            }) => format!(
+                "horizontal gutter detected: min_row_stddev={min_col_stddev:.2}, page_stddev={page_stddev:.2}"
+            ),
+            Self::SplitVerticalSpread(SplitReason::ManualOverride) => "manual override".to_string(),
+            Self::KeepTopOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
+                format!("bottom half nearly blank: stddev={blank_half_stddev:.2}")
+            }
+            Self::KeepTopOnly(HalfKeepReason::ManualOverride) => {
+                "manual override: drop bottom".to_string()
+            }
+            Self::KeepBottomOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
+                format!("top half nearly blank: stddev={blank_half_stddev:.2}")
+            }
+            Self::KeepBottomOnly(HalfKeepReason::ManualOverride) => {
+                "manual override: drop top".to_string()
+            }
         }
     }
 
@@ -373,6 +574,13 @@ impl SplitDecision {
             Self::KeepRightOnly(HalfKeepReason::ManualOverride) => "right_manual",
             Self::DropPage(DropReason::BlankPage { .. }) => "drop_blank",
             Self::DropPage(DropReason::ManualOverride) => "drop_manual",
+            Self::SplitVerticalSpread(SplitReason::AspectRatioOnly) => "split_tb_ratio",
+            Self::SplitVerticalSpread(SplitReason::VisualGutter { .. }) => "split_tb_gutter",
+            Self::SplitVerticalSpread(SplitReason::ManualOverride) => "split_tb_manual",
+            Self::KeepTopOnly(HalfKeepReason::OtherHalfBlank { .. }) => "top_blank_bottom",
+            Self::KeepTopOnly(HalfKeepReason::ManualOverride) => "top_manual",
+            Self::KeepBottomOnly(HalfKeepReason::OtherHalfBlank { .. }) => "bottom_blank_top",
+            Self::KeepBottomOnly(HalfKeepReason::ManualOverride) => "bottom_manual",
         }
     }
 
@@ -440,6 +648,30 @@ impl SplitDecision {
                 format!("ほぼ白紙のためページ削除（全体σ={page_stddev:.1}）")
             }
             Self::DropPage(DropReason::ManualOverride) => "手動指定によりページ削除".to_string(),
+            Self::SplitVerticalSpread(SplitReason::AspectRatioOnly) => {
+                "上下見開き分割（アスペクト比判定のみ）".to_string()
+            }
+            Self::SplitVerticalSpread(SplitReason::VisualGutter {
+                min_col_stddev,
+                page_stddev,
+            }) => format!(
+                "上下見開き分割（水平ノド検出: 最小行σ={min_col_stddev:.1}, 全体σ={page_stddev:.1}）"
+            ),
+            Self::SplitVerticalSpread(SplitReason::ManualOverride) => {
+                "手動指定により上下2分割".to_string()
+            }
+            Self::KeepTopOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
+                format!("上ページのみ出力（下半分がほぼ白紙: σ={blank_half_stddev:.1}）")
+            }
+            Self::KeepTopOnly(HalfKeepReason::ManualOverride) => {
+                "手動指定により上半分のみ出力（下半分を削除）".to_string()
+            }
+            Self::KeepBottomOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
+                format!("下ページのみ出力（上半分がほぼ白紙: σ={blank_half_stddev:.1}）")
+            }
+            Self::KeepBottomOnly(HalfKeepReason::ManualOverride) => {
+                "手動指定により下半分のみ出力（上半分を削除）".to_string()
+            }
         }
     }
 }
@@ -459,7 +691,12 @@ pub struct PageDetection {
     pub left_half_blank: bool,
     /// Whether the visual right half of the page was detected as nearly blank.
     pub right_half_blank: bool,
-    /// Normalized visual horizontal split fraction in `[0.45, 0.55]` (`None` uses default `0.5`).
+    /// Whether the visual top half of the page was detected as nearly blank.
+    pub top_half_blank: bool,
+    /// Whether the visual bottom half of the page was detected as nearly blank.
+    pub bottom_half_blank: bool,
+    /// Normalized visual split fraction in `[0.45, 0.55]`, measured from the left edge for
+    /// left/right decisions and from the top edge for top/bottom ones (`None` uses `0.5`).
     pub split_frac: Option<f64>,
 }
 
@@ -536,12 +773,18 @@ pub fn analyze_document_with_cancel(
                 PageOverride::ForceSplit
                     | PageOverride::ForceLeftOnly
                     | PageOverride::ForceRightOnly
+                    | PageOverride::ForceSplitTopBottom
+                    | PageOverride::ForceTopOnly
+                    | PageOverride::ForceBottomOnly
             )
         });
     let needs_visual_spread = !config.no_visual
         && (config.drop_blank_pages
             || has_manual_split_override
-            || (!config.no_split && metrics.iter().any(|m| m.aspect_ratio() >= config.ratio)));
+            || (!config.no_split
+                && (metrics.iter().any(|m| m.aspect_ratio() >= config.ratio)
+                    || (0..metrics.len())
+                        .any(|i| is_portrait_split_candidate(metrics, i, config)))));
     let metadata_direction = detect_direction_from_pdf_metadata(doc);
     let needs_visual_direction = !config.no_visual
         && config.direction_mode == DirectionMode::Auto
@@ -575,6 +818,7 @@ pub fn analyze_document_with_cancel(
             }
             Ok(analyze_single_page(
                 idx,
+                metrics,
                 m,
                 config,
                 &render_ctx,
@@ -667,6 +911,7 @@ impl<'a> VisualRenderContext<'a> {
 
 fn analyze_single_page<'a>(
     idx: usize,
+    all_metrics: &[PageMetrics],
     metric: &PageMetrics,
     config: &DetectorConfig,
     render_ctx: &VisualRenderContext<'a>,
@@ -680,6 +925,8 @@ fn analyze_single_page<'a>(
     let mut whole_page_blank = false;
     let mut left_half_blank = false;
     let mut right_half_blank = false;
+    let mut top_half_blank = false;
+    let mut bottom_half_blank = false;
     let mut split_frac: Option<f64> = None;
 
     let auto_decision = if config.no_split {
@@ -701,6 +948,54 @@ fn analyze_single_page<'a>(
             }
         } else {
             SplitDecision::KeepSingle(KeepReason::SplitDisabled)
+        }
+    } else if is_portrait_split_candidate(all_metrics, idx, config) {
+        if config.no_visual {
+            SplitDecision::SplitVerticalSpread(SplitReason::AspectRatioOnly)
+        } else {
+            match render_ctx.render_grayscale(cache, idx) {
+                Ok((gray, w, h)) => {
+                    // The transposed buffer is `h` wide and `w` tall, so the existing
+                    // column-based analyzers see the horizontal gutter as a vertical one.
+                    let transposed = transpose_grayscale(&gray, w, h);
+                    let base_dec = if config.adaptive_gutter {
+                        analyze_grayscale_gutter_adaptive(
+                            &transposed,
+                            h,
+                            w,
+                            config.gutter_threshold,
+                        )
+                    } else {
+                        analyze_grayscale_gutter(&transposed, h, w, config.gutter_threshold)
+                    };
+                    if config.adaptive_gutter && matches!(base_dec, SplitDecision::SplitSpread(_)) {
+                        split_frac =
+                            find_adaptive_gutter_split(&transposed, h, w, config.gutter_threshold);
+                    }
+                    let (top_blank, bottom_blank) = if config.adaptive_gutter {
+                        analyze_spread_halves_blankness_at(
+                            &transposed,
+                            h,
+                            w,
+                            split_frac.unwrap_or(0.5),
+                        )
+                    } else {
+                        analyze_spread_halves_blankness(&transposed, h, w)
+                    };
+                    top_half_blank = top_blank.is_blank;
+                    bottom_half_blank = bottom_blank.is_blank;
+                    let refined = refine_wide_page_decision(
+                        base_dec,
+                        config.drop_blank_pages,
+                        top_blank,
+                        bottom_blank,
+                        &mut whole_page_blank,
+                    );
+                    rendered_gray = Some((gray, w, h));
+                    transposed_to_top_bottom(refined)
+                }
+                Err(message) => SplitDecision::KeepSingle(KeepReason::RenderError { message }),
+            }
         }
     } else if aspect_ratio < config.ratio {
         if config.drop_blank_pages && !config.no_visual {
@@ -794,6 +1089,9 @@ fn analyze_single_page<'a>(
             SplitDecision::SplitSpread(_)
                 | SplitDecision::KeepLeftOnly(_)
                 | SplitDecision::KeepRightOnly(_)
+                | SplitDecision::SplitVerticalSpread(_)
+                | SplitDecision::KeepTopOnly(_)
+                | SplitDecision::KeepBottomOnly(_)
         )
     {
         if rendered_gray.is_none()
@@ -802,7 +1100,14 @@ fn analyze_single_page<'a>(
             rendered_gray = Some(r);
         }
         if let Some((ref gray, w, h)) = rendered_gray {
-            split_frac = find_adaptive_gutter_split(gray, w, h, config.gutter_threshold);
+            split_frac = if decision.axis() == crate::geometry::SplitAxis::TopBottom {
+                // Transposing turns the horizontal gutter into a vertical one, so the
+                // existing column-based search yields the fraction from the top edge.
+                let transposed = transpose_grayscale(gray, w, h);
+                find_adaptive_gutter_split(&transposed, h, w, config.gutter_threshold)
+            } else {
+                find_adaptive_gutter_split(gray, w, h, config.gutter_threshold)
+            };
         }
     }
 
@@ -816,6 +1121,8 @@ fn analyze_single_page<'a>(
             whole_page_blank,
             left_half_blank,
             right_half_blank,
+            top_half_blank,
+            bottom_half_blank,
             split_frac,
         },
         vote,
@@ -873,7 +1180,130 @@ fn apply_manual_override(
             SplitDecision::KeepRightOnly(HalfKeepReason::ManualOverride)
         }
         Some(PageOverride::ForceDrop) => SplitDecision::DropPage(DropReason::ManualOverride),
+        Some(PageOverride::ForceSplitTopBottom) => {
+            SplitDecision::SplitVerticalSpread(SplitReason::ManualOverride)
+        }
+        Some(PageOverride::ForceTopOnly) => {
+            SplitDecision::KeepTopOnly(HalfKeepReason::ManualOverride)
+        }
+        Some(PageOverride::ForceBottomOnly) => {
+            SplitDecision::KeepBottomOnly(HalfKeepReason::ManualOverride)
+        }
         None => auto_decision.clone(),
+    }
+}
+
+#[cfg(test)]
+mod portrait_candidate_tests {
+    use super::*;
+
+    fn pm(n: usize, w: f64, h: f64) -> PageMetrics {
+        PageMetrics {
+            page_number: n,
+            display_width: w,
+            display_height: h,
+        }
+    }
+
+    fn solo(w: f64, h: f64, config: &DetectorConfig) -> bool {
+        is_portrait_split_candidate(&[pm(1, w, h)], 0, config)
+    }
+
+    #[test]
+    fn size_and_ratio_boundaries_in_auto_mode() {
+        let c = DetectorConfig::default();
+        // Standalone pages that must stay single.
+        for (w, h) in [
+            (595.0, 842.0),  // A4
+            (516.0, 729.0),  // B5
+            (612.0, 792.0),  // Letter
+            (612.0, 1008.0), // US Legal: long side passes, short side does not
+            (200.0, 280.0),  // small memo
+            (800.0, 800.0),  // square: left/right wins
+            (300.0, 551.0),  // ratio 1.84
+        ] {
+            assert!(!solo(w, h, &c), "{w}x{h} must not be a candidate");
+        }
+        // Standalone pages that qualify.
+        for (w, h) in [
+            (729.0, 1032.0), // B4
+            (842.0, 1191.0), // A3
+            (792.0, 1224.0), // Tabloid
+            (300.0, 556.0),  // ratio 1.853
+        ] {
+            assert!(solo(w, h, &c), "{w}x{h} must be a candidate");
+        }
+    }
+
+    #[test]
+    fn same_file_half_size_match_uses_fifteen_percent_tolerance() {
+        let c = DetectorConfig::default();
+        // Double-size page next to an A4-landscape-sized sibling (w x h/2 = 595 x 421).
+        let pages = [pm(1, 595.0, 842.0), pm(2, 595.0, 421.0)];
+        assert!(is_portrait_split_candidate(&pages, 0, &c));
+        // Rotated sibling (h/2 x w).
+        let pages = [pm(1, 595.0, 842.0), pm(2, 421.0, 595.0)];
+        assert!(is_portrait_split_candidate(&pages, 0, &c));
+        // Just inside / outside +-15% of the half height (421).
+        let inside = [pm(1, 595.0, 842.0), pm(2, 595.0, 421.0 * 1.14)];
+        assert!(is_portrait_split_candidate(&inside, 0, &c));
+        let outside = [pm(1, 595.0, 842.0), pm(2, 595.0, 421.0 * 1.2)];
+        assert!(!is_portrait_split_candidate(&outside, 0, &c));
+        // A page never matches itself.
+        assert!(!is_portrait_split_candidate(&[pm(1, 595.0, 842.0)], 0, &c));
+    }
+
+    #[test]
+    fn axis_mode_and_no_visual_gate_candidates() {
+        let a4 = pm(1, 595.0, 842.0);
+        let lr = DetectorConfig {
+            split_axis: SplitAxisMode::LeftRight,
+            ..DetectorConfig::default()
+        };
+        assert!(!is_portrait_split_candidate(
+            &[pm(1, 842.0, 1191.0)],
+            0,
+            &lr
+        ));
+        let tb = DetectorConfig {
+            split_axis: SplitAxisMode::TopBottom,
+            ..DetectorConfig::default()
+        };
+        assert!(is_portrait_split_candidate(&[a4], 0, &tb));
+        let auto_no_visual = DetectorConfig {
+            no_visual: true,
+            ..DetectorConfig::default()
+        };
+        assert!(!is_portrait_split_candidate(
+            &[pm(1, 842.0, 1191.0)],
+            0,
+            &auto_no_visual
+        ));
+        let tb_no_visual = DetectorConfig {
+            no_visual: true,
+            split_axis: SplitAxisMode::TopBottom,
+            ..DetectorConfig::default()
+        };
+        assert!(is_portrait_split_candidate(&[a4], 0, &tb_no_visual));
+    }
+
+    #[test]
+    fn transposed_decisions_map_left_to_top_and_right_to_bottom() {
+        let half = HalfKeepReason::OtherHalfBlank {
+            blank_half_stddev: 1.0,
+        };
+        assert_eq!(
+            transposed_to_top_bottom(SplitDecision::KeepLeftOnly(half.clone())),
+            SplitDecision::KeepTopOnly(half.clone())
+        );
+        assert_eq!(
+            transposed_to_top_bottom(SplitDecision::KeepRightOnly(half.clone())),
+            SplitDecision::KeepBottomOnly(half)
+        );
+        assert_eq!(
+            transposed_to_top_bottom(SplitDecision::SplitSpread(SplitReason::AspectRatioOnly)),
+            SplitDecision::SplitVerticalSpread(SplitReason::AspectRatioOnly)
+        );
     }
 }
 

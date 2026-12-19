@@ -436,6 +436,257 @@ fn e2e_cli_left_right_pages_reject_conflicts_and_zero() {
     );
 }
 
+/// - Page 1: A3 portrait top/bottom spread (blank top, horizontal fold shadow, text bottom)
+/// - Page 2: A4 portrait single page with text
+/// - Page 3: A3 landscape left/right spread with a vertical gutter shadow
+fn build_mixed_axis_pdf() -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let mut kids = Vec::new();
+    let mut add_page = |w: i64, h: i64, ops: Vec<Operation>| {
+        let bytes = Content { operations: ops }.encode().unwrap();
+        let content_id = doc.add_object(Stream::new(dictionary! {}, bytes));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), w.into(), h.into()],
+            "Contents" => content_id,
+            "Resources" => dictionary! {},
+        });
+        kids.push(Object::Reference(page_id));
+    };
+
+    {
+        let mut ops = Vec::new();
+        push_gray_rect(&mut ops, 0.72, 0.0, 575.0, 842.0, 40.0);
+        for row in 0..8 {
+            push_gray_rect(&mut ops, 0.1, 60.0, 60.0 + row as f32 * 62.0, 720.0, 24.0);
+        }
+        add_page(842, 1191, ops);
+    }
+    {
+        let mut ops = Vec::new();
+        for row in 0..10 {
+            push_gray_rect(&mut ops, 0.1, 50.0, 60.0 + row as f32 * 70.0, 495.0, 26.0);
+        }
+        add_page(595, 842, ops);
+    }
+    {
+        let mut ops = Vec::new();
+        for row in 0..10 {
+            let y = 60.0 + row as f32 * 70.0;
+            push_gray_rect(&mut ops, 0.1, 60.0, y, 480.0, 26.0);
+            push_gray_rect(&mut ops, 0.1, 650.0, y, 480.0, 26.0);
+        }
+        push_gray_rect(&mut ops, 0.72, 575.0, 0.0, 40.0, 842.0);
+        add_page(1191, 842, ops);
+    }
+
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => kids.clone(),
+            "Count" => kids.len() as i64,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog_id);
+    let mut buf = Vec::new();
+    doc.save_to(&mut buf).unwrap();
+    buf
+}
+
+fn dry_run_actions(extra: &[&str], input: &std::path::Path) -> Vec<String> {
+    let out = Command::new(pdfukei_bin())
+        .args(["--dry-run", "--format", "json"])
+        .args(extra)
+        .arg(input)
+        .output()
+        .expect("run pdfukei binary");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    v["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["action"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn e2e_cli_split_axis_auto_detects_only_the_top_bottom_spread() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("mixed.pdf");
+    std::fs::write(&input, build_mixed_axis_pdf()).unwrap();
+
+    assert_eq!(
+        dry_run_actions(&["--drop-blank"], &input),
+        ["bottom", "keep", "split"]
+    );
+    assert_eq!(dry_run_actions(&[], &input), ["split_tb", "keep", "split"]);
+    // Left/right only: the tall page is never auto-detected.
+    assert_eq!(
+        dry_run_actions(&["--split-axis", "lr"], &input),
+        ["keep", "keep", "split"]
+    );
+    // Without the visual check, auto never splits tall pages.
+    assert_eq!(
+        dry_run_actions(&["--no-visual"], &input),
+        ["keep", "keep", "split"]
+    );
+}
+
+#[test]
+fn e2e_cli_split_axis_tb_detects_a4_portrait_two_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("mixed.pdf");
+    std::fs::write(&input, build_mixed_axis_pdf()).unwrap();
+
+    let actions = dry_run_actions(&["--split-axis", "tb", "--no-visual"], &input);
+    assert_eq!(actions, ["split_tb", "split_tb", "split_tb"]);
+}
+
+#[test]
+fn e2e_cli_auto_detected_bottom_only_keeps_bottom_crop_box() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("mixed.pdf");
+    let output = dir.path().join("mixed_out.pdf");
+    std::fs::write(&input, build_mixed_axis_pdf()).unwrap();
+    let out = Command::new(pdfukei_bin())
+        .args(["--drop-blank", "-o", output.to_str().unwrap()])
+        .arg(&input)
+        .output()
+        .expect("run pdfukei binary");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let boxes = output_boxes(&output);
+    assert_eq!(boxes.len(), 4);
+    assert_rect_approx(boxes[0], PdfRect::new(0.0, 0.0, 842.0, 595.5));
+}
+
+fn output_boxes(path: &std::path::Path) -> Vec<PdfRect> {
+    let doc = Document::load(path).unwrap();
+    doc.get_pages()
+        .into_values()
+        .map(|id| read_page_effective_box(&doc, id).unwrap())
+        .collect()
+}
+
+#[test]
+fn e2e_cli_split_tb_pages_orders_and_overlaps() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("tb.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    // Page 1 is a 400x600 portrait page; overlap 0.02 of 600pt is 12pt.
+    for (order, first, second) in [
+        (
+            None,
+            PdfRect::new(0.0, 288.0, 400.0, 600.0),
+            PdfRect::new(0.0, 0.0, 400.0, 312.0),
+        ),
+        (
+            Some("btt"),
+            PdfRect::new(0.0, 0.0, 400.0, 312.0),
+            PdfRect::new(0.0, 288.0, 400.0, 600.0),
+        ),
+    ] {
+        let output = dir.path().join("tb_out.pdf");
+        let mut cmd = Command::new(pdfukei_bin());
+        cmd.args(["--split-tb-pages", "1", "--overlap", "0.02", "--force"]);
+        if let Some(order) = order {
+            cmd.args(["--vertical-order", order]);
+        }
+        let out = cmd
+            .args(["-o", output.to_str().unwrap(), input.to_str().unwrap()])
+            .output()
+            .expect("run pdfukei binary");
+        assert!(
+            out.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let boxes = output_boxes(&output);
+        // Page 1 -> 2 (forced), page 2 -> 2 (auto spread), page 3 -> 1 (figure).
+        assert_eq!(boxes.len(), 5);
+        assert_rect_approx(boxes[0], first);
+        assert_rect_approx(boxes[1], second);
+    }
+}
+
+#[test]
+fn e2e_cli_top_bottom_pages_dry_run_json_reports_axis() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("tb.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--dry-run",
+            "--format",
+            "json",
+            "--bottom-pages",
+            "1",
+            "--top-pages",
+            "3",
+            "--split-tb-pages",
+            "2",
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei binary");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let pages = v["pages"].as_array().unwrap();
+    assert_eq!(pages[0]["action"], "bottom");
+    assert_eq!(pages[0]["split_axis"], "tb");
+    assert_eq!(pages[1]["action"], "split_tb");
+    assert_eq!(pages[1]["split_axis"], "tb");
+    assert_eq!(pages[2]["action"], "top");
+    assert_eq!(v["split_count"], 1);
+    assert_eq!(v["output_pages"], 4);
+}
+
+#[test]
+fn e2e_cli_top_bottom_pages_reject_conflicts_and_zero() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("tb.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    for args in [
+        vec!["--split-pages", "2", "--split-tb-pages", "2"],
+        vec!["--left-pages", "2", "--top-pages", "2"],
+        vec!["--top-pages", "2", "--bottom-pages", "2"],
+        vec!["--split-tb-pages", "0"],
+        vec!["--top-pages", "0"],
+        vec!["--bottom-pages", "0"],
+    ] {
+        let out = Command::new(pdfukei_bin())
+            .args(args.iter().copied())
+            .args(["-o", dir.path().join("out.pdf").to_str().unwrap()])
+            .arg(&input)
+            .output()
+            .expect("run pdfukei binary");
+        assert!(
+            !out.status.success(),
+            "conflicting/zero page override must fail: {args:?}"
+        );
+    }
+    assert!(!dir.path().join("out.pdf").exists());
+}
+
 #[test]
 fn e2e_cli_refuses_to_overwrite_existing_output_without_force() {
     let dir = tempfile::tempdir().unwrap();

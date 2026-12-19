@@ -269,6 +269,13 @@ scoop install pdfukei/pdfukei-gui</code></pre>
             <figcaption>With 3.0% overlap enabled, the shaded center band shows the region preserved on both halves.</figcaption>
           </figure>
         </div>
+<div id="top-bottom-split">
+
+          <h3>Top/Bottom Split (top-bound booklets and tall 2-up pages)</h3>
+          <p>Top-bound booklets and tall sheets that carry two pages stacked vertically can be split along a horizontal gutter. Only large tall pages, pages with a half-size sibling in the same file, and pages at least 1.85 times taller than wide are checked automatically; ordinary single pages such as A4 or B5 portrait are never split.</p>
+          <p>The preview shows a red horizontal dashed line with tick marks on both edges, a mask over the side that will be removed, and badges such as "出力 1・上", "出力 2・下", "出力・下" and "削除・上".</p>
+          <p>To override a single page, pick the axis with the 「左右 | 上下」 toggle in the verdict bar; the 6-way control then offers top/bottom split, top only and bottom only. In the sidebar's advanced settings, change 「分割方向」 (auto / left-right only / top-bottom) and 「上下分割の出力順」 (top to bottom / bottom to top). Top only and bottom only just rewrite the <code>CropBox</code>, so turn on the sidebar option that removes the image data of the dropped side if you need it gone from the file.</p>
+        </div>
 </section>
 <section id="scan-cleanup" class="guide-section">
 <h2>4. Scan cleanup (lossless cleanup and background whitening)</h2>

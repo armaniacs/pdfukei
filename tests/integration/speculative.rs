@@ -219,6 +219,39 @@ fn key_changes_with_darken_ink_and_ink_strength() {
 }
 
 #[test]
+fn key_changes_with_top_bottom_axis_order_and_overrides() {
+    use pdfukei::detector::{PageOverride, SplitAxisMode, VerticalOrder};
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("tb.pdf");
+    std::fs::write(&input, tiny_pdf_bytes()).unwrap();
+    let base = SplitOptions::default();
+    let base_key = SpeculativeKey::new(&input, &base, None).unwrap();
+
+    let mut axis = base.clone();
+    axis.split_axis = SplitAxisMode::TopBottom;
+    let mut order = base.clone();
+    order.vertical_order = VerticalOrder::BottomToTop;
+    let overrides = [
+        PageOverride::ForceSplitTopBottom,
+        PageOverride::ForceTopOnly,
+        PageOverride::ForceBottomOnly,
+    ]
+    .map(|ov| {
+        let mut o = base.clone();
+        o.page_overrides.insert(1, ov);
+        o
+    });
+
+    for changed in [axis, order].iter().chain(overrides.iter()) {
+        let key = SpeculativeKey::new(&input, changed, None).unwrap();
+        assert_ne!(base_key.options_digest, key.options_digest);
+        assert_ne!(base_key.preview_digest, key.preview_digest);
+        assert_ne!(base_key, key, "stale cache entries must not be reused");
+    }
+}
+
+#[test]
 fn key_changes_with_options_page_overrides_and_mtime() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("exam.pdf");
