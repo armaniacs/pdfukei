@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const distDir = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
+const html = readFileSync(join(distDir, "index.html"), "utf8");
+const css = readFileSync(join(distDir, "styles.css"), "utf8");
+const appJs = readFileSync(join(distDir, "app.js"), "utf8");
+
+test("preview zoom bar is a floating toolbar inside the preview stage", () => {
+  const stage = html.match(/<div class="preview-stage" id="preview-stage">([\s\S]*?)<\/div>\s*<\/section>/);
+  assert.ok(stage, "preview-stage block must exist");
+  const inner = stage[1];
+  assert.match(inner, /id="preview-zoom-bar"/);
+  for (const id of [
+    "btn-preview-zoom-out",
+    "btn-preview-actual-size",
+    "btn-preview-zoom-in",
+    "btn-preview-fit",
+    "btn-preview-hand-tool",
+  ]) {
+    assert.match(inner, new RegExp(`id="${id}"`));
+  }
+  assert.match(inner, /id="btn-preview-hand-tool"[^>]*aria-pressed="false"/);
+  assert.match(css, /\.preview-zoom-bar\s*\{[\s\S]*?position:\s*absolute/);
+  assert.match(css, /\.preview-zoom-bar\s*\{[\s\S]*?top:\s*[\d.]+(?:px|rem)/);
+  assert.match(css, /\.preview-zoom-bar\s*\{[\s\S]*?right:\s*[\d.]+(?:px|rem)/);
+});
+
+test("preview image fills the explicitly sized page box without distortion", () => {
+  assert.match(css, /\.preview-scroll\s*\{[\s\S]*?overflow:\s*auto/);
+  assert.match(css, /\.preview-stage\s*\{[\s\S]*?overflow:\s*hidden/);
+  assert.match(css, /\.preview-canvas-wrap img\s*\{[\s\S]*?width:\s*100%/);
+  assert.match(css, /\.preview-canvas-wrap img\s*\{[\s\S]*?height:\s*100%/);
+  assert.match(css, /user-select:\s*none/);
+});
+
+test("app.js wires pure zoom layout, high-res bucket caching, wheel and hand pan", () => {
+  const importMatch = appJs.match(/from "\.\/preview_view\.js"/);
+  assert.ok(importMatch, "app.js must import preview_view.js");
+  for (const fn of [
+    "computeFitScale",
+    "pageCssSize",
+    "stepPreviewZoom",
+    "setActualSizeZoom",
+    "setFitZoom",
+    "previewResolutionBucket",
+    "resolvePreviewPageSize",
+    "shiftWheelHorizontalDelta",
+    "panScrollOffset",
+  ]) {
+    assert.ok(appJs.includes(fn), `app.js must use ${fn}`);
+  }
+  assert.match(appJs, /previewZoom:\s*\{/);
+  assert.match(appJs, /pageWidthPt/);
+  assert.match(appJs, /pageHeightPt/);
+  assert.match(appJs, /ResizeObserver|window\.addEventListener\("resize"/);
+  assert.match(appJs, /setTimeout\([\s\S]*?,\s*180\)/);
+  assert.match(appJs, /event\.shiftKey/);
+  assert.match(appJs, /passive:\s*false/);
+  assert.match(appJs, /event\.key === " "|e\.key === " "/);
+  assert.match(appJs, /addEventListener\("blur"/);
+  assert.match(appJs, /panScrollOffset\(/);
+});

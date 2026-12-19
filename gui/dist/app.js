@@ -76,6 +76,20 @@ import {
   getFilteredPages,
   recalcInspectionCounts,
 } from "./queue.js";
+import { inferAxis, overlayState, overrideChoices } from "./split_controls.js";
+import {
+  DEFAULT_PREVIEW_RENDER_WIDTH,
+  canStepPreviewZoom,
+  computeFitScale,
+  pageCssSize,
+  panScrollOffset,
+  previewResolutionBucket,
+  resolvePreviewPageSize,
+  setActualSizeZoom,
+  setFitZoom,
+  shiftWheelHorizontalDelta,
+  stepPreviewZoom,
+} from "./preview_view.js";
 
 const tauri = window.__TAURI__;
 const invoke = tauri?.core?.invoke;
@@ -122,6 +136,22 @@ const state = {
   cleanControls: createCleanState(),
   /** Per-input-page selected output page for After preview (`${path}::${inputPage}`). */
   selectedOutputPages: {},
+  /** Per-input-page axis toggle choice (`${path}::${pageNumber}` -> "lr"|"tb"). Session-only. */
+  pageAxis: {},
+  /** Preview zoom/pan state. Session-only; fit is the initial view. */
+  previewZoom: {
+    mode: "fit",
+    percent: 100,
+    fitPercent: 100,
+    handTool: false,
+    spaceHeld: false,
+  },
+  /** Physical page dimensions (pt) for the currently displayed preview. */
+  previewPageSize: { widthPt: 0, heightPt: 0, hasPhysicalSize: false },
+  /** Base cache key, request snapshot, and render bucket of the current preview. */
+  previewBaseKey: null,
+  previewContext: null,
+  previewRenderBucket: DEFAULT_PREVIEW_RENDER_WIDTH,
   /** Cached auto-estimated dewarp meshes keyed by path::outputPage::signature. */
   dewarpEstimates: new Map(),
   /** In-flight estimate requests (key set) so pointer moves never duplicate IPC. */
@@ -201,6 +231,11 @@ const el = {
   optCleanDespeckle: document.getElementById("opt-clean-despeckle"),
   optCleanWhitenStrength: document.getElementById("opt-clean-whiten-strength"),
   valCleanWhitenStrength: document.getElementById("val-clean-whiten-strength"),
+  optCleanDarkenInk: document.getElementById("opt-clean-darken-ink"),
+  optCleanInkStrength: document.getElementById("opt-clean-ink-strength"),
+  valCleanInkStrength: document.getElementById("val-clean-ink-strength"),
+  inkStrengthRow: document.getElementById("ink-strength-row"),
+  cleanAdvancedOptionsBadge: document.getElementById("clean-advanced-options-badge"),
   optCleanDpi: document.getElementById("opt-clean-dpi"),
   optCleanDewarp: document.getElementById("opt-clean-dewarp"),
   optCleanDewarpDepth: document.getElementById("opt-clean-dewarp-depth"),
@@ -248,11 +283,22 @@ const el = {
   verdictReason: document.getElementById("verdict-reason"),
   verdictMeta: document.getElementById("verdict-meta"),
   pageOverrideGroup: document.getElementById("page-override-group"),
+  pageAxisGroup: document.getElementById("page-axis-group"),
+  optSplitAxis: document.getElementById("opt-split-axis"),
+  optVerticalOrder: document.getElementById("opt-vertical-order"),
 
+  previewStage: document.getElementById("preview-stage"),
+  previewScroll: document.getElementById("preview-scroll"),
   previewEmpty: document.getElementById("preview-empty"),
   previewLoading: document.getElementById("preview-loading"),
   previewCanvasWrap: document.getElementById("preview-canvas-wrap"),
   previewImg: document.getElementById("preview-img"),
+  previewZoomBar: document.getElementById("preview-zoom-bar"),
+  btnPreviewZoomOut: document.getElementById("btn-preview-zoom-out"),
+  btnPreviewActualSize: document.getElementById("btn-preview-actual-size"),
+  btnPreviewZoomIn: document.getElementById("btn-preview-zoom-in"),
+  btnPreviewFit: document.getElementById("btn-preview-fit"),
+  btnPreviewHandTool: document.getElementById("btn-preview-hand-tool"),
   splitOverlay: document.getElementById("split-overlay"),
   overlapBand: document.getElementById("overlap-band"),
   dropMask: document.getElementById("drop-mask"),
@@ -287,6 +333,10 @@ const staticOcrModelOptions = Array.from(el.optOcrModel?.options ?? [], (o) => [
 
 let reinspectTimer = null;
 let speculativeTimer = null;
+let previewHighResTimer = null;
+let previewStageObserver = null;
+let previewPanState = null;
+let previewRequestSeq = 0;
 
 function cancelSpeculativeJob(path = state.selectedPath) {
   if (!invoke || !path) return;
@@ -354,7 +404,9 @@ function syncOptionLabels() {
     const modified =
       Math.abs(state.options.ratio - DEFAULT_OPTIONS.ratio) > 1e-6 ||
       Math.abs(state.options.overlap - DEFAULT_OPTIONS.overlap) > 1e-6 ||
-      Math.abs(state.options.gutterThreshold - DEFAULT_OPTIONS.gutterThreshold) > 1e-6;
+      Math.abs(state.options.gutterThreshold - DEFAULT_OPTIONS.gutterThreshold) > 1e-6 ||
+      state.options.splitAxis !== DEFAULT_OPTIONS.splitAxis ||
+      state.options.verticalOrder !== DEFAULT_OPTIONS.verticalOrder;
     el.advancedOptionsBadge.hidden = !modified;
   }
   updateDirectionStatus();
@@ -365,6 +417,15 @@ function persistSettings() {
     options: state.options,
     outputDir: state.outputDir,
   });
+}
+
+function ensureAfterPreviewForCleanEdit() {
+  if (state.previewMode === "after") return;
+  state.previewMode = "after";
+  const radio = el.previewModeGroup?.querySelector(
+    'input[name="preview-mode"][value="after"]'
+  );
+  if (radio) radio.checked = true;
 }
 
 function applyCleanOptionsToDom() {
@@ -380,11 +441,38 @@ function applyCleanOptionsToDom() {
   if (el.valCleanWhitenStrength) {
     el.valCleanWhitenStrength.textContent = Number(c.whitenStrength).toFixed(2);
   }
+  if (el.optCleanDarkenInk) el.optCleanDarkenInk.checked = c.darkenInk === true;
+  const inkEnabled = c.darkenInk === true;
+  if (el.optCleanInkStrength) {
+    el.optCleanInkStrength.value = String(c.inkStrength);
+    el.optCleanInkStrength.disabled = !inkEnabled;
+  }
+  if (el.inkStrengthRow) el.inkStrengthRow.classList.toggle("disabled", !inkEnabled);
+  if (el.valCleanInkStrength) {
+    el.valCleanInkStrength.textContent = Number(c.inkStrength).toFixed(2);
+  }
   if (el.optCleanDpi) el.optCleanDpi.value = String(c.cleanDpi);
   if (el.optCleanDewarp) el.optCleanDewarp.checked = c.dewarp === true;
   if (el.optCleanDewarpDepth) el.optCleanDewarpDepth.value = String(c.dewarpDepth);
   if (el.valCleanDewarpDepth) {
     el.valCleanDewarpDepth.textContent = Number(c.dewarpDepth).toFixed(1);
+  }
+  if (el.cleanAdvancedOptionsBadge) {
+    const modified =
+      c.enabled !== DEFAULT_CLEAN_OPTIONS.enabled ||
+      c.autoRotate !== DEFAULT_CLEAN_OPTIONS.autoRotate ||
+      c.adaptiveGutter !== DEFAULT_CLEAN_OPTIONS.adaptiveGutter ||
+      c.marginMode !== DEFAULT_CLEAN_OPTIONS.marginMode ||
+      c.whiten !== DEFAULT_CLEAN_OPTIONS.whiten ||
+      Math.abs(c.whitenStrength - DEFAULT_CLEAN_OPTIONS.whitenStrength) > 1e-6 ||
+      c.darkenInk !== DEFAULT_CLEAN_OPTIONS.darkenInk ||
+      Math.abs(c.inkStrength - DEFAULT_CLEAN_OPTIONS.inkStrength) > 1e-6 ||
+      c.despeckle !== DEFAULT_CLEAN_OPTIONS.despeckle ||
+      c.cleanMode !== DEFAULT_CLEAN_OPTIONS.cleanMode ||
+      Math.abs(c.cleanDpi - DEFAULT_CLEAN_OPTIONS.cleanDpi) > 1e-6 ||
+      c.dewarp !== DEFAULT_CLEAN_OPTIONS.dewarp ||
+      Math.abs(c.dewarpDepth - DEFAULT_CLEAN_OPTIONS.dewarpDepth) > 1e-6;
+    el.cleanAdvancedOptionsBadge.hidden = !modified;
   }
 }
 
@@ -396,6 +484,8 @@ function readCleanOptionsFromDom() {
     marginMode: el.optCleanMarginMode?.value || DEFAULT_CLEAN_OPTIONS.marginMode,
     whiten: el.optCleanWhiten?.checked === true,
     whitenStrength: Number(el.optCleanWhitenStrength?.value),
+    darkenInk: el.optCleanDarkenInk?.checked === true,
+    inkStrength: Number(el.optCleanInkStrength?.value),
     despeckle: el.optCleanDespeckle?.checked === true,
     cleanMode: el.optCleanMode?.value || DEFAULT_CLEAN_OPTIONS.cleanMode,
     cleanDpi: Number(el.optCleanDpi?.value),
@@ -413,6 +503,8 @@ function applyOptionsToDom() {
   el.optDropBlank.checked = Boolean(state.options.dropBlankPages);
   el.optPruneDroppedPages.checked = Boolean(state.options.pruneDroppedPages);
   el.optRedactHidden.checked = Boolean(state.options.redactHidden);
+  el.optSplitAxis.value = state.options.splitAxis;
+  el.optVerticalOrder.value = state.options.verticalOrder;
   el.optRatio.value = String(state.options.ratio);
   el.optOverlap.value = String(state.options.overlap);
   el.optGutter.value = String(state.options.gutterThreshold);
@@ -639,12 +731,19 @@ function removeFile(path) {
 }
 
 function clearPreview() {
+  ++previewRequestSeq;
+  clearPreviewHighResTimer();
+  state.previewBaseKey = null;
+  state.previewContext = null;
+  state.previewPageSize = { widthPt: 0, heightPt: 0, hasPhysicalSize: false };
+  finishPreviewPan();
   el.summaryStrip.hidden = true;
   el.verdictBanner.hidden = true;
   el.previewCanvasWrap.hidden = true;
   el.previewLoading.hidden = true;
   hideDewarpOverlay();
   el.previewEmpty.hidden = false;
+  updatePreviewZoomControls();
   el.pageSelect.innerHTML = "";
   el.pageSelect.disabled = true;
   el.pageFilterGroup.disabled = true;
@@ -738,6 +837,11 @@ function updatePreviewControls() {
     el.verdictBanner.hidden = true;
     el.previewCanvasWrap.hidden = true;
     el.previewEmpty.hidden = false;
+    clearPreviewHighResTimer();
+    state.previewBaseKey = null;
+    state.previewContext = null;
+    finishPreviewPan();
+    updatePreviewZoomControls();
     updateTextBadge(null, 0);
     return;
   }
@@ -803,6 +907,15 @@ function updateVerdictBanner(pageInfo) {
   } else if (action === "right") {
     el.verdictStatus.className = "verdict-status is-split";
     el.verdictStatus.textContent = "右のみ出力（左削除）";
+  } else if (action === "top") {
+    el.verdictStatus.className = "verdict-status is-split";
+    el.verdictStatus.textContent = "上のみ出力（下削除）";
+  } else if (action === "bottom") {
+    el.verdictStatus.className = "verdict-status is-split";
+    el.verdictStatus.textContent = "下のみ出力（上削除）";
+  } else if (action === "split_tb") {
+    el.verdictStatus.className = "verdict-status is-split";
+    el.verdictStatus.textContent = "上下2分割対象";
   } else if (action === "split") {
     el.verdictStatus.className = "verdict-status is-split";
     el.verdictStatus.textContent = "2分割対象";
@@ -813,9 +926,12 @@ function updateVerdictBanner(pageInfo) {
 
   const manualReasons = {
     split: "手動指定により2分割",
+    split_tb: "手動指定により上下2分割",
     keep: "手動指定により単ページ維持",
     left: "手動指定により左半分のみ出力（右半分を削除）",
     right: "手動指定により右半分のみ出力（左半分を削除）",
+    top: "手動指定により上半分のみ出力（下半分を削除）",
+    bottom: "手動指定により下半分のみ出力（上半分を削除）",
     drop: "手動指定によりページ削除",
   };
   if (pageInfo.manualOverride && manualReasons[pageInfo.manualOverride]) {
@@ -826,6 +942,10 @@ function updateVerdictBanner(pageInfo) {
       const side = pageInfo.rightHalfBlank ? "右半分" : "左半分";
       text += `（${side}はほぼ白紙）`;
     }
+    if (action === "split_tb" && (pageInfo.topHalfBlank || pageInfo.bottomHalfBlank)) {
+      const side = pageInfo.bottomHalfBlank ? "下半分" : "上半分";
+      text += `（${side}はほぼ白紙）`;
+    }
     el.verdictReason.textContent = text;
   }
 
@@ -834,71 +954,79 @@ function updateVerdictBanner(pageInfo) {
     ` / 比率 ${pageInfo.aspectRatio.toFixed(2)}` +
     (pageInfo.rotationDegrees ? ` / 回転 ${pageInfo.rotationDegrees}°` : "");
 
+  const axis = currentPageAxis(pageInfo);
+  const axisRadio = el.pageAxisGroup.querySelector(`input[name="page-axis"][value="${axis}"]`);
+  if (axisRadio) axisRadio.checked = true;
+
   const overrideVal = pageInfo.manualOverride ?? "auto";
-  const radio = el.pageOverrideGroup.querySelector(
-    `input[name="page-override"][value="${overrideVal}"]`
+  renderOverrideChoices(axis, overrideVal);
+}
+
+function pageAxisKey(pageInfo) {
+  return `${state.selectedPath}::${pageInfo.pageNumber}`;
+}
+
+function currentPageAxis(pageInfo) {
+  const manualAxis = pageInfo.manualOverride?.endsWith("_tb") ||
+    pageInfo.manualOverride === "top" ||
+    pageInfo.manualOverride === "bottom"
+    ? "tb"
+    : null;
+  return inferAxis(
+    pageInfo,
+    state.options.splitAxis,
+    state.pageAxis[pageAxisKey(pageInfo)] ?? manualAxis
   );
-  if (radio) radio.checked = true;
+}
+
+function renderOverrideChoices(axis, selected) {
+  const labels = overrideChoices(axis).map((choice) => {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "radio";
+    input.name = "page-override";
+    input.value = choice.value;
+    input.checked = choice.value === selected;
+    const span = document.createElement("span");
+    span.textContent = choice.label;
+    label.append(input, span);
+    return label;
+  });
+  const legend = el.pageOverrideGroup.querySelector("legend");
+  el.pageOverrideGroup.replaceChildren(...(legend ? [legend] : []), ...labels);
 }
 
 function updateSplitOverlay(item, pageInfo) {
-  if (state.previewMode === "after" || !pageInfo || pageInfo.action === "keep") {
+  const view = overlayState(pageInfo, state.options, {
+    effectiveRtl: getEffectiveRtl(item, state.options.directionMode),
+  });
+  if (state.previewMode === "after" || view.hidden) {
     el.splitOverlay.hidden = true;
     return;
   }
 
   el.splitOverlay.hidden = false;
-  const action = pageInfo.action;
-  const isWholeDrop = action === "drop";
+  el.splitOverlay.classList.toggle("is-vertical", view.isVertical);
+  el.splitOverlay.style.setProperty("--split-pos", `${view.lineOffsetPct}%`);
 
-  el.splitLine.hidden = isWholeDrop;
-  el.cropMarkTop.hidden = isWholeDrop;
-  el.cropMarkBottom.hidden = isWholeDrop;
+  el.splitLine.hidden = view.isWholeDrop;
+  el.cropMarkTop.hidden = view.isWholeDrop;
+  el.cropMarkBottom.hidden = view.isWholeDrop;
 
-  const bandPercent = Math.min(state.options.overlap * 2 * 100, 95);
-  el.overlapBand.style.width = `${bandPercent}%`;
-  el.overlapBand.hidden = isWholeDrop || state.options.overlap <= 0;
+  el.overlapBand.style.width = view.isVertical ? "" : `${view.overlapPct}%`;
+  el.overlapBand.style.height = view.isVertical ? `${view.overlapPct}%` : "";
+  el.overlapBand.hidden = !view.showOverlap;
 
-  // Deletion mask
   el.dropMask.className = "drop-mask";
-  if (action === "drop") {
-    el.dropMask.hidden = false;
-    el.dropMask.classList.add("mask-all");
-  } else if (action === "left") {
-    el.dropMask.hidden = false;
-    el.dropMask.classList.add("mask-right");
-  } else if (action === "right") {
-    el.dropMask.hidden = false;
-    el.dropMask.classList.add("mask-left");
-  } else {
-    el.dropMask.hidden = true;
-  }
+  el.dropMask.hidden = view.maskClass === "";
+  if (view.maskClass) el.dropMask.classList.add(view.maskClass);
 
-  // Side labels
-  el.badgeLeft.classList.remove("is-dropped");
-  el.badgeRight.classList.remove("is-dropped");
+  el.badgeLeft.classList.toggle("is-dropped", view.first.dropped);
+  el.badgeLeft.textContent = view.first.text;
   el.badgeLeft.hidden = false;
-  el.badgeRight.hidden = false;
-
-  if (action === "drop") {
-    el.badgeLeft.textContent = "このページは削除";
-    el.badgeLeft.classList.add("is-dropped");
-    el.badgeRight.hidden = true;
-  } else if (action === "left") {
-    el.badgeLeft.textContent = "出力・左";
-    el.badgeRight.textContent = "削除・右";
-    el.badgeRight.classList.add("is-dropped");
-  } else if (action === "right") {
-    el.badgeLeft.textContent = "削除・左";
-    el.badgeLeft.classList.add("is-dropped");
-    el.badgeRight.textContent = "出力・右";
-  } else if (getEffectiveRtl(item, state.options.directionMode)) {
-    el.badgeLeft.textContent = "出力 2・左";
-    el.badgeRight.textContent = "出力 1・右";
-  } else {
-    el.badgeLeft.textContent = "出力 1・左";
-    el.badgeRight.textContent = "出力 2・右";
-  }
+  el.badgeRight.hidden = view.second === null;
+  el.badgeRight.classList.toggle("is-dropped", view.second?.dropped === true);
+  if (view.second) el.badgeRight.textContent = view.second.text;
 }
 
 function updateCleanBoxOverlay(item, outputPageNumber) {
@@ -1141,6 +1269,217 @@ function cleanPreviewSignature(item, outputPageNumber) {
   });
 }
 
+const PREVIEW_FIT_PADDING = 24;
+
+function clearPreviewHighResTimer() {
+  if (previewHighResTimer !== null) {
+    clearTimeout(previewHighResTimer);
+    previewHighResTimer = null;
+  }
+}
+
+function updatePreviewZoomControls() {
+  const z = state.previewZoom;
+  const previewVisible = Boolean(el.previewCanvasWrap && !el.previewCanvasWrap.hidden);
+  if (el.previewZoomBar) el.previewZoomBar.hidden = !previewVisible;
+  if (el.btnPreviewZoomOut) el.btnPreviewZoomOut.disabled = !canStepPreviewZoom(z, -1);
+  if (el.btnPreviewZoomIn) el.btnPreviewZoomIn.disabled = !canStepPreviewZoom(z, 1);
+  if (el.btnPreviewFit) el.btnPreviewFit.classList.toggle("is-active", z.mode === "fit");
+  if (el.btnPreviewActualSize) {
+    el.btnPreviewActualSize.classList.toggle(
+      "is-active",
+      z.mode === "manual" && Math.abs(z.percent - 100) < 1e-6
+    );
+  }
+  const handActive = z.handTool === true || z.spaceHeld === true;
+  if (el.btnPreviewHandTool) {
+    el.btnPreviewHandTool.setAttribute("aria-pressed", String(handActive));
+    el.btnPreviewHandTool.classList.toggle("is-active", handActive);
+  }
+  if (el.previewStage) el.previewStage.classList.toggle("is-hand-tool", handActive);
+}
+
+function applyPreviewZoomState(nextState) {
+  state.previewZoom = { ...state.previewZoom, ...nextState };
+  applyPreviewLayout({ preserveCenter: true });
+  updatePreviewZoomControls();
+  schedulePreviewHighRes();
+}
+
+function handlePreviewStageResize() {
+  if (el.previewCanvasWrap?.hidden || !(state.previewPageSize.widthPt > 0)) return;
+  if (state.previewZoom.mode === "fit") {
+    applyPreviewLayout();
+  }
+}
+
+function isSpaceKey(event) {
+  return event.key === " " || event.code === "Space";
+}
+
+function isTextEditingTarget(target) {
+  if (typeof HTMLElement === "undefined" || !(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  return ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(target.tagName);
+}
+
+function applyPreviewLayout({ preserveCenter = false, resetScroll = false } = {}) {
+  const stage = el.previewScroll;
+  const size = state.previewPageSize;
+  if (!stage || !el.previewCanvasWrap || !(size.widthPt > 0) || !(size.heightPt > 0)) {
+    updatePreviewZoomControls();
+    return;
+  }
+  if (state.previewZoom.mode === "fit") {
+    const fit = computeFitScale({
+      viewportWidth: stage.clientWidth,
+      viewportHeight: stage.clientHeight,
+      pageWidthPt: size.widthPt,
+      pageHeightPt: size.heightPt,
+      padding: PREVIEW_FIT_PADDING,
+    });
+    state.previewZoom.fitPercent = fit.percent;
+    state.previewZoom.percent = fit.percent;
+  }
+
+  let centerX = 0.5;
+  let centerY = 0.5;
+  if (preserveCenter && !el.previewCanvasWrap.hidden) {
+    const stageRect = stage.getBoundingClientRect();
+    const rect = el.previewCanvasWrap.getBoundingClientRect();
+    if (rect.width > 0) {
+      centerX = (stageRect.left + stage.clientWidth / 2 - rect.left) / rect.width;
+    }
+    if (rect.height > 0) {
+      centerY = (stageRect.top + stage.clientHeight / 2 - rect.top) / rect.height;
+    }
+  }
+
+  const css = pageCssSize(size.widthPt, size.heightPt, state.previewZoom.percent);
+  if (css.width > 0 && css.height > 0) {
+    el.previewCanvasWrap.style.width = `${css.width}px`;
+    el.previewCanvasWrap.style.height = `${css.height}px`;
+  }
+
+  if (resetScroll) {
+    stage.scrollLeft = 0;
+    stage.scrollTop = 0;
+  } else if (preserveCenter) {
+    const stageRect = stage.getBoundingClientRect();
+    const rect = el.previewCanvasWrap.getBoundingClientRect();
+    const deltaX = rect.left + centerX * rect.width - (stageRect.left + stage.clientWidth / 2);
+    const deltaY = rect.top + centerY * rect.height - (stageRect.top + stage.clientHeight / 2);
+    stage.scrollLeft += deltaX;
+    stage.scrollTop += deltaY;
+  }
+  updatePreviewZoomControls();
+}
+
+function finishPreviewPan() {
+  if (previewPanState && el.previewCanvasWrap?.releasePointerCapture) {
+    try {
+      el.previewCanvasWrap.releasePointerCapture(previewPanState.pointerId);
+    } catch {
+      // Capture may already be gone after pointer cancel or window blur.
+    }
+  }
+  previewPanState = null;
+  el.previewStage?.classList.remove("is-panning");
+}
+
+function showPreviewResponse(res, item, pageInfo, { resetScroll = false } = {}) {
+  const size = resolvePreviewPageSize({
+    pageWidthPt: res.pageWidthPt,
+    pageHeightPt: res.pageHeightPt,
+    renderedWidth: res.width,
+    renderedHeight: res.height,
+  });
+  state.previewPageSize = size;
+  el.previewLoading.hidden = true;
+  el.previewCanvasWrap.hidden = false;
+  el.previewImg.src = res.dataUrl;
+  applyPreviewLayout({ resetScroll, preserveCenter: !resetScroll });
+  updateSplitOverlay(item, pageInfo);
+  updateCleanPageControls(item, pageInfo);
+  updatePreviewZoomControls();
+}
+
+function applyHighResPreview(res, baseKey, bucket) {
+  if (state.previewBaseKey !== baseKey || el.previewCanvasWrap.hidden) return false;
+  if (bucket < state.previewRenderBucket) return false;
+  const size = resolvePreviewPageSize({
+    pageWidthPt: res.pageWidthPt,
+    pageHeightPt: res.pageHeightPt,
+    renderedWidth: res.width,
+    renderedHeight: res.height,
+  });
+  if (size.widthPt > 0 && size.heightPt > 0) state.previewPageSize = size;
+  el.previewImg.src = res.dataUrl;
+  state.previewRenderBucket = bucket;
+  applyPreviewLayout({ preserveCenter: true });
+  const item = state.queue.find((q) => q.path === state.selectedPath);
+  if (item?.inspection) {
+    const pageInfo = getFilteredPages(item.inspection, state.filter).find(
+      (p) => p.pageNumber === state.currentPage
+    );
+    if (pageInfo) {
+      updateSplitOverlay(item, pageInfo);
+      updateCleanPageControls(item, pageInfo);
+    }
+  }
+  return true;
+}
+
+function schedulePreviewHighRes() {
+  clearPreviewHighResTimer();
+  if (!invoke || !state.previewBaseKey || el.previewCanvasWrap.hidden) return;
+  const z = state.previewZoom;
+  if (z.mode !== "manual") return;
+  const needed = previewResolutionBucket({
+    pageWidthPt: state.previewPageSize.widthPt,
+    zoomPercent: z.percent,
+    mode: z.mode,
+    devicePixelRatio: window.devicePixelRatio || 1,
+  });
+  if (needed <= state.previewRenderBucket) return;
+  const baseKey = state.previewBaseKey;
+  const ctx = state.previewContext;
+  if (!ctx) return;
+
+  previewHighResTimer = setTimeout(async () => {
+    previewHighResTimer = null;
+    if (!invoke || state.previewBaseKey !== baseKey || el.previewCanvasWrap.hidden) return;
+    const bucketKey = `${baseKey}::w${needed}`;
+    if (state.previewCache.has(bucketKey)) {
+      applyHighResPreview(state.previewCache.get(bucketKey), baseKey, needed);
+      return;
+    }
+    try {
+      let res;
+      if (ctx.effectiveMode === "after") {
+        res = await invoke("render_cleaned_page_preview", {
+          path: ctx.path,
+          outputPageNumber: ctx.outputPageNumber,
+          options: ctx.options,
+          pageOverrides: ctx.pageOverrides,
+          cleanOverrides: ctx.cleanOverrides,
+          maxWidth: needed,
+        });
+      } else {
+        res = await invoke("render_page_preview", {
+          path: ctx.path,
+          pageNumber: ctx.pageNumber,
+          maxWidth: needed,
+        });
+      }
+      state.previewCache.set(bucketKey, res);
+      applyHighResPreview(res, baseKey, needed);
+    } catch (err) {
+      appendLog(`[プレビュー高解像度化失敗] ${ctx.path}: ${err}`, "error");
+    }
+  }, 180);
+}
+
 async function loadCurrentPagePreview() {
   const item = state.queue.find((q) => q.path === state.selectedPath);
   if (!item || !item.inspection || !invoke) return;
@@ -1149,27 +1488,45 @@ async function loadCurrentPagePreview() {
   const pageInfo = filtered.find((p) => p.pageNumber === state.currentPage);
   if (!pageInfo) return;
 
+  const requestSeq = ++previewRequestSeq;
+  clearPreviewHighResTimer();
   const outputPageNumber = selectedOutputPageFor(item, pageInfo);
   const modeAtRequest = state.previewMode;
   const effectiveMode = modeAtRequest === "after" && outputPageNumber != null ? "after" : "before";
-  const cacheKey =
+  const baseKey =
     effectiveMode === "after"
       ? `${item.path}::${pageInfo.pageNumber}::after::${outputPageNumber}::${cleanPreviewSignature(item, outputPageNumber)}`
       : `${item.path}::${pageInfo.pageNumber}::before`;
+  const initialBucket = DEFAULT_PREVIEW_RENDER_WIDTH;
+  const cacheKey = `${baseKey}::w${initialBucket}`;
+  const requestContext = {
+    baseKey,
+    path: item.path,
+    pageNumber: pageInfo.pageNumber,
+    outputPageNumber,
+    effectiveMode,
+    options: structuredClone(state.options),
+    pageOverrides: { ...item.overrides },
+    cleanOverrides: toCleanBackendPayload(state.cleanControls, item.path),
+  };
   el.previewEmpty.hidden = true;
 
   if (state.previewCache.has(cacheKey)) {
-    el.previewLoading.hidden = true;
-    el.previewImg.src = state.previewCache.get(cacheKey);
-    el.previewCanvasWrap.hidden = false;
-    updateSplitOverlay(item, pageInfo);
-    updateCleanPageControls(item, pageInfo);
+    state.previewBaseKey = baseKey;
+    state.previewContext = requestContext;
+    state.previewRenderBucket = initialBucket;
+    showPreviewResponse(state.previewCache.get(cacheKey), item, pageInfo, { resetScroll: true });
+    finishPreviewPan();
+    schedulePreviewHighRes();
     return;
   }
 
+  state.previewBaseKey = null;
+  state.previewContext = null;
   el.previewCanvasWrap.hidden = true;
   el.previewLoading.hidden = false;
   updateCleanBoxOverlay(null, null);
+  updatePreviewZoomControls();
 
   const requestedPath = item.path;
   const requestedPage = pageInfo.pageNumber;
@@ -1178,37 +1535,40 @@ async function loadCurrentPagePreview() {
     let res;
     if (effectiveMode === "after") {
       res = await invoke("render_cleaned_page_preview", {
-        path: requestedPath,
+        path: requestContext.path,
         outputPageNumber,
-        options: state.options,
-        pageOverrides: item.overrides,
-        cleanOverrides: toCleanBackendPayload(state.cleanControls, item.path),
-        maxWidth: 960,
+        options: requestContext.options,
+        pageOverrides: requestContext.pageOverrides,
+        cleanOverrides: requestContext.cleanOverrides,
+        maxWidth: initialBucket,
       });
     } else {
       res = await invoke("render_page_preview", {
-        path: requestedPath,
-        pageNumber: requestedPage,
-        maxWidth: 960,
+        path: requestContext.path,
+        pageNumber: requestContext.pageNumber,
+        maxWidth: initialBucket,
       });
     }
-    state.previewCache.set(cacheKey, res.dataUrl);
+    state.previewCache.set(cacheKey, res);
     if (
+      requestSeq === previewRequestSeq &&
       state.selectedPath === requestedPath &&
       state.currentPage === requestedPage &&
       state.previewMode === modeAtRequest
     ) {
-      el.previewImg.src = res.dataUrl;
-      el.previewLoading.hidden = true;
-      el.previewCanvasWrap.hidden = false;
-      updateSplitOverlay(item, pageInfo);
-      updateCleanPageControls(item, pageInfo);
+      state.previewBaseKey = baseKey;
+      state.previewContext = requestContext;
+      state.previewRenderBucket = initialBucket;
+      showPreviewResponse(res, item, pageInfo, { resetScroll: true });
+      finishPreviewPan();
+      schedulePreviewHighRes();
     }
   } catch (err) {
-    if (state.selectedPath === requestedPath) {
+    if (requestSeq === previewRequestSeq && state.selectedPath === requestedPath) {
       el.previewLoading.hidden = true;
       el.previewEmpty.hidden = false;
       updateCleanBoxOverlay(null, null);
+      updatePreviewZoomControls();
     }
     appendLog(`[プレビュー失敗] ${item.name} P.${requestedPage}: ${err}`, "error");
   }
@@ -1629,6 +1989,7 @@ function wireEvents() {
   const onCleanOptionChange = () => {
     state.options.clean = readCleanOptionsFromDom();
     applyCleanOptionsToDom();
+    ensureAfterPreviewForCleanEdit();
     syncOptionLabels();
     persistSettings();
     scheduleReinspect();
@@ -1642,6 +2003,7 @@ function wireEvents() {
     el.optCleanMarginMode,
     el.optCleanMode,
     el.optCleanDespeckle,
+    el.optCleanDarkenInk,
     el.optCleanDewarp,
   ]) {
     input?.addEventListener("change", onCleanOptionChange);
@@ -1654,6 +2016,19 @@ function wireEvents() {
         state.options.clean.whitenStrength
       ).toFixed(2);
     }
+    ensureAfterPreviewForCleanEdit();
+    persistSettings();
+    scheduleReinspect();
+  });
+
+  el.optCleanInkStrength?.addEventListener("input", () => {
+    state.options.clean = readCleanOptionsFromDom();
+    if (el.valCleanInkStrength) {
+      el.valCleanInkStrength.textContent = Number(
+        state.options.clean.inkStrength
+      ).toFixed(2);
+    }
+    ensureAfterPreviewForCleanEdit();
     persistSettings();
     scheduleReinspect();
   });
@@ -1675,6 +2050,7 @@ function wireEvents() {
     state.options.clean = { ...DEFAULT_CLEAN_OPTIONS };
     state.cleanControls = createCleanState();
     applyCleanOptionsToDom();
+    ensureAfterPreviewForCleanEdit();
     persistSettings();
     scheduleReinspect();
   });
@@ -1857,11 +2233,7 @@ function wireEvents() {
     if (mode === "auto") {
       delete item.overrides[state.currentPage];
     } else if (
-      mode === "split" ||
-      mode === "keep" ||
-      mode === "left" ||
-      mode === "right" ||
-      mode === "drop"
+      ["split", "keep", "left", "right", "drop", "split_tb", "top", "bottom"].includes(mode)
     ) {
       item.overrides[state.currentPage] = mode;
     }
@@ -1871,6 +2243,34 @@ function wireEvents() {
     updatePreviewControls();
     loadCurrentPagePreview();
     scheduleSpeculativeJob();
+  });
+
+  el.pageAxisGroup.addEventListener("change", (e) => {
+    if (!(e.target instanceof HTMLInputElement) || e.target.name !== "page-axis") return;
+    const item = state.queue.find((q) => q.path === state.selectedPath);
+    const pg = item?.inspection?.pages.find((p) => p.pageNumber === state.currentPage);
+    if (!pg) return;
+    state.pageAxis[pageAxisKey(pg)] = e.target.value === "tb" ? "tb" : "lr";
+    updateVerdictBanner(pg);
+  });
+
+  el.optSplitAxis.addEventListener("change", () => {
+    state.options.splitAxis = el.optSplitAxis.value;
+    syncOptionLabels();
+    persistSettings();
+    cancelSpeculativeJob();
+    scheduleReinspect();
+  });
+
+  el.optVerticalOrder.addEventListener("change", () => {
+    state.options.verticalOrder = el.optVerticalOrder.value;
+    syncOptionLabels();
+    persistSettings();
+    cancelSpeculativeJob();
+    scheduleSpeculativeJob();
+    const item = state.queue.find((q) => q.path === state.selectedPath);
+    const pg = item?.inspection?.pages.find((p) => p.pageNumber === state.currentPage);
+    updateSplitOverlay(item, pg);
   });
 
   el.optOverlap.addEventListener("input", () => {
@@ -1938,6 +2338,110 @@ function wireEvents() {
       loadCurrentPagePreview();
     }
   });
+
+  el.btnPreviewZoomOut?.addEventListener("click", () => {
+    applyPreviewZoomState(stepPreviewZoom(state.previewZoom, -1));
+  });
+
+  el.btnPreviewZoomIn?.addEventListener("click", () => {
+    applyPreviewZoomState(stepPreviewZoom(state.previewZoom, 1));
+  });
+
+  el.btnPreviewActualSize?.addEventListener("click", () => {
+    applyPreviewZoomState(setActualSizeZoom(state.previewZoom));
+  });
+
+  el.btnPreviewFit?.addEventListener("click", () => {
+    applyPreviewZoomState(setFitZoom(state.previewZoom));
+  });
+
+  el.btnPreviewHandTool?.addEventListener("click", () => {
+    state.previewZoom = {
+      ...state.previewZoom,
+      handTool: !state.previewZoom.handTool,
+    };
+    updatePreviewZoomControls();
+  });
+
+  el.previewScroll?.addEventListener(
+    "wheel",
+    (event) => {
+      if (!event.shiftKey) return;
+      const delta = shiftWheelHorizontalDelta(event.deltaX, event.deltaY);
+      if (!delta) return;
+      event.preventDefault();
+      el.previewScroll.scrollLeft += delta;
+    },
+    { passive: false }
+  );
+
+  el.previewCanvasWrap?.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    if (!(state.previewZoom.handTool === true || state.previewZoom.spaceHeld === true)) return;
+    if (event.target instanceof Element && event.target.closest(".clean-box-handle")) return;
+    if (!el.previewScroll) return;
+    event.preventDefault();
+    previewPanState = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      startScrollLeft: el.previewScroll.scrollLeft,
+      startScrollTop: el.previewScroll.scrollTop,
+    };
+    el.previewCanvasWrap.setPointerCapture?.(event.pointerId);
+    el.previewStage?.classList.add("is-panning");
+  });
+
+  el.previewCanvasWrap?.addEventListener("pointermove", (event) => {
+    if (!previewPanState || event.pointerId !== previewPanState.pointerId) return;
+    if (!el.previewScroll) return;
+    const next = panScrollOffset({
+      startScrollLeft: previewPanState.startScrollLeft,
+      startScrollTop: previewPanState.startScrollTop,
+      startX: previewPanState.startX,
+      startY: previewPanState.startY,
+      currentX: event.clientX,
+      currentY: event.clientY,
+    });
+    el.previewScroll.scrollLeft = next.scrollLeft;
+    el.previewScroll.scrollTop = next.scrollTop;
+  });
+
+  el.previewCanvasWrap?.addEventListener("pointerup", finishPreviewPan);
+  el.previewCanvasWrap?.addEventListener("pointercancel", finishPreviewPan);
+
+  window.addEventListener("keydown", (event) => {
+    if (!isSpaceKey(event) || event.repeat) return;
+    if (isTextEditingTarget(event.target)) return;
+    if (!el.previewCanvasWrap || el.previewCanvasWrap.hidden) return;
+    if (state.previewZoom.spaceHeld) return;
+    state.previewZoom = { ...state.previewZoom, spaceHeld: true };
+    updatePreviewZoomControls();
+    event.preventDefault();
+  });
+
+  window.addEventListener("keyup", (event) => {
+    if (!isSpaceKey(event) || !state.previewZoom.spaceHeld) return;
+    state.previewZoom = { ...state.previewZoom, spaceHeld: false };
+    updatePreviewZoomControls();
+  });
+
+  window.addEventListener("blur", () => {
+    if (state.previewZoom.spaceHeld) {
+      state.previewZoom = { ...state.previewZoom, spaceHeld: false };
+      updatePreviewZoomControls();
+    }
+    finishPreviewPan();
+  });
+
+  if (el.previewStage) {
+    if (typeof ResizeObserver === "function") {
+      previewStageObserver = new ResizeObserver(() => handlePreviewStageResize());
+      previewStageObserver.observe(el.previewStage);
+    } else {
+      window.addEventListener("resize", handlePreviewStageResize);
+    }
+  }
 
   const selectedCleanContext = () => {
     const item = state.queue.find((q) => q.path === state.selectedPath);

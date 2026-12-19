@@ -194,8 +194,10 @@ fn cli_flags_cover_every_page_override_action() {
         .get_arguments()
         .filter_map(|a| a.get_long().map(|l| format!("--{l}")))
         .collect();
-    for code in ["split", "keep", "left", "right", "drop"] {
-        let flag = format!("--{code}-pages");
+    for code in [
+        "split", "keep", "left", "right", "drop", "split_tb", "top", "bottom",
+    ] {
+        let flag = format!("--{}-pages", code.replace('_', "-"));
         assert!(
             flags.iter().any(|f| f == &flag),
             "PageOverride `{code}` has no CLI flag (expected {flag}); CLI-first violated"

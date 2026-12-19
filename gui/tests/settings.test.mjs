@@ -39,6 +39,8 @@ test("roundtrips custom options and outputDir", () => {
       dropBlankPages: false,
       pruneDroppedPages: true,
       redactHidden: true,
+      splitAxis: "tb",
+      verticalOrder: "btt",
       clean: {
         enabled: true,
         autoRotate: true,
@@ -46,6 +48,8 @@ test("roundtrips custom options and outputDir", () => {
         marginMode: "a4",
         whiten: true,
         whitenStrength: 0.8,
+        darkenInk: true,
+        inkStrength: 0.75,
         despeckle: true,
         cleanMode: "mono",
         cleanDpi: 200,
@@ -105,6 +109,16 @@ test("sanitizes out-of-range numbers, unknown directionMode, wrong types, and bl
   assert.equal(sanitizeOptions({}).pruneDroppedPages, false);
   assert.equal(sanitizeOptions({ pruneDroppedPages: true }).pruneDroppedPages, true);
   assert.equal(sanitizeOptions({ pruneDroppedPages: "yes" }).pruneDroppedPages, false);
+  // Settings saved before the split axis existed must gain safe defaults.
+  const legacy = sanitizeOptions({ ratio: 1.3, redactHidden: true });
+  assert.equal(legacy.splitAxis, "auto");
+  assert.equal(legacy.verticalOrder, "ttb");
+  assert.equal(legacy.ratio, 1.3);
+  assert.equal(legacy.redactHidden, true);
+  assert.equal(sanitizeOptions({ splitAxis: "diagonal" }).splitAxis, "auto");
+  assert.equal(sanitizeOptions({ verticalOrder: "up" }).verticalOrder, "ttb");
+  assert.equal(sanitizeOptions({ splitAxis: "tb" }).splitAxis, "tb");
+  assert.equal(sanitizeOptions({ verticalOrder: "btt" }).verticalOrder, "btt");
   assert.equal(sanitizeOptions({}).redactHidden, false);
   assert.equal(sanitizeOptions({ redactHidden: true }).redactHidden, true);
   assert.equal(sanitizeOptions({ redactHidden: "yes" }).redactHidden, false);
@@ -151,6 +165,15 @@ test("sanitizes clean options: clamps ranges and validates enums and booleans", 
   assert.equal(sanitizeCleanOptions({ cleanMode: "mono" }).cleanMode, "mono");
   assert.equal(sanitizeCleanOptions({ enabled: "yes" }).enabled, false);
   assert.equal(sanitizeCleanOptions({ whiten: true }).whiten, true);
+  assert.equal(sanitizeCleanOptions({}).darkenInk, false);
+  assert.equal(sanitizeCleanOptions({ darkenInk: true }).darkenInk, true);
+  assert.equal(sanitizeCleanOptions({ darkenInk: "yes" }).darkenInk, false);
+  assert.equal(sanitizeCleanOptions({}).inkStrength, 0.5);
+  assert.equal(sanitizeCleanOptions({ inkStrength: 1.5 }).inkStrength, 1);
+  assert.equal(sanitizeCleanOptions({ inkStrength: -0.5 }).inkStrength, 0);
+  assert.equal(sanitizeCleanOptions({ inkStrength: Number.NaN }).inkStrength, 0.5);
+  assert.equal(sanitizeCleanOptions({ inkStrength: Number.POSITIVE_INFINITY }).inkStrength, 0.5);
+  assert.equal(sanitizeCleanOptions({ inkStrength: "0.3" }).inkStrength, 0.5);
   assert.equal(sanitizeCleanOptions({ despeckle: "yes" }).despeckle, false);
   assert.equal(sanitizeCleanOptions({ autoRotate: true }).autoRotate, true);
   assert.equal(sanitizeCleanOptions({ adaptiveGutter: true }).adaptiveGutter, true);
@@ -199,6 +222,8 @@ test("roundtrips clean settings through save and load", () => {
         marginMode: "trim",
         whiten: true,
         whitenStrength: 0.25,
+        darkenInk: true,
+        inkStrength: 0.35,
         despeckle: true,
         cleanMode: "gray",
         cleanDpi: 150,
@@ -254,6 +279,41 @@ test("resetting options and outputDir overwrites persisted values cleanly", () =
   });
 });
 
+
+test("migrates legacy clean JSON without darkenInk and inkStrength to safe defaults", () => {
+  const legacy = {
+    version: 1,
+    options: {
+      directionMode: "rtl",
+      ratio: 1.5,
+      clean: {
+        enabled: true,
+        autoRotate: true,
+        adaptiveGutter: false,
+        marginMode: "trim",
+        whiten: true,
+        whitenStrength: 0.75,
+        despeckle: true,
+        cleanMode: "gray",
+        cleanDpi: 200,
+      },
+    },
+    outputDir: "/tmp/legacy-clean",
+  };
+  const storage = createMemoryStorage({
+    [SETTINGS_STORAGE_KEY]: JSON.stringify(legacy),
+  });
+  const restored = loadSettings(storage);
+  assert.equal(restored.options.clean.darkenInk, false);
+  assert.equal(restored.options.clean.inkStrength, 0.5);
+  assert.equal(restored.options.clean.enabled, true);
+  assert.equal(restored.options.clean.whiten, true);
+  assert.equal(restored.options.clean.whitenStrength, 0.75);
+  assert.equal(restored.options.clean.cleanMode, "gray");
+  assert.equal(restored.options.clean.cleanDpi, 200);
+  assert.equal(restored.options.directionMode, "rtl");
+  assert.equal(restored.outputDir, "/tmp/legacy-clean");
+});
 
 test("sanitizeCleanOptions covers exactly the DEFAULT_CLEAN_OPTIONS schema keys", () => {
   assert.deepEqual(

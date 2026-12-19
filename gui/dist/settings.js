@@ -9,6 +9,8 @@ export const DEFAULT_CLEAN_OPTIONS = Object.freeze({
   marginMode: "keep-size",
   whiten: false,
   whitenStrength: 0.5,
+  darkenInk: false,
+  inkStrength: 0.5,
   despeckle: false,
   cleanMode: "auto",
   cleanDpi: 300,
@@ -25,6 +27,8 @@ export const DEFAULT_OPTIONS = Object.freeze({
   dropBlankPages: true,
   pruneDroppedPages: false,
   redactHidden: false,
+  splitAxis: "auto",
+  verticalOrder: "ttb",
   clean: DEFAULT_CLEAN_OPTIONS,
 });
 
@@ -34,6 +38,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
 });
 
 const VALID_DIRECTION_MODES = new Set(["auto", "rtl", "ltr"]);
+const VALID_SPLIT_AXES = new Set(["auto", "lr", "tb"]);
+const VALID_VERTICAL_ORDERS = new Set(["ttb", "btt"]);
 const VALID_MARGIN_MODES = new Set(["keep-size", "trim", "a4", "b5"]);
 const VALID_CLEAN_MODES = new Set(["auto", "gray", "mono"]);
 
@@ -66,6 +72,14 @@ export function sanitizeCleanOptions(raw) {
       0.0,
       1.0,
       DEFAULT_CLEAN_OPTIONS.whitenStrength
+    ),
+    darkenInk:
+      typeof src.darkenInk === "boolean" ? src.darkenInk : DEFAULT_CLEAN_OPTIONS.darkenInk,
+    inkStrength: clampFinite(
+      src.inkStrength,
+      0.0,
+      1.0,
+      DEFAULT_CLEAN_OPTIONS.inkStrength
     ),
     despeckle:
       typeof src.despeckle === "boolean" ? src.despeckle : DEFAULT_CLEAN_OPTIONS.despeckle,
@@ -107,6 +121,12 @@ export function sanitizeOptions(raw) {
       typeof src.redactHidden === "boolean"
         ? src.redactHidden
         : DEFAULT_OPTIONS.redactHidden,
+    splitAxis: VALID_SPLIT_AXES.has(src.splitAxis)
+      ? src.splitAxis
+      : DEFAULT_OPTIONS.splitAxis,
+    verticalOrder: VALID_VERTICAL_ORDERS.has(src.verticalOrder)
+      ? src.verticalOrder
+      : DEFAULT_OPTIONS.verticalOrder,
     clean: sanitizeCleanOptions(src.clean),
   };
 }

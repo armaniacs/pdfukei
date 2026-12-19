@@ -19,6 +19,8 @@ fn detection(decision: SplitDecision) -> PageDetection {
         whole_page_blank: false,
         left_half_blank: false,
         right_half_blank: false,
+        top_half_blank: false,
+        bottom_half_blank: false,
         split_frac: None,
     }
 }
@@ -111,6 +113,41 @@ fn all_cases() -> Vec<(SplitDecision, &'static str)> {
         (
             SplitDecision::DropPage(DropReason::ManualOverride),
             "Page    7: DROP  (ratio=1.67, manual override)",
+        ),
+        (
+            SplitDecision::SplitVerticalSpread(SplitReason::AspectRatioOnly),
+            "Page    7: SPLITV(ratio=1.67, visual check skipped)",
+        ),
+        (
+            SplitDecision::SplitVerticalSpread(SplitReason::VisualGutter {
+                min_col_stddev: 0.5,
+                page_stddev: 1.5,
+            }),
+            "Page    7: SPLITV(ratio=1.67, horizontal gutter detected: min_row_stddev=0.50, page_stddev=1.50)",
+        ),
+        (
+            SplitDecision::SplitVerticalSpread(SplitReason::ManualOverride),
+            "Page    7: SPLITV(ratio=1.67, manual override)",
+        ),
+        (
+            SplitDecision::KeepTopOnly(HalfKeepReason::OtherHalfBlank {
+                blank_half_stddev: 0.8,
+            }),
+            "Page    7: TOP   (ratio=1.67, bottom half nearly blank: stddev=0.80)",
+        ),
+        (
+            SplitDecision::KeepTopOnly(HalfKeepReason::ManualOverride),
+            "Page    7: TOP   (ratio=1.67, manual override: drop bottom)",
+        ),
+        (
+            SplitDecision::KeepBottomOnly(HalfKeepReason::OtherHalfBlank {
+                blank_half_stddev: 0.8,
+            }),
+            "Page    7: BOTTOM(ratio=1.67, top half nearly blank: stddev=0.80)",
+        ),
+        (
+            SplitDecision::KeepBottomOnly(HalfKeepReason::ManualOverride),
+            "Page    7: BOTTOM(ratio=1.67, manual override: drop top)",
         ),
     ]
 }
@@ -227,6 +264,48 @@ fn code_and_text_cases() -> Vec<(SplitDecision, &'static str, &'static str)> {
             SplitDecision::DropPage(DropReason::ManualOverride),
             "drop_manual",
             "手動指定によりページ削除",
+        ),
+        (
+            SplitDecision::SplitVerticalSpread(SplitReason::AspectRatioOnly),
+            "split_tb_ratio",
+            "上下見開き分割（アスペクト比判定のみ）",
+        ),
+        (
+            SplitDecision::SplitVerticalSpread(SplitReason::VisualGutter {
+                min_col_stddev: 0.5,
+                page_stddev: 1.5,
+            }),
+            "split_tb_gutter",
+            "上下見開き分割（水平ノド検出: 最小行σ=0.5, 全体σ=1.5）",
+        ),
+        (
+            SplitDecision::SplitVerticalSpread(SplitReason::ManualOverride),
+            "split_tb_manual",
+            "手動指定により上下2分割",
+        ),
+        (
+            SplitDecision::KeepTopOnly(HalfKeepReason::OtherHalfBlank {
+                blank_half_stddev: 0.8,
+            }),
+            "top_blank_bottom",
+            "上ページのみ出力（下半分がほぼ白紙: σ=0.8）",
+        ),
+        (
+            SplitDecision::KeepTopOnly(HalfKeepReason::ManualOverride),
+            "top_manual",
+            "手動指定により上半分のみ出力（下半分を削除）",
+        ),
+        (
+            SplitDecision::KeepBottomOnly(HalfKeepReason::OtherHalfBlank {
+                blank_half_stddev: 0.8,
+            }),
+            "bottom_blank_top",
+            "下ページのみ出力（上半分がほぼ白紙: σ=0.8）",
+        ),
+        (
+            SplitDecision::KeepBottomOnly(HalfKeepReason::ManualOverride),
+            "bottom_manual",
+            "手動指定により下半分のみ出力（上半分を削除）",
         ),
     ]
 }

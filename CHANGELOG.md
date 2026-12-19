@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Layer 2 に文字濃度補正を追加（`--darken-ink` / `--ink-strength` 0.0..=1.0）。`--whiten` と同じ照明正規化後の解析画像からページごとの黒点（輝度の低パーセンタイル）を推定し、輝度のみを 0 側へ引き下げるトーンカーブを適用する。黒点が十分低いページは補正せず、色相（赤字・蛍光ペン）は保持する。`--dry-run --format json` の `clean.pages[]` に `ink_black_point` / `ink_applied` を追加（既存キーは不変）
+- **GUI 文字濃度補正**: 「清書詳細設定」に「文字を濃くする」チェックボックスと強さスライダー（0.0〜1.0、オフ時は無効）を追加し、After プレビューと投機実行を設定変更に追従させた。`GuiCleanOptions` は `darkenInk` / `inkStrength`（範囲外は拒否）を受け取り、`gui/dist/settings.js` は旧設定 JSON に `darkenInk: false`・`inkStrength: 0.5` を補完する。投機指紋は文字濃度補正の有無と強さの変更で更新される
+- **GUI プレビューのズームと閲覧操作**: プレビューを実際の PDF の縦横比で表示し、初期状態は領域にフィットさせた。プレビュー領域右上の浮動ズームバーから縮小・実寸（1pt = 96/72 CSS px の 100%）・拡大（25〜400% プリセット）・フィット・手のひらツールを操作できる。2 本指スクロール、Shift + ホイールの横スクロール、手のひらボタンと Space 押下中のドラッグ移動に対応し、高倍率時は 960 / 1600 / 2400px の高解像度プレビューをデバウンス付きで差し替える。`gui/dist/preview_view.js` に DOM 非依存の計算を集約し、プレビュー応答にページの物理寸法（`pageWidthPt` / `pageHeightPt`）を追加した
+- **GUI 上下 2 分割対応**: ページ判定バーに「左右 | 上下」軸トグルを追加し、6 択を「上下2分割 / 上のみ / 下のみ」に切り替え可能にした。プレビューは赤い水平破線・左右端の目印・削除側マスク・「出力 1・上」「出力・下」「削除・上」等のバッジを表示し、分割位置は検出した `splitFrac`（未指定時 50%）に追従する。サイドバー詳細設定に「分割方向」「上下分割の出力順」を追加（旧設定 JSON は `auto` / `ttb` で補完）。「分割のみ」絞り込みは上下分割ページを含み、`--redact-hidden` の GUI 文言は片面出力全般（左/右/上/下のみ）に更新。表示ロジックは DOM 非依存の `gui/dist/split_controls.js` に集約。
+- **上下見開きの安全自動検出 (`--split-axis <auto|lr|tb>`)**: 縦長ページを 90° 転置した画像に既存のノド判定（解答用紙グリッド保護・中央横断図表保護・適応ノド・白紙片面判定）をそのまま適用し、水平ノドを持つ上下見開きだけを `split_tb`（白紙片面は `top` / `bottom`）として検出。`auto` は大判（短辺 680pt 以上かつ長辺 950pt 以上）・同ファイル内の半分サイズ一致（±15%）・高さ/幅 1.85 以上のページに限定し、A4/B5/Letter/US Legal の単ページは分割しない。`--no-visual` の `auto` は縦長を分割しない。
+- **上下 2 分割（手動指定・片面保持）**: `--split-tb-pages` / `--top-pages` / `--bottom-pages` / `--vertical-order <ttb|btt>` を追加。`/Rotate` 0/90/180/270 に対応した表示基準の上下クロップ分割を CropBox の書き換えのみで行い（再圧縮なし）、`--overlap`・`--adaptive-gutter`（水平ノド位置）・`--redact-hidden`（上のみ／下のみで外した側の画像データ除去）と併用できる。`--dry-run --format json` の各ページに `splitAxis`（`lr` / `tb`）・`splitFrac`・`topHalfBlank`・`bottomHalfBlank` を追加（既存キーは不変）。
 - **GUI 湾曲補正メッシュエディタ**: サイドバー「スキャン清書」に「湾曲を補正する（ノド湾曲・撮影歪み）」と奥行き係数スライダを追加し、プレビューに青い格子メッシュ＋ドラッグ可能な赤い制御点（上下曲線・四隅）、出力ページ別の 自動 / 手動メッシュ / オフ 切替、リセット、Before / After 連携を実装。DOM 非依存の `gui/dist/dewarp_mesh.js`（単調 3 次スプライン補間・非交差クランプ・`--dewarp-mesh` 等価変換）と Tauri IPC `estimate_dewarp_mesh`（1 出力ページの推定メッシュ・曲率のみを返す軽量コマンド）を追加し、`GuiCleanOptions` / `GuiCleanPageOverride` / `GuiCleanFileOverrides` をコア `CleanOptions` の `dewarp` / `dewarpDepth` / `dewarpMode` / `dewarpMesh` へ厳密変換。`gui/dist/settings.js` は旧設定 JSON から `dewarp=false` / `dewarpDepth=2.0` を後方互換補完し、投機実行は `dewarp`・手動メッシュ変更時に指紋を変えて旧ジョブを協調キャンセル（ドラッグ中は SVG 再描画のみ、`pointerup` で 1 回だけ IPC 再スケジュール）
 - **湾曲自動推定 CLI & 平坦ページ無劣化フォールバック (`--dewarp`, `--dewarp-pages`)**: Apache-2.0 クリーンルーム純 Rust 実装の `GeometricDewarpEstimator`（`src/clean/dewarp/trace.rs`）を追加し、150 DPI 解析画像（長辺上限 `2048px`）上で暗背景撮影ページの上下端エッジ追跡・縦書き/横書き日本語文字行曲線トレース（`analyze_writing_direction_vote` 統合＋水平罫線マスク後の垂直 RLSA）・ロバスト IRLS 曲面フィット・曲率保存マージン拡張を実行。平坦ページ・剛体スキュー・解答用紙外枠罫線・白紙グラデーションは `DewarpStatus::FlatSkipped` として再エンコードせず無劣化保持し、`--dry-run --format json` の `clean.pages[]` に `dewarp_status` / `dewarp_curvature` / `dewarp_mesh` を出力（`--dewarp-mesh` 手動指定は `auto` より優先、`--dewarp-pages P:off` は個別スキップ）。
 - **湾曲補正コア & 手動メッシュ CLI (`--dewarp-mesh`, `--dewarp-depth`)**: 純 Rust の円筒曲面モデル（上下 natural cubic spline・4点射影ホモグラフィ・256分割弧長 LUT・Catmull-Rom 補間）を Layer 2 パイプラインに統合し、対象ページのみを単一パスで補正・無劣化ページ保持を実現（`--clean` 系オプションおよび `--rotate-pages` / `--redact-hidden` / `--ocr` と整合）。
@@ -24,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CleanOptions` / `SplitOptions` / `OcrOptions` に投機指紋計算メソッドを追加し、網羅的destructuringで新規オプション追加時の指紋漏れをコンパイルエラーにするようにした。あわせて GUI のローテーション・ページ上書き変換を共通ヘルパーへ集約した
 - 出力ページ・CropBox・RTL順・redaction 対象の計画を `splitter::plan_output_pages` に集約し、preview の text-layer 要約と本体分割が同じ計画関数を使用するようにした（既存の出力 PDF バイト列は維持）
 - 1ファイル処理の共通段階として `pipeline::split_pdf_file_with_ocr` / `resolve_rename_decision` / `resolve_output_path` / `suggest_metadata_for_pages` / `validate_output_target` / `commit_document` を追加し、CLI と GUI の分割・OCR・リネーム・埋め込み・保存処理を共有パイプラインへ寄せた
+
+### Fixed
+- Layer 2 の `auto` 色判定しきい値を 0.1% から 0.05% に下げ、地図の赤線などページの一部にしかない色要素もグレースケール化されずカラーで保持するようにした
 
 ## [0.9.8] - 2026-12-17
 

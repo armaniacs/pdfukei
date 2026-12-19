@@ -3,6 +3,20 @@
 // Pure page-override, filtering, direction and path helpers extracted from
 // app.js so they can be tested directly under Node without window/document.
 
+import { isSplitAction, matchesSplitFilter } from "./split_controls.js";
+
+const MANUAL_OVERRIDES = new Set([
+  "split",
+  "keep",
+  "left",
+  "right",
+  "drop",
+  "split_tb",
+  "top",
+  "bottom",
+]);
+const HALF_ACTIONS = new Set(["left", "right", "top", "bottom"]);
+
 export function basename(path) {
   return path.split(/[\\/]/).pop() || path;
 }
@@ -20,18 +34,18 @@ export function recalcInspectionCounts(item) {
   let outputPages = 0;
   for (const pg of item.inspection.pages) {
     const ov = item.overrides[pg.pageNumber];
-    if (ov === "split" || ov === "keep" || ov === "left" || ov === "right" || ov === "drop") {
+    if (MANUAL_OVERRIDES.has(ov)) {
       pg.action = ov;
       pg.manualOverride = ov;
     } else {
       pg.action = pg.autoAction;
       pg.manualOverride = null;
     }
-    pg.shouldSplit = pg.action === "split";
-    if (pg.action === "split") {
+    pg.shouldSplit = isSplitAction(pg.action);
+    if (pg.shouldSplit) {
       splitCount += 1;
       outputPages += 2;
-    } else if (pg.action === "left" || pg.action === "right") {
+    } else if (HALF_ACTIONS.has(pg.action)) {
       droppedCount += 1;
       outputPages += 1;
     } else if (pg.action === "drop") {
@@ -48,10 +62,10 @@ export function recalcInspectionCounts(item) {
 export function getFilteredPages(inspection, filter = "all") {
   if (!inspection) return [];
   if (filter === "split") {
-    return inspection.pages.filter((p) => p.shouldSplit);
+    return inspection.pages.filter((p) => matchesSplitFilter(p));
   }
   if (filter === "keep") {
-    return inspection.pages.filter((p) => !p.shouldSplit);
+    return inspection.pages.filter((p) => !matchesSplitFilter(p));
   }
   return inspection.pages;
 }
@@ -60,10 +74,16 @@ export function actionShortLabel(action) {
   switch (action) {
     case "split":
       return "2分割";
+    case "split_tb":
+      return "上下2分割";
     case "left":
       return "左のみ";
     case "right":
       return "右のみ";
+    case "top":
+      return "上のみ";
+    case "bottom":
+      return "下のみ";
     case "drop":
       return "削除";
     default:

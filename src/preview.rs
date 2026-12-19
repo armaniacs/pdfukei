@@ -31,6 +31,12 @@ pub struct PageInspection {
     pub whole_page_blank: bool,
     pub left_half_blank: bool,
     pub right_half_blank: bool,
+    pub top_half_blank: bool,
+    pub bottom_half_blank: bool,
+    /// Axis the page is cut along: `"lr"` or `"tb"`.
+    pub split_axis: &'static str,
+    /// Visual split position (from the left edge for `lr`, from the top edge for `tb`).
+    pub split_frac: Option<f64>,
     pub manual_override: Option<PageOverride>,
     pub reason_code: &'static str,
     pub reason_text: String,
@@ -56,6 +62,8 @@ pub struct RenderedPreview {
     pub png_bytes: Vec<u8>,
     pub width: u32,
     pub height: u32,
+    pub width_pt: f64,
+    pub height_pt: f64,
 }
 
 /// Inspection result paired with the GUI text-layer summary, generated from a
@@ -138,6 +146,8 @@ fn inspection_from_loaded(loaded: &LoadedAnalysis) -> PdfInspection {
             SplitDecision::DropPage(_)
                 | SplitDecision::KeepLeftOnly(_)
                 | SplitDecision::KeepRightOnly(_)
+                | SplitDecision::KeepTopOnly(_)
+                | SplitDecision::KeepBottomOnly(_)
         ) {
             dropped_count += 1;
         }
@@ -157,6 +167,13 @@ fn inspection_from_loaded(loaded: &LoadedAnalysis) -> PdfInspection {
             whole_page_blank: det.whole_page_blank,
             left_half_blank: det.left_half_blank,
             right_half_blank: det.right_half_blank,
+            top_half_blank: det.top_half_blank,
+            bottom_half_blank: det.bottom_half_blank,
+            split_axis: match det.decision.axis() {
+                crate::geometry::SplitAxis::LeftRight => "lr",
+                crate::geometry::SplitAxis::TopBottom => "tb",
+            },
+            split_frac: det.split_frac,
             manual_override: det.manual_override,
             reason_code,
             reason_text,
@@ -448,8 +465,8 @@ pub(crate) fn render_pdf_bytes_to_preview(
             total: pages.len(),
         })?;
 
-    let (base_w, _base_h) = page.render_dimensions();
-    let target_w = max_width.clamp(200.0, 2000.0);
+    let (base_w, base_h) = page.render_dimensions();
+    let target_w = max_width.clamp(200.0, 2400.0);
     let scale = if base_w > 0.0 {
         (target_w / base_w).clamp(0.4, 2.0)
     } else {
@@ -479,6 +496,8 @@ pub(crate) fn render_pdf_bytes_to_preview(
         png_bytes,
         width,
         height,
+        width_pt: f64::from(base_w),
+        height_pt: f64::from(base_h),
     })
 }
 
@@ -498,6 +517,10 @@ pub struct PageInspectionDto {
     pub whole_page_blank: bool,
     pub left_half_blank: bool,
     pub right_half_blank: bool,
+    pub top_half_blank: bool,
+    pub bottom_half_blank: bool,
+    pub split_axis: &'static str,
+    pub split_frac: Option<f64>,
     pub manual_override: Option<&'static str>,
     pub reason_code: &'static str,
     pub reason_text: String,
@@ -521,6 +544,10 @@ impl From<&PageInspection> for PageInspectionDto {
             whole_page_blank,
             left_half_blank,
             right_half_blank,
+            top_half_blank,
+            bottom_half_blank,
+            split_axis,
+            split_frac,
             manual_override,
             reason_code,
             reason_text,
@@ -539,6 +566,10 @@ impl From<&PageInspection> for PageInspectionDto {
             whole_page_blank: *whole_page_blank,
             left_half_blank: *left_half_blank,
             right_half_blank: *right_half_blank,
+            top_half_blank: *top_half_blank,
+            bottom_half_blank: *bottom_half_blank,
+            split_axis,
+            split_frac: *split_frac,
             manual_override: manual_override.map(PageOverride::as_code),
             reason_code,
             reason_text: reason_text.clone(),
@@ -716,6 +747,10 @@ mod tests {
                     whole_page_blank: false,
                     left_half_blank: false,
                     right_half_blank: false,
+                    top_half_blank: false,
+                    bottom_half_blank: false,
+                    split_axis: "lr",
+                    split_frac: None,
                     manual_override: None,
                     reason_code: "keep_ratio",
                     reason_text: "単ページ維持".to_string(),
@@ -734,6 +769,10 @@ mod tests {
                     whole_page_blank: false,
                     left_half_blank: false,
                     right_half_blank: false,
+                    top_half_blank: false,
+                    bottom_half_blank: false,
+                    split_axis: "lr",
+                    split_frac: None,
                     manual_override: Some(PageOverride::ForceSplit),
                     reason_code: "split_manual",
                     reason_text: "手動指定により2分割".to_string(),
@@ -900,6 +939,22 @@ mod tests {
             assert_eq!(summary.pages_with_text, usize::from(with_text));
             assert_eq!(summary.total_output_pages, 1);
         }
+    }
+
+    #[test]
+    fn render_preview_reports_physical_page_dimensions_in_points() {
+        let preview = render_pdf_bytes_to_preview(build_inspect_pdf(false), 1, 480.0).unwrap();
+        assert!(
+            (preview.width_pt - 400.0).abs() < 0.01,
+            "{}",
+            preview.width_pt
+        );
+        assert!(
+            (preview.height_pt - 600.0).abs() < 0.01,
+            "{}",
+            preview.height_pt
+        );
+        assert!(preview.width > 0 && preview.height > 0);
     }
 
     #[test]

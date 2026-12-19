@@ -166,6 +166,9 @@ pub struct PageCleanOverride {
     pub dewarp_mode: Option<PageDewarpOverride>,
 }
 
+/// Default strength for the opt-in Layer 2 ink darkening (`--ink-strength`).
+pub const DEFAULT_INK_STRENGTH: f64 = 0.5;
+
 /// Scan-cleanup options attached to [`crate::splitter::SplitOptions`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct CleanOptions {
@@ -177,6 +180,8 @@ pub struct CleanOptions {
     pub margin_mode: MarginMode,
     pub whiten: bool,
     pub whiten_strength: f64,
+    pub darken_ink: bool,
+    pub ink_strength: f64,
     pub despeckle: bool,
     pub mode: CleanMode,
     pub dpi: f32,
@@ -199,6 +204,8 @@ impl Default for CleanOptions {
             margin_mode: MarginMode::default(),
             whiten: false,
             whiten_strength: 0.5,
+            darken_ink: false,
+            ink_strength: DEFAULT_INK_STRENGTH,
             despeckle: false,
             mode: CleanMode::default(),
             dpi: 300.0,
@@ -215,6 +222,9 @@ impl CleanOptions {
     pub fn validate(&self) -> Result<()> {
         if !self.whiten_strength.is_finite() || !(0.0..=1.0).contains(&self.whiten_strength) {
             return Err(PdfukeiError::InvalidWhitenStrength(self.whiten_strength));
+        }
+        if !self.ink_strength.is_finite() || !(0.0..=1.0).contains(&self.ink_strength) {
+            return Err(PdfukeiError::InvalidInkStrength(self.ink_strength));
         }
         if !self.dpi.is_finite() || !(72.0..=600.0).contains(&self.dpi) {
             return Err(PdfukeiError::InvalidCleanDpi(self.dpi));
@@ -295,6 +305,7 @@ impl CleanOptions {
             return false;
         }
         self.whiten
+            || self.darken_ink
             || self.despeckle
             || ov.is_some_and(|o| {
                 matches!(
@@ -332,9 +343,10 @@ impl CleanOptions {
                 .any(|o| o.content_box.is_some())
     }
 
-    /// Return `true` when opt-in Layer 2 background whitening/despeckle/dewarp is active.
+    /// Return `true` when opt-in Layer 2 background whitening/ink darkening/despeckle/dewarp is active.
     pub fn is_layer2_enabled(&self) -> bool {
         self.whiten
+            || self.darken_ink
             || self.despeckle
             || self.is_dewarp_enabled()
             || self.page_overrides.values().any(|o| {
@@ -406,6 +418,8 @@ impl CleanOptions {
             margin_mode,
             whiten,
             whiten_strength,
+            darken_ink,
+            ink_strength,
             despeckle,
             mode,
             dpi,
@@ -421,6 +435,7 @@ impl CleanOptions {
             *crop_border,
             *unify_margins,
             *whiten,
+            *darken_ink,
             *despeckle,
             *dewarp,
         ] {
@@ -428,6 +443,7 @@ impl CleanOptions {
         }
         digest_str(h, margin_mode_fingerprint_code(*margin_mode));
         digest_f64(h, *whiten_strength);
+        digest_f64(h, *ink_strength);
         digest_str(h, clean_mode_fingerprint_code(*mode));
         digest_f64(h, f64::from(*dpi));
         digest_f64(h, *dewarp_depth);
@@ -516,6 +532,10 @@ pub struct CleanPageDto {
     pub dewarp_curvature: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dewarp_mesh: Option<DewarpMesh>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ink_black_point: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ink_applied: Option<bool>,
 }
 
 /// Document-level scan-cleanup telemetry DTO (`camelCase`; CLI converts keys to `snake_case`).
@@ -561,6 +581,8 @@ pub(crate) fn build_pass_through_clean_report(
             dewarp_status: None,
             dewarp_curvature: None,
             dewarp_mesh: None,
+            ink_black_point: None,
+            ink_applied: None,
         })
         .collect();
     CleanReport {
@@ -611,6 +633,8 @@ pub(crate) fn merge_clean_reports(
                 dewarp_status: None,
                 dewarp_curvature: None,
                 dewarp_mesh: None,
+                ink_black_point: None,
+                ink_applied: None,
             });
         if let Some(l2_page) = l2_pages.and_then(|pages| pages.get(idx))
             && l2_page.output_page_number == page.output_page_number
@@ -630,6 +654,8 @@ pub(crate) fn merge_clean_reports(
                 .dewarp_mesh
                 .clone()
                 .or_else(|| page.dewarp_mesh.clone());
+            page.ink_black_point = l2_page.ink_black_point.or(page.ink_black_point);
+            page.ink_applied = l2_page.ink_applied.or(page.ink_applied);
         }
         pages.push(page);
     }
@@ -1002,6 +1028,8 @@ mod tests {
                 dewarp_status: None,
                 dewarp_curvature: None,
                 dewarp_mesh: None,
+                ink_black_point: Some(140),
+                ink_applied: Some(true),
             }],
         };
         let json = dto.to_json();
@@ -1012,6 +1040,69 @@ mod tests {
         assert_eq!(json["pages"][0]["skew_deg"], -1.25);
         assert_eq!(json["pages"][0]["detected_color_space"], "gray");
         assert_eq!(json["pages"][0]["skipped_reason"], "annotations");
+        assert_eq!(json["pages"][0]["ink_black_point"], 140);
+        assert_eq!(json["pages"][0]["ink_applied"], true);
+    }
+
+    #[test]
+    fn ink_strength_validation_and_layer2_predicates() {
+        let opts = CleanOptions::default();
+        assert_eq!(opts.ink_strength, DEFAULT_INK_STRENGTH);
+        assert!(!opts.darken_ink);
+        assert!(!opts.is_layer2_enabled());
+        assert!(!opts.page_needs_layer2_without_dewarp(1));
+
+        for ok in [0.0, 0.5, 1.0] {
+            let valid = CleanOptions {
+                ink_strength: ok,
+                ..Default::default()
+            };
+            assert!(valid.validate().is_ok(), "ink_strength {ok} must be valid");
+        }
+        for bad in [-0.1, 1.1, f64::NAN, f64::INFINITY] {
+            let invalid = CleanOptions {
+                ink_strength: bad,
+                ..Default::default()
+            };
+            assert!(
+                matches!(invalid.validate(), Err(PdfukeiError::InvalidInkStrength(_))),
+                "ink_strength {bad} must be rejected"
+            );
+        }
+
+        let darken = CleanOptions {
+            darken_ink: true,
+            ..Default::default()
+        };
+        assert!(darken.is_layer2_enabled());
+        assert!(darken.page_needs_layer2_without_dewarp(1));
+        // Page-level skips still win over the document-level flag.
+        let mut skipped = darken.clone();
+        skipped.page_overrides.entry(1).or_default().no_clean = true;
+        assert!(!skipped.page_needs_layer2_without_dewarp(1));
+        skipped.page_overrides.entry(2).or_default().mode = Some(PageCleanModeOverride::Off);
+        assert!(!skipped.page_needs_layer2_without_dewarp(2));
+    }
+
+    #[test]
+    fn fingerprint_changes_with_darken_ink_and_ink_strength() {
+        let hash_of = |opts: &CleanOptions| -> Vec<u8> {
+            let mut h = Sha256::new();
+            opts.fingerprint(&mut h);
+            h.finalize().to_vec()
+        };
+        let base = CleanOptions::default();
+        let enabled = CleanOptions {
+            darken_ink: true,
+            ..Default::default()
+        };
+        let stronger = CleanOptions {
+            ink_strength: 0.9,
+            ..Default::default()
+        };
+        assert_ne!(hash_of(&base), hash_of(&enabled));
+        assert_ne!(hash_of(&base), hash_of(&stronger));
+        assert_ne!(hash_of(&enabled), hash_of(&stronger));
     }
 
     #[test]

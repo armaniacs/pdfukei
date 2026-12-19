@@ -125,6 +125,40 @@ impl PdfRect {
     }
 }
 
+impl PdfRect {
+    /// Split into visual `(top_page, bottom_page)` CropBoxes with center `overlap`
+    /// (fraction of full display height).
+    pub fn split_visual_top_bottom(self, rotation: Rotation, overlap: f64) -> (PdfRect, PdfRect) {
+        self.split_visual_top_bottom_at(rotation, 0.5, overlap)
+    }
+
+    /// Split into visual `(top_page, bottom_page)` CropBoxes at `split_frac`
+    /// (measured from the visual top edge).
+    ///
+    /// A top/bottom split of a page rotated by `r` is a left/right split of the
+    /// same page rotated by `r - 90 deg`, so the left/right math is reused.
+    pub fn split_visual_top_bottom_at(
+        self,
+        rotation: Rotation,
+        split_frac: f64,
+        overlap: f64,
+    ) -> (PdfRect, PdfRect) {
+        self.split_visual_left_right_at(
+            Rotation::from_degrees(rotation.degrees() - 90),
+            split_frac,
+            overlap,
+        )
+    }
+}
+
+/// Axis along which a spread is divided into pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SplitAxis {
+    #[default]
+    LeftRight,
+    TopBottom,
+}
+
 /// Normalized clockwise page rotation from PDF `/Rotate`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Rotation {
@@ -167,6 +201,39 @@ impl Rotation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn top_bottom_equals_left_right_rotated_minus_90() {
+        let r = PdfRect::new(10.0, 20.0, 610.0, 1220.0);
+        for rot in [
+            Rotation::Deg0,
+            Rotation::Deg90,
+            Rotation::Deg180,
+            Rotation::Deg270,
+        ] {
+            for (f, ov) in [
+                (0.5, 0.0),
+                (0.37, 0.02),
+                (0.8, 0.1),
+                (f64::NAN, 0.0),
+                (-1.0, 0.9),
+            ] {
+                let minus90 = Rotation::from_degrees(rot.degrees() - 90);
+                assert_eq!(
+                    r.split_visual_top_bottom_at(rot, f, ov),
+                    r.split_visual_left_right_at(minus90, f, ov)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn top_bottom_deg0_top_is_larger_y() {
+        let r = PdfRect::new(0.0, 0.0, 100.0, 200.0);
+        let (top, bottom) = r.split_visual_top_bottom(Rotation::Deg0, 0.0);
+        assert_eq!(top, PdfRect::new(0.0, 100.0, 100.0, 200.0));
+        assert_eq!(bottom, PdfRect::new(0.0, 0.0, 100.0, 100.0));
+    }
 
     #[test]
     fn split_deg0_no_overlap() {

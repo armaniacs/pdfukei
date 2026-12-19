@@ -8,7 +8,7 @@ use clap::{Parser, ValueEnum};
 use crate::clean::{
     CleanOptions, MarginMode, parse_clean_mode_pages, parse_content_boxes, parse_rotate_pages,
 };
-use crate::detector::{DirectionMode, PageOverride};
+use crate::detector::{DirectionMode, PageOverride, SplitAxisMode, VerticalOrder};
 use crate::ocr::{DEFAULT_ENGINE_ID, DEFAULT_OCR_DPI, DEFAULT_OCR_MIN_SCORE, OcrOptions};
 use crate::splitter::SplitOptions;
 use crate::{PdfukeiError, Result};
@@ -31,6 +31,47 @@ impl From<CliDirection> for DirectionMode {
             CliDirection::Auto => Self::Auto,
             CliDirection::Ltr => Self::Ltr,
             CliDirection::Rtl => Self::Rtl,
+        }
+    }
+}
+
+/// CLI axis for automatic spread detection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
+pub enum CliSplitAxis {
+    /// Left/right for wide pages; top/bottom only for pages passing the portrait safety checks
+    #[default]
+    Auto,
+    /// Left/right only (portrait auto-detection disabled)
+    Lr,
+    /// Top/bottom for every page that is not overridden
+    Tb,
+}
+
+impl From<CliSplitAxis> for SplitAxisMode {
+    fn from(value: CliSplitAxis) -> Self {
+        match value {
+            CliSplitAxis::Auto => Self::Auto,
+            CliSplitAxis::Lr => Self::LeftRight,
+            CliSplitAxis::Tb => Self::TopBottom,
+        }
+    }
+}
+
+/// CLI output order for top/bottom split pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
+pub enum CliVerticalOrder {
+    /// Top half first, then bottom half
+    #[default]
+    Ttb,
+    /// Bottom half first, then top half
+    Btt,
+}
+
+impl From<CliVerticalOrder> for VerticalOrder {
+    fn from(value: CliVerticalOrder) -> Self {
+        match value {
+            CliVerticalOrder::Ttb => Self::TopToBottom,
+            CliVerticalOrder::Btt => Self::BottomToTop,
         }
     }
 }
@@ -114,6 +155,26 @@ pub struct Cli {
     #[arg(long, value_delimiter = ',')]
     pub right_pages: Vec<usize>,
 
+    /// Comma-separated 1-based page numbers to force-split into top and bottom pages (e.g. 2,5)
+    #[arg(long, value_delimiter = ',')]
+    pub split_tb_pages: Vec<usize>,
+
+    /// Comma-separated 1-based page numbers to keep only the top half of (e.g. 2,5)
+    #[arg(long, value_delimiter = ',')]
+    pub top_pages: Vec<usize>,
+
+    /// Comma-separated 1-based page numbers to keep only the bottom half of (e.g. 2,5)
+    #[arg(long, value_delimiter = ',')]
+    pub bottom_pages: Vec<usize>,
+
+    /// Axis for automatic spread detection: auto (left/right, plus safe top/bottom for tall pages), lr, or tb
+    #[arg(long, value_enum, default_value_t = CliSplitAxis::Auto)]
+    pub split_axis: CliSplitAxis,
+
+    /// Output order of top/bottom split pages: ttb (top first) or btt (bottom first)
+    #[arg(long, value_enum, default_value_t = CliVerticalOrder::Ttb)]
+    pub vertical_order: CliVerticalOrder,
+
     /// Comma-separated 1-based page numbers to force-drop from the output PDF (e.g. 1,10)
     #[arg(long, value_delimiter = ',')]
     pub drop_pages: Vec<usize>,
@@ -173,6 +234,18 @@ pub struct Cli {
     /// Soft whitening strength in [0.0, 1.0] (higher pushes paper background to pure white)
     #[arg(long, default_value_t = 0.5, allow_hyphen_values = true)]
     pub whiten_strength: f64,
+
+    /// Opt-in Layer 2 ink darkening for faint scanned text (re-encodes pages)
+    #[arg(long)]
+    pub darken_ink: bool,
+
+    /// Ink darkening strength in [0.0, 1.0] (0.0 is identity; higher pushes faint ink toward black)
+    #[arg(
+        long,
+        default_value_t = crate::clean::DEFAULT_INK_STRENGTH,
+        allow_hyphen_values = true
+    )]
+    pub ink_strength: f64,
 
     /// Layer 2 output mode (`auto` preserves detected color pages and grayscales, `gray` forces grayscale)
     #[arg(long, value_enum, default_value_t = CliCleanMode::Auto)]
@@ -427,7 +500,7 @@ impl Cli {
     /// Build the per-page override map from `--keep-pages`, `--split-pages`, and `--drop-pages`.
     pub fn page_overrides(&self) -> Result<BTreeMap<usize, PageOverride>> {
         let mut map = BTreeMap::new();
-        let groups: [(&str, &[usize], PageOverride); 5] = [
+        let groups: [(&str, &[usize], PageOverride); 8] = [
             ("--keep-pages", &self.keep_pages, PageOverride::ForceKeep),
             ("--split-pages", &self.split_pages, PageOverride::ForceSplit),
             (
@@ -441,6 +514,17 @@ impl Cli {
                 PageOverride::ForceRightOnly,
             ),
             ("--drop-pages", &self.drop_pages, PageOverride::ForceDrop),
+            (
+                "--split-tb-pages",
+                &self.split_tb_pages,
+                PageOverride::ForceSplitTopBottom,
+            ),
+            ("--top-pages", &self.top_pages, PageOverride::ForceTopOnly),
+            (
+                "--bottom-pages",
+                &self.bottom_pages,
+                PageOverride::ForceBottomOnly,
+            ),
         ];
         for (flag, pages, action) in groups {
             for &p in pages {
@@ -474,6 +558,8 @@ impl Cli {
             self.page_overrides()?,
         )?;
         opts.no_split = self.no_split;
+        opts.vertical_order = self.vertical_order.into();
+        opts.split_axis = self.split_axis.into();
         opts.clean.auto_rotate = self.auto_rotate;
         opts.clean.adaptive_gutter = self.adaptive_gutter;
         opts.clean.rotate_pages = parse_rotate_pages(&self.rotate_pages)?;
@@ -498,6 +584,8 @@ impl Cli {
         }
         opts.clean.whiten = self.whiten;
         opts.clean.whiten_strength = self.whiten_strength;
+        opts.clean.darken_ink = self.darken_ink;
+        opts.clean.ink_strength = self.ink_strength;
         opts.clean.mode = self.clean_mode.into();
         opts.clean.dpi = self.clean_dpi;
         opts.clean.despeckle = self.despeckle;
@@ -608,6 +696,8 @@ pub fn build_split_options(
         prune_dropped_pages,
         redact_hidden,
         page_overrides,
+        split_axis: SplitAxisMode::Auto,
+        vertical_order: VerticalOrder::TopToBottom,
         clean: CleanOptions::default(),
     };
     options.validate()?;
@@ -1256,5 +1346,30 @@ mod tests {
             bad_cbox.to_split_options(),
             Err(PdfukeiError::InvalidContentBoxSpec(_))
         ));
+    }
+
+    #[test]
+    fn cli_parses_ink_flags_and_rejects_out_of_range_strength() {
+        let cli = Cli::parse_from(["pdfukei", "--darken-ink", "--ink-strength", "0.9", "a.pdf"]);
+        let opts = cli.to_split_options().unwrap();
+        assert!(opts.clean.darken_ink);
+        assert!((opts.clean.ink_strength - 0.9).abs() < 1e-12);
+        assert!(opts.clean.is_layer2_enabled());
+
+        let default_cli = Cli::parse_from(["pdfukei", "a.pdf"]);
+        let opts = default_cli.to_split_options().unwrap();
+        assert!(!opts.clean.darken_ink);
+        assert!((opts.clean.ink_strength - 0.5).abs() < 1e-12);
+
+        for bad in ["-0.1", "1.5", "NaN"] {
+            let invalid = Cli::parse_from(["pdfukei", "--ink-strength", bad, "a.pdf"]);
+            assert!(
+                matches!(
+                    invalid.to_split_options(),
+                    Err(PdfukeiError::InvalidInkStrength(_))
+                ),
+                "ink strength `{bad}` must be rejected"
+            );
+        }
     }
 }

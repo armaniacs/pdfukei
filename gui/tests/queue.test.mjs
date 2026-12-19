@@ -164,6 +164,9 @@ test("actionShortLabel returns the existing Japanese short labels", () => {
   assert.equal(actionShortLabel("split"), "2分割");
   assert.equal(actionShortLabel("left"), "左のみ");
   assert.equal(actionShortLabel("right"), "右のみ");
+  assert.equal(actionShortLabel("split_tb"), "上下2分割");
+  assert.equal(actionShortLabel("top"), "上のみ");
+  assert.equal(actionShortLabel("bottom"), "下のみ");
   assert.equal(actionShortLabel("drop"), "削除");
   assert.equal(actionShortLabel("keep"), "単ページ");
   assert.equal(actionShortLabel("unknown"), "単ページ");

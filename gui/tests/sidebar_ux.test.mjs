@@ -58,6 +58,22 @@ test("app.js toggles advancedOptionsBadge when fine-tuning values differ from de
   );
 });
 
+test("clean setting edits switch the preview to After so sliders update visibly", () => {
+  assert.match(appJs, /function ensureAfterPreviewForCleanEdit\(\)/);
+  assert.match(
+    appJs,
+    /function ensureAfterPreviewForCleanEdit\(\) \{[\s\S]*?state\.previewMode = "after";[\s\S]*?input\[name="preview-mode"\]\[value="after"\]/
+  );
+  assert.match(
+    appJs,
+    /const onCleanOptionChange = \(\) => \{[\s\S]*?ensureAfterPreviewForCleanEdit\(\)/
+  );
+  assert.match(
+    appJs,
+    /el\.optCleanInkStrength\?\.addEventListener\("input",[\s\S]*?ensureAfterPreviewForCleanEdit\(\)[\s\S]*?scheduleReinspect\(\)/
+  );
+});
+
 test("styles.css defines styles for brand-link and advanced-options", () => {
   assert.match(css, /\.brand-link \{/);
   assert.match(css, /\.advanced-options \{/);

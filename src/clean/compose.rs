@@ -213,6 +213,8 @@ pub(crate) fn apply_layer1_clean(
                 dewarp_status: None,
                 dewarp_curvature: None,
                 dewarp_mesh: None,
+                ink_black_point: None,
+                ink_applied: None,
             });
             continue;
         }
@@ -232,6 +234,8 @@ pub(crate) fn apply_layer1_clean(
                 dewarp_status: None,
                 dewarp_curvature: None,
                 dewarp_mesh: None,
+                ink_black_point: None,
+                ink_applied: None,
             });
             continue;
         }
@@ -270,6 +274,8 @@ fn clean_page_dto(
         dewarp_status: None,
         dewarp_curvature: None,
         dewarp_mesh: None,
+        ink_black_point: None,
+        ink_applied: None,
     }
 }
 

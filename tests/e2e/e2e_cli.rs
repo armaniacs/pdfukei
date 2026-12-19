@@ -1,5 +1,8 @@
+use std::io::Write;
 use std::process::Command;
 
+use flate2::Compression;
+use flate2::write::ZlibEncoder;
 use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, Stream, dictionary};
 use pdfukei::geometry::{PdfRect, Rotation};
@@ -431,6 +434,257 @@ fn e2e_cli_left_right_pages_reject_conflicts_and_zero() {
         !dir.path().join("out.pdf").exists(),
         "failed run must not create an output PDF"
     );
+}
+
+/// - Page 1: A3 portrait top/bottom spread (blank top, horizontal fold shadow, text bottom)
+/// - Page 2: A4 portrait single page with text
+/// - Page 3: A3 landscape left/right spread with a vertical gutter shadow
+fn build_mixed_axis_pdf() -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let mut kids = Vec::new();
+    let mut add_page = |w: i64, h: i64, ops: Vec<Operation>| {
+        let bytes = Content { operations: ops }.encode().unwrap();
+        let content_id = doc.add_object(Stream::new(dictionary! {}, bytes));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), w.into(), h.into()],
+            "Contents" => content_id,
+            "Resources" => dictionary! {},
+        });
+        kids.push(Object::Reference(page_id));
+    };
+
+    {
+        let mut ops = Vec::new();
+        push_gray_rect(&mut ops, 0.72, 0.0, 575.0, 842.0, 40.0);
+        for row in 0..8 {
+            push_gray_rect(&mut ops, 0.1, 60.0, 60.0 + row as f32 * 62.0, 720.0, 24.0);
+        }
+        add_page(842, 1191, ops);
+    }
+    {
+        let mut ops = Vec::new();
+        for row in 0..10 {
+            push_gray_rect(&mut ops, 0.1, 50.0, 60.0 + row as f32 * 70.0, 495.0, 26.0);
+        }
+        add_page(595, 842, ops);
+    }
+    {
+        let mut ops = Vec::new();
+        for row in 0..10 {
+            let y = 60.0 + row as f32 * 70.0;
+            push_gray_rect(&mut ops, 0.1, 60.0, y, 480.0, 26.0);
+            push_gray_rect(&mut ops, 0.1, 650.0, y, 480.0, 26.0);
+        }
+        push_gray_rect(&mut ops, 0.72, 575.0, 0.0, 40.0, 842.0);
+        add_page(1191, 842, ops);
+    }
+
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => kids.clone(),
+            "Count" => kids.len() as i64,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog_id);
+    let mut buf = Vec::new();
+    doc.save_to(&mut buf).unwrap();
+    buf
+}
+
+fn dry_run_actions(extra: &[&str], input: &std::path::Path) -> Vec<String> {
+    let out = Command::new(pdfukei_bin())
+        .args(["--dry-run", "--format", "json"])
+        .args(extra)
+        .arg(input)
+        .output()
+        .expect("run pdfukei binary");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    v["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["action"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn e2e_cli_split_axis_auto_detects_only_the_top_bottom_spread() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("mixed.pdf");
+    std::fs::write(&input, build_mixed_axis_pdf()).unwrap();
+
+    assert_eq!(
+        dry_run_actions(&["--drop-blank"], &input),
+        ["bottom", "keep", "split"]
+    );
+    assert_eq!(dry_run_actions(&[], &input), ["split_tb", "keep", "split"]);
+    // Left/right only: the tall page is never auto-detected.
+    assert_eq!(
+        dry_run_actions(&["--split-axis", "lr"], &input),
+        ["keep", "keep", "split"]
+    );
+    // Without the visual check, auto never splits tall pages.
+    assert_eq!(
+        dry_run_actions(&["--no-visual"], &input),
+        ["keep", "keep", "split"]
+    );
+}
+
+#[test]
+fn e2e_cli_split_axis_tb_detects_a4_portrait_two_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("mixed.pdf");
+    std::fs::write(&input, build_mixed_axis_pdf()).unwrap();
+
+    let actions = dry_run_actions(&["--split-axis", "tb", "--no-visual"], &input);
+    assert_eq!(actions, ["split_tb", "split_tb", "split_tb"]);
+}
+
+#[test]
+fn e2e_cli_auto_detected_bottom_only_keeps_bottom_crop_box() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("mixed.pdf");
+    let output = dir.path().join("mixed_out.pdf");
+    std::fs::write(&input, build_mixed_axis_pdf()).unwrap();
+    let out = Command::new(pdfukei_bin())
+        .args(["--drop-blank", "-o", output.to_str().unwrap()])
+        .arg(&input)
+        .output()
+        .expect("run pdfukei binary");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let boxes = output_boxes(&output);
+    assert_eq!(boxes.len(), 4);
+    assert_rect_approx(boxes[0], PdfRect::new(0.0, 0.0, 842.0, 595.5));
+}
+
+fn output_boxes(path: &std::path::Path) -> Vec<PdfRect> {
+    let doc = Document::load(path).unwrap();
+    doc.get_pages()
+        .into_values()
+        .map(|id| read_page_effective_box(&doc, id).unwrap())
+        .collect()
+}
+
+#[test]
+fn e2e_cli_split_tb_pages_orders_and_overlaps() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("tb.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    // Page 1 is a 400x600 portrait page; overlap 0.02 of 600pt is 12pt.
+    for (order, first, second) in [
+        (
+            None,
+            PdfRect::new(0.0, 288.0, 400.0, 600.0),
+            PdfRect::new(0.0, 0.0, 400.0, 312.0),
+        ),
+        (
+            Some("btt"),
+            PdfRect::new(0.0, 0.0, 400.0, 312.0),
+            PdfRect::new(0.0, 288.0, 400.0, 600.0),
+        ),
+    ] {
+        let output = dir.path().join("tb_out.pdf");
+        let mut cmd = Command::new(pdfukei_bin());
+        cmd.args(["--split-tb-pages", "1", "--overlap", "0.02", "--force"]);
+        if let Some(order) = order {
+            cmd.args(["--vertical-order", order]);
+        }
+        let out = cmd
+            .args(["-o", output.to_str().unwrap(), input.to_str().unwrap()])
+            .output()
+            .expect("run pdfukei binary");
+        assert!(
+            out.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let boxes = output_boxes(&output);
+        // Page 1 -> 2 (forced), page 2 -> 2 (auto spread), page 3 -> 1 (figure).
+        assert_eq!(boxes.len(), 5);
+        assert_rect_approx(boxes[0], first);
+        assert_rect_approx(boxes[1], second);
+    }
+}
+
+#[test]
+fn e2e_cli_top_bottom_pages_dry_run_json_reports_axis() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("tb.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--dry-run",
+            "--format",
+            "json",
+            "--bottom-pages",
+            "1",
+            "--top-pages",
+            "3",
+            "--split-tb-pages",
+            "2",
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei binary");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let pages = v["pages"].as_array().unwrap();
+    assert_eq!(pages[0]["action"], "bottom");
+    assert_eq!(pages[0]["split_axis"], "tb");
+    assert_eq!(pages[1]["action"], "split_tb");
+    assert_eq!(pages[1]["split_axis"], "tb");
+    assert_eq!(pages[2]["action"], "top");
+    assert_eq!(v["split_count"], 1);
+    assert_eq!(v["output_pages"], 4);
+}
+
+#[test]
+fn e2e_cli_top_bottom_pages_reject_conflicts_and_zero() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("tb.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    for args in [
+        vec!["--split-pages", "2", "--split-tb-pages", "2"],
+        vec!["--left-pages", "2", "--top-pages", "2"],
+        vec!["--top-pages", "2", "--bottom-pages", "2"],
+        vec!["--split-tb-pages", "0"],
+        vec!["--top-pages", "0"],
+        vec!["--bottom-pages", "0"],
+    ] {
+        let out = Command::new(pdfukei_bin())
+            .args(args.iter().copied())
+            .args(["-o", dir.path().join("out.pdf").to_str().unwrap()])
+            .arg(&input)
+            .output()
+            .expect("run pdfukei binary");
+        assert!(
+            !out.status.success(),
+            "conflicting/zero page override must fail: {args:?}"
+        );
+    }
+    assert!(!dir.path().join("out.pdf").exists());
 }
 
 #[test]
@@ -1409,4 +1663,271 @@ fn cli_auto_dewarp_json_overrides_pipeline_and_invalid_specs() {
         assert!(!out.status.success(), "expected failure for `{bad_spec}`");
         assert!(!bad_out.exists());
     }
+}
+
+fn zlib_compress(data: &[u8]) -> Vec<u8> {
+    let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(data).unwrap();
+    enc.finish().unwrap()
+}
+
+/// Single-page 240x320pt PDF showing one Flate RGB image: paper luma 245 with
+/// 4px horizontal ink bars (luma 140) every 24 rows.
+fn build_thin_scan_pdf() -> Vec<u8> {
+    let (w, h) = (240u32, 320u32);
+    let mut rgb = vec![0u8; (w * h * 3) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let idx = ((y * w + x) * 3) as usize;
+            let v = if y % 24 < 4 { 140u8 } else { 245u8 };
+            rgb[idx..idx + 3].copy_from_slice(&[v, v, v]);
+        }
+    }
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let mut img = Stream::new(
+        dictionary! {
+            "Type" => "XObject",
+            "Subtype" => "Image",
+            "Width" => i64::from(w),
+            "Height" => i64::from(h),
+            "ColorSpace" => "DeviceRGB",
+            "BitsPerComponent" => 8,
+            "Filter" => "FlateDecode",
+        },
+        zlib_compress(&rgb),
+    );
+    img.allows_compression = false;
+    let img_id = doc.add_object(img);
+    let ops = vec![
+        Operation::new("q", vec![]),
+        Operation::new(
+            "cm",
+            vec![
+                Object::Real(f64::from(w)),
+                0.into(),
+                0.into(),
+                Object::Real(f64::from(h)),
+                0.into(),
+                0.into(),
+            ],
+        ),
+        Operation::new("Do", vec![Object::Name(b"Im0".to_vec())]),
+        Operation::new("Q", vec![]),
+    ];
+    let content_id = doc.add_object(Stream::new(
+        dictionary! {},
+        Content { operations: ops }.encode().unwrap(),
+    ));
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), Object::Real(f64::from(w)), Object::Real(f64::from(h))],
+        "Contents" => content_id,
+        "Resources" => dictionary! {
+            "XObject" => dictionary! { "Im0" => Object::Reference(img_id) },
+        },
+    });
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(page_id)],
+            "Count" => 1,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog_id);
+    let mut out = Vec::new();
+    doc.save_to(&mut out).unwrap();
+    out
+}
+
+fn first_output_image_rgb(path: &std::path::Path) -> (u32, u32, Vec<u8>) {
+    let doc = Document::load(path).unwrap();
+    let page_id = *doc.get_pages().values().next().unwrap();
+    let page = doc.get_dictionary(page_id).unwrap();
+    let resources = match page.get(b"Resources").unwrap() {
+        Object::Reference(id) => doc.get_dictionary(*id).unwrap(),
+        Object::Dictionary(d) => d,
+        other => panic!("unexpected Resources: {other:?}"),
+    };
+    let xobjects = resources.get(b"XObject").unwrap().as_dict().unwrap();
+    let image_ref = xobjects
+        .iter()
+        .find_map(|(_, v)| v.as_reference().ok())
+        .unwrap();
+    let stream = doc.get_object(image_ref).unwrap().as_stream().unwrap();
+    let img = image::load_from_memory(&stream.content).unwrap();
+    let rgb = img.to_rgb8();
+    (rgb.width(), rgb.height(), rgb.into_raw())
+}
+
+fn region_luma_percentile(rgb: &[u8], w: u32, h: u32, rows: std::ops::Range<u32>, p: f64) -> f64 {
+    let mut values = Vec::new();
+    for y in 0..h {
+        if rows.contains(&(y % 24)) {
+            for x in 0..w {
+                let idx = ((y * w + x) * 3) as usize;
+                values.push(
+                    0.299 * f64::from(rgb[idx])
+                        + 0.587 * f64::from(rgb[idx + 1])
+                        + 0.114 * f64::from(rgb[idx + 2]),
+                );
+            }
+        }
+    }
+    values.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let idx = ((p / 100.0) * values.len() as f64) as usize;
+    values[idx.min(values.len() - 1)]
+}
+
+#[test]
+fn e2e_cli_darken_ink_improves_thin_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("thin.pdf");
+    std::fs::write(&input, build_thin_scan_pdf()).unwrap();
+    let output = dir.path().join("thin_out.pdf");
+
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--darken-ink",
+            "--ink-strength",
+            "1.0",
+            "--clean-dpi",
+            "72",
+            "-o",
+            output.to_str().unwrap(),
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei binary");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let (w, h, rgb) = first_output_image_rgb(&output);
+    let ink = region_luma_percentile(&rgb, w, h, 1..3, 5.0);
+    assert!(ink <= 60.0, "ink 5th percentile {ink} must be <= 60");
+    let bg = region_luma_percentile(&rgb, w, h, 12..20, 50.0);
+    assert!(bg >= 250.0, "background {bg} must be >= 250");
+}
+
+#[test]
+fn e2e_cli_darken_ink_dry_run_json_reports_black_point() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("thin.pdf");
+    std::fs::write(&input, build_thin_scan_pdf()).unwrap();
+
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--darken-ink",
+            "--dry-run",
+            "--format",
+            "json",
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei binary");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let page = &v["clean"]["pages"][0];
+    let black_point = page["ink_black_point"].as_u64().expect("ink_black_point");
+    assert!(black_point <= 255, "black point {black_point}");
+    assert!(
+        page["ink_applied"].is_boolean(),
+        "ink_applied must be a bool"
+    );
+    for key in [
+        "output_page_number",
+        "source_input_page",
+        "skew_deg",
+        "detected_color_space",
+        "effective_clean_mode",
+        "skipped_reason",
+    ] {
+        assert!(
+            page.get(key).is_some(),
+            "existing key `{key}` must stay: {page}"
+        );
+    }
+
+    // Without --darken-ink the new keys are absent (existing JSON contract unchanged).
+    let bare = Command::new(pdfukei_bin())
+        .args([
+            "--whiten",
+            "--dry-run",
+            "--format",
+            "json",
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei binary");
+    assert!(bare.status.success());
+    let v: serde_json::Value = serde_json::from_slice(&bare.stdout).unwrap();
+    assert!(v["clean"]["pages"][0].get("ink_black_point").is_none());
+    assert!(v["clean"]["pages"][0].get("ink_applied").is_none());
+}
+
+#[test]
+fn e2e_cli_ink_strength_out_of_range_fails_without_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("thin.pdf");
+    std::fs::write(&input, build_thin_scan_pdf()).unwrap();
+
+    for (idx, bad) in ["-0.1", "1.5", "NaN"].iter().enumerate() {
+        let output = dir.path().join(format!("bad_ink_{idx}.pdf"));
+        let out = Command::new(pdfukei_bin())
+            .args([
+                "--darken-ink",
+                "--ink-strength",
+                bad,
+                "-o",
+                output.to_str().unwrap(),
+                input.to_str().unwrap(),
+            ])
+            .output()
+            .expect("run pdfukei binary");
+        assert!(!out.status.success(), "ink strength `{bad}` must fail");
+        assert!(!output.exists(), "`{bad}` must not create an output file");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("ink-strength"),
+            "stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[test]
+fn e2e_cli_ink_options_without_darken_ink_leave_output_bytes_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("thin.pdf");
+    std::fs::write(&input, build_thin_scan_pdf()).unwrap();
+    let run = |extra: &[&str], name: &str| -> Vec<u8> {
+        let output = dir.path().join(name);
+        let out = Command::new(pdfukei_bin())
+            .args(["--whiten", "--clean-dpi", "72"])
+            .args(extra)
+            .args(["-o", output.to_str().unwrap(), input.to_str().unwrap()])
+            .output()
+            .expect("run pdfukei binary");
+        assert!(
+            out.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        std::fs::read(&output).unwrap()
+    };
+    let base = run(&[], "base.pdf");
+    let with_strength = run(&["--ink-strength", "0.9"], "strength.pdf");
+    assert_eq!(
+        base, with_strength,
+        "--ink-strength without --darken-ink must not change output bytes"
+    );
 }

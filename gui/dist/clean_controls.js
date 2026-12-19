@@ -416,10 +416,11 @@ export function outputPagesForInputPage(inspection, inputPageNumber) {
   let outputPage = 1;
   for (const pg of pages) {
     const action = pg?.action ?? pg?.autoAction ?? "keep";
-    const count = action === "split" ? 2 : action === "drop" ? 0 : 1;
+    const isSplit = action === "split" || action === "split_tb";
+    const count = isSplit ? 2 : action === "drop" ? 0 : 1;
     if (pg?.pageNumber === inputPageNumber) {
       if (count === 0) return [];
-      if (action === "split") {
+      if (isSplit) {
         return [
           { outputPageNumber: outputPage, half: "left" },
           { outputPageNumber: outputPage + 1, half: "right" },
@@ -464,6 +465,10 @@ export function cleanOptionsToCliArgs(clean) {
   if (c.whiten) args.push("--whiten");
   if (typeof c.whitenStrength === "number" && Number.isFinite(c.whitenStrength) && c.whitenStrength !== 0.5) {
     args.push("--whiten-strength", String(c.whitenStrength));
+  }
+  if (c.darkenInk) args.push("--darken-ink");
+  if (typeof c.inkStrength === "number" && Number.isFinite(c.inkStrength) && c.inkStrength !== 0.5) {
+    args.push("--ink-strength", String(c.inkStrength));
   }
   if (c.despeckle) args.push("--despeckle");
   if (VALID_CLEAN_MODES.has(c.cleanMode) && c.cleanMode !== "auto") {

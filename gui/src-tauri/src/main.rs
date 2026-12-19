@@ -21,7 +21,7 @@ use pdfukei::cli::{
     build_split_options, ensure_writable_output, file_name_of, find_duplicate_input,
     resolve_batch_output_path,
 };
-use pdfukei::detector::{DirectionMode, PageOverride};
+use pdfukei::detector::{DirectionMode, PageOverride, SplitAxisMode, VerticalOrder};
 use pdfukei::geometry::Rotation;
 use pdfukei::ocr::engine::DEFAULT_ENGINE_ID;
 use pdfukei::ocr::measurement::OcrMeasurement;
@@ -201,6 +201,10 @@ struct GuiCleanOptions {
     #[serde(default = "default_whiten_strength")]
     whiten_strength: f64,
     #[serde(default)]
+    darken_ink: bool,
+    #[serde(default = "default_ink_strength")]
+    ink_strength: f64,
+    #[serde(default)]
     despeckle: bool,
     #[serde(default = "default_clean_mode")]
     clean_mode: String,
@@ -224,6 +228,10 @@ fn default_whiten_strength() -> f64 {
     0.5
 }
 
+fn default_ink_strength() -> f64 {
+    pdfukei::clean::DEFAULT_INK_STRENGTH
+}
+
 fn default_clean_mode() -> String {
     "auto".to_string()
 }
@@ -241,6 +249,8 @@ impl Default for GuiCleanOptions {
             margin_mode: default_margin_mode(),
             whiten: false,
             whiten_strength: default_whiten_strength(),
+            darken_ink: false,
+            ink_strength: default_ink_strength(),
             despeckle: false,
             clean_mode: default_clean_mode(),
             clean_dpi: default_clean_dpi(),
@@ -299,6 +309,8 @@ impl GuiCleanOptions {
             margin_mode,
             whiten: self.whiten,
             whiten_strength: self.whiten_strength,
+            darken_ink: self.darken_ink,
+            ink_strength: self.ink_strength,
             despeckle: self.despeckle,
             mode,
             dpi: self.clean_dpi,
@@ -365,12 +377,24 @@ struct GuiSplitOptions {
     prune_dropped_pages: bool,
     #[serde(default)]
     redact_hidden: bool,
+    #[serde(default = "default_split_axis")]
+    split_axis: String,
+    #[serde(default = "default_vertical_order")]
+    vertical_order: String,
     #[serde(default)]
     clean: GuiCleanOptions,
 }
 
 fn default_direction_mode() -> String {
     "auto".to_string()
+}
+
+fn default_split_axis() -> String {
+    "auto".to_string()
+}
+
+fn default_vertical_order() -> String {
+    "ttb".to_string()
 }
 
 /// OCR options for the GUI batch flow (`None` = OCR disabled).
@@ -624,6 +648,9 @@ fn format_gui_error(err: PdfukeiError) -> String {
         PdfukeiError::InvalidWhitenStrength(v) => {
             format!("背景白地化の強さは 0.0〜1.0 の範囲で指定してください ({v})")
         }
+        PdfukeiError::InvalidInkStrength(v) => {
+            format!("文字濃度補正の強さは 0.0〜1.0 の範囲で指定してください ({v})")
+        }
         PdfukeiError::InvalidCleanDpi(v) => {
             format!("清書の解像度は 72〜600 DPI の範囲で指定してください ({v})")
         }
@@ -699,6 +726,10 @@ impl GuiSplitOptions {
             page_overrides,
         )
         .map_err(format_gui_error)?;
+        options.split_axis = SplitAxisMode::from_str(&self.split_axis)
+            .map_err(|()| format!("invalid splitAxis: {}", self.split_axis))?;
+        options.vertical_order = VerticalOrder::from_str(&self.vertical_order)
+            .map_err(|()| format!("invalid verticalOrder: {}", self.vertical_order))?;
         options.clean = self.clean.to_core()?;
         options.validate().map_err(format_gui_error)?;
         Ok(options)
@@ -711,6 +742,8 @@ struct PreviewResponse {
     page_number: usize,
     width: u32,
     height: u32,
+    page_width_pt: f64,
+    page_height_pt: f64,
     data_url: String,
 }
 
@@ -895,6 +928,8 @@ async fn render_page_preview(
             page_number,
             width: rendered.width,
             height: rendered.height,
+            page_width_pt: rendered.width_pt,
+            page_height_pt: rendered.height_pt,
             data_url: format!("data:image/png;base64,{b64}"),
         })
     })
@@ -1073,6 +1108,8 @@ async fn render_cleaned_page_preview(
             page_number: output_page_number,
             width: rendered.width,
             height: rendered.height,
+            page_width_pt: rendered.width_pt,
+            page_height_pt: rendered.height_pt,
             data_url: format!("data:image/png;base64,{b64}"),
         })
     })
@@ -2106,6 +2143,8 @@ mod tests {
             drop_blank_pages: true,
             prune_dropped_pages: false,
             redact_hidden: false,
+            split_axis: default_split_axis(),
+            vertical_order: default_vertical_order(),
             clean: GuiCleanOptions::default(),
         };
         let core = valid
@@ -2174,6 +2213,8 @@ mod tests {
             drop_blank_pages: true,
             prune_dropped_pages: true,
             redact_hidden: true,
+            split_axis: default_split_axis(),
+            vertical_order: default_vertical_order(),
             clean: GuiCleanOptions::default(),
         };
         let via_gui = gui.to_core(BTreeMap::new()).expect("valid options");
@@ -2322,6 +2363,46 @@ mod tests {
     }
 
     #[test]
+    fn parse_page_overrides_accepts_top_bottom_codes_and_rejects_garbage() {
+        let raw = BTreeMap::from([
+            (1, "split_tb".to_string()),
+            (2, "top".to_string()),
+            (3, "bottom".to_string()),
+        ]);
+        let parsed = parse_page_overrides(Some(raw)).expect("top/bottom codes parse");
+        assert_eq!(parsed.get(&1), Some(&PageOverride::ForceSplitTopBottom));
+        assert_eq!(parsed.get(&2), Some(&PageOverride::ForceTopOnly));
+        assert_eq!(parsed.get(&3), Some(&PageOverride::ForceBottomOnly));
+        assert!(parse_page_overrides(Some(BTreeMap::from([(1, "middle".to_string())]))).is_err());
+        assert!(parse_page_overrides(Some(BTreeMap::from([(0, "top".to_string())]))).is_err());
+    }
+
+    #[test]
+    fn gui_split_axis_and_vertical_order_reach_core_and_reject_invalid() {
+        let mut gui = default_gui_options();
+        gui.split_axis = "tb".to_string();
+        gui.vertical_order = "btt".to_string();
+        let core = gui.to_core(BTreeMap::new()).expect("valid options");
+        assert_eq!(core.split_axis, SplitAxisMode::TopBottom);
+        assert_eq!(core.vertical_order, VerticalOrder::BottomToTop);
+
+        let mut bad_axis = default_gui_options();
+        bad_axis.split_axis = "diagonal".to_string();
+        assert!(bad_axis.to_core(BTreeMap::new()).is_err());
+        let mut bad_order = default_gui_options();
+        bad_order.vertical_order = "up".to_string();
+        assert!(bad_order.to_core(BTreeMap::new()).is_err());
+
+        // Settings saved before these fields existed must still deserialize.
+        let legacy: GuiSplitOptions = serde_json::from_str(
+            r#"{"ratio":1.2,"overlap":0.0,"noVisual":false,"gutterThreshold":18.0}"#,
+        )
+        .expect("legacy JSON deserializes");
+        assert_eq!(legacy.split_axis, "auto");
+        assert_eq!(legacy.vertical_order, "ttb");
+    }
+
+    #[test]
     fn directory_exists_checks_directory_file_and_missing_paths() {
         let base =
             std::env::temp_dir().join(format!("pdfukei-gui-dir-test-{}", std::process::id()));
@@ -2421,6 +2502,8 @@ mod tests {
             drop_blank_pages: true,
             prune_dropped_pages: false,
             redact_hidden: false,
+            split_axis: default_split_axis(),
+            vertical_order: default_vertical_order(),
             clean: GuiCleanOptions::default(),
         }
     }
@@ -3231,6 +3314,25 @@ mod tests {
     }
 
     #[test]
+    fn preview_response_serializes_page_dimensions_in_camel_case() {
+        let response = PreviewResponse {
+            page_number: 1,
+            width: 960,
+            height: 1280,
+            page_width_pt: 612.0,
+            page_height_pt: 792.0,
+            data_url: "data:image/png;base64,".to_string(),
+        };
+        let value = serde_json::to_value(response).unwrap();
+        assert_eq!(value["pageNumber"], 1);
+        assert_eq!(value["width"], 960);
+        assert_eq!(value["height"], 1280);
+        assert_eq!(value["pageWidthPt"], 612.0);
+        assert_eq!(value["pageHeightPt"], 792.0);
+        assert_eq!(value["dataUrl"], "data:image/png;base64,");
+    }
+
+    #[test]
     fn homepage_url_pins_github_pages_destination() {
         assert_eq!(HOMEPAGE_URL, "https://armaniacs.github.io/pdfukei/");
     }
@@ -3244,6 +3346,8 @@ mod tests {
             "marginMode": "a4",
             "whiten": true,
             "whitenStrength": 0.7,
+            "darkenInk": true,
+            "inkStrength": 0.8,
             "despeckle": true,
             "cleanMode": "mono",
             "cleanDpi": 200,
@@ -3271,6 +3375,8 @@ mod tests {
         assert_eq!(core.margin_mode, MarginMode::A4);
         assert!(core.whiten && core.despeckle);
         assert!((core.whiten_strength - 0.7).abs() < 1e-12);
+        assert!(core.darken_ink);
+        assert!((core.ink_strength - 0.8).abs() < 1e-12);
         assert_eq!(core.mode, CleanMode::Mono);
         assert_eq!(core.dpi, 200.0);
         assert!(core.dewarp);
@@ -3305,6 +3411,18 @@ mod tests {
             },
             GuiCleanOptions {
                 whiten_strength: f64::NAN,
+                ..base.clone()
+            },
+            GuiCleanOptions {
+                ink_strength: -0.1,
+                ..base.clone()
+            },
+            GuiCleanOptions {
+                ink_strength: 1.5,
+                ..base.clone()
+            },
+            GuiCleanOptions {
+                ink_strength: f64::NAN,
                 ..base.clone()
             },
             GuiCleanOptions {
@@ -3394,6 +3512,29 @@ mod tests {
     }
 
     #[test]
+    fn gui_clean_options_ink_contrast_deserializes_defaults_and_overrides() {
+        let legacy: GuiCleanOptions = serde_json::from_value(serde_json::json!({
+            "enabled": true,
+            "whiten": true,
+            "whitenStrength": 0.6
+        }))
+        .expect("legacy JSON without ink contrast fields");
+        assert!(!legacy.darken_ink);
+        assert!((legacy.ink_strength - pdfukei::clean::DEFAULT_INK_STRENGTH).abs() < 1e-12);
+        assert!(legacy.whiten);
+        assert!((legacy.whiten_strength - 0.6).abs() < 1e-12);
+
+        let configured: GuiCleanOptions = serde_json::from_value(serde_json::json!({
+            "darkenInk": true,
+            "inkStrength": 0.25
+        }))
+        .expect("configured ink contrast fields");
+        let core = configured.to_core().expect("valid ink contrast options");
+        assert!(core.darken_ink);
+        assert!((core.ink_strength - 0.25).abs() < 1e-12);
+    }
+
+    #[test]
     fn gui_clean_file_overrides_apply_rotations_and_page_overrides() {
         let mut core = GuiCleanOptions::default().to_core().unwrap();
         let file_ov: GuiCleanFileOverrides = serde_json::from_value(serde_json::json!({
@@ -3448,8 +3589,11 @@ mod tests {
         };
         let mut core = options.to_core(BTreeMap::new()).unwrap();
         let before = pdfukei::preview::render_page_preview_png(&input, 1, 480.0).unwrap();
+        assert!((before.width_pt - 400.0).abs() < 0.01);
+        assert!((before.height_pt - 600.0).abs() < 0.01);
         let after =
             pdfukei::preview::render_cleaned_page_preview_png(&input, 1, &core, 480.0).unwrap();
+        assert!(after.width_pt > 0.0 && after.height_pt > 0.0);
         assert!(after.png_bytes.starts_with(&[0x89, b'P', b'N', b'G']));
         assert!(after.width > 0 && after.height > 0);
         assert!(after.width <= 480);

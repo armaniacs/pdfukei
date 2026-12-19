@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { sanitizeCleanOptions } from "../dist/settings.js";
 import {
   DEFAULT_CONTENT_BOX,
   MIN_CONTENT_BOX_SIZE,
@@ -267,6 +268,8 @@ test("clean overrides serialize to backend payload and equivalent CLI flags", ()
     marginMode: "a4",
     whiten: true,
     whitenStrength: 0.7,
+    darkenInk: true,
+    inkStrength: 0.8,
     despeckle: true,
     cleanMode: "mono",
     cleanDpi: 200,
@@ -280,6 +283,9 @@ test("clean overrides serialize to backend payload and equivalent CLI flags", ()
     "--whiten",
     "--whiten-strength",
     "0.7",
+    "--darken-ink",
+    "--ink-strength",
+    "0.8",
     "--despeckle",
     "--clean-mode",
     "mono",
@@ -295,6 +301,8 @@ test("clean overrides serialize to backend payload and equivalent CLI flags", ()
       marginMode: "keep-size",
       whiten: false,
       whitenStrength: 0.5,
+      darkenInk: false,
+      inkStrength: 0.5,
       despeckle: false,
       cleanMode: "auto",
       cleanDpi: 300,
@@ -305,6 +313,16 @@ test("clean overrides serialize to backend payload and equivalent CLI flags", ()
   const copy = cloneCleanState(state);
   copy.contentBoxes[FILE][2].x0 = 0.99;
   assert.equal(getContentBox(state, FILE, 2).x0, 0.1);
+});
+
+test("backend clean-options payload carries darkenInk and inkStrength", () => {
+  const defaults = sanitizeCleanOptions({});
+  assert.equal(defaults.darkenInk, false);
+  assert.equal(defaults.inkStrength, 0.5);
+
+  const payload = sanitizeCleanOptions({ darkenInk: true, inkStrength: 0.65 });
+  assert.equal(payload.darkenInk, true);
+  assert.equal(payload.inkStrength, 0.65);
 });
 
 test("dewarp page mode and manual mesh stay exclusive, serialize, and prune", () => {

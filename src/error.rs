@@ -144,6 +144,10 @@ pub enum PdfukeiError {
     #[error("--whiten-strength must be in the range [0.0, 1.0] (got {0})")]
     InvalidWhitenStrength(f64),
 
+    /// `--ink-strength` is non-finite or outside `[0.0, 1.0]`.
+    #[error("--ink-strength must be in the range [0.0, 1.0] (got {0})")]
+    InvalidInkStrength(f64),
+
     /// `--clean-dpi` is non-finite or outside `[72.0, 600.0]`.
     #[error("--clean-dpi must be in the range [72.0, 600.0] (got {0})")]
     InvalidCleanDpi(f32),
