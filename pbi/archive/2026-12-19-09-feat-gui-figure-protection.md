@@ -63,7 +63,7 @@ Scenario: protectFigures がない旧バージョンの設定 JSON でも安全�
 3 SP（要チームでの見積もり）
 
 ## 技術的考慮事項
-- 依存関係: [2026-12-19-08-feat-figure-protection-core-and-cli.md](file:///Users/yaar/Playground/pdfukei/pbi/2026-12-19-08-feat-figure-protection-core-and-cli.md)（PBI-08）完了後に着手。
+- 依存関係: [2026-12-19-08-feat-figure-protection-core-and-cli.md](2026-12-19-08-feat-figure-protection-core-and-cli.md)（PBI-08）完了後に着手。
 - テスタビリティ: `Makefile` の `check:` が `gui/dist/*.js` と `gui/tests/*.test.mjs` を自動検査するため、追加テストはそのまま CI ゲートに入る。
 - 非機能要件: `gui/package.json` やバンドラを導入しない（`tests/guards/architecture_guard.rs` `I4` 厳守）。保護領域オーバーレイ可視化は本 PBI のスコープ外（YAGNI）。
 

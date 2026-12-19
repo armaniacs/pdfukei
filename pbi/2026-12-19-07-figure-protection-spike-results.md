@@ -1,8 +1,8 @@
 # 写真・図版自動保護スパイク結果メモ（PBI-07）
 
 実施日: 2026-12-19
-対象 PBI: [2026-12-19-07-feat-figure-protection-spike.md](file:///Users/yaar/Playground/pdfukei/pbi/2026-12-19-07-feat-figure-protection-spike.md)
-設計書: [2026-12-19-figure-protection-design.md](file:///Users/yaar/Playground/pdfukei/docs/superpowers/specs/2026-12-19-figure-protection-design.md)
+対象 PBI: [2026-12-19-07-feat-figure-protection-spike.md](archive/2026-12-19-07-feat-figure-protection-spike.md)
+設計書: [2026-12-19-figure-protection-design.md](../docs/superpowers/specs/2026-12-19-figure-protection-design.md)
 計測環境: macOS (Apple Silicon / `rustc -O`、リポジトリ外スクラッチハーネス `/Users/yaar/.gemini/antigravity-cli/brain/.../scratch/spike_figure_protection/`)。実過去問 PDF・抽出画像・問題文はリポジトリに一切持ち込んでいない。
 
 ---

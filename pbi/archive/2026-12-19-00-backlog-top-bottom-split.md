@@ -1,6 +1,6 @@
 # バックログ台帳: 上下 2 分割（Top/Bottom Split）ラウンド（2026-12-19）
 
-出所: `kokugo-mondai (6).pdf` P.2（`842×1190pt` A3 縦、`/Rotate 90°`、上半分白紙・中央水平ホッチキス跡・下半分縦書き表紙）のように、上下に 2 分割すべきスキャン PDF への対応ラウンド。詳細設計は [2026-12-19-top-bottom-split-design.md](../docs/superpowers/specs/2026-12-19-top-bottom-split-design.md) を参照。
+出所: `kokugo-mondai (6).pdf` P.2（`842×1190pt` A3 縦、`/Rotate 90°`、上半分白紙・中央水平ホッチキス跡・下半分縦書き表紙）のように、上下に 2 分割すべきスキャン PDF への対応ラウンド。詳細設計は [2026-12-19-top-bottom-split-design.md](../../docs/superpowers/specs/2026-12-19-top-bottom-split-design.md) を参照。2026-12-20 時点で PBI-01〜10 はすべて完了・アーカイブ済み。
 
 ## 設計方針と不変条件
 

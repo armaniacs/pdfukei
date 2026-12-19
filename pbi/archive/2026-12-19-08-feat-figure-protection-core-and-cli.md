@@ -48,7 +48,7 @@ Scenario: --dry-run --format json で保護領域比率が確認でき既存キ�
 - [x] `src/clean/enhance.rs` の `apply_layer2_pages` で、`dewarp` + `post_dewarp_layer1` の直後かつ `whiten_rgb_in_place` の直前に `FigureProtectionMap` を 1 回だけ生成し、`whiten` と `darken_ink` で共有する
 - [x] `FigureProtectionMap::is_empty()` の文字専用ページは保護ブレンドをスキップする高速パスを通り、既存の `--whiten` / `--darken-ink` の挙動を壊さない
 - [x] `darken_ink_rgb_in_place` は非保護画素（`p < 0.5`）のみで黒点を推定し、PBI-07 で確定した疎テキスト白紙ドリフト防止ガードを組み込み、画素ごとの輝度補正量を `delta * (1.0 - p)` で減衰させる（色相保存を維持）
-- [x] `whiten_rgb_in_place` は PBI-07 で確定した境界ハロー最小化ブレンドと、[enhance.rs](file:///Users/yaar/Playground/pdfukei/src/clean/enhance.rs#L911-L914) の `y_out > 238` 無彩色化ブレンドに対する高輝度カラー（黄色等）保護を組み込む
+- [x] `whiten_rgb_in_place` は PBI-07 で確定した境界ハロー最小化ブレンドと、[enhance.rs](../../src/clean/enhance.rs#L911-L914) の `y_out > 238` 無彩色化ブレンドに対する高輝度カラー（黄色等）保護を組み込む
 - [x] `src/cli.rs` に `--no-protect-figures`（`bool`）を追加し、`opts.clean.protect_figures = !self.no_protect_figures` でコアへ渡す（`I6` CLI-first 遵守）
 - [x] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を更新し、`CleanMode::Mono` では最終 1-bit 符号化で階調が二値化される旨（写真混在時は `auto`/`gray` 推奨）を明記して、`tests/guards/{cli_help_parity,docs_site}.rs` を含む `make ci` が全緑で通る
 
@@ -84,7 +84,7 @@ Scenario: --dry-run --format json で保護領域比率が確認でき既存キ�
 5 SP（要チームでの見積もり）
 
 ## 技術的考慮事項
-- 依存関係: [2026-12-19-07-feat-figure-protection-spike.md](file:///Users/yaar/Playground/pdfukei/pbi/2026-12-19-07-feat-figure-protection-spike.md)（PBI-07）完了・結果メモ確定後に着手。
+- 依存関係: [2026-12-19-07-feat-figure-protection-spike.md](2026-12-19-07-feat-figure-protection-spike.md)（PBI-07）完了・結果メモ確定後に着手。
 - テスタビリティ: `FigureProtectionEstimator` と `FigureProtectionMap` は純粋な RGB バッファ関数として `hayro` なしで単体テストできる。
 - 非機能要件: `I3`（ピュア Rust）・`I6`（デフォルトビルドにネイティブ推論ランタイム禁止）・300 DPI `< 50 ms/page`・150 DPI `< 20 ms/page`・追加メモリ `<= 16 MiB`。
 
@@ -111,7 +111,7 @@ grep -rn "DewarpEstimator" src/clean/
 
 ### 落とし穴
 - **`protect_figures = true` が Layer 2 を起動する事故**: `is_layer2_enabled()`・`page_needs_layer2_without_dewarp()`・`is_any_enabled()` に `protect_figures` を絶対に含めないこと。既定の無劣化分割が壊れる。
-- **高輝度黄色の白飛び**: [enhance.rs](file:///Users/yaar/Playground/pdfukei/src/clean/enhance.rs#L911-L914) の `y_out > 238` 無彩色化ブレンドは黄色などの高輝度・高彩度図版を飛ばす。PBI-07 の結論に沿って彩度保持を入れること。
+- **高輝度黄色の白飛び**: [enhance.rs](../../src/clean/enhance.rs#L911-L914) の `y_out > 238` 無彩色化ブレンドは黄色などの高輝度・高彩度図版を飛ばす。PBI-07 の結論に沿って彩度保持を入れること。
 - **疎テキストページの黒点ドリフト**: 写真除外後の残画素が少ないページで固定 1% タイルをそのまま使うと黒点が `160` 側へ漂う。PBI-07 で確定したガードを必ず入れること。
 - **赤字・細線の誤保護**: 小さな赤い丸数字や白黒光学図が保護マップで高スコアにならないよう、面積・彩度・線幅条件を確認すること。
 - **既存回帰**: `tests/integration/clean_layer2.rs` の `whiten_large_color_map_keeps_map_and_whitens_paper_margin` や `tests/integration/clean_ink.rs` の `ink_darken_preserves_sparse_colored_map_across_whole_page` を壊さないこと。

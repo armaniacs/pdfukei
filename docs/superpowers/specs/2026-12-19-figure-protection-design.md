@@ -24,7 +24,7 @@ p.4 見開きを左半分（`-4-`: 純テキスト）と右半分（`-5-`: 薄�
 | 右半分上部（文字のみ） | 84 | 115 | 144 | 192 | — | — | 254 | 3.07% |
 | 右半分中央（昆虫写真領域） | 71 | 77 | 80 | — | 89 | 97 | — | 35.20% |
 
-現行の `darken_ink_rgb_in_place`（[enhance.rs](file:///Users/yaar/Playground/pdfukei/src/clean/enhance.rs#L929-L985)）を右半分へ掛けると、**暗部 1% タイルが写真に引きずられて `black_point` が `144` から `94`（`trust = 0.646`, `knee = 142`）へ落ちる**。その結果:
+現行の `darken_ink_rgb_in_place`（[enhance.rs](../../../src/clean/enhance.rs#L929-L985)）を右半分へ掛けると、**暗部 1% タイルが写真に引きずられて `black_point` が `144` から `94`（`trust = 0.646`, `knee = 142`）へ落ちる**。その結果:
 
 1. **写真の黒潰れ**: 昆虫写真のシャドウ（`71..97`）がさらに 0 側へ引き下げられ、階調が潰れる。
 2. **左右ページの文字濃度ズレ**: 右半分の薄い文字（`115..192`）の大半が `knee = 142` 以上に残り、左半分（`-4-`）より薄いままになる。
@@ -37,7 +37,7 @@ p.4 見開きを左半分（`-4-`: 純テキスト）と右半分（`-5-`: 薄�
 - **保護すべき対象（潰れ・白飛び・色抜けを防ぐ）**
   1. **自然写真（カラー・モノクロ）および網点（ハーフトーン）写真**: 白背景上の昆虫写真など。彩度がない白黒・網点写真も含む。
   2. **淡い灰色の塗りつぶし図・立体陰影図**: 輝度 `~190–215` 程度の魚えら模式図や立体陰影など。`--whiten`（`white_point = 250 - 30 * strength`）で白飛びしやすい。
-  3. **高輝度・高彩度のカラー図表**: 黄／赤／紫の虹アーチ、青矢印、橙の切断線、シアンの等高線河川、赤い地図ルートなど。[enhance.rs](file:///Users/yaar/Playground/pdfukei/src/clean/enhance.rs#L911-L914) の `y_out > 238` ハイライト無彩色化ブレンドで明るい黄色等の彩度が飛ぶ恐れがある。
+  3. **高輝度・高彩度のカラー図表**: 黄／赤／紫の虹アーチ、青矢印、橙の切断線、シアンの等高線河川、赤い地図ルートなど。[enhance.rs](../../../src/clean/enhance.rs#L911-L914) の `y_out > 238` ハイライト無彩色化ブレンドで明るい黄色等の彩度が飛ぶ恐れがある。
 - **過保護してはいけない対象（文字と一緒に読みやすくする）**
   4. **白黒の細線・破線の線画図**: 光学プリズム、光線経路、水滴の屈折図など。
   5. **150 dpi の極小文字・記号・赤字**: ふりがな（ルビ）、`°`、丸数字、化学式の添字、赤い文字。
@@ -51,7 +51,7 @@ p.4 見開きを左半分（`-4-`: 純テキスト）と右半分（`-5-`: 薄�
 | 有効化方式 | `--darken-ink` または `--whiten` が有効なときは既定で自動保護する（`CleanOptions::protect_figures = true`）。解除フラグ `--no-protect-figures` と GUI チェックボックスを提供する。 |
 | 既定無劣化の維持 | `protect_figures = true` 単独では `is_layer2_enabled()` / `page_needs_layer2_without_dewarp()` / `is_any_enabled()` を `true` にしない。 |
 | 保護表現 | ハードな矩形（0/1）切り貼りではなく、DPI 比例の低解像度グリッド上の連続重み `protect(x, y) ∈ [0.0, 1.0]`（`FigureProtectionMap`）で表現する。 |
-| パイプライン配置 | [enhance.rs](file:///Users/yaar/Playground/pdfukei/src/clean/enhance.rs#L348-L386) の `apply_layer2_pages` において、`dewarp` + `post_dewarp_layer1` の直後、`whiten_rgb_in_place` の直前で 1 回だけ生成し、`whiten` と `darken_ink` の双方で共有する。 |
+| パイプライン配置 | [enhance.rs](../../../src/clean/enhance.rs#L348-L386) の `apply_layer2_pages` において、`dewarp` + `post_dewarp_layer1` の直後、`whiten_rgb_in_place` の直前で 1 回だけ生成し、`whiten` と `darken_ink` の双方で共有する。 |
 | 黒点推定 | 保護重み `p < 0.5` の非保護画素のみで黒点を推定し、暗い写真による黒点乗っ取りを防ぐ。疎テキスト時の白紙ドリフト防止ガードをスパイク（PBI-07）で校正する。 |
 | `whiten` 統合 | 境界ハローを抑えるブレンド方式（`lerp(orig, whitened, 1.0 - p)` 対 強さ減衰）と、`y_out > 238` 高輝度黄色などの無彩色化回避をスパイク（PBI-07）で比較・確定する。 |
 | `darken_ink` 統合 | 画素ごとの輝度補正量を `delta * (1.0 - p)` で滑らかに減衰させる。保護中心（`p = 1.0`）は無改変とし、色相保存の等加算方式は維持する。 |
@@ -129,6 +129,6 @@ render
 
 | 順序 | PBI | 単独で届く価値（縦スライス） | 見積り |
 | --- | --- | --- | --- |
-| 01 / 03 | [2026-12-19-07-feat-figure-protection-spike.md](file:///Users/yaar/Playground/pdfukei/pbi/2026-12-19-07-feat-figure-protection-spike.md) | 特徴量・黒点推定＆疎テキストガード・`whiten` 境界ハロー・高輝度彩度保護・速度/メモリを実測校正し、合成テストレシピを確定する | 2 SP |
-| 02 / 03 | [2026-12-19-08-feat-figure-protection-core-and-cli.md](file:///Users/yaar/Playground/pdfukei/pbi/2026-12-19-08-feat-figure-protection-core-and-cli.md) | `src/clean/protect.rs` 実装、`whiten`/`darken_ink` 統合、`--no-protect-figures`、JSON 診断、`fingerprint()`、自動テスト一式 | 5 SP |
-| 03 / 03 | [2026-12-19-09-feat-gui-figure-protection.md](file:///Users/yaar/Playground/pdfukei/pbi/2026-12-19-09-feat-gui-figure-protection.md) | GUI `写真・図を保護する` チェックボックス・旧 JSON `default_true` 補完・After プレビュー連動・投機キャッシュ更新 | 3 SP |
+| 01 / 03 | [2026-12-19-07-feat-figure-protection-spike.md](../../../pbi/archive/2026-12-19-07-feat-figure-protection-spike.md) | 特徴量・黒点推定＆疎テキストガード・`whiten` 境界ハロー・高輝度彩度保護・速度/メモリを実測校正し、合成テストレシピを確定する | 2 SP |
+| 02 / 03 | [2026-12-19-08-feat-figure-protection-core-and-cli.md](../../../pbi/archive/2026-12-19-08-feat-figure-protection-core-and-cli.md) | `src/clean/protect.rs` 実装、`whiten`/`darken_ink` 統合、`--no-protect-figures`、JSON 診断、`fingerprint()`、自動テスト一式 | 5 SP |
+| 03 / 03 | [2026-12-19-09-feat-gui-figure-protection.md](../../../pbi/archive/2026-12-19-09-feat-gui-figure-protection.md) | GUI `写真・図を保護する` チェックボックス・旧 JSON `default_true` 補完・After プレビュー連動・投機キャッシュ更新 | 3 SP |

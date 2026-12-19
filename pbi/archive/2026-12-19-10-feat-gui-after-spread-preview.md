@@ -6,7 +6,7 @@
 ## 優先度
 - 順位: 次期 UX 改善最優先
 - RICE スコア: 8.0（Reach=10 / Impact=2 / Confidence=0.9 / Effort=2.25）
-- 根拠: 見開き 2 分割ページの After 表示で後半ページが隠れる課題は全 GUI 利用者に直撃し、設計書 [2026-12-19-after-spread-preview-design.md](file:///Users/yaar/Playground/pdfukei/docs/superpowers/specs/2026-12-19-after-spread-preview-design.md) で合意済み（アプローチ A: コア複数ページ単一パス描画 ＋ フロント 2 面カード表示）。
+- 根拠: 見開き 2 分割ページの After 表示で後半ページが隠れる課題は全 GUI 利用者に直撃し、設計書 [2026-12-19-after-spread-preview-design.md](../../docs/superpowers/specs/2026-12-19-after-spread-preview-design.md) で合意済み（アプローチ A: コア複数ページ単一パス描画 ＋ フロント 2 面カード表示）。
 
 ## ビジネス価値
 - Before ↔ After を切り替えるだけで見開き 2 面の仕上がり（特に左右の文字濃度差・写真・図版の保護結果）を同時に比較できる
@@ -133,7 +133,7 @@ grep -rn "cleanBoxOverlay\|outputPageSelect\|previewImg\|clean-box-handle" gui/d
 ### 落とし穴
 - **RTL・BTT の逆順応答**: `unique_indices` をソートして Layer 1/2 を適用した後、戻り値は必ず呼び出し元の `output_page_numbers` 順（例: RTL の `[2, 1]`）に並べ替えること。そうしないと左右バッジと画像が入れ替わる。
 - **オーバーレイの reparent 漏れ**: After で `#clean-box-overlay` / `#dewarp-overlay` を選択中 `.preview-page-card` へ移動したあと、Before へ戻すとき必ず `#preview-canvas-wrap` 直下へ戻すこと。戻し忘れると Before の見開き画像上にずれて表示されたり、カード非表示と一緒に消える。
-- **ドラッグ座標の参照先**: [app.js](file:///Users/yaar/Playground/pdfukei/gui/dist/app.js#L2648) は現在 `el.previewImg.getBoundingClientRect()` を固定参照している。After 2 面表示では必ず選択中 `.preview-page-card img` を参照すること。
+- **ドラッグ座標の参照先**: [app.js](../../gui/dist/app.js#L2648) は現在 `el.previewImg.getBoundingClientRect()` を固定参照している。After 2 面表示では必ず選択中 `.preview-page-card img` を参照すること。
 - **手のひらツール / Space キーとの競合**: パン移動後の `pointerup` / `click` でカード選択が切り替わらないよう、`handTool === true || spaceHeld === true` またはパンドラッグ成立時はカード選択をスキップすること。
 - **片面だけのサイズ違い**: `keep-size` や片面 `no_clean` で 2 枚の物理寸法が異なる場合があるため、フィット計算は常に `max(h0, h1)`（横並び）または `max(w0, w1)`（縦並び）を使い、各カードは自身の物理寸法比率を保つこと。
 - **キャッシュ汚染**: `cleanPreviewSignature` が他ページの `pageOverrides` を含むと片面編集で両面がミスし、含めなすぎると編集が反映されない。必ず `cleanOverrides.pageOverrides[outputPageNumber] ?? null` のみを含めること。

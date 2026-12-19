@@ -37,14 +37,14 @@ Scenario: 用紙サイズ安全境界が US Legal を除外しつつ 2 倍サイ
 ```
 
 ## 受け入れ基準
-- [ ] `src/detector/mod.rs` に安全条件判定 `is_portrait_split_candidate(metrics, idx, config)`（大判 `short_side >= 680.0 && long_side >= 950.0`、同ファイル内 `(w, h/2)` または `(h/2, w)` の両辺 `±15%` 一致、超縦長 `h/w >= 1.85`、`split_axis == TopBottom` は無条件、`split_axis == LeftRight` は常に false）を実装する
-- [ ] `split_axis == Auto && no_visual` の場合は縦長自動分割を行わず、`split_axis == TopBottom && no_visual` の場合のみ比率判定で `SplitVerticalSpread(SplitReason::AspectRatioOnly)` とする
-- [ ] `src/detector/image.rs` / `src/detector/mod.rs` で転置バッファ `transpose_grayscale` に対して既存の `analyze_grayscale_gutter`・`analyze_grayscale_gutter_adaptive`・`analyze_grid_structure`・`find_adaptive_gutter_split`・`analyze_spread_halves_blankness_at` を呼び出し、重複 CV コードなしで上下判定（`SplitVerticalSpread` / `KeepTopOnly` / `KeepBottomOnly` / `top_half_blank` / `bottom_half_blank`）へ写像する
-- [ ] `analyze_writing_direction_vote` は転置前の元画像に対して実行し、縦書き冊子の書字方向判定を悪化させない
-- [ ] `analyze_document_with_cancel` の `needs_visual_spread` が、安全条件を満たす上下候補ページを含めて `hayro` PDF を確実にパースする
-- [ ] `src/cli.rs` に `--split-axis <auto|lr|tb>`（既定 `auto`）を追加し、`README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を同期する
-- [ ] `splitter.rs` と `preview.rs` で `split_count` / `dropped_count` / `output_pages` が一致する（`load_analyze_parity`）
-- [ ] `--auto-rotate` 併用時に正立した縦長上下見開きが誤って 90° 回転されないことが統合テストで確認される
+- [x] `src/detector/mod.rs` に安全条件判定 `is_portrait_split_candidate(metrics, idx, config)`（大判 `short_side >= 680.0 && long_side >= 950.0`、同ファイル内 `(w, h/2)` または `(h/2, w)` の両辺 `±15%` 一致、超縦長 `h/w >= 1.85`、`split_axis == TopBottom` は無条件、`split_axis == LeftRight` は常に false）を実装する
+- [x] `split_axis == Auto && no_visual` の場合は縦長自動分割を行わず、`split_axis == TopBottom && no_visual` の場合のみ比率判定で `SplitVerticalSpread(SplitReason::AspectRatioOnly)` とする
+- [x] `src/detector/image.rs` / `src/detector/mod.rs` で転置バッファ `transpose_grayscale` に対して既存の `analyze_grayscale_gutter`・`analyze_grayscale_gutter_adaptive`・`analyze_grid_structure`・`find_adaptive_gutter_split`・`analyze_spread_halves_blankness_at` を呼び出し、重複 CV コードなしで上下判定（`SplitVerticalSpread` / `KeepTopOnly` / `KeepBottomOnly` / `top_half_blank` / `bottom_half_blank`）へ写像する
+- [x] `analyze_writing_direction_vote` は転置前の元画像に対して実行し、縦書き冊子の書字方向判定を悪化させない
+- [x] `analyze_document_with_cancel` の `needs_visual_spread` が、安全条件を満たす上下候補ページを含めて `hayro` PDF を確実にパースする
+- [x] `src/cli.rs` に `--split-axis <auto|lr|tb>`（既定 `auto`）を追加し、`README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を同期する
+- [x] `splitter.rs` と `preview.rs` で `split_count` / `dropped_count` / `output_pages` が一致する（`load_analyze_parity`）
+- [x] `--auto-rotate` 併用時に正立した縦長上下見開きが誤って 90° 回転されないことが統合テストで確認される
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -102,7 +102,7 @@ grep -rn "needs_visual_spread\|analyze_writing_direction_vote\|analyze_grayscale
 - **左右/上下の写像取り違い**: 転置では `x' = y` のため「転置左 = 元上」「転置右 = 元下」。`KeepLeftOnly` → `KeepTopOnly`、`KeepRightOnly` → `KeepBottomOnly` の向きをテストで固定すること。
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが E2E / 統合 / 単体テストとして実装されパスする
-- [ ] `make ci` が全緑で通る
-- [ ] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` 更新済み
-- [ ] コードレビュー・リファクタリング完了
+- [x] 全 BDD シナリオが E2E / 統合 / 単体テストとして実装されパスする
+- [x] `make ci` が全緑で通る
+- [x] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` 更新済み
+- [x] コードレビュー・リファクタリング完了
