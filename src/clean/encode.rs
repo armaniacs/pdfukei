@@ -9,7 +9,7 @@ use crate::{PdfukeiError, Result};
 use super::compose::fmt_pdf_num;
 
 /// JPEG quality used for Layer 2 grayscale/color re-encoding.
-const JPEG_QUALITY: u8 = 85;
+const JPEG_QUALITY: u8 = 92;
 
 /// Encoded replacement page image ready to embed as a single PDF image XObject.
 #[derive(Debug, Clone)]
