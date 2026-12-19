@@ -347,6 +347,15 @@ function persistSettings() {
   });
 }
 
+function ensureAfterPreviewForCleanEdit() {
+  if (state.previewMode === "after") return;
+  state.previewMode = "after";
+  const radio = el.previewModeGroup?.querySelector(
+    'input[name="preview-mode"][value="after"]'
+  );
+  if (radio) radio.checked = true;
+}
+
 function applyCleanOptionsToDom() {
   const c = state.options.clean ?? DEFAULT_CLEAN_OPTIONS;
   if (el.optCleanEnabled) el.optCleanEnabled.checked = c.enabled === true;
@@ -1460,6 +1469,7 @@ function wireEvents() {
   const onCleanOptionChange = () => {
     state.options.clean = readCleanOptionsFromDom();
     applyCleanOptionsToDom();
+    ensureAfterPreviewForCleanEdit();
     syncOptionLabels();
     persistSettings();
     scheduleReinspect();
@@ -1485,6 +1495,7 @@ function wireEvents() {
         state.options.clean.whitenStrength
       ).toFixed(2);
     }
+    ensureAfterPreviewForCleanEdit();
     persistSettings();
     scheduleReinspect();
   });
@@ -1496,6 +1507,7 @@ function wireEvents() {
         state.options.clean.inkStrength
       ).toFixed(2);
     }
+    ensureAfterPreviewForCleanEdit();
     persistSettings();
     scheduleReinspect();
   });
@@ -1506,6 +1518,7 @@ function wireEvents() {
     state.options.clean = { ...DEFAULT_CLEAN_OPTIONS };
     state.cleanControls = createCleanState();
     applyCleanOptionsToDom();
+    ensureAfterPreviewForCleanEdit();
     persistSettings();
     scheduleReinspect();
   });
