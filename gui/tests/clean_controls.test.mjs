@@ -320,11 +320,18 @@ test("backend clean-options payload carries darkenInk and inkStrength", () => {
   const defaults = sanitizeCleanOptions({});
   assert.equal(defaults.darkenInk, false);
   assert.equal(defaults.inkStrength, 0.5);
+  assert.equal(defaults.enhanceText, false);
+  assert.equal(defaults.enhanceStrength, 0.5);
 
   const payload = sanitizeCleanOptions({ darkenInk: true, inkStrength: 0.65 });
   assert.equal(payload.darkenInk, true);
   assert.equal(payload.inkStrength, 0.65);
   assert.equal(payload.protectFigures, true);
+
+  const enhancePayload = sanitizeCleanOptions({ enhanceText: true, enhanceStrength: 0.8 });
+  assert.equal(enhancePayload.enhanceText, true);
+  assert.equal(enhancePayload.enhanceStrength, 0.8);
+  assert.equal(enhancePayload.protectFigures, true);
 
   const disabledPayload = sanitizeCleanOptions({ darkenInk: true, protectFigures: false });
   assert.equal(disabledPayload.protectFigures, false);
@@ -335,6 +342,15 @@ test("figure protection control enablement and CLI arg mapping", () => {
   assert.equal(isFigureProtectionControlEnabled({ whiten: true, darkenInk: false }), true);
   assert.equal(isFigureProtectionControlEnabled({ whiten: false, darkenInk: true }), true);
   assert.equal(isFigureProtectionControlEnabled({ whiten: true, darkenInk: true }), true);
+  assert.equal(
+    isFigureProtectionControlEnabled({ enhanceText: true, enhanceStrength: 0.5 }),
+    true
+  );
+  assert.equal(
+    isFigureProtectionControlEnabled({ enhanceText: true, enhanceStrength: 0 }),
+    false
+  );
+  assert.equal(isFigureProtectionControlEnabled({ enhanceText: false, enhanceStrength: 0.5 }), false);
   assert.deepEqual(cleanOptionsToCliArgs({ darkenInk: true }), ["--darken-ink"]);
   assert.deepEqual(cleanOptionsToCliArgs({ darkenInk: true, protectFigures: true }), [
     "--darken-ink",
@@ -342,6 +358,19 @@ test("figure protection control enablement and CLI arg mapping", () => {
   assert.deepEqual(cleanOptionsToCliArgs({ darkenInk: true, protectFigures: false }), [
     "--darken-ink",
     "--no-protect-figures",
+  ]);
+  assert.deepEqual(cleanOptionsToCliArgs({ enhanceText: true }), ["--enhance-text"]);
+  assert.deepEqual(
+    cleanOptionsToCliArgs({ enhanceText: true, enhanceStrength: 0.5 }),
+    ["--enhance-text"]
+  );
+  assert.deepEqual(
+    cleanOptionsToCliArgs({ enhanceText: true, enhanceStrength: 0.75, protectFigures: false }),
+    ["--enhance-text", "--enhance-strength", "0.75", "--no-protect-figures"]
+  );
+  assert.deepEqual(cleanOptionsToCliArgs({ enhanceText: false, enhanceStrength: 0.75 }), [
+    "--enhance-strength",
+    "0.75",
   ]);
 });
 

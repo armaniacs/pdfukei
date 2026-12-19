@@ -204,6 +204,10 @@ struct GuiCleanOptions {
     darken_ink: bool,
     #[serde(default = "default_ink_strength")]
     ink_strength: f64,
+    #[serde(default)]
+    enhance_text: bool,
+    #[serde(default = "default_enhance_strength")]
+    enhance_strength: f64,
     #[serde(default = "default_true")]
     protect_figures: bool,
     #[serde(default)]
@@ -238,6 +242,10 @@ fn default_ink_strength() -> f64 {
     pdfukei::clean::DEFAULT_INK_STRENGTH
 }
 
+fn default_enhance_strength() -> f64 {
+    pdfukei::clean::DEFAULT_ENHANCE_STRENGTH
+}
+
 fn default_clean_mode() -> String {
     "auto".to_string()
 }
@@ -257,6 +265,8 @@ impl Default for GuiCleanOptions {
             whiten_strength: default_whiten_strength(),
             darken_ink: false,
             ink_strength: default_ink_strength(),
+            enhance_text: false,
+            enhance_strength: default_enhance_strength(),
             protect_figures: true,
             despeckle: false,
             clean_mode: default_clean_mode(),
@@ -318,6 +328,8 @@ impl GuiCleanOptions {
             whiten_strength: self.whiten_strength,
             darken_ink: self.darken_ink,
             ink_strength: self.ink_strength,
+            enhance_text: self.enhance_text,
+            enhance_strength: self.enhance_strength,
             protect_figures: self.protect_figures,
             despeckle: self.despeckle,
             mode,
@@ -658,6 +670,9 @@ fn format_gui_error(err: PdfukeiError) -> String {
         }
         PdfukeiError::InvalidInkStrength(v) => {
             format!("文字濃度補正の強さは 0.0〜1.0 の範囲で指定してください ({v})")
+        }
+        PdfukeiError::InvalidEnhanceStrength(v) => {
+            format!("文字の明瞭化の強さは 0.0〜1.0 の範囲で指定してください ({v})")
         }
         PdfukeiError::InvalidCleanDpi(v) => {
             format!("清書の解像度は 72〜600 DPI の範囲で指定してください ({v})")
@@ -2914,6 +2929,11 @@ mod tests {
                 "非表示側",
             ),
             (PdfukeiError::InvalidWhitenStrength(1.5), "背景白地化の強さ"),
+            (PdfukeiError::InvalidInkStrength(1.5), "文字濃度補正の強さ"),
+            (
+                PdfukeiError::InvalidEnhanceStrength(1.5),
+                "文字の明瞭化の強さ",
+            ),
             (PdfukeiError::InvalidCleanDpi(36.0), "清書の解像度"),
             (
                 PdfukeiError::InvalidMarginMode("letter".to_string()),
@@ -3429,6 +3449,8 @@ mod tests {
             "whitenStrength": 0.7,
             "darkenInk": true,
             "inkStrength": 0.8,
+            "enhanceText": true,
+            "enhanceStrength": 0.6,
             "despeckle": true,
             "cleanMode": "mono",
             "cleanDpi": 200,
@@ -3458,6 +3480,8 @@ mod tests {
         assert!((core.whiten_strength - 0.7).abs() < 1e-12);
         assert!(core.darken_ink);
         assert!((core.ink_strength - 0.8).abs() < 1e-12);
+        assert!(core.enhance_text);
+        assert!((core.enhance_strength - 0.6).abs() < 1e-12);
         assert_eq!(core.mode, CleanMode::Mono);
         assert_eq!(core.dpi, 200.0);
         assert!(core.dewarp);
@@ -3504,6 +3528,18 @@ mod tests {
             },
             GuiCleanOptions {
                 ink_strength: f64::NAN,
+                ..base.clone()
+            },
+            GuiCleanOptions {
+                enhance_strength: -0.1,
+                ..base.clone()
+            },
+            GuiCleanOptions {
+                enhance_strength: 1.5,
+                ..base.clone()
+            },
+            GuiCleanOptions {
+                enhance_strength: f64::NAN,
                 ..base.clone()
             },
             GuiCleanOptions {
@@ -3639,6 +3675,56 @@ mod tests {
         .expect("protectFigures false");
         assert!(!disabled.protect_figures);
         assert!(!disabled.to_core().unwrap().protect_figures);
+    }
+
+    #[test]
+    fn gui_clean_options_enhance_text_deserializes_defaults_and_overrides() {
+        let legacy: GuiCleanOptions = serde_json::from_value(serde_json::json!({
+            "enabled": true,
+            "whiten": true,
+            "whitenStrength": 0.6
+        }))
+        .expect("legacy JSON without enhance text fields");
+        assert!(!legacy.enhance_text);
+        assert!((legacy.enhance_strength - pdfukei::clean::DEFAULT_ENHANCE_STRENGTH).abs() < 1e-12);
+        let core = legacy.to_core().expect("legacy defaults valid");
+        assert!(!core.enhance_text);
+        assert!((core.enhance_strength - 0.5).abs() < 1e-12);
+        assert!(!core.is_layer2_enabled() || core.whiten);
+
+        let configured: GuiCleanOptions = serde_json::from_value(serde_json::json!({
+            "enhanceText": true,
+            "enhanceStrength": 0.25
+        }))
+        .expect("configured enhance text fields");
+        let core = configured.to_core().expect("valid enhance text options");
+        assert!(core.enhance_text);
+        assert!((core.enhance_strength - 0.25).abs() < 1e-12);
+        assert!(core.is_layer2_enabled());
+
+        let zero: GuiCleanOptions = serde_json::from_value(serde_json::json!({
+            "enhanceText": true,
+            "enhanceStrength": 0.0
+        }))
+        .expect("zero enhance strength");
+        let core = zero.to_core().unwrap();
+        assert!(core.enhance_text);
+        assert!(
+            !core.is_layer2_enabled(),
+            "standalone strength 0 must not enable Layer 2"
+        );
+
+        let invalid: GuiCleanOptions = serde_json::from_value(serde_json::json!({
+            "enhanceText": true,
+            "enhanceStrength": 1.5
+        }))
+        .expect("serde accepts range; validation rejects");
+        let err = invalid.to_core().unwrap_err();
+        assert!(err.contains("文字の明瞭化の強さ"), "err={err}");
+        assert!(
+            !err.contains("--enhance-strength"),
+            "GUI error must be Japanese"
+        );
     }
 
     #[test]

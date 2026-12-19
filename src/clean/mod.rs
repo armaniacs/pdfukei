@@ -172,6 +172,8 @@ pub struct PageCleanOverride {
 
 /// Default strength for the opt-in Layer 2 ink darkening (`--ink-strength`).
 pub const DEFAULT_INK_STRENGTH: f64 = 0.5;
+/// Default strength for the opt-in Layer 2 text readability enhancement (`--enhance-strength`).
+pub const DEFAULT_ENHANCE_STRENGTH: f64 = 0.5;
 
 /// Scan-cleanup options attached to [`crate::splitter::SplitOptions`].
 #[derive(Debug, Clone, PartialEq)]
@@ -186,6 +188,8 @@ pub struct CleanOptions {
     pub whiten_strength: f64,
     pub darken_ink: bool,
     pub ink_strength: f64,
+    pub enhance_text: bool,
+    pub enhance_strength: f64,
     pub protect_figures: bool,
     pub despeckle: bool,
     pub mode: CleanMode,
@@ -211,6 +215,8 @@ impl Default for CleanOptions {
             whiten_strength: 0.5,
             darken_ink: false,
             ink_strength: DEFAULT_INK_STRENGTH,
+            enhance_text: false,
+            enhance_strength: DEFAULT_ENHANCE_STRENGTH,
             protect_figures: true,
             despeckle: false,
             mode: CleanMode::default(),
@@ -231,6 +237,9 @@ impl CleanOptions {
         }
         if !self.ink_strength.is_finite() || !(0.0..=1.0).contains(&self.ink_strength) {
             return Err(PdfukeiError::InvalidInkStrength(self.ink_strength));
+        }
+        if !self.enhance_strength.is_finite() || !(0.0..=1.0).contains(&self.enhance_strength) {
+            return Err(PdfukeiError::InvalidEnhanceStrength(self.enhance_strength));
         }
         if !self.dpi.is_finite() || !(72.0..=600.0).contains(&self.dpi) {
             return Err(PdfukeiError::InvalidCleanDpi(self.dpi));
@@ -312,6 +321,7 @@ impl CleanOptions {
         }
         self.whiten
             || self.darken_ink
+            || (self.enhance_text && self.enhance_strength > 0.0)
             || self.despeckle
             || ov.is_some_and(|o| {
                 matches!(
@@ -353,6 +363,7 @@ impl CleanOptions {
     pub fn is_layer2_enabled(&self) -> bool {
         self.whiten
             || self.darken_ink
+            || (self.enhance_text && self.enhance_strength > 0.0)
             || self.despeckle
             || self.is_dewarp_enabled()
             || self.page_overrides.values().any(|o| {
@@ -426,6 +437,8 @@ impl CleanOptions {
             whiten_strength,
             darken_ink,
             ink_strength,
+            enhance_text,
+            enhance_strength,
             protect_figures,
             despeckle,
             mode,
@@ -443,6 +456,7 @@ impl CleanOptions {
             *unify_margins,
             *whiten,
             *darken_ink,
+            *enhance_text,
             *protect_figures,
             *despeckle,
             *dewarp,
@@ -452,6 +466,7 @@ impl CleanOptions {
         digest_str(h, margin_mode_fingerprint_code(*margin_mode));
         digest_f64(h, *whiten_strength);
         digest_f64(h, *ink_strength);
+        digest_f64(h, *enhance_strength);
         digest_str(h, clean_mode_fingerprint_code(*mode));
         digest_f64(h, f64::from(*dpi));
         digest_f64(h, *dewarp_depth);
@@ -1164,6 +1179,86 @@ mod tests {
         assert_ne!(hash_of(&base), hash_of(&enabled));
         assert_ne!(hash_of(&base), hash_of(&stronger));
         assert_ne!(hash_of(&enabled), hash_of(&stronger));
+    }
+
+    #[test]
+    fn enhance_text_validation_predicates_and_fingerprint() {
+        let defaults = CleanOptions::default();
+        assert_eq!(defaults.enhance_strength, DEFAULT_ENHANCE_STRENGTH);
+        assert!(!defaults.enhance_text);
+        assert!(!defaults.is_layer2_enabled());
+        assert!(!defaults.page_needs_layer2_without_dewarp(1));
+
+        for ok in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let valid = CleanOptions {
+                enhance_text: true,
+                enhance_strength: ok,
+                ..Default::default()
+            };
+            assert!(
+                valid.validate().is_ok(),
+                "enhance_strength {ok} must be valid"
+            );
+        }
+        for bad in [-0.1, 1.1, f64::NAN, f64::INFINITY] {
+            let invalid = CleanOptions {
+                enhance_text: true,
+                enhance_strength: bad,
+                ..Default::default()
+            };
+            assert!(
+                matches!(
+                    invalid.validate(),
+                    Err(PdfukeiError::InvalidEnhanceStrength(_))
+                ),
+                "enhance_strength {bad} must be rejected"
+            );
+        }
+
+        // Standalone strength 0.0 must not enable Layer 2 at all (I1 pass-through).
+        let zero = CleanOptions {
+            enhance_text: true,
+            enhance_strength: 0.0,
+            ..Default::default()
+        };
+        assert!(!zero.is_layer2_enabled());
+        assert!(!zero.page_needs_layer2_without_dewarp(1));
+        assert!(!zero.is_any_enabled());
+
+        let enabled = CleanOptions {
+            enhance_text: true,
+            enhance_strength: 0.5,
+            ..Default::default()
+        };
+        assert!(enabled.is_layer2_enabled());
+        assert!(enabled.page_needs_layer2_without_dewarp(1));
+        assert!(enabled.page_guaranteed_layer2(1));
+        // Protection alone still never activates Layer 2.
+        let protect_only = CleanOptions {
+            protect_figures: true,
+            ..Default::default()
+        };
+        assert!(!protect_only.is_layer2_enabled());
+
+        let hash_of = |opts: &CleanOptions| -> Vec<u8> {
+            let mut h = Sha256::new();
+            opts.fingerprint(&mut h);
+            h.finalize().to_vec()
+        };
+        let stronger = CleanOptions {
+            enhance_text: true,
+            enhance_strength: 0.9,
+            ..Default::default()
+        };
+        assert_ne!(hash_of(&defaults), hash_of(&enabled));
+        assert_ne!(hash_of(&defaults), hash_of(&stronger));
+        assert_ne!(hash_of(&enabled), hash_of(&stronger));
+        let disabled = CleanOptions {
+            enhance_text: false,
+            enhance_strength: 0.9,
+            ..Default::default()
+        };
+        assert_ne!(hash_of(&stronger), hash_of(&disabled));
     }
 
     #[test]

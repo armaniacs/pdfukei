@@ -253,9 +253,20 @@
                 </div>
                 <input type="range" id="opt-clean-ink-strength" min="0" max="1" step="0.05" value="0.5" disabled />
               </div>
+              <label class="checkbox-row" for="opt-clean-enhance-text">
+                <input type="checkbox" id="opt-clean-enhance-text" />
+                <span>ぼやけた文字を読みやすくする（薄い印字・軽いピンボケ向け）</span>
+              </label>
+              <div class="slider-row" id="enhance-strength-row">
+                <div class="slider-label">
+                  <label for="opt-clean-enhance-strength">文字の明瞭化の強さ</label>
+                  <output id="val-clean-enhance-strength" class="tabular-num" for="opt-clean-enhance-strength">0.50</output>
+                </div>
+                <input type="range" id="opt-clean-enhance-strength" min="0" max="1" step="0.05" value="0.5" disabled />
+              </div>
               <label class="checkbox-row" id="protect-figures-row" for="opt-clean-protect-figures">
                 <input type="checkbox" id="opt-clean-protect-figures" checked />
-                <span>写真・図を保護する（白地化・文字濃化時に写真や淡灰図を保護）</span>
+                <span>写真・図を保護する（白地化・文字濃化・明瞭化時に写真や淡灰図を保護）</span>
               </label>
               <div class="field-row">
                 <label for="opt-clean-dpi">解像度（DPI）</label>

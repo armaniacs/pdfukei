@@ -247,7 +247,19 @@ pub struct Cli {
     )]
     pub ink_strength: f64,
 
-    /// Disable automatic photo/figure protection during Layer 2 whitening and ink darkening
+    /// Opt-in Layer 2 text readability enhancement for blurred/faint scans (re-encodes pages)
+    #[arg(long)]
+    pub enhance_text: bool,
+
+    /// Text enhancement strength in [0.0, 1.0] (0.0 is identity; higher sharpens blurred strokes)
+    #[arg(
+        long,
+        default_value_t = crate::clean::DEFAULT_ENHANCE_STRENGTH,
+        allow_hyphen_values = true
+    )]
+    pub enhance_strength: f64,
+
+    /// Disable automatic photo/figure protection during Layer 2 whitening, ink darkening, and text enhancement (`--enhance-text`)
     #[arg(long)]
     pub no_protect_figures: bool,
 
@@ -590,6 +602,8 @@ impl Cli {
         opts.clean.whiten_strength = self.whiten_strength;
         opts.clean.darken_ink = self.darken_ink;
         opts.clean.ink_strength = self.ink_strength;
+        opts.clean.enhance_text = self.enhance_text;
+        opts.clean.enhance_strength = self.enhance_strength;
         opts.clean.protect_figures = !self.no_protect_figures;
         opts.clean.mode = self.clean_mode.into();
         opts.clean.dpi = self.clean_dpi;
@@ -852,6 +866,7 @@ pub fn resolve_renamed_output(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::CommandFactory;
 
     #[test]
     fn default_output_path_preserves_directory() {
@@ -1376,6 +1391,63 @@ mod tests {
                 "ink strength `{bad}` must be rejected"
             );
         }
+    }
+
+    #[test]
+    fn cli_parses_enhance_text_flags_and_rejects_out_of_range_strength() {
+        let cli = Cli::parse_from([
+            "pdfukei",
+            "--enhance-text",
+            "--enhance-strength",
+            "0.9",
+            "a.pdf",
+        ]);
+        let opts = cli.to_split_options().unwrap();
+        assert!(opts.clean.enhance_text);
+        assert!((opts.clean.enhance_strength - 0.9).abs() < 1e-12);
+        assert!(opts.clean.is_layer2_enabled());
+        assert!(opts.clean.page_needs_layer2_without_dewarp(1));
+
+        let default_cli = Cli::parse_from(["pdfukei", "a.pdf"]);
+        let opts = default_cli.to_split_options().unwrap();
+        assert!(!opts.clean.enhance_text);
+        assert!((opts.clean.enhance_strength - 0.5).abs() < 1e-12);
+        assert!(!opts.clean.is_layer2_enabled());
+
+        let zero_cli = Cli::parse_from([
+            "pdfukei",
+            "--enhance-text",
+            "--enhance-strength",
+            "0.0",
+            "a.pdf",
+        ]);
+        let opts = zero_cli.to_split_options().unwrap();
+        assert!(opts.clean.enhance_text);
+        assert!(!opts.clean.is_layer2_enabled());
+        assert!(!opts.clean.is_any_enabled());
+
+        for bad in ["-0.1", "1.5", "NaN", "inf"] {
+            let invalid = Cli::parse_from(["pdfukei", "--enhance-strength", bad, "a.pdf"]);
+            assert!(
+                matches!(
+                    invalid.to_split_options(),
+                    Err(PdfukeiError::InvalidEnhanceStrength(_))
+                ),
+                "enhance strength `{bad}` must be rejected"
+            );
+        }
+
+        let help = Cli::command().render_long_help().to_string();
+        let no_protect_help = help
+            .split("--no-protect-figures")
+            .nth(1)
+            .and_then(|s| s.split("\n\n").next())
+            .unwrap_or("")
+            .replace('\n', " ");
+        assert!(
+            no_protect_help.contains("--enhance-text"),
+            "no-protect-figures help must mention --enhance-text: {no_protect_help}"
+        );
     }
 
     #[test]

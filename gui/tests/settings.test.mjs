@@ -50,6 +50,8 @@ test("roundtrips custom options and outputDir", () => {
         whitenStrength: 0.8,
         darkenInk: true,
         inkStrength: 0.75,
+        enhanceText: true,
+        enhanceStrength: 0.65,
         protectFigures: false,
         despeckle: true,
         cleanMode: "mono",
@@ -175,6 +177,18 @@ test("sanitizes clean options: clamps ranges and validates enums and booleans", 
   assert.equal(sanitizeCleanOptions({ inkStrength: Number.NaN }).inkStrength, 0.5);
   assert.equal(sanitizeCleanOptions({ inkStrength: Number.POSITIVE_INFINITY }).inkStrength, 0.5);
   assert.equal(sanitizeCleanOptions({ inkStrength: "0.3" }).inkStrength, 0.5);
+  assert.equal(sanitizeCleanOptions({}).enhanceText, false);
+  assert.equal(sanitizeCleanOptions({ enhanceText: true }).enhanceText, true);
+  assert.equal(sanitizeCleanOptions({ enhanceText: "yes" }).enhanceText, false);
+  assert.equal(sanitizeCleanOptions({}).enhanceStrength, 0.5);
+  assert.equal(sanitizeCleanOptions({ enhanceStrength: 1.5 }).enhanceStrength, 1);
+  assert.equal(sanitizeCleanOptions({ enhanceStrength: -0.5 }).enhanceStrength, 0);
+  assert.equal(sanitizeCleanOptions({ enhanceStrength: Number.NaN }).enhanceStrength, 0.5);
+  assert.equal(
+    sanitizeCleanOptions({ enhanceStrength: Number.POSITIVE_INFINITY }).enhanceStrength,
+    0.5
+  );
+  assert.equal(sanitizeCleanOptions({ enhanceStrength: "0.3" }).enhanceStrength, 0.5);
   assert.equal(sanitizeCleanOptions({ despeckle: "yes" }).despeckle, false);
   assert.equal(sanitizeCleanOptions({ autoRotate: true }).autoRotate, true);
   assert.equal(sanitizeCleanOptions({ adaptiveGutter: true }).adaptiveGutter, true);
@@ -225,6 +239,8 @@ test("roundtrips clean settings through save and load", () => {
         whitenStrength: 0.25,
         darkenInk: true,
         inkStrength: 0.35,
+        enhanceText: true,
+        enhanceStrength: 0.55,
         protectFigures: false,
         despeckle: true,
         cleanMode: "gray",
@@ -308,6 +324,8 @@ test("migrates legacy clean JSON without darkenInk and inkStrength to safe defau
   const restored = loadSettings(storage);
   assert.equal(restored.options.clean.darkenInk, false);
   assert.equal(restored.options.clean.inkStrength, 0.5);
+  assert.equal(restored.options.clean.enhanceText, false);
+  assert.equal(restored.options.clean.enhanceStrength, 0.5);
   assert.equal(restored.options.clean.protectFigures, true);
   assert.equal(restored.options.clean.enabled, true);
   assert.equal(restored.options.clean.whiten, true);
@@ -316,6 +334,27 @@ test("migrates legacy clean JSON without darkenInk and inkStrength to safe defau
   assert.equal(restored.options.clean.cleanDpi, 200);
   assert.equal(restored.options.directionMode, "rtl");
   assert.equal(restored.outputDir, "/tmp/legacy-clean");
+});
+
+test("migrates legacy clean JSON without enhanceText and enhanceStrength to safe defaults", () => {
+  const storage = createMemoryStorage({
+    [SETTINGS_STORAGE_KEY]: JSON.stringify({
+      version: 1,
+      options: {
+        ...DEFAULT_OPTIONS,
+        clean: {
+          enabled: true,
+          whiten: true,
+          darkenInk: true,
+        },
+      },
+      outputDir: null,
+    }),
+  });
+  const restored = loadSettings(storage);
+  assert.equal(restored.options.clean.enhanceText, false);
+  assert.equal(restored.options.clean.enhanceStrength, 0.5);
+  assert.equal(restored.options.clean.protectFigures, true);
 });
 
 test("sanitizeCleanOptions covers exactly the DEFAULT_CLEAN_OPTIONS schema keys", () => {

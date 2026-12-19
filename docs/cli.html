@@ -271,9 +271,19 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <td>文字濃度補正の強さ（0.0..=1.0。0.0 は恒等、大きいほど薄い文字を黒へ寄せる）</td>
 </tr>
 <tr>
+<td><code>--enhance-text</code></td>
+<td><code>false</code></td>
+<td>オプトインの Layer 2 文字明瞭化（軽いぼやけ・薄い印字・低コントラスト向け。推定紙地背景で照明正規化した輝度へ多スケール非対称 USM を適用し、紙地超えの白ハローを出さずに細線・ルビの芯とエッジを改善。色相を保持し、保護マップ・彩度ゲートを共有。単独指定時は Step 2 分割結果へ適用）</td>
+</tr>
+<tr>
+<td><code>--enhance-strength &lt;FLOAT&gt;</code></td>
+<td><code>0.5</code></td>
+<td>文字明瞭化の強さ（0.0..=1.0。0.0 は恒等、<code>--enhance-text</code> 未指定時は出力不変）</td>
+</tr>
+<tr>
 <td><code>--no-protect-figures</code></td>
 <td><code>false</code></td>
-<td>Layer 2（<code>--whiten</code> / <code>--darken-ink</code>）の既定の写真・図版自動保護を無効化する（<code>--clean-mode mono</code> は最終 1-bit 符号化で階調が失われるため、写真混在ページは <code>auto</code> / <code>gray</code> 推奨）</td>
+<td>Layer 2（<code>--whiten</code> / <code>--darken-ink</code> / <code>--enhance-text</code>）の既定の写真・図版自動保護を無効化する（<code>--clean-mode mono</code> は最終 1-bit 符号化で階調が失われるため、写真混在ページは <code>auto</code> / <code>gray</code> 推奨）</td>
 </tr>
 <tr>
 <td><code>--clean-mode &lt;MODE&gt;</code></td>

@@ -1932,6 +1932,69 @@ fn e2e_cli_ink_options_without_darken_ink_leave_output_bytes_unchanged() {
     );
 }
 
+#[test]
+fn e2e_cli_enhance_text_strength_zero_is_lossless_and_range_errors_leave_no_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("thin.pdf");
+    std::fs::write(&input, build_thin_scan_pdf()).unwrap();
+    let run_to = |extra: &[&str], name: &str| -> Vec<u8> {
+        let output = dir.path().join(name);
+        let out = Command::new(pdfukei_bin())
+            .args(extra)
+            .args(["-o", output.to_str().unwrap(), input.to_str().unwrap()])
+            .output()
+            .expect("run pdfukei binary");
+        assert!(
+            out.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        std::fs::read(&output).unwrap()
+    };
+    let base = run_to(&[], "base.pdf");
+    let zero = run_to(&["--enhance-text", "--enhance-strength", "0.0"], "zero.pdf");
+    assert_eq!(
+        base, zero,
+        "standalone --enhance-text --enhance-strength 0.0 must not alter output bytes"
+    );
+    let enhanced = run_to(
+        &[
+            "--enhance-text",
+            "--enhance-strength",
+            "0.5",
+            "--clean-dpi",
+            "72",
+        ],
+        "enhanced.pdf",
+    );
+    assert_ne!(
+        base, enhanced,
+        "--enhance-text must re-encode via Layer 2 when enabled"
+    );
+
+    for (idx, bad) in ["-0.1", "1.5", "NaN"].iter().enumerate() {
+        let output = dir.path().join(format!("bad_enhance_{idx}.pdf"));
+        let out = Command::new(pdfukei_bin())
+            .args([
+                "--enhance-text",
+                "--enhance-strength",
+                bad,
+                "-o",
+                output.to_str().unwrap(),
+                input.to_str().unwrap(),
+            ])
+            .output()
+            .expect("run pdfukei binary");
+        assert!(!out.status.success(), "enhance strength `{bad}` must fail");
+        assert!(!output.exists(), "`{bad}` must not create an output file");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("enhance-strength"),
+            "stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
 fn build_mixed_photo_pdf() -> Vec<u8> {
     let (w, h) = (1200u32, 1600u32);
     let mut rgb = vec![254u8; (w * h * 3) as usize];

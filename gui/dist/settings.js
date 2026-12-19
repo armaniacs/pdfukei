@@ -11,6 +11,8 @@ export const DEFAULT_CLEAN_OPTIONS = Object.freeze({
   whitenStrength: 0.5,
   darkenInk: false,
   inkStrength: 0.5,
+  enhanceText: false,
+  enhanceStrength: 0.5,
   protectFigures: true,
   despeckle: false,
   cleanMode: "auto",
@@ -81,6 +83,16 @@ export function sanitizeCleanOptions(raw) {
       0.0,
       1.0,
       DEFAULT_CLEAN_OPTIONS.inkStrength
+    ),
+    enhanceText:
+      typeof src.enhanceText === "boolean"
+        ? src.enhanceText
+        : DEFAULT_CLEAN_OPTIONS.enhanceText,
+    enhanceStrength: clampFinite(
+      src.enhanceStrength,
+      0.0,
+      1.0,
+      DEFAULT_CLEAN_OPTIONS.enhanceStrength
     ),
     protectFigures:
       typeof src.protectFigures === "boolean"

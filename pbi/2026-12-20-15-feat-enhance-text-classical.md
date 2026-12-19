@@ -45,10 +45,10 @@ Scenario: CLI・GUI・プレビュー・比較モード・設定移行が同じ�
 ```
 
 ## 受け入れ基準
-- [ ] **前提ゲート完了**:
+- [x] **前提ゲート完了**:
   - PR #116（PBI-11、`fix/ink-readability-thin-strokes`）が `main` にマージ済みである
   - 先行スパイク [PBI-18](2026-12-20-18-feat-enhance-text-classical-spike.md) の結果メモ（`pbi/2026-12-20-18-enhance-text-classical-spike-results.md`）で確定数式・定数・PBI-11 共存方針・合成テストしきい値・OCR 主張可否が確定している
-- [ ] **新オプション（CLI/GUI/コア・全必須配線）**:
+- [x] **新オプション（CLI/GUI/コア・全必須配線）**:
   - `CleanOptions` に `enhance_text: bool`（既定 `false`）と `enhance_strength: f64`（既定 `0.5`、有限かつ `0.0..=1.0` のみ許可）を追加し、検証・網羅 `fingerprint()` に反映する
   - **`page_needs_layer2_without_dewarp` / `is_layer2_enabled` は `self.enhance_text && self.enhance_strength > 0.0` で判定**する（単独 `--enhance-text --enhance-strength 0.0` で Layer 2 をスキップし、元画像 XObject の SHA-256 を不変に保つ）
   - **`src/clean/enhance.rs:383-393` の `protection` 生成条件**に `|| (clean.enhance_text && clean.enhance_strength > 0.0)` を追加し、単独 `--enhance-text` でも既定 ON の図版保護が効くようにする
@@ -56,20 +56,20 @@ Scenario: CLI・GUI・プレビュー・比較モード・設定移行が同じ�
   - `GuiCleanOptions` に `enhanceText` / `enhanceStrength` を追加し、既存設定 JSON は `false` / `0.5` に補完、GUI にチェックボックスと強度スライダーを追加する
   - `gui/dist/clean_controls.js:456-458` の `isFigureProtectionControlEnabled`、`cleanOptionsToCliArgs`（L461–495）、`gui/dist/app.js:485-489` の「変更あり」判定に `enhanceText` / `enhanceStrength` を漏れなく反映する
   - PBI-14（比較スライダー）実装済みの場合は `src/preview.rs` の `pre_layer2_comparison_options` で `clean.enhance_text = false` を OFF にする（`CleanOptions` 網羅 destructuring 推奨）
-- [ ] **決定論的アルゴリズム（PBI-18 スパイク確定式＋設計書 4.4 の数理不変条件）**:
+- [x] **決定論的アルゴリズム（PBI-18 スパイク確定式＋設計書 4.4 の数理不変条件）**:
   - 追加の外部クレート・外部 PDF ライブラリ・GPU/モデル推論を使わず純 Rust で実装する
   - 初稿 A2 の欠陥（`local_min_3x3(y_d)` 芯潰しクランプ・`strength` 比例の `floor`）を採用せず、**PBI-18 で確定した数式・定数**（固定/ノイズ推定フロア、1〜2px 細線芯暗化、紙地超え白ハローなし、彩度ゲート `chroma_ink_weight` 共有、保護マップ W1 ブレンド、色相保持スケーリング）を実装する
   - `strength ∈ {0.0, 0.25, 0.5, 0.75, 1.0}` に対する改善効果の単調性、`luma < 1e-6` ゼロ除算ガード、無彩色入力（`r == g && g == b`）の RGB 厳密一致、保護マップ `p=1` の恒等変換を保証する
   - 強度 `0.0` は厳密恒等。計算量 O(W×H)、同時確保 `f32` バッファは再利用設計により **`<= 3` 本**（150 DPI 約 8.7 MB/本、既定 300 DPI 約 34.8 MB/本、4200px 上限 約 50 MB/本）、既存 Layer 2 の単一パス・単一エンコードを維持する
-- [ ] **安全性・品質**:
+- [x] **安全性・品質**:
   - PBI-18 確定しきい値に従い、1〜2px 細線ぼけの芯暗化・エッジ勾配・10–90% 幅が改善し、推定紙地を超える白ハローなし、平坦紙ノイズ非悪化を確認する
   - 「口」「田」「日」のカウンタ保持、小さなカラー凡例の色相ズレ ≤ 5°・明度/彩度保持、写真・薄灰色図版の平均輝度差 ≤ 5、高輝度黄色の彩度保持、白紙/暖色紙の薄い裏写り保持を合成テストで固定する
   - 単独 `--enhance-text` での図版保護、および PBI-11 併用（`--whiten --darken-ink --enhance-text`）で二重 3×3 USM による劣化が起きないこと、PBI-04 / PBI-08 / PBI-11 系・Sauvola テストの回帰なしを確認する
   - PBI-18 で `orono-tiny` OCR CER 非悪化が確定した場合のみ、合成ぼけ OCR 回帰確認または関連文書記述を保持する
-- [ ] **性能・品質ゲート**:
+- [x] **性能・品質ゲート**:
   - `--release` ビルドで 150 DPI / 300 DPI / 4200px 上限の追加処理時間とピークメモリを計測・記録する（**`Cargo.toml:61-67` の dev/test は `opt-level = 0` のため、ミリ秒上限アサーションを `make ci` には入れない**）
   - `RUSTC_WRAPPER="" make ci` 全緑、可能な環境では `make e2e-app` も全緑
-- [ ] **ドキュメント**:
+- [x] **ドキュメント**:
   - `README.md`、`docs/cli.html` / `docs/en/cli.html`（CLI オプション表）、`docs/guide.html` / `docs/en/guide.html`（日英 ID 一致）、`CHANGELOG.md` を更新する
 
 ## テスト戦略（t_wadaスタイル）
@@ -145,10 +145,16 @@ cargo run -- --help | grep -E "whiten|darken-ink|enhance|enhance-strength" || tr
 - **`luma == 0` とグレースケール厳密一致・非有限防御**: `luma < 1e-6` ガード、`r == g && g == b` 厳密一致、サイズ 0・巨大・NaN/Inf 拒否
 - **ドキュメント同期**: `tests/guards/cli_help_parity.rs` と `tests/guards/docs_site.rs` を通すため、README / docs 日英 / CLI help を同期する
 
+## 実装完了メモ（2026-12-20）
+
+- コア・CLI・GUI・ドキュメントを実装済み。確定数式・性能実測・統合方針は [PBI-18 結果メモ](2026-12-20-18-enhance-text-classical-spike-results.md)（5.1 に PBI-15 実装後の `--release` 実バイナリ再計測を追記）を参照。
+- PBI-14（`feat/preview-compare-slider`）は本実装時点で未マージのため、`pre_layer2_comparison_options` への `enhance_text = false` 追加はマージ時の必須引き継ぎとして [2026-12-05-00-backlog.md](2026-12-05-00-backlog.md) に記載済み。
+- `orono-tiny` OCR は PBI-18 合成ぼけページで CER/WER 非悪化（全経路 0.0）を確認済み。関連記述を保持する。
+
 ## Definition of Done
-- [ ] PR #116（PBI-11）マージおよび PBI-18 スパイク完了が確認されている
-- [ ] 全 BDD シナリオが Rust 単体／統合／CLI・GUI テストとして実装されパスする
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑で通る（可能な環境では `make e2e-app` も全緑）
-- [ ] `--release` での追加処理時間と同時 `f32` バッファ（`<= 3` 本）・メモリの実測値を記録した
-- [ ] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` 更新済み
-- [ ] コードレビュー・リファクタリング完了（グリーン後）
+- [x] PR #116（PBI-11）マージおよび PBI-18 スパイク完了が確認されている
+- [x] 全 BDD シナリオが Rust 単体／統合／CLI・GUI テストとして実装されパスする
+- [x] `RUSTC_WRAPPER="" make ci` が全緑で通る（可能な環境では `make e2e-app` も全緑）
+- [x] `--release` での追加処理時間と同時 `f32` バッファ（`<= 3` 本）・メモリの実測値を記録した
+- [x] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` 更新済み
+- [x] コードレビュー・リファクタリング完了（グリーン後）

@@ -241,6 +241,10 @@ const el = {
   optCleanInkStrength: document.getElementById("opt-clean-ink-strength"),
   valCleanInkStrength: document.getElementById("val-clean-ink-strength"),
   inkStrengthRow: document.getElementById("ink-strength-row"),
+  optCleanEnhanceText: document.getElementById("opt-clean-enhance-text"),
+  optCleanEnhanceStrength: document.getElementById("opt-clean-enhance-strength"),
+  valCleanEnhanceStrength: document.getElementById("val-clean-enhance-strength"),
+  enhanceStrengthRow: document.getElementById("enhance-strength-row"),
   optCleanProtectFigures: document.getElementById("opt-clean-protect-figures"),
   protectFiguresRow: document.getElementById("protect-figures-row"),
   cleanAdvancedOptionsBadge: document.getElementById("clean-advanced-options-badge"),
@@ -461,6 +465,16 @@ function applyCleanOptionsToDom() {
   if (el.valCleanInkStrength) {
     el.valCleanInkStrength.textContent = Number(c.inkStrength).toFixed(2);
   }
+  if (el.optCleanEnhanceText) el.optCleanEnhanceText.checked = c.enhanceText === true;
+  const enhanceEnabled = c.enhanceText === true;
+  if (el.optCleanEnhanceStrength) {
+    el.optCleanEnhanceStrength.value = String(c.enhanceStrength);
+    el.optCleanEnhanceStrength.disabled = !enhanceEnabled;
+  }
+  if (el.enhanceStrengthRow) el.enhanceStrengthRow.classList.toggle("disabled", !enhanceEnabled);
+  if (el.valCleanEnhanceStrength) {
+    el.valCleanEnhanceStrength.textContent = Number(c.enhanceStrength).toFixed(2);
+  }
   const protectActive = isFigureProtectionControlEnabled(c);
   if (el.optCleanProtectFigures) {
     el.optCleanProtectFigures.checked = c.protectFigures !== false;
@@ -485,6 +499,8 @@ function applyCleanOptionsToDom() {
       Math.abs(c.whitenStrength - DEFAULT_CLEAN_OPTIONS.whitenStrength) > 1e-6 ||
       c.darkenInk !== DEFAULT_CLEAN_OPTIONS.darkenInk ||
       Math.abs(c.inkStrength - DEFAULT_CLEAN_OPTIONS.inkStrength) > 1e-6 ||
+      c.enhanceText !== DEFAULT_CLEAN_OPTIONS.enhanceText ||
+      Math.abs(c.enhanceStrength - DEFAULT_CLEAN_OPTIONS.enhanceStrength) > 1e-6 ||
       c.protectFigures !== DEFAULT_CLEAN_OPTIONS.protectFigures ||
       c.despeckle !== DEFAULT_CLEAN_OPTIONS.despeckle ||
       c.cleanMode !== DEFAULT_CLEAN_OPTIONS.cleanMode ||
@@ -505,6 +521,8 @@ function readCleanOptionsFromDom() {
     whitenStrength: Number(el.optCleanWhitenStrength?.value),
     darkenInk: el.optCleanDarkenInk?.checked === true,
     inkStrength: Number(el.optCleanInkStrength?.value),
+    enhanceText: el.optCleanEnhanceText?.checked === true,
+    enhanceStrength: Number(el.optCleanEnhanceStrength?.value),
     protectFigures: el.optCleanProtectFigures
       ? el.optCleanProtectFigures.checked === true
       : DEFAULT_CLEAN_OPTIONS.protectFigures,
@@ -2391,6 +2409,7 @@ function wireEvents() {
     el.optCleanMode,
     el.optCleanDespeckle,
     el.optCleanDarkenInk,
+    el.optCleanEnhanceText,
     el.optCleanProtectFigures,
     el.optCleanDewarp,
   ]) {
@@ -2414,6 +2433,18 @@ function wireEvents() {
     if (el.valCleanInkStrength) {
       el.valCleanInkStrength.textContent = Number(
         state.options.clean.inkStrength
+      ).toFixed(2);
+    }
+    ensureAfterPreviewForCleanEdit();
+    persistSettings();
+    scheduleReinspect();
+  });
+
+  el.optCleanEnhanceStrength?.addEventListener("input", () => {
+    state.options.clean = readCleanOptionsFromDom();
+    if (el.valCleanEnhanceStrength) {
+      el.valCleanEnhanceStrength.textContent = Number(
+        state.options.clean.enhanceStrength
       ).toFixed(2);
     }
     ensureAfterPreviewForCleanEdit();
