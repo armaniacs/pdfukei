@@ -922,7 +922,17 @@ function updateCleanBoxOverlay(item, outputPageNumber) {
 function dewarpHalfFor(item, pageInfo, outputPage) {
   const pages = outputPagesForInputPage(item?.inspection, pageInfo?.pageNumber);
   const entry = pages.find((p) => p.outputPageNumber === outputPage);
-  return entry?.half ?? "single";
+  let half = entry?.half ?? "single";
+  // A split emits both halves, but RTL output order lists the right half
+  // first; the Before preview still shows the full spread image.
+  if (
+    pages.length === 2 &&
+    (half === "left" || half === "right") &&
+    getEffectiveRtl(item, state.options.directionMode)
+  ) {
+    half = half === "left" ? "right" : "left";
+  }
+  return half;
 }
 
 function dewarpEstimateKey(item, outputPage) {
