@@ -6,17 +6,23 @@
 //     contentBoxes: { [filePath]: { [outputPage]: { x0, y0, x1, y1 } } },
 //     cleanModePages: { [filePath]: { [outputPage]: "auto"|"gray"|"mono"|"off" } },
 //     noCleanPages: { [filePath]: number[] },
+//     dewarpModePages: { [filePath]: { [outputPage]: "auto"|"off" } },
+//     dewarpMeshes: { [filePath]: { [outputPage]: { top, bottom, depth } } },
 //   }
 // Page rotations target 1-based input pages (--rotate-pages); content boxes,
-// clean modes, and no-clean overrides target 1-based output pages.
-// Coordinates are normalized to the displayed image top-left origin [0, 1]
-// (matching core `NormalizedRect`).
+// clean modes, no-clean overrides, and dewarp overrides target 1-based output
+// pages. Coordinates are normalized to the displayed image top-left origin
+// [0, 1] (matching core `NormalizedRect` / `DewarpMesh`).
+
+import { sanitizeDewarpMesh, toBackendMesh, toCliMeshSpec } from "./dewarp_mesh.js";
 
 export const MIN_CONTENT_BOX_SIZE = 0.05;
 export const DEFAULT_CONTENT_BOX = Object.freeze({ x0: 0, y0: 0, x1: 1, y1: 1 });
 export const CLEAN_MODE_VALUES = Object.freeze(["auto", "gray", "mono", "off"]);
+export const DEWARP_MODE_VALUES = Object.freeze(["auto", "off"]);
 const VALID_MARGIN_MODES = new Set(["keep-size", "trim", "a4", "b5"]);
 const VALID_CLEAN_MODES = new Set(["auto", "gray", "mono"]);
+const VALID_DEWARP_MODES = new Set(DEWARP_MODE_VALUES);
 
 function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -45,6 +51,20 @@ function cloneArrays(source) {
   return out;
 }
 
+function cloneMeshMap(source) {
+  const out = {};
+  if (!isPlainObject(source)) return out;
+  for (const [key, map] of Object.entries(source)) {
+    if (!isPlainObject(map)) continue;
+    const copied = {};
+    for (const [k, mesh] of Object.entries(map)) {
+      if (isPlainObject(mesh)) copied[k] = structuredClone(mesh);
+    }
+    out[key] = copied;
+  }
+  return out;
+}
+
 export function cloneCleanState(state) {
   const src = state ?? {};
   return {
@@ -52,6 +72,8 @@ export function cloneCleanState(state) {
     contentBoxes: cloneNested(src.contentBoxes),
     cleanModePages: cloneNested(src.cleanModePages),
     noCleanPages: cloneArrays(src.noCleanPages),
+    dewarpModePages: cloneNested(src.dewarpModePages),
+    dewarpMeshes: cloneMeshMap(src.dewarpMeshes),
   };
 }
 
@@ -267,12 +289,87 @@ export function setNoCleanPage(state, filePath, outputPage, disabled) {
   return next;
 }
 
+/** Per-output-page dewarp mode override (`--dewarp-pages`): "" (default), "auto", or "off". */
+export function getPageDewarpMode(state, filePath, outputPage) {
+  const value = state?.dewarpModePages?.[filePath]?.[outputPage];
+  return typeof value === "string" && VALID_DEWARP_MODES.has(value) ? value : "";
+}
+
+export function setPageDewarpMode(state, filePath, outputPage, mode) {
+  if (!Number.isInteger(outputPage) || outputPage < 1) {
+    throw new RangeError("outputPage must be a positive integer");
+  }
+  const next = cloneCleanState(state);
+  const normalized = typeof mode === "string" ? mode.trim() : "";
+  if (!normalized || normalized === "default" || !VALID_DEWARP_MODES.has(normalized)) {
+    const map = next.dewarpModePages[filePath];
+    if (map) {
+      delete map[outputPage];
+      cleanupEmptyFile(next, "dewarpModePages", filePath);
+    }
+    return next;
+  }
+  // A mode override and a manual mesh are mutually exclusive (core
+  // precedence: off > manual mesh > auto).
+  const meshMap = next.dewarpMeshes[filePath];
+  if (meshMap) {
+    delete meshMap[outputPage];
+    cleanupEmptyFile(next, "dewarpMeshes", filePath);
+  }
+  ensureFileMap(next, "dewarpModePages", filePath)[outputPage] = normalized;
+  return next;
+}
+
+/** Manual dewarp mesh for one output page (null when unset). */
+export function getPageDewarpMesh(state, filePath, outputPage) {
+  const value = state?.dewarpMeshes?.[filePath]?.[outputPage];
+  return isPlainObject(value) ? sanitizeDewarpMesh(value) : null;
+}
+
+export function setPageDewarpMesh(state, filePath, outputPage, mesh) {
+  if (!Number.isInteger(outputPage) || outputPage < 1) {
+    throw new RangeError("outputPage must be a positive integer");
+  }
+  const next = cloneCleanState(state);
+  const map = next.dewarpModePages[filePath];
+  if (map) {
+    delete map[outputPage];
+    cleanupEmptyFile(next, "dewarpModePages", filePath);
+  }
+  const normalized = sanitizeDewarpMesh(mesh);
+  if (!normalized) {
+    const meshMap = next.dewarpMeshes[filePath];
+    if (meshMap) {
+      delete meshMap[outputPage];
+      cleanupEmptyFile(next, "dewarpMeshes", filePath);
+    }
+    return next;
+  }
+  ensureFileMap(next, "dewarpMeshes", filePath)[outputPage] = normalized;
+  return next;
+}
+
+/** Clear both the dewarp mode override and manual mesh for one output page. */
+export function resetPageDewarp(state, filePath, outputPage) {
+  const next = cloneCleanState(state);
+  for (const field of ["dewarpModePages", "dewarpMeshes"]) {
+    const map = next[field][filePath];
+    if (map) {
+      delete map[outputPage];
+      cleanupEmptyFile(next, field, filePath);
+    }
+  }
+  return next;
+}
+
 export function removeFileCleanState(state, filePath) {
   const next = cloneCleanState(state);
   delete next.rotatePages[filePath];
   delete next.contentBoxes[filePath];
   delete next.cleanModePages[filePath];
   delete next.noCleanPages[filePath];
+  delete next.dewarpModePages[filePath];
+  delete next.dewarpMeshes[filePath];
   return next;
 }
 
@@ -296,6 +393,8 @@ export function pruneCleanState(state, filePath, { inputPages, outputPages } = {
   pruneMap("rotatePages", inputPages);
   pruneMap("contentBoxes", outputPages);
   pruneMap("cleanModePages", outputPages);
+  pruneMap("dewarpModePages", outputPages);
+  pruneMap("dewarpMeshes", outputPages);
   const noCleanList = next.noCleanPages[filePath];
   if (Array.isArray(noCleanList)) {
     const filtered = noCleanList.filter(
@@ -373,6 +472,14 @@ export function cleanOptionsToCliArgs(clean) {
   if (typeof c.cleanDpi === "number" && Number.isFinite(c.cleanDpi) && c.cleanDpi !== 300) {
     args.push("--clean-dpi", String(c.cleanDpi));
   }
+  if (c.dewarp) args.push("--dewarp");
+  if (
+    typeof c.dewarpDepth === "number" &&
+    Number.isFinite(c.dewarpDepth) &&
+    c.dewarpDepth !== 2.0
+  ) {
+    args.push("--dewarp-depth", String(c.dewarpDepth));
+  }
   return args;
 }
 
@@ -410,6 +517,25 @@ export function cleanOverridesToCliArgs(state, filePath) {
   if (Array.isArray(noClean) && noClean.length > 0) {
     args.push("--no-clean-pages", [...new Set(noClean)].sort((a, b) => a - b).join(","));
   }
+
+  const dewarpModes = state?.dewarpModePages?.[filePath] ?? {};
+  const dewarpModeEntries = Object.entries(dewarpModes)
+    .filter(([page, mode]) => Number(page) >= 1 && VALID_DEWARP_MODES.has(mode))
+    .sort((a, b) => Number(a[0]) - Number(b[0]))
+    .map(([page, mode]) => `${page}:${mode}`);
+  if (dewarpModeEntries.length > 0) {
+    args.push("--dewarp-pages", dewarpModeEntries.join(","));
+  }
+
+  const meshes = state?.dewarpMeshes?.[filePath] ?? {};
+  const meshEntries = Object.entries(meshes)
+    .map(([page, mesh]) => [Number(page), sanitizeDewarpMesh(mesh)])
+    .filter(([page, mesh]) => Number.isInteger(page) && page >= 1 && mesh)
+    .sort((a, b) => a[0] - b[0])
+    .map(([page, mesh]) => toCliMeshSpec(mesh, page));
+  if (meshEntries.length > 0) {
+    args.push("--dewarp-mesh", meshEntries.join(";"));
+  }
   return args;
 }
 
@@ -428,6 +554,8 @@ export function toCleanBackendPayload(state, filePath) {
   for (const page of Object.keys(state?.contentBoxes?.[filePath] ?? {})) outputPages.add(Number(page));
   for (const page of Object.keys(state?.cleanModePages?.[filePath] ?? {})) outputPages.add(Number(page));
   for (const page of state?.noCleanPages?.[filePath] ?? []) outputPages.add(Number(page));
+  for (const page of Object.keys(state?.dewarpModePages?.[filePath] ?? {})) outputPages.add(Number(page));
+  for (const page of Object.keys(state?.dewarpMeshes?.[filePath] ?? {})) outputPages.add(Number(page));
 
   for (const page of [...outputPages].filter((n) => Number.isInteger(n) && n >= 1).sort((a, b) => a - b)) {
     const storedBox = state?.contentBoxes?.[filePath]?.[page];
@@ -439,11 +567,24 @@ export function toCleanBackendPayload(state, filePath) {
       : null;
     const mode = getCleanModePage(state, filePath, page) || null;
     const noClean = isNoCleanPage(state, filePath, page);
-    if (contentBox === null && mode === null && !noClean) continue;
+    const dewarpMode = getPageDewarpMode(state, filePath, page) || null;
+    const manualMesh = getPageDewarpMesh(state, filePath, page);
+    const dewarpMesh = manualMesh ? toBackendMesh(manualMesh) : null;
+    if (
+      contentBox === null &&
+      mode === null &&
+      !noClean &&
+      dewarpMode === null &&
+      dewarpMesh === null
+    ) {
+      continue;
+    }
     pageOverrides[String(page)] = {
       contentBox,
       noClean,
       mode,
+      dewarpMode,
+      dewarpMesh,
     };
   }
   return { rotatePages, pageOverrides };
