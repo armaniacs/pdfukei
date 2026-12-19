@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 出力ページ・CropBox・RTL順・redaction 対象の計画を `splitter::plan_output_pages` に集約し、preview の text-layer 要約と本体分割が同じ計画関数を使用するようにした（既存の出力 PDF バイト列は維持）
 - 1ファイル処理の共通段階として `pipeline::split_pdf_file_with_ocr` / `resolve_rename_decision` / `resolve_output_path` / `suggest_metadata_for_pages` / `validate_output_target` / `commit_document` を追加し、CLI と GUI の分割・OCR・リネーム・埋め込み・保存処理を共有パイプラインへ寄せた
 
+### Fixed
+- Layer 2 の `auto` 色判定しきい値を 0.1% から 0.05% に下げ、地図の赤線などページの一部にしかない色要素もグレースケール化されずカラーで保持するようにした
+
 ## [0.9.8] - 2026-12-17
 
 ### Changed

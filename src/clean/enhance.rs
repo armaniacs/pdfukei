@@ -38,7 +38,9 @@ const NATIVE_DPI_CAP_THRESHOLD: f64 = 150.0;
 /// Maximum Layer 2 requested DPI (mirrors `CleanOptions::validate`).
 const MAX_CLEAN_DPI: f64 = 600.0;
 /// Fraction of chromatic pixels at or above which `Auto` selects color JPEG.
-const COLOR_RATIO_THRESHOLD: f64 = 0.001;
+/// Kept low enough for sparse map routes and colored marks (~0.06% of a page)
+/// while still ignoring isolated scan/JPEG chroma noise.
+const COLOR_RATIO_THRESHOLD: f64 = 0.0005;
 /// Percentile of illumination-normalized luminance used as the ink black point.
 const INK_BLACK_POINT_PERCENTILE: f64 = 1.0;
 /// Upper bound for the black point: lighter values are paper noise, not ink.
@@ -1652,8 +1654,8 @@ mod tests {
         let gray = vec![200u8; 100 * 3];
         assert_eq!(classify_color(&gray), ColorClass::Gray);
 
-        // Fewer than 0.1% chromatic pixels stays gray.
-        let mut sparse = vec![200u8; 2000 * 3];
+        // Isolated noise well below 0.05% stays gray.
+        let mut sparse = vec![200u8; 4000 * 3];
         sparse[..3].copy_from_slice(&[220, 20, 20]);
         assert_eq!(classify_color(&sparse), ColorClass::Gray);
 

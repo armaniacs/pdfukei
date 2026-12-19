@@ -281,6 +281,58 @@ fn ink_darken_preserves_red_hue() {
 }
 
 #[test]
+fn ink_darken_preserves_sparse_colored_map_across_whole_page() {
+    let (w, h) = (200u32, 300u32);
+    let mut rgb = bar_scan(w, h, [245; 3], [140; 3]);
+    // 6x6 red mark is ~0.06% of the page: enough for a real map route, but
+    // below the old 0.1% gray-classification threshold.
+    for y in 10..16 {
+        for x in 100..106 {
+            let idx = ((y * w + x) * 3) as usize;
+            rgb[idx..idx + 3].copy_from_slice(&[205, 30, 30]);
+        }
+    }
+    let mut opts = thin_scan_opts();
+    opts.clean.whiten = true;
+    opts.clean.whiten_strength = 0.75;
+    let pdf = single_image_page(rgb, w, h);
+    let (doc, report) = split_pdf_bytes(pdf, &opts).unwrap();
+    let clean = report.clean.expect("clean report");
+    let page = &clean.summary.pages[0];
+    assert_eq!(
+        page.detected_color_space,
+        Some(ColorClass::Color),
+        "small but real colored map marks must keep the page in color"
+    );
+    assert_eq!(page.effective_clean_mode, Some(CleanMode::Auto));
+
+    let page_id = *doc.get_pages().values().next().unwrap();
+    let (iw, _ih, out_rgb) = decode_rgb(page_first_image(&doc, page_id));
+    let mut sum = [0.0f64; 3];
+    let mut count = 0.0f64;
+    for y in 10..16 {
+        for x in 100..106 {
+            let idx = ((y * iw + x) * 3) as usize;
+            for c in 0..3 {
+                sum[c] += f64::from(out_rgb[idx + c]);
+            }
+            count += 1.0;
+        }
+    }
+    let (r, g, b) = (sum[0] / count, sum[1] / count, sum[2] / count);
+    let before = hue_deg(205.0, 30.0, 30.0);
+    let after = hue_deg(r, g, b);
+    assert!(
+        hue_diff(before, after) <= 5.0,
+        "red map mark hue drifted: before={before} after={after} ({r},{g},{b})"
+    );
+    assert!(
+        r > g + 20.0 && r > b + 20.0,
+        "map mark must stay red: {r},{g},{b}"
+    );
+}
+
+#[test]
 fn ink_darken_runs_in_auto_gray_and_mono_modes() {
     let (w, h) = (240u32, 320u32);
     for mode in [CleanMode::Auto, CleanMode::Gray, CleanMode::Mono] {
