@@ -496,6 +496,7 @@
           </div>
 
           <div class="preview-stage" id="preview-stage">
+            <div id="preview-scroll" class="preview-scroll">
             <div id="preview-empty" class="preview-empty">
               <svg class="empty-illustration" viewBox="0 0 120 76" width="120" height="76" aria-hidden="true">
                 <rect x="8" y="10" width="46" height="56" rx="3" fill="var(--bg-panel)" stroke="var(--border-strong)" stroke-width="1.5" />
@@ -518,7 +519,7 @@
             </div>
 
             <div id="preview-canvas-wrap" class="preview-canvas-wrap" hidden>
-              <img id="preview-img" alt="PDFページプレビュー" />
+              <img id="preview-img" alt="PDFページプレビュー" draggable="false" />
               <div id="split-overlay" class="split-overlay" hidden>
                 <div id="overlap-band" class="overlap-band"></div>
                 <div id="drop-mask" class="drop-mask" hidden></div>
@@ -536,6 +537,47 @@
                   <button type="button" class="clean-box-handle handle-right" data-edge="right" aria-label="版面枠の右辺をドラッグ"></button>
                 </div>
               </div>
+            </div>
+            </div>
+
+            <div id="preview-zoom-bar" class="preview-zoom-bar" role="toolbar" aria-label="プレビューのズームと移動" hidden>
+              <button type="button" id="btn-preview-zoom-out" class="preview-zoom-btn" aria-label="縮小" title="縮小">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="10.5" cy="10.5" r="6.5"></circle>
+                  <path d="M15.4 15.4 21 21"></path>
+                  <path d="M7.5 10.5h6"></path>
+                </svg>
+              </button>
+              <span class="preview-zoom-divider" aria-hidden="true"></span>
+              <button type="button" id="btn-preview-actual-size" class="preview-zoom-btn" aria-label="実際のサイズ（100%）" title="実際のサイズ（100%）">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="10.5" cy="10.5" r="6.5"></circle>
+                  <path d="M15.4 15.4 21 21"></path>
+                  <text x="10.5" y="14.1" text-anchor="middle" font-size="10.5" font-weight="700" fill="currentColor" stroke="none">1</text>
+                </svg>
+              </button>
+              <span class="preview-zoom-divider" aria-hidden="true"></span>
+              <button type="button" id="btn-preview-zoom-in" class="preview-zoom-btn" aria-label="拡大" title="拡大">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="10.5" cy="10.5" r="6.5"></circle>
+                  <path d="M15.4 15.4 21 21"></path>
+                  <path d="M7.5 10.5h6M10.5 7.5v6"></path>
+                </svg>
+              </button>
+              <span class="preview-zoom-divider" aria-hidden="true"></span>
+              <button type="button" id="btn-preview-fit" class="preview-zoom-btn" aria-label="ウィンドウにフィット" title="ウィンドウにフィット">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"></path>
+                  <rect x="8" y="8" width="8" height="8" rx="1.5"></rect>
+                </svg>
+              </button>
+              <button type="button" id="btn-preview-hand-tool" class="preview-zoom-btn" aria-label="手のひらツール" title="手のひらツール（Space 長押しでも切替）" aria-pressed="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M8.5 12V6.8a1.4 1.4 0 0 1 2.8 0V11"></path>
+                  <path d="M11.3 11V5.8a1.4 1.4 0 0 1 2.8 0V11"></path>
+                  <path d="M14.1 11V6.8a1.4 1.4 0 0 1 2.8 0v6.4c0 3.7-2.2 6.3-5.6 6.3h-.8c-2.6 0-4.3-1.5-5.2-4.2l-1.1-3.3a1.5 1.5 0 0 1 2.8-1l.5 1.7V12"></path>
+                </svg>
+              </button>
             </div>
           </div>
         </section>

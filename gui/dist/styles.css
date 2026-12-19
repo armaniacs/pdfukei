@@ -1005,16 +1005,26 @@ progress {
   flex: 1;
   min-height: 0;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  flex-direction: column;
   background-color: var(--bg-stage);
   background-image: radial-gradient(var(--stage-dot) 1px, transparent 1px);
   background-size: 18px 18px;
   border: 1px solid var(--border);
   border-radius: 8px;
+  padding: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+.preview-scroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
   padding: 24px;
   overflow: auto;
-  position: relative;
+  overflow-anchor: none;
 }
 
 .preview-empty {
@@ -1024,6 +1034,7 @@ progress {
   text-align: center;
   max-width: 380px;
   gap: 8px;
+  margin: auto;
 }
 
 .empty-illustration {
@@ -1049,6 +1060,7 @@ progress {
   gap: 10px;
   font-size: var(--text-body);
   color: var(--text-secondary);
+  margin: auto;
 }
 
 .spinner {
@@ -1068,9 +1080,9 @@ progress {
 
 .preview-canvas-wrap {
   position: relative;
-  display: inline-flex;
-  max-width: 100%;
-  max-height: 100%;
+  display: block;
+  flex: 0 0 auto;
+  margin: auto;
   background: #ffffff;
   border: 1px solid rgba(15, 23, 42, 0.16);
   box-shadow:
@@ -1081,10 +1093,93 @@ progress {
 
 .preview-canvas-wrap img {
   display: block;
-  max-width: 100%;
-  max-height: calc(100vh - 236px);
-  width: auto;
-  height: auto;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+}
+
+.preview-stage.is-hand-tool .preview-canvas-wrap {
+  cursor: grab;
+}
+
+.preview-stage.is-panning .preview-canvas-wrap {
+  cursor: grabbing;
+}
+
+.preview-zoom-bar {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 72%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-panel) 92%, transparent);
+  box-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.1),
+    0 10px 24px rgba(15, 23, 42, 0.14);
+  backdrop-filter: blur(12px);
+}
+
+.preview-zoom-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition:
+    background-color 140ms var(--ease-out),
+    color 140ms var(--ease-out);
+}
+
+.preview-zoom-btn:hover:not(:disabled) {
+  background: var(--bg-subtle);
+}
+
+.preview-zoom-btn:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+
+.preview-zoom-btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.preview-zoom-btn[aria-pressed="true"],
+.preview-zoom-btn.is-active {
+  background: color-mix(in srgb, var(--brand) 14%, transparent);
+  color: var(--brand);
+}
+
+.preview-zoom-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--border);
+}
+
+.preview-zoom-btn svg {
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* Split Trim Guide Overlay */

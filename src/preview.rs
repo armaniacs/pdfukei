@@ -56,6 +56,8 @@ pub struct RenderedPreview {
     pub png_bytes: Vec<u8>,
     pub width: u32,
     pub height: u32,
+    pub width_pt: f64,
+    pub height_pt: f64,
 }
 
 /// Inspection result paired with the GUI text-layer summary, generated from a
@@ -366,8 +368,8 @@ pub(crate) fn render_pdf_bytes_to_preview(
             total: pages.len(),
         })?;
 
-    let (base_w, _base_h) = page.render_dimensions();
-    let target_w = max_width.clamp(200.0, 2000.0);
+    let (base_w, base_h) = page.render_dimensions();
+    let target_w = max_width.clamp(200.0, 2400.0);
     let scale = if base_w > 0.0 {
         (target_w / base_w).clamp(0.4, 2.0)
     } else {
@@ -397,6 +399,8 @@ pub(crate) fn render_pdf_bytes_to_preview(
         png_bytes,
         width,
         height,
+        width_pt: f64::from(base_w),
+        height_pt: f64::from(base_h),
     })
 }
 
@@ -818,6 +822,22 @@ mod tests {
             assert_eq!(summary.pages_with_text, usize::from(with_text));
             assert_eq!(summary.total_output_pages, 1);
         }
+    }
+
+    #[test]
+    fn render_preview_reports_physical_page_dimensions_in_points() {
+        let preview = render_pdf_bytes_to_preview(build_inspect_pdf(false), 1, 480.0).unwrap();
+        assert!(
+            (preview.width_pt - 400.0).abs() < 0.01,
+            "{}",
+            preview.width_pt
+        );
+        assert!(
+            (preview.height_pt - 600.0).abs() < 0.01,
+            "{}",
+            preview.height_pt
+        );
+        assert!(preview.width > 0 && preview.height > 0);
     }
 
     #[test]

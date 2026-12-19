@@ -669,6 +669,8 @@ struct PreviewResponse {
     page_number: usize,
     width: u32,
     height: u32,
+    page_width_pt: f64,
+    page_height_pt: f64,
     data_url: String,
 }
 
@@ -853,6 +855,8 @@ async fn render_page_preview(
             page_number,
             width: rendered.width,
             height: rendered.height,
+            page_width_pt: rendered.width_pt,
+            page_height_pt: rendered.height_pt,
             data_url: format!("data:image/png;base64,{b64}"),
         })
     })
@@ -1031,6 +1035,8 @@ async fn render_cleaned_page_preview(
             page_number: output_page_number,
             width: rendered.width,
             height: rendered.height,
+            page_width_pt: rendered.width_pt,
+            page_height_pt: rendered.height_pt,
             data_url: format!("data:image/png;base64,{b64}"),
         })
     })
@@ -3125,6 +3131,25 @@ mod tests {
     }
 
     #[test]
+    fn preview_response_serializes_page_dimensions_in_camel_case() {
+        let response = PreviewResponse {
+            page_number: 1,
+            width: 960,
+            height: 1280,
+            page_width_pt: 612.0,
+            page_height_pt: 792.0,
+            data_url: "data:image/png;base64,".to_string(),
+        };
+        let value = serde_json::to_value(response).unwrap();
+        assert_eq!(value["pageNumber"], 1);
+        assert_eq!(value["width"], 960);
+        assert_eq!(value["height"], 1280);
+        assert_eq!(value["pageWidthPt"], 612.0);
+        assert_eq!(value["pageHeightPt"], 792.0);
+        assert_eq!(value["dataUrl"], "data:image/png;base64,");
+    }
+
+    #[test]
     fn homepage_url_pins_github_pages_destination() {
         assert_eq!(HOMEPAGE_URL, "https://armaniacs.github.io/pdfukei/");
     }
@@ -3316,8 +3341,11 @@ mod tests {
         };
         let mut core = options.to_core(BTreeMap::new()).unwrap();
         let before = pdfukei::preview::render_page_preview_png(&input, 1, 480.0).unwrap();
+        assert!((before.width_pt - 400.0).abs() < 0.01);
+        assert!((before.height_pt - 600.0).abs() < 0.01);
         let after =
             pdfukei::preview::render_cleaned_page_preview_png(&input, 1, &core, 480.0).unwrap();
+        assert!(after.width_pt > 0.0 && after.height_pt > 0.0);
         assert!(after.png_bytes.starts_with(&[0x89, b'P', b'N', b'G']));
         assert!(after.width > 0 && after.height > 0);
         assert!(after.width <= 480);
