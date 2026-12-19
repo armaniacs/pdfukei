@@ -42,15 +42,15 @@ Scenario: --dry-run --format json で保護領域比率が確認でき既存キ�
 ```
 
 ## 受け入れ基準
-- [ ] `src/clean/protect.rs` を新規作成し、`pub trait FigureProtectionEstimator: Send + Sync`、`SignalFigureProtectionEstimator`（純 Rust・追加モデル 0 MB）、`FigureProtectionMap`（`grid_w`, `grid_h`, `values: Vec<f32>` in `[0.0, 1.0]`, `protected_ratio: f64`, `sample_bilinear`, `is_empty()`）を実装する。閾値と特徴量は PBI-07 の結果メモを採用する
-- [ ] `src/clean/mod.rs` の `CleanOptions` に `protect_figures: bool`（既定 `true`）を追加し、`fingerprint()` の網羅分解に必ず含める。**`protect_figures = true` 単独では `is_layer2_enabled()` / `page_needs_layer2_without_dewarp()` / `is_any_enabled()` が `true` にならない**ことをテストで固定する
-- [ ] `src/clean/mod.rs` の `CleanPageDto` に `figure_protected_ratio: Option<f64>`（`#[serde(skip_serializing_if = "Option::is_none")]`）を追加する（`0.0..=1.0`。スキップ・`--no-protect-figures`・`whiten`/`darken_ink` 双方オフ時は `None`）
-- [ ] `src/clean/enhance.rs` の `apply_layer2_pages` で、`dewarp` + `post_dewarp_layer1` の直後かつ `whiten_rgb_in_place` の直前に `FigureProtectionMap` を 1 回だけ生成し、`whiten` と `darken_ink` で共有する
-- [ ] `FigureProtectionMap::is_empty()` の文字専用ページは保護ブレンドをスキップする高速パスを通り、既存の `--whiten` / `--darken-ink` の挙動を壊さない
-- [ ] `darken_ink_rgb_in_place` は非保護画素（`p < 0.5`）のみで黒点を推定し、PBI-07 で確定した疎テキスト白紙ドリフト防止ガードを組み込み、画素ごとの輝度補正量を `delta * (1.0 - p)` で減衰させる（色相保存を維持）
-- [ ] `whiten_rgb_in_place` は PBI-07 で確定した境界ハロー最小化ブレンドと、[enhance.rs](file:///Users/yaar/Playground/pdfukei/src/clean/enhance.rs#L911-L914) の `y_out > 238` 無彩色化ブレンドに対する高輝度カラー（黄色等）保護を組み込む
-- [ ] `src/cli.rs` に `--no-protect-figures`（`bool`）を追加し、`opts.clean.protect_figures = !self.no_protect_figures` でコアへ渡す（`I6` CLI-first 遵守）
-- [ ] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を更新し、`CleanMode::Mono` では最終 1-bit 符号化で階調が二値化される旨（写真混在時は `auto`/`gray` 推奨）を明記して、`tests/guards/{cli_help_parity,docs_site}.rs` を含む `make ci` が全緑で通る
+- [x] `src/clean/protect.rs` を新規作成し、`pub trait FigureProtectionEstimator: Send + Sync`、`SignalFigureProtectionEstimator`（純 Rust・追加モデル 0 MB）、`FigureProtectionMap`（`grid_w`, `grid_h`, `values: Vec<f32>` in `[0.0, 1.0]`, `protected_ratio: f64`, `sample_bilinear`, `is_empty()`）を実装する。閾値と特徴量は PBI-07 の結果メモを採用する
+- [x] `src/clean/mod.rs` の `CleanOptions` に `protect_figures: bool`（既定 `true`）を追加し、`fingerprint()` の網羅分解に必ず含める。**`protect_figures = true` 単独では `is_layer2_enabled()` / `page_needs_layer2_without_dewarp()` / `is_any_enabled()` が `true` にならない**ことをテストで固定する
+- [x] `src/clean/mod.rs` の `CleanPageDto` に `figure_protected_ratio: Option<f64>`（`#[serde(skip_serializing_if = "Option::is_none")]`）を追加する（`0.0..=1.0`。スキップ・`--no-protect-figures`・`whiten`/`darken_ink` 双方オフ時は `None`）
+- [x] `src/clean/enhance.rs` の `apply_layer2_pages` で、`dewarp` + `post_dewarp_layer1` の直後かつ `whiten_rgb_in_place` の直前に `FigureProtectionMap` を 1 回だけ生成し、`whiten` と `darken_ink` で共有する
+- [x] `FigureProtectionMap::is_empty()` の文字専用ページは保護ブレンドをスキップする高速パスを通り、既存の `--whiten` / `--darken-ink` の挙動を壊さない
+- [x] `darken_ink_rgb_in_place` は非保護画素（`p < 0.5`）のみで黒点を推定し、PBI-07 で確定した疎テキスト白紙ドリフト防止ガードを組み込み、画素ごとの輝度補正量を `delta * (1.0 - p)` で減衰させる（色相保存を維持）
+- [x] `whiten_rgb_in_place` は PBI-07 で確定した境界ハロー最小化ブレンドと、[enhance.rs](file:///Users/yaar/Playground/pdfukei/src/clean/enhance.rs#L911-L914) の `y_out > 238` 無彩色化ブレンドに対する高輝度カラー（黄色等）保護を組み込む
+- [x] `src/cli.rs` に `--no-protect-figures`（`bool`）を追加し、`opts.clean.protect_figures = !self.no_protect_figures` でコアへ渡す（`I6` CLI-first 遵守）
+- [x] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を更新し、`CleanMode::Mono` では最終 1-bit 符号化で階調が二値化される旨（写真混在時は `auto`/`gray` 推奨）を明記して、`tests/guards/{cli_help_parity,docs_site}.rs` を含む `make ci` が全緑で通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -118,7 +118,7 @@ grep -rn "DewarpEstimator" src/clean/
 - **`docs_site.rs` の日英一致**: `docs/cli.html` と `docs/en/cli.html` のオプション表を完全一致させること。
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが E2E / 統合 / 単体テストとして実装されパスする
-- [ ] `make ci` が全緑で通る
-- [ ] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` 更新済み（`CleanMode::Mono` の制約記載含む）
-- [ ] コードレビュー・リファクタリング完了
+- [x] 全 BDD シナリオが E2E / 統合 / 単体テストとして実装されパスする
+- [x] `make ci` が全緑で通る
+- [x] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` 更新済み（`CleanMode::Mono` の制約記載含む）
+- [x] コードレビュー・リファクタリング完了

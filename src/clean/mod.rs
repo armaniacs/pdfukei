@@ -7,12 +7,16 @@ pub mod dewarp;
 pub(crate) mod encode;
 pub(crate) mod enhance;
 pub(crate) mod orientation;
+pub mod protect;
 
 pub use border::detect_content_box;
 pub use deskew::detect_skew_deg;
 pub use dewarp::{
     DEFAULT_DEWARP_DEPTH, DewarpEstimate, DewarpEstimator, DewarpMesh, DewarpMode, DewarpStatus,
     GeometricDewarpEstimator, mesh_max_curvature, parse_dewarp_meshes, validate_dewarp_depth,
+};
+pub use protect::{
+    FigureProtectionEstimator, FigureProtectionMap, SignalFigureProtectionEstimator,
 };
 
 use std::collections::BTreeMap;
@@ -182,6 +186,7 @@ pub struct CleanOptions {
     pub whiten_strength: f64,
     pub darken_ink: bool,
     pub ink_strength: f64,
+    pub protect_figures: bool,
     pub despeckle: bool,
     pub mode: CleanMode,
     pub dpi: f32,
@@ -206,6 +211,7 @@ impl Default for CleanOptions {
             whiten_strength: 0.5,
             darken_ink: false,
             ink_strength: DEFAULT_INK_STRENGTH,
+            protect_figures: true,
             despeckle: false,
             mode: CleanMode::default(),
             dpi: 300.0,
@@ -420,6 +426,7 @@ impl CleanOptions {
             whiten_strength,
             darken_ink,
             ink_strength,
+            protect_figures,
             despeckle,
             mode,
             dpi,
@@ -436,6 +443,7 @@ impl CleanOptions {
             *unify_margins,
             *whiten,
             *darken_ink,
+            *protect_figures,
             *despeckle,
             *dewarp,
         ] {
@@ -536,6 +544,8 @@ pub struct CleanPageDto {
     pub ink_black_point: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ink_applied: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub figure_protected_ratio: Option<f64>,
 }
 
 /// Document-level scan-cleanup telemetry DTO (`camelCase`; CLI converts keys to `snake_case`).
@@ -583,6 +593,7 @@ pub(crate) fn build_pass_through_clean_report(
             dewarp_mesh: None,
             ink_black_point: None,
             ink_applied: None,
+            figure_protected_ratio: None,
         })
         .collect();
     CleanReport {
@@ -635,6 +646,7 @@ pub(crate) fn merge_clean_reports(
                 dewarp_mesh: None,
                 ink_black_point: None,
                 ink_applied: None,
+                figure_protected_ratio: None,
             });
         if let Some(l2_page) = l2_pages.and_then(|pages| pages.get(idx))
             && l2_page.output_page_number == page.output_page_number
@@ -656,6 +668,9 @@ pub(crate) fn merge_clean_reports(
                 .or_else(|| page.dewarp_mesh.clone());
             page.ink_black_point = l2_page.ink_black_point.or(page.ink_black_point);
             page.ink_applied = l2_page.ink_applied.or(page.ink_applied);
+            page.figure_protected_ratio = l2_page
+                .figure_protected_ratio
+                .or(page.figure_protected_ratio);
         }
         pages.push(page);
     }
@@ -1030,6 +1045,7 @@ mod tests {
                 dewarp_mesh: None,
                 ink_black_point: Some(140),
                 ink_applied: Some(true),
+                figure_protected_ratio: Some(0.0537),
             }],
         };
         let json = dto.to_json();
@@ -1042,6 +1058,51 @@ mod tests {
         assert_eq!(json["pages"][0]["skipped_reason"], "annotations");
         assert_eq!(json["pages"][0]["ink_black_point"], 140);
         assert_eq!(json["pages"][0]["ink_applied"], true);
+        assert_eq!(json["pages"][0]["figure_protected_ratio"], 0.0537);
+    }
+
+    #[test]
+    fn protect_figures_defaults_true_without_activating_layer2_and_changes_fingerprint() {
+        let defaults = CleanOptions::default();
+        assert!(defaults.protect_figures);
+        assert!(!defaults.is_layer2_enabled());
+        assert!(!defaults.page_needs_layer2_without_dewarp(1));
+        assert!(!defaults.is_any_enabled());
+
+        let disabled = CleanOptions {
+            protect_figures: false,
+            ..Default::default()
+        };
+        let mut h1 = Sha256::new();
+        defaults.fingerprint(&mut h1);
+        let mut h2 = Sha256::new();
+        disabled.fingerprint(&mut h2);
+        assert_ne!(h1.finalize(), h2.finalize());
+
+        let omitted = CleanSummaryDto {
+            layer1_enabled: false,
+            layer2_enabled: true,
+            pages: vec![CleanPageDto {
+                output_page_number: 1,
+                source_input_page: 1,
+                skew_deg: 0.0,
+                content_box: None,
+                detected_color_space: Some(ColorClass::Gray),
+                effective_clean_mode: Some(CleanMode::Gray),
+                skipped_reason: None,
+                dewarp_status: None,
+                dewarp_curvature: None,
+                dewarp_mesh: None,
+                ink_black_point: None,
+                ink_applied: None,
+                figure_protected_ratio: None,
+            }],
+        };
+        assert!(
+            omitted.to_json()["pages"][0]
+                .get("figure_protected_ratio")
+                .is_none()
+        );
     }
 
     #[test]

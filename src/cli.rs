@@ -247,6 +247,10 @@ pub struct Cli {
     )]
     pub ink_strength: f64,
 
+    /// Disable automatic photo/figure protection during Layer 2 whitening and ink darkening
+    #[arg(long)]
+    pub no_protect_figures: bool,
+
     /// Layer 2 output mode (`auto` preserves detected color pages and grayscales, `gray` forces grayscale)
     #[arg(long, value_enum, default_value_t = CliCleanMode::Auto)]
     pub clean_mode: CliCleanMode,
@@ -586,6 +590,7 @@ impl Cli {
         opts.clean.whiten_strength = self.whiten_strength;
         opts.clean.darken_ink = self.darken_ink;
         opts.clean.ink_strength = self.ink_strength;
+        opts.clean.protect_figures = !self.no_protect_figures;
         opts.clean.mode = self.clean_mode.into();
         opts.clean.dpi = self.clean_dpi;
         opts.clean.despeckle = self.despeckle;
@@ -1371,5 +1376,20 @@ mod tests {
                 "ink strength `{bad}` must be rejected"
             );
         }
+    }
+
+    #[test]
+    fn cli_parses_no_protect_figures_flag() {
+        let default_cli = Cli::parse_from(["pdfukei", "a.pdf"]);
+        let opts = default_cli.to_split_options().unwrap();
+        assert!(opts.clean.protect_figures);
+        assert!(!opts.clean.is_layer2_enabled());
+        assert!(!opts.clean.is_any_enabled());
+
+        let disabled_cli =
+            Cli::parse_from(["pdfukei", "--darken-ink", "--no-protect-figures", "a.pdf"]);
+        let opts = disabled_cli.to_split_options().unwrap();
+        assert!(!opts.clean.protect_figures);
+        assert!(opts.clean.is_layer2_enabled());
     }
 }

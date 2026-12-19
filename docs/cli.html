@@ -271,6 +271,11 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <td>文字濃度補正の強さ（0.0..=1.0。0.0 は恒等、大きいほど薄い文字を黒へ寄せる）</td>
 </tr>
 <tr>
+<td><code>--no-protect-figures</code></td>
+<td><code>false</code></td>
+<td>Layer 2（<code>--whiten</code> / <code>--darken-ink</code>）の既定の写真・図版自動保護を無効化する（<code>--clean-mode mono</code> は最終 1-bit 符号化で階調が失われるため、写真混在ページは <code>auto</code> / <code>gray</code> 推奨）</td>
+</tr>
+<tr>
 <td><code>--clean-mode &lt;MODE&gt;</code></td>
 <td><code>auto</code></td>
 <td>Layer 2 出力モード（auto: 無彩色はグレースケール JPEG・カラー要素ありは RGB JPEG / gray: 全ページグレースケール JPEG / mono: Sauvola 局所適応二値化＋CCITT Group 4 1bit）</td>
