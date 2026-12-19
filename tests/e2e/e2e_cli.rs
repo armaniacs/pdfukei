@@ -1931,3 +1931,266 @@ fn e2e_cli_ink_options_without_darken_ink_leave_output_bytes_unchanged() {
         "--ink-strength without --darken-ink must not change output bytes"
     );
 }
+
+fn build_mixed_photo_pdf() -> Vec<u8> {
+    let (w, h) = (1200u32, 1600u32);
+    let mut rgb = vec![254u8; (w * h * 3) as usize];
+    // Faint text bars across top half (stroke 2px, spaced 48px)
+    let mut y = 120u32;
+    while y + 16 < 620 {
+        let mut x = 100u32;
+        while x + 14 < 1100 {
+            for dy in 0..16u32 {
+                for dx in 0..14u32 {
+                    if !(2..14).contains(&dy) || (7..9).contains(&dy) || !(2..12).contains(&dx) {
+                        let i = (((y + dy) * w + (x + dx)) * 3) as usize;
+                        rgb[i..i + 3].copy_from_slice(&[144, 144, 144]);
+                    }
+                }
+            }
+            x += 20;
+        }
+        y += 48;
+    }
+    // Dark continuous color photo region
+    for py in 740..1080u32 {
+        for px in 280..920u32 {
+            let fx = (px - 280) as f64 / 640.0;
+            let fy = (py - 740) as f64 / 340.0;
+            let r = (72.0 + 60.0 * fx + 25.0 * (fy * 6.0).sin()).clamp(40.0, 190.0) as u8;
+            let g = (58.0 + 42.0 * fx + 18.0 * (fy * 8.0).cos()).clamp(30.0, 160.0) as u8;
+            let b = (48.0 + 30.0 * fx + 12.0 * (fx * 10.0).sin()).clamp(25.0, 140.0) as u8;
+            let i = ((py * w + px) * 3) as usize;
+            rgb[i..i + 3].copy_from_slice(&[r, g, b]);
+        }
+    }
+    let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut enc, &rgb).unwrap();
+    let compressed = enc.finish().unwrap();
+
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let mut img_stream = Stream::new(
+        dictionary! {
+            "Type" => "XObject",
+            "Subtype" => "Image",
+            "Width" => i64::from(w),
+            "Height" => i64::from(h),
+            "ColorSpace" => "DeviceRGB",
+            "BitsPerComponent" => 8,
+            "Filter" => "FlateDecode",
+        },
+        compressed,
+    );
+    img_stream.allows_compression = false;
+    let img_id = doc.add_object(img_stream);
+    let w_pt = w as f32 * 72.0 / 150.0;
+    let h_pt = h as f32 * 72.0 / 150.0;
+    let ops = vec![
+        Operation::new("q", vec![]),
+        Operation::new(
+            "cm",
+            vec![
+                Object::Real(f64::from(w_pt)),
+                0.into(),
+                0.into(),
+                Object::Real(f64::from(h_pt)),
+                0.into(),
+                0.into(),
+            ],
+        ),
+        Operation::new("Do", vec![Object::Name(b"Im0".to_vec())]),
+        Operation::new("Q", vec![]),
+    ];
+    let content_id = doc.add_object(Stream::new(
+        dictionary! {},
+        Content { operations: ops }.encode().unwrap(),
+    ));
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), Object::Real(f64::from(w_pt)), Object::Real(f64::from(h_pt))],
+        "Contents" => content_id,
+        "Resources" => dictionary! {
+            "XObject" => dictionary! { "Im0" => Object::Reference(img_id) },
+        },
+    });
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(page_id)],
+            "Count" => 1,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog_id);
+    let mut out = Vec::new();
+    doc.save_to(&mut out).unwrap();
+    out
+}
+
+#[test]
+fn e2e_cli_figure_protection_preserves_photo_reports_ratio_and_toggles_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("mixed.pdf");
+    std::fs::write(&input, build_mixed_photo_pdf()).unwrap();
+
+    // dry-run JSON reports figure_protected_ratio when enabled, omits it with --no-protect-figures
+    let dry_on = Command::new(pdfukei_bin())
+        .args([
+            "--darken-ink",
+            "--clean-dpi",
+            "150",
+            "--dry-run",
+            "--format",
+            "json",
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei dry-run on");
+    assert!(
+        dry_on.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&dry_on.stderr)
+    );
+    let v_on: serde_json::Value = serde_json::from_slice(&dry_on.stdout).unwrap();
+    let ratio = v_on["clean"]["pages"][0]["figure_protected_ratio"]
+        .as_f64()
+        .expect("figure_protected_ratio");
+    assert!((0.05..=1.0).contains(&ratio), "unexpected ratio: {ratio}");
+    assert!(
+        v_on["clean"]["pages"][0]["ink_black_point"]
+            .as_u64()
+            .unwrap()
+            >= 130
+    );
+
+    let dry_off = Command::new(pdfukei_bin())
+        .args([
+            "--darken-ink",
+            "--no-protect-figures",
+            "--clean-dpi",
+            "150",
+            "--dry-run",
+            "--format",
+            "json",
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei dry-run off");
+    assert!(dry_off.status.success());
+    let v_off: serde_json::Value = serde_json::from_slice(&dry_off.stdout).unwrap();
+    assert!(
+        v_off["clean"]["pages"][0]
+            .get("figure_protected_ratio")
+            .is_none()
+    );
+    assert!(
+        v_off["clean"]["pages"][0]["ink_black_point"]
+            .as_u64()
+            .unwrap()
+            < 100,
+        "without protection photo should pull black point down"
+    );
+
+    // Default split without Layer 2 stays lossless (FlateDecode preserved)
+    let out_lossless = dir.path().join("lossless.pdf");
+    let def = Command::new(pdfukei_bin())
+        .args([
+            "-o",
+            out_lossless.to_str().unwrap(),
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run default split");
+    assert!(def.status.success());
+    let doc = Document::load(&out_lossless).unwrap();
+    let page_id = *doc.get_pages().values().next().unwrap();
+    let resources = doc
+        .get_dictionary(page_id)
+        .unwrap()
+        .get(b"Resources")
+        .unwrap()
+        .as_dict()
+        .unwrap();
+    let img_ref = resources
+        .get(b"XObject")
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .get(b"Im0")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    assert_eq!(
+        doc.get_object(img_ref)
+            .unwrap()
+            .as_stream()
+            .unwrap()
+            .dict
+            .get(b"Filter")
+            .unwrap()
+            .as_name()
+            .unwrap(),
+        b"FlateDecode"
+    );
+
+    // Real run preserves photo darkness compared to --no-protect-figures
+    let out_prot = dir.path().join("prot.pdf");
+    let out_unprot = dir.path().join("unprot.pdf");
+    assert!(
+        Command::new(pdfukei_bin())
+            .args([
+                "--darken-ink",
+                "--ink-strength",
+                "1.0",
+                "--clean-dpi",
+                "150",
+                "-o",
+                out_prot.to_str().unwrap(),
+                input.to_str().unwrap()
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new(pdfukei_bin())
+            .args([
+                "--darken-ink",
+                "--ink-strength",
+                "1.0",
+                "--no-protect-figures",
+                "--clean-dpi",
+                "150",
+                "-o",
+                out_unprot.to_str().unwrap(),
+                input.to_str().unwrap()
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mean_box = |path: &std::path::Path| -> f64 {
+        let (w, _h, rgb) = first_output_image_rgb(path);
+        let mut s = 0.0;
+        let mut n = 0usize;
+        for py in 780..1040 {
+            for px in 320..880 {
+                let i = ((py * w + px) * 3) as usize;
+                s += 0.299 * f64::from(rgb[i])
+                    + 0.587 * f64::from(rgb[i + 1])
+                    + 0.114 * f64::from(rgb[i + 2]);
+                n += 1;
+            }
+        }
+        s / n as f64
+    };
+    let prot_photo = mean_box(&out_prot);
+    let unprot_photo = mean_box(&out_unprot);
+    assert!(
+        prot_photo > unprot_photo + 10.0,
+        "protected photo ({prot_photo}) must stay significantly brighter than crushed unprotected photo ({unprot_photo})"
+    );
+}

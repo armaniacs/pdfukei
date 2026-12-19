@@ -424,7 +424,7 @@ fn ink_darken_combines_with_redact_hidden() {
     for y in 100..500 {
         for x in 80..900 {
             let idx = ((y * w + x) * 3) as usize;
-            let px: [u8; 3] = if x < 380 {
+            let px: [u8; 3] = if x < 380 && y % 24 < 4 {
                 [140, 140, 140]
             } else if x >= 620 {
                 [225, 20, 20]

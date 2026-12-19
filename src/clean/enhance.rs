@@ -24,6 +24,9 @@ use super::encode::{
     EncodedPageImage, dict_image_dimension, encode_ccitt_g4, encode_jpeg_gray, encode_jpeg_rgb,
     replace_page_with_image,
 };
+use super::protect::{
+    FigureProtectionEstimator, FigureProtectionMap, SignalFigureProtectionEstimator,
+};
 use super::{
     CleanMode, CleanOptions, CleanPageDto, CleanReport, CleanSkipReason, CleanSummaryDto,
     ColorClass, MarginMode, PageCleanModeOverride,
@@ -43,6 +46,13 @@ const MAX_CLEAN_DPI: f64 = 600.0;
 const COLOR_RATIO_THRESHOLD: f64 = 0.0005;
 /// Percentile of illumination-normalized luminance used as the ink black point.
 const INK_BLACK_POINT_PERCENTILE: f64 = 1.0;
+/// Percentile over unprotected non-paper pixels (`norm < PAPER_CUTOFF_LUMA`) when
+/// figure protection is active (`S2_20` from PBI-07).
+const PROTECTED_INK_BLACK_POINT_PERCENTILE: f64 = 20.0;
+/// Normalized luminance cutoff distinguishing ink/figure pixels from paper background.
+const INK_PAPER_CUTOFF_LUMA: f64 = 230.0;
+/// Minimum fraction of non-paper unprotected pixels required before applying ink darkening.
+const MIN_UNPROTECTED_NON_PAPER_FRACTION: f64 = 0.002;
 /// Upper bound for the black point: lighter values are paper noise, not ink.
 const INK_BLACK_POINT_CAP: f64 = 160.0;
 /// Black points at or below this are already dark; the correction fades to zero.
@@ -147,6 +157,7 @@ fn push_skipped_layer2_dto(
         dewarp_mesh: None,
         ink_black_point: None,
         ink_applied: None,
+        figure_protected_ratio: None,
     });
 }
 
@@ -168,6 +179,7 @@ fn push_pass_through_layer2_dto(
         dewarp_mesh: resolved.and_then(|d| d.mesh.clone()),
         ink_black_point: None,
         ink_applied: None,
+        figure_protected_ratio: None,
     });
 }
 
@@ -363,21 +375,52 @@ fn apply_layer2_pages(
                 (0.0, None)
             };
 
+        let protection: Option<FigureProtectionMap> =
+            if clean.protect_figures && (clean.whiten || clean.darken_ink) {
+                Some(SignalFigureProtectionEstimator.estimate(
+                    &rgb,
+                    width as usize,
+                    height as usize,
+                    target_dpi,
+                ))
+            } else {
+                None
+            };
         if clean.whiten {
-            whiten_rgb_in_place(
-                &mut rgb,
-                width as usize,
-                height as usize,
-                clean.whiten_strength,
-            );
+            if let Some(map) = &protection {
+                whiten_rgb_in_place_with_protection(
+                    &mut rgb,
+                    width as usize,
+                    height as usize,
+                    clean.whiten_strength,
+                    map,
+                );
+            } else {
+                whiten_rgb_in_place(
+                    &mut rgb,
+                    width as usize,
+                    height as usize,
+                    clean.whiten_strength,
+                );
+            }
         }
         let ink_outcome = if clean.darken_ink {
-            Some(darken_ink_rgb_in_place(
-                &mut rgb,
-                width as usize,
-                height as usize,
-                clean.ink_strength,
-            ))
+            Some(if let Some(map) = &protection {
+                darken_ink_rgb_in_place_with_protection(
+                    &mut rgb,
+                    width as usize,
+                    height as usize,
+                    clean.ink_strength,
+                    map,
+                )
+            } else {
+                darken_ink_rgb_in_place(
+                    &mut rgb,
+                    width as usize,
+                    height as usize,
+                    clean.ink_strength,
+                )
+            })
         } else {
             None
         };
@@ -424,6 +467,9 @@ fn apply_layer2_pages(
             dewarp_mesh: resolved.and_then(|d| d.mesh.clone()),
             ink_black_point: ink_outcome.map(|o| o.black_point),
             ink_applied: ink_outcome.map(|o| o.applied),
+            figure_protected_ratio: protection
+                .as_ref()
+                .map(|m| (m.protected_ratio() * 10_000.0).round() / 10_000.0),
         });
     }
 
@@ -807,11 +853,35 @@ pub(crate) fn soft_tone_curve(y_norm: f64, strength: f64) -> f64 {
 /// histogram, clamped to `INK_BLACK_POINT_CAP` so a nearly blank page cannot be
 /// crushed by treating paper noise as ink.
 pub(crate) fn estimate_ink_black_point(hist: &[u64; 256]) -> u8 {
+    estimate_hist_percentile_capped(hist, INK_BLACK_POINT_PERCENTILE)
+}
+
+/// Estimate the ink black point from unprotected non-paper pixels (`S2_20`).
+///
+/// Returns `None` when the page lacks enough non-paper unprotected pixels
+/// (nearly blank or full-page photo) so paper noise is never treated as ink.
+pub(crate) fn estimate_protected_ink_black_point(
+    hist_unprot_np: &[u64; 256],
+    unprot_total: u64,
+    unprot_non_paper: u64,
+) -> Option<u8> {
+    if unprot_total == 0
+        || (unprot_non_paper as f64 / unprot_total as f64) < MIN_UNPROTECTED_NON_PAPER_FRACTION
+    {
+        return None;
+    }
+    Some(estimate_hist_percentile_capped(
+        hist_unprot_np,
+        PROTECTED_INK_BLACK_POINT_PERCENTILE,
+    ))
+}
+
+fn estimate_hist_percentile_capped(hist: &[u64; 256], percentile: f64) -> u8 {
     let total: u64 = hist.iter().sum();
     if total == 0 {
         return 0;
     }
-    let target = (((total as f64) * INK_BLACK_POINT_PERCENTILE / 100.0).ceil()).max(1.0) as u64;
+    let target = (((total as f64) * percentile / 100.0).ceil()).max(1.0) as u64;
     let mut acc = 0u64;
     for (value, &count) in hist.iter().enumerate() {
         acc += count;
@@ -879,12 +949,30 @@ fn paper_candidate_fraction(rgb: &[u8], width: usize, height: usize) -> f64 {
     paper as f64 / total as f64
 }
 
-/// Whiten paper background in place: estimate illumination surface via 1/8-scale
-/// morphological closing, divide-normalize, and apply strength-scaled soft white/black points.
-///
-/// Pages without enough paper-like pixels (e.g. full-bleed photos, large colorful
-/// maps) keep their original pixels so color and tonal detail are not lost.
+/// Whiten paper background in place (legacy path without figure protection).
 pub(crate) fn whiten_rgb_in_place(rgb: &mut [u8], width: usize, height: usize, strength: f64) {
+    whiten_rgb_impl(rgb, width, height, strength, None);
+}
+
+/// Whiten paper background in place with continuous figure protection (`W1` blend)
+/// and high-luminance chromatic preservation (`chroma_gate`).
+pub(crate) fn whiten_rgb_in_place_with_protection(
+    rgb: &mut [u8],
+    width: usize,
+    height: usize,
+    strength: f64,
+    protection: &FigureProtectionMap,
+) {
+    whiten_rgb_impl(rgb, width, height, strength, Some(protection));
+}
+
+fn whiten_rgb_impl(
+    rgb: &mut [u8],
+    width: usize,
+    height: usize,
+    strength: f64,
+    protection: Option<&FigureProtectionMap>,
+) {
     if width == 0 || height == 0 {
         return;
     }
@@ -893,6 +981,8 @@ pub(crate) fn whiten_rgb_in_place(rgb: &mut [u8], width: usize, height: usize, s
     }
     let (background, w8, h8) = estimate_illumination_map(rgb, width, height);
     let strength = strength.clamp(0.0, 1.0);
+    let use_chroma_guard = protection.is_some();
+    let active_map = protection.filter(|m| !m.is_empty());
     for y in 0..height {
         for x in 0..width {
             let idx = (y * width + x) * 3;
@@ -908,10 +998,26 @@ pub(crate) fn whiten_rgb_in_place(rgb: &mut [u8], width: usize, height: usize, s
             let rn = r * scale;
             let gn = g * scale;
             let bn = b * scale;
-            let t = ((y_out - 238.0) / 17.0).clamp(0.0, 1.0);
-            let out_r = rn * (1.0 - t) + y_out * t;
-            let out_g = gn * (1.0 - t) + y_out * t;
-            let out_b = bn * (1.0 - t) + y_out * t;
+            let gate = if use_chroma_guard {
+                let chroma = r.max(g).max(b) - r.min(g).min(b);
+                ((40.0 - chroma) / 24.0).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            let t = ((y_out - 238.0) / 17.0).clamp(0.0, 1.0) * gate;
+            let wr = rn * (1.0 - t) + y_out * t;
+            let wg = gn * (1.0 - t) + y_out * t;
+            let wb = bn * (1.0 - t) + y_out * t;
+            let (out_r, out_g, out_b) = if let Some(map) = active_map {
+                let p = f64::from(map.sample_bilinear(x, y, width, height));
+                (
+                    r * p + wr * (1.0 - p),
+                    g * p + wg * (1.0 - p),
+                    b * p + wb * (1.0 - p),
+                )
+            } else {
+                (wr, wg, wb)
+            };
             rgb[idx] = clamp_u8(out_r);
             rgb[idx + 1] = clamp_u8(out_g);
             rgb[idx + 2] = clamp_u8(out_b);
@@ -919,18 +1025,35 @@ pub(crate) fn whiten_rgb_in_place(rgb: &mut [u8], width: usize, height: usize, s
     }
 }
 
-/// Apply the opt-in ink contrast curve in place.
-///
-/// Reuses the `--whiten` illumination estimate: the black point is estimated on
-/// illumination-normalized luminance, and the curve is applied in the same
-/// normalized space. Each pixel's output luminance shift is added to all three
-/// channels, so the chroma offsets (and therefore hue) are preserved while the
-/// paper is normalized toward white.
+/// Apply the opt-in ink contrast curve in place (legacy whole-page black point).
 pub(crate) fn darken_ink_rgb_in_place(
     rgb: &mut [u8],
     width: usize,
     height: usize,
     strength: f64,
+) -> InkContrastOutcome {
+    darken_ink_rgb_impl(rgb, width, height, strength, None)
+}
+
+/// Apply the opt-in ink contrast curve in place with continuous figure protection:
+/// estimates black point over unprotected non-paper pixels (`S2_20`) and attenuates
+/// luminance shifts by `(1.0 - p)`.
+pub(crate) fn darken_ink_rgb_in_place_with_protection(
+    rgb: &mut [u8],
+    width: usize,
+    height: usize,
+    strength: f64,
+    protection: &FigureProtectionMap,
+) -> InkContrastOutcome {
+    darken_ink_rgb_impl(rgb, width, height, strength, Some(protection))
+}
+
+fn darken_ink_rgb_impl(
+    rgb: &mut [u8],
+    width: usize,
+    height: usize,
+    strength: f64,
+    protection: Option<&FigureProtectionMap>,
 ) -> InkContrastOutcome {
     let no_op = InkContrastOutcome {
         black_point: 0,
@@ -940,20 +1063,53 @@ pub(crate) fn darken_ink_rgb_in_place(
         return no_op;
     }
     let (background, w8, h8) = estimate_illumination_map(rgb, width, height);
+    let active_map = protection.filter(|m| !m.is_empty());
 
-    let mut hist = [0u64; 256];
-    for y in 0..height {
-        for x in 0..width {
-            let idx = (y * width + x) * 3;
-            let luma = 0.299 * f64::from(rgb[idx])
-                + 0.587 * f64::from(rgb[idx + 1])
-                + 0.114 * f64::from(rgb[idx + 2]);
-            let bg = sample_bilinear(&background, w8, h8, x, y).max(32.0);
-            let normalized = (luma * 255.0 / bg).clamp(0.0, 255.0);
-            hist[normalized.round() as usize] += 1;
+    let black_point = if let Some(prot) = protection {
+        let mut hist_unprot_np = [0u64; 256];
+        let mut unprot_total = 0u64;
+        let mut unprot_np = 0u64;
+        for y in 0..height {
+            for x in 0..width {
+                let p = active_map.map_or(0.0, |m| m.sample_bilinear(x, y, width, height));
+                if p >= 0.5 {
+                    continue;
+                }
+                let idx = (y * width + x) * 3;
+                let luma = 0.299 * f64::from(rgb[idx])
+                    + 0.587 * f64::from(rgb[idx + 1])
+                    + 0.114 * f64::from(rgb[idx + 2]);
+                let bg = sample_bilinear(&background, w8, h8, x, y).max(32.0);
+                let normalized = (luma * 255.0 / bg).clamp(0.0, 255.0);
+                unprot_total += 1;
+                if normalized < INK_PAPER_CUTOFF_LUMA {
+                    hist_unprot_np[normalized.round() as usize] += 1;
+                    unprot_np += 1;
+                }
+            }
         }
-    }
-    let black_point = estimate_ink_black_point(&hist);
+        let _ = prot;
+        let Some(bp) = estimate_protected_ink_black_point(&hist_unprot_np, unprot_total, unprot_np)
+        else {
+            return no_op;
+        };
+        bp
+    } else {
+        let mut hist = [0u64; 256];
+        for y in 0..height {
+            for x in 0..width {
+                let idx = (y * width + x) * 3;
+                let luma = 0.299 * f64::from(rgb[idx])
+                    + 0.587 * f64::from(rgb[idx + 1])
+                    + 0.114 * f64::from(rgb[idx + 2]);
+                let bg = sample_bilinear(&background, w8, h8, x, y).max(32.0);
+                let normalized = (luma * 255.0 / bg).clamp(0.0, 255.0);
+                hist[normalized.round() as usize] += 1;
+            }
+        }
+        estimate_ink_black_point(&hist)
+    };
+
     let amount = strength.clamp(0.0, 1.0) * ink_correction_trust(f64::from(black_point));
     if amount <= 0.0 {
         return InkContrastOutcome {
@@ -964,6 +1120,12 @@ pub(crate) fn darken_ink_rgb_in_place(
 
     for y in 0..height {
         for x in 0..width {
+            let weight = active_map.map_or(1.0, |m| {
+                1.0 - f64::from(m.sample_bilinear(x, y, width, height))
+            });
+            if weight <= 0.0 {
+                continue;
+            }
             let idx = (y * width + x) * 3;
             let r = f64::from(rgb[idx]);
             let g = f64::from(rgb[idx + 1]);
@@ -972,7 +1134,7 @@ pub(crate) fn darken_ink_rgb_in_place(
             let bg = sample_bilinear(&background, w8, h8, x, y).max(32.0);
             let normalized = (luma * 255.0 / bg).clamp(0.0, 255.0);
             let corrected = ink_tone_curve(normalized, f64::from(black_point), strength);
-            let delta = corrected - luma;
+            let delta = (corrected - luma) * weight;
             rgb[idx] = clamp_u8(r + delta);
             rgb[idx + 1] = clamp_u8(g + delta);
             rgb[idx + 2] = clamp_u8(b + delta);
@@ -2141,5 +2303,58 @@ mod tests {
         let outcome = darken_ink_rgb_in_place(&mut thin, w, h, 0.0);
         assert!(!outcome.applied);
         assert_eq!(thin, before, "strength 0 must be identity");
+    }
+
+    #[test]
+    fn protected_black_point_skips_sparse_and_tracks_non_paper_pixels() {
+        let mut hist = [0u64; 256];
+        hist[83] = 20;
+        hist[140] = 80;
+        assert_eq!(
+            estimate_protected_ink_black_point(&hist, 10_000, 100),
+            Some(83)
+        );
+        assert_eq!(estimate_protected_ink_black_point(&hist, 10_000, 10), None);
+        assert_eq!(estimate_protected_ink_black_point(&hist, 0, 0), None);
+    }
+
+    #[test]
+    fn whiten_with_protection_preserves_high_luma_yellow_and_endpoints() {
+        let (w, h) = (100usize, 100usize);
+        let mut rgb = vec![0u8; w * h * 3];
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) * 3;
+                let px = if x < 50 {
+                    [245, 220, 40]
+                } else {
+                    [244, 240, 234]
+                };
+                rgb[i..i + 3].copy_from_slice(&px);
+            }
+        }
+        let empty = FigureProtectionMap::empty();
+        whiten_rgb_in_place_with_protection(&mut rgb, w, h, 1.0, &empty);
+        let y_idx = (50 * w + 25) * 3;
+        let yellow = [rgb[y_idx], rgb[y_idx + 1], rgb[y_idx + 2]];
+        let yellow_chr =
+            yellow[0].max(yellow[1]).max(yellow[2]) - yellow[0].min(yellow[1]).min(yellow[2]);
+        assert!(yellow_chr >= 180, "yellow lost chroma: {yellow:?}");
+        let p_idx = (50 * w + 75) * 3;
+        assert_eq!(
+            [rgb[p_idx], rgb[p_idx + 1], rgb[p_idx + 2]],
+            [255, 255, 255]
+        );
+
+        // Full protection map (p = 1.0) is exact identity under W1 whiten and darken_ink.
+        let orig = synthetic_scan(w, h, [228, 228, 228], [140, 140, 140]);
+        let full = FigureProtectionMap::from_grid(1, 1, vec![1.0]);
+        let mut w_buf = orig.clone();
+        whiten_rgb_in_place_with_protection(&mut w_buf, w, h, 1.0, &full);
+        assert_eq!(w_buf, orig);
+        let mut d_buf = orig.clone();
+        let outcome = darken_ink_rgb_in_place_with_protection(&mut d_buf, w, h, 1.0, &full);
+        assert!(!outcome.applied);
+        assert_eq!(d_buf, orig);
     }
 }

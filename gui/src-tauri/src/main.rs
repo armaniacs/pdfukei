@@ -311,6 +311,7 @@ impl GuiCleanOptions {
             whiten_strength: self.whiten_strength,
             darken_ink: self.darken_ink,
             ink_strength: self.ink_strength,
+            protect_figures: true,
             despeckle: self.despeckle,
             mode,
             dpi: self.clean_dpi,
