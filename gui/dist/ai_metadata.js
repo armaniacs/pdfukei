@@ -14,6 +14,7 @@ export const DEFAULT_OCR_SETTINGS = Object.freeze({
   engineChosen: false,
   minScore: 0.5,
   forceOcr: false,
+  retypeset: false,
 });
 
 export const DEFAULT_AI_SETTINGS = Object.freeze({
@@ -63,6 +64,7 @@ function sanitizeOcr(raw) {
       ? src.minScore
       : DEFAULT_OCR_SETTINGS.minScore,
     forceOcr: src.forceOcr === true,
+    retypeset: src.retypeset === true,
   };
 }
 
@@ -336,6 +338,7 @@ export function buildSuggestParams({ filePath, options, pageOverrides, ocr, ai, 
             minScore: ocr.minScore,
             noSplit: false,
             forceOcr: ocr.forceOcr === true,
+            retypeset: ocr.retypeset === true,
           }
         : null,
       provider: ai?.provider ?? "auto",
@@ -402,5 +405,6 @@ export function buildBatchOcrParams(ocr) {
     minScore: ocr.minScore,
     noSplit: false,
     forceOcr: ocr.forceOcr === true,
+    retypeset: ocr.retypeset === true,
   };
 }

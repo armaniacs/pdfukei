@@ -361,6 +361,16 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <td>Replace the embedded text layer with fresh OCR transparent text (omit the flag to keep the original text)</td>
 </tr>
 <tr>
+<td><code>--ocr-retypeset</code></td>
+<td>-</td>
+<td><strong>Experimental.</strong> Use with --ocr to redraw high-confidence OCR lines as visible vector text in a Japanese font. Figures, photos, ruby, low-confidence lines, and colored text stay as the original image. It can be combined with the transparent text layer; review the output carefully</td>
+</tr>
+<tr>
+<td><code>--ocr-retypeset-font &lt;PATH&gt;</code></td>
+<td>-</td>
+<td><strong>Experimental.</strong> Explicit TTF/OTF font for --ocr-retypeset (also PDFUKEI_RETYPESET_FONT_PATH). Otherwise the first use downloads the pinned OFL BIZ UDGothic Regular font into the OS cache and verifies SHA-256 (fails when offline if not cached)</td>
+</tr>
+<tr>
 <td><code>--suggest-metadata</code></td>
 <td>-</td>
 <td>Emit AI metadata proposals (filename, category, summary) and embed category/summary into output PDF XMP (dc:subject / dc:description / pdf:Keywords) and /Info (/Keywords / /Subject) on real runs</td>

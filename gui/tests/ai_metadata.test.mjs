@@ -61,6 +61,7 @@ test("roundtrips OCR/AI settings without secrets", () => {
       engineChosen: true,
       minScore: 0.7,
       forceOcr: true,
+      retypeset: true,
     },
     ai: {
       suggest: true,
@@ -267,7 +268,24 @@ test("builders keep IPC shapes stable and secrets out of settings", () => {
     minScore: 0.5,
     noSplit: false,
     forceOcr: false,
+    retypeset: false,
   });
+  assert.equal(
+    buildBatchOcrParams({ enabled: true, model: "small", minScore: 0.5, retypeset: true })
+      .retypeset,
+    true
+  );
+  assert.equal(
+    buildSuggestParams({
+      filePath: "/a.pdf",
+      options: {},
+      pageOverrides: null,
+      ocr: { enabled: true, model: "small", minScore: 0.5, forceOcr: false, retypeset: true },
+      ai: { provider: "auto" },
+      sessionKey: "",
+    }).suggest.ocr.retypeset,
+    true
+  );
   assert.equal(buildBatchAiParams({ ai: { suggest: false } }), null);
   const batch = buildBatchAiParams({
     ai: { suggest: true, provider: "heuristic", applyRename: true },

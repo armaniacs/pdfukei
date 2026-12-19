@@ -320,6 +320,14 @@ pub struct Cli {
     #[arg(long)]
     pub force_ocr: bool,
 
+    /// [experimental / 実験的] Redraw high-confidence OCR lines as visible vector text (requires --ocr; figures, photos, ruby, colored text, and low-confidence lines stay as the original raster)
+    #[arg(long, requires = "ocr")]
+    pub ocr_retypeset: bool,
+
+    /// [experimental / 実験的] Explicit TTF/OTF font file for --ocr-retypeset (otherwise first use downloads the pinned OFL BIZ UDGothic font)
+    #[arg(long, value_name = "PATH", requires = "ocr_retypeset")]
+    pub ocr_retypeset_font: Option<PathBuf>,
+
     /// Suggest AI metadata (filename, category, summary) and embed category/summary into output PDF XMP (`dc:subject`/`dc:description`) and `/Info` (`/Keywords`/`/Subject`)
     #[arg(long)]
     pub suggest_metadata: bool,
@@ -636,6 +644,8 @@ impl Cli {
             model_dir: self.ocr_model_dir.clone(),
             min_score: self.ocr_min_score,
             dpi: DEFAULT_OCR_DPI,
+            retypeset: self.ocr_retypeset,
+            retypeset_font: self.ocr_retypeset_font.clone(),
         };
         opts.validate()?;
         Ok(opts)
@@ -935,6 +945,41 @@ mod tests {
         assert_eq!(ocr_opts.model.as_deref(), Some("medium"));
         assert_eq!(ocr_opts.model_dir, Some(PathBuf::from("/tmp/models")));
         assert_eq!(ocr_opts.min_score, 0.75);
+    }
+
+    #[test]
+    fn cli_parses_ocr_retypeset_flags_and_help_marks_them_experimental() {
+        use clap::CommandFactory;
+
+        let missing_ocr =
+            Cli::try_parse_from(["pdfukei", "--ocr-retypeset", "in.pdf"]).unwrap_err();
+        assert!(
+            missing_ocr.to_string().contains("--ocr"),
+            "expected --ocr requirement, got: {missing_ocr}"
+        );
+        let cli = Cli::parse_from([
+            "pdfukei",
+            "--ocr",
+            "--ocr-retypeset",
+            "--ocr-retypeset-font",
+            "/tmp/font.ttf",
+            "in.pdf",
+        ]);
+        assert!(cli.ocr_retypeset);
+        let opts = cli.to_ocr_options().unwrap();
+        assert!(opts.retypeset);
+        assert_eq!(opts.retypeset_font, Some(PathBuf::from("/tmp/font.ttf")));
+
+        let default_opts = Cli::parse_from(["pdfukei", "in.pdf"])
+            .to_ocr_options()
+            .unwrap();
+        assert!(!default_opts.retypeset);
+        assert!(default_opts.retypeset_font.is_none());
+
+        let help = Cli::command().render_long_help().to_string();
+        assert!(help.contains("--ocr-retypeset"));
+        assert!(help.contains("experimental"));
+        assert!(help.contains("実験的"));
     }
 
     #[test]

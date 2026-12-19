@@ -53,6 +53,10 @@ pub struct OcrOptions {
     pub model_dir: Option<PathBuf>,
     pub min_score: f64,
     pub dpi: f32,
+    /// Experimental: redraw high-confidence OCR lines as visible vector text.
+    pub retypeset: bool,
+    /// Optional explicit font file for experimental OCR retypesetting.
+    pub retypeset_font: Option<PathBuf>,
 }
 
 impl Default for OcrOptions {
@@ -63,6 +67,8 @@ impl Default for OcrOptions {
             model_dir: None,
             min_score: DEFAULT_OCR_MIN_SCORE,
             dpi: DEFAULT_OCR_DPI,
+            retypeset: false,
+            retypeset_font: None,
         }
     }
 }
@@ -87,6 +93,14 @@ impl OcrOptions {
         }
         digest_f64(h, self.min_score);
         digest_f64(h, f64::from(self.dpi));
+        h.update([u8::from(self.retypeset)]);
+        match &self.retypeset_font {
+            Some(path) => {
+                h.update([1]);
+                digest_str(h, &path.to_string_lossy());
+            }
+            None => h.update([0]),
+        }
     }
 
     /// Validate engine/variant against the compiled-in registry, then numeric bounds.

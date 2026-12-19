@@ -419,6 +419,9 @@ struct GuiOcrOptions {
     no_split: bool,
     #[serde(default)]
     force_ocr: bool,
+    /// Experimental visible OCR retypesetting (default off).
+    #[serde(default)]
+    retypeset: bool,
 }
 
 fn default_ocr_engine() -> String {
@@ -435,6 +438,7 @@ impl GuiOcrOptions {
             engine: self.engine.clone(),
             model: self.model.clone(),
             min_score: self.min_score,
+            retypeset: self.retypeset,
             ..OcrOptions::default()
         };
         opts.validate().map_err(format_gui_error)?;
@@ -642,6 +646,10 @@ fn format_gui_error(err: PdfukeiError) -> String {
         PdfukeiError::OcrModel(msg) => format!(
             "OCRモデルの準備に失敗しました: {}",
             msg.replace("--ocr-model-dir", "モデルフォルダーの指定")
+        ),
+        PdfukeiError::Retypeset(msg) => format!(
+            "OCRテキスト再描画（実験的）に失敗しました: {}",
+            msg.replace("--ocr-retypeset-font", "再描画フォントの指定")
         ),
         PdfukeiError::OcrInference(msg) => {
             format!("OCR処理に失敗しました: {msg}")
@@ -1819,6 +1827,7 @@ fn process_single_file(
             force_ocr_overrides,
             file_str,
         ),
+        local_ocr_options.as_ref(),
     )
     .map_err(|e| format!("{:#}", format_gui_error(e)))?;
 
@@ -1830,6 +1839,9 @@ fn process_single_file(
             "OCR: {}行を抽出 (モデル={}, 信頼度しきい値={})",
             ocr.total_lines, ocr.model, ocr.min_score
         ));
+    }
+    if local_ocr_options.as_ref().is_some_and(|o| o.retypeset) {
+        logs.push("OCRテキスト再描画（実験的）: 高信頼行のみ可視再描画".to_string());
     }
 
     Ok(FileSuccess {
@@ -2688,12 +2700,15 @@ mod tests {
             min_score: 0.7,
             no_split: true,
             force_ocr: true,
+            retypeset: true,
         };
         let core = opts.to_core().expect("valid OCR options");
         assert_eq!(core.engine, "pp-ocrv6");
         assert_eq!(core.model.as_deref(), Some("medium"));
         assert!((core.min_score - 0.7).abs() < 1e-12);
         assert!((core.dpi - pdfukei::ocr::DEFAULT_OCR_DPI).abs() < f32::EPSILON);
+        assert!(core.retypeset, "GUI retypeset flag must reach core");
+        assert!(core.retypeset_font.is_none());
         assert!(
             core.model_dir.is_none(),
             "GUI always uses bundled/cache models"
@@ -2727,7 +2742,15 @@ mod tests {
 
         let minimal: GuiOcrOptions = serde_json::from_str("{}").unwrap();
         assert_eq!(minimal.model, None);
+        assert!(
+            !minimal.retypeset,
+            "legacy settings must default retypeset off"
+        );
         assert!(minimal.to_core().is_ok());
+
+        let experimental: GuiOcrOptions =
+            serde_json::from_str(r#"{"engine":"orono-tiny","retypeset":true}"#).unwrap();
+        assert!(experimental.to_core().unwrap().retypeset);
     }
 
     #[test]
@@ -2902,6 +2925,10 @@ mod tests {
             (
                 PdfukeiError::OcrModel("missing --ocr-model-dir test".to_string()),
                 "OCRモデルの準備",
+            ),
+            (
+                PdfukeiError::Retypeset("boom".to_string()),
+                "OCRテキスト再描画",
             ),
             (PdfukeiError::OcrInference("boom".to_string()), "OCR処理"),
             (PdfukeiError::AiMetadata("boom".to_string()), "AIメタデータ"),
@@ -3998,6 +4025,7 @@ mod tests {
             min_score: 0.5,
             no_split: false,
             force_ocr: false,
+            retypeset: false,
         };
         // Point the model directory at a missing path so a download attempt
         // would be required if the speculative job tried to fetch models.

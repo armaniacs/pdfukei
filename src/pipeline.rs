@@ -175,8 +175,10 @@ pub fn validate_output_target(input: &Path, output: &Path, force: bool) -> Resul
 
 /// Embed OCR text + AI metadata and atomically save the document.
 ///
-/// Ordering is fixed here so CLI and GUI cannot drift: OCR text embedding
-/// happens before metadata application, and saving is the final atomic step.
+/// Ordering is fixed here so CLI and GUI cannot drift: experimental visible
+/// OCR retypesetting runs before transparent OCR text embedding, and saving is
+/// the final atomic step.
+#[allow(clippy::too_many_arguments)]
 pub fn commit_document(
     input: &Path,
     output: &Path,
@@ -185,8 +187,19 @@ pub fn commit_document(
     ocr_result: Option<&OcrDocumentResult>,
     metadata: Option<&MetadataSuggestion>,
     text_mode: TextEmbedMode,
+    ocr_options: Option<&OcrOptions>,
 ) -> Result<()> {
     if let Some(ocr) = ocr_result {
+        if let Some(options) = ocr_options.filter(|o| o.retypeset) {
+            let _summary = crate::pdf_text::apply_ocr_retypeset(
+                doc,
+                &report.output_layout,
+                &ocr.pages,
+                text_mode,
+                options.dpi,
+                options.retypeset_font.as_deref(),
+            )?;
+        }
         embed_ocr_text_layer(doc, &report.output_layout, &ocr.pages, text_mode)?;
     }
     apply_ai_metadata(doc, metadata);
@@ -268,6 +281,7 @@ mod tests {
             None,
             Some(&metadata),
             TextEmbedMode::KeepExisting,
+            None,
         )
         .unwrap();
         assert!(output.is_file());

@@ -32,6 +32,19 @@ pub const ENV_OCR_MODEL_BASE_URL: &str = "PDFUKEI_OCR_MODEL_BASE_URL";
 /// Environment variable disabling on-demand model downloads when set to `"1"` or `"true"`.
 pub const ENV_OCR_OFFLINE: &str = "PDFUKEI_OCR_OFFLINE";
 
+/// Environment variable overriding the experimental OCR retypeset font path.
+pub const ENV_RETYPESET_FONT_PATH: &str = "PDFUKEI_RETYPESET_FONT_PATH";
+
+/// Pinned OFL Japanese font used by experimental OCR visible retypesetting.
+pub const RETYPESET_FONT_FILE_NAME: &str = "BIZUDGothic-Regular.ttf";
+
+/// Pinned download URL (commit-pinned, immutable) for BIZ UDGothic Regular.
+pub const RETYPESET_FONT_URL: &str = "https://raw.githubusercontent.com/google/fonts/01ac47e0b1cddbc298334c69a5dfafb0205ffa28/ofl/bizudgothic/BIZUDGothic-Regular.ttf";
+
+/// Pinned SHA-256 digest of [`RETYPESET_FONT_URL`].
+pub const RETYPESET_FONT_SHA256: &str =
+    "709fcd41e3209fb765da750472f55ccdf925653e9fa7e1eb007cb65c8f749c75";
+
 /// Supported PP-OCRv6 Japanese-capable model size variants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OcrModelVariant {
@@ -542,6 +555,77 @@ pub(crate) fn ensure_cached_assets(
         )?;
     }
     Ok(())
+}
+
+fn require_retypeset_font_file(path: &Path, source: &str) -> Result<PathBuf> {
+    if path.is_file() {
+        Ok(path.to_path_buf())
+    } else {
+        Err(PdfukeiError::Retypeset(format!(
+            "OCR retypeset font file '{}' specified by {source} does not exist",
+            path.display()
+        )))
+    }
+}
+
+/// Resolve the experimental OCR retypeset font path: explicit flag -> env var ->
+/// SHA-256 verified OS cache (downloading on demand unless `PDFUKEI_OCR_OFFLINE`
+/// is active).
+pub(crate) fn resolve_retypeset_font_path(explicit: Option<&Path>) -> Result<PathBuf> {
+    if let Some(path) = explicit {
+        return require_retypeset_font_file(path, "--ocr-retypeset-font");
+    }
+    if let Some(env_path) = std::env::var_os(ENV_RETYPESET_FONT_PATH).filter(|v| !v.is_empty()) {
+        return require_retypeset_font_file(Path::new(&env_path), ENV_RETYPESET_FONT_PATH);
+    }
+    let cache_root = default_os_cache_dir()
+        .and_then(|p| p.parent().map(|base| base.join("fonts")))
+        .ok_or_else(|| {
+            PdfukeiError::Retypeset(
+                "Could not determine OS cache directory for the OCR retypeset font; specify --ocr-retypeset-font"
+                    .to_string(),
+            )
+        })?;
+    let target = cache_root.join(RETYPESET_FONT_FILE_NAME);
+    if target.is_file()
+        && let Ok(actual) = compute_file_sha256_hex(&target)
+        && actual.eq_ignore_ascii_case(RETYPESET_FONT_SHA256)
+    {
+        return Ok(target);
+    }
+    let offline = std::env::var(ENV_OCR_OFFLINE)
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+    if offline {
+        return Err(PdfukeiError::Retypeset(format!(
+            "Cached OCR retypeset font '{}' is missing or failed SHA-256 verification, and offline mode ({ENV_OCR_OFFLINE}) is active; specify --ocr-retypeset-font",
+            target.display()
+        )));
+    }
+    std::fs::create_dir_all(&cache_root).map_err(|e| {
+        PdfukeiError::Retypeset(format!(
+            "Failed to create OCR retypeset font cache directory '{}': {e}",
+            cache_root.display()
+        ))
+    })?;
+    let mut agent = Some(build_http_agent(Duration::from_secs(120), true));
+    ensure_cached_asset(
+        &target,
+        RETYPESET_FONT_URL,
+        RETYPESET_FONT_SHA256,
+        true,
+        &mut agent,
+        0,
+        1,
+        None,
+    )
+    .map_err(|e| {
+        PdfukeiError::Retypeset(format!(
+            "Failed to download or verify OCR retypeset font '{}': {e}",
+            target.display()
+        ))
+    })?;
+    Ok(target)
 }
 
 /// Resolve PP-OCRv6 `det` and `rec` model directories following the strict 3-tier order.
@@ -1985,5 +2069,24 @@ mod tests {
             "{err}"
         );
         assert_no_part_or_target(&bad_cache.join("eng"), &bad_cache.join("eng/a.bin"));
+    }
+
+    #[test]
+    fn retypeset_font_explicit_path_is_used_and_missing_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let font = dir.path().join("custom.ttf");
+        std::fs::write(&font, b"stub font bytes").unwrap();
+        let resolved = resolve_retypeset_font_path(Some(&font)).unwrap();
+        assert_eq!(resolved, font);
+        let missing = dir.path().join("missing.ttf");
+        let err = resolve_retypeset_font_path(Some(&missing)).unwrap_err();
+        assert!(
+            matches!(err, PdfukeiError::Retypeset(ref msg) if msg.contains("missing.ttf") && msg.contains("--ocr-retypeset-font")),
+            "unexpected error: {err}"
+        );
+        assert_eq!(RETYPESET_FONT_FILE_NAME, "BIZUDGothic-Regular.ttf");
+        assert_eq!(RETYPESET_FONT_SHA256.len(), 64);
+        assert!(RETYPESET_FONT_SHA256.chars().all(|c| c.is_ascii_hexdigit()));
+        assert!(RETYPESET_FONT_URL.contains("01ac47e0b1cddbc298334c69a5dfafb0205ffa28"));
     }
 }

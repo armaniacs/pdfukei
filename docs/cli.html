@@ -361,6 +361,16 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <td>既存テキスト層を除去して OCR 透明テキストに置き換える（未指定時は既存テキスト層を保持）</td>
 </tr>
 <tr>
+<td><code>--ocr-retypeset</code></td>
+<td>-</td>
+<td><strong>実験的（experimental）</strong>。--ocr と併用し、高信頼のOCR行だけを日本語フォントのベクター輪郭で可視再描画する。図表・写真・ルビ・低信頼行・色付き文字は元画像のまま残す。透明テキスト層と併用でき、結果は必ず確認すること</td>
+</tr>
+<tr>
+<td><code>--ocr-retypeset-font &lt;PATH&gt;</code></td>
+<td>-</td>
+<td><strong>実験的（experimental）</strong>。--ocr-retypeset 用の TTF/OTF フォントを明示指定（環境変数 PDFUKEI_RETYPESET_FONT_PATH でも指定可）。未指定時は初回のみ OFL の BIZ UDGothic Regular を固定URLからOSキャッシュへ取得し SHA-256 検証する（PDFUKEI_OCR_OFFLINE 有効時は未取得ならエラー）</td>
+</tr>
+<tr>
 <td><code>--suggest-metadata</code></td>
 <td>-</td>
 <td>AIメタデータ提案（ファイル名案・カテゴリ・要約）を出力し、実出力 PDF の XMP（dc:subject / dc:description / pdf:Keywords）と /Info（/Keywords / /Subject）にも埋め込む（--dry-run --format json の metadata オブジェクトでも確認可）</td>

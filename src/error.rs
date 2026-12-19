@@ -124,6 +124,10 @@ pub enum PdfukeiError {
     #[error("OCR model error: {0}")]
     OcrModel(String),
 
+    /// Experimental OCR visible retypesetting (font resolution/parse/drawing) failed.
+    #[error("OCR text retypesetting failed: {0}")]
+    Retypeset(String),
+
     /// On-device OCR engine initialization or page inference failed.
     #[error("OCR inference failed: {0}")]
     OcrInference(String),

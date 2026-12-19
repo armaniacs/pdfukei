@@ -128,6 +128,8 @@ pdfukei [OPTIONS] <INPUT>...
 | `--ocr-model-dir <DIR>` | (なし) | 選択中エンジンの ONNX モデル入りディレクトリを明示指定（`pp-ocrv6` は `det/` と `rec/`、`orono-tiny` は 4 ファイル（`koume_int8_light.onnx` `kibinago_v_int8.onnx` `kibinago_h_int8.onnx` `vocab.json`）を直接、または `orono-tiny/` 配下に配置。未指定時は同梱→OS標準キャッシュの順に探索し、初回はダウンロードして SHA-256 を検証） |
 | `--ocr-min-score <FLOAT>` | `0.5` | OCR テキスト行を採用する信頼度のしきい値（範囲 `0.0..=1.0`、未満は除外） |
 | `--force-ocr` | `false` | 既存テキスト層を除去して OCR 透明テキストに置き換える（未指定時は既存テキスト層を保持） |
+| `--ocr-retypeset` | `false` | **実験的（experimental）**。`--ocr` と併用し、高信頼のOCR行だけを日本語フォントのベクター輪郭で可視再描画する。図表・写真・ルビ・低信頼行・色付き文字は元画像のまま残す。既存の透明テキスト層と併用でき、結果は必ず確認すること |
+| `--ocr-retypeset-font <PATH>` | (なし) | **実験的（experimental）**。`--ocr-retypeset` 用の TTF/OTF フォントを明示指定（環境変数 `PDFUKEI_RETYPESET_FONT_PATH` でも指定可）。未指定時は初回のみ OFL の BIZ UDGothic Regular を固定URLからOSキャッシュへ取得し SHA-256 検証する（`PDFUKEI_OCR_OFFLINE` 有効時は未取得ならエラー） |
 | `--suggest-metadata` | `false` | AIメタデータ提案（ファイル名案・カテゴリ・要約）を出力し、実出力 PDF の XMP（`dc:subject` / `dc:description` / `pdf:Keywords`）と `/Info`（`/Keywords` / `/Subject`）にも埋め込む（`--dry-run --format json` の `metadata` オブジェクトでも確認可） |
 | `--apply-rename` | `false` | 出力ファイル名を提案ファイル名に変更する（入力は変更しない。要 `--suggest-metadata`） |
 | `--ai-provider <PROVIDER>` | `auto` | メタデータ生成元（`auto`: Apple Intelligence（対応環境）→ヒューリスティック / `apple` / `heuristic` / `openai-compat`）。`openai-compat` 以外は外部通信なし |
@@ -211,6 +213,7 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf
 OCR・AI機能はベータ版です。認識結果や提案内容を必ずご確認のうえご利用ください。
 
 - **透明テキスト OCR（日本語・オフライン）**: 「透明テキストOCRを埋め込む」で元画像を再圧縮せず検索・コピー可能な透明テキストを埋め込みます。既定エンジン `orono-tiny` 0.2.6（縦書き・横書き混在向け、約22MB・アプリ同梱で初回から完全オフライン、複数ページ並列 OCR 対応）に加え、`pp-ocrv6` の `medium`（約139MB）と `small`（約31MB）を初回自動取得（SHA-256検証）で選択できます。初めて OCR をオンにしたときにエンジン選択ダイアログ（orono-tiny を推奨表示）が一度だけ出て、選択は保存されます。「OCRの計測記録を送る…」から、認識テキスト・ファイル名・パスを含まない計測記録を確認・編集したうえで issue に送れます（自動送信なし）。「既存テキスト層を置き換える」で既存テキスト層の再 OCR 置換にも対応します。
+- **可視テキスト再描画（実験的／experimental）**: 「テキストを読みやすいフォントで再描画（実験的）」をオンにすると、高信頼の OCR 行だけを同じページ内で日本語フォントのベクター文字として可視再描画します。図表・写真・ルビ・低信頼行・色付き文字は元の画像のまま残し、透明テキスト層との併用で検索・コピーも維持します。初回のみ OFL の BIZ UDGothic Regular を取得して SHA-256 検証（オフライン時はキャッシュまたは `PDFUKEI_RETYPESET_FONT_PATH` のローカルフォントが必要）。CLI では `--ocr --ocr-retypeset`（フォントは `--ocr-retypeset-font`）。実験的機能のため結果を必ず確認してください。
 - **段階進捗つき AI 提案カード**: 「選択中の提案を確認」実行中はスピナーと処理ステップ（PDF 解析 → OCR モデル準備 → ページ別 OCR 進捗バー → AI 推論）を表示し、完了後にファイル名案（編集可）・**固定 12 カテゴリ**・使用プロバイダ・要約を提案カードに表示します。ファイルごとに「承認して出力名に使う」／「却下」を選べ、「提案ファイル名で出力する（元PDFは不変）」で出力名へ反映できます。
 - **XMP / `/Info` メタデータ埋め込み**: AI 提案を有効にして書き出すと、固定 12 カテゴリ（`試験・評価` / `教材・学習資料` / `契約・法務` / `会計・経理` / `公的・行政・手続き` / `業務・企画・会議` / `マニュアル・仕様書・手順書` / `論文・調査レポート` / `一般書籍` / `技術書` / `漫画・コミック` / `その他・一時保管`）を XMP `dc:subject`（`<rdf:Bag>` 先頭）・`pdf:Keywords`・`/Info` `/Keywords` へ、要約を `dc:description`・`/Info` `/Subject` へ自動埋め込みします。
 - **プロバイダ選択とヒューリスティック補正**: AI プロバイダは「自動（オンデバイス）」（macOS 26+ Apple Intelligence → 内蔵ルール自動フォールバック・通信なし）、「ルールベース」（完全オフライン）、「OpenAI互換」から選べます。既定オンの「AI提案にヒューリスティック補正を適用」により、漢数字和暦→算用数字変換や表紙年度補完も自動適用されます（オフにすることも可能）。「OpenAI互換」選択時は通信中バッジと 7 日間保存のマスク済み通信ログ（「通信ログを開く」）で通信を可視化し、API キーはメモリ専用欄または環境変数名で扱い一切保存しません。

@@ -11,6 +11,9 @@
 
 pub mod coords;
 pub mod font;
+pub mod retypeset;
+
+pub use retypeset::{RetypesetSummary, apply_ocr_retypeset};
 
 use std::collections::BTreeMap;
 

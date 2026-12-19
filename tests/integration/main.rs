@@ -13,6 +13,7 @@ mod clean_layer2;
 mod clean_mono_despeckle;
 mod clean_single_page_size;
 mod integration_test;
+mod ocr_retypeset;
 mod pdf_text_embed;
 mod redact_hidden;
 mod redact_hidden_slice2;

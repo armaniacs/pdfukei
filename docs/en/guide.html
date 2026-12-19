@@ -339,6 +339,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 
           <h3 id="ocr-layer">Transparent-text Japanese OCR (offline)</h3>
           <p>Turn on 「透明テキストOCRを埋め込む（日本語・オフライン）」 to append an invisible Japanese text layer (with <code>ToUnicode</code> CMap) to each exported page without re-encoding scan images. It supports all four page rotations, vertical and horizontal layouts, tiny ruby (furigana) filtering, and simplified-to-Japanese kanji normalization.</p>
+          <p><strong>Experimental:</strong> 「テキストを読みやすいフォントで再描画（実験的）」 redraws only high-confidence OCR lines as visible vector text on the same page. Figures, photos, ruby, low-confidence lines, and colored text stay in the original raster, and the existing transparent text layer remains searchable/copyable. The first use downloads and SHA-256-verifies the OFL BIZ UDGothic Regular font (offline use requires a cached font or an explicit local font). Review results carefully because this feature is experimental.</p>
 
           <div class="spec-table-wrap">
             <table class="spec-table">

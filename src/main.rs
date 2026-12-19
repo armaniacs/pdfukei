@@ -75,6 +75,11 @@ fn main() -> Result<()> {
     }
     let options = cli.to_split_options()?;
     let ocr_options = cli.to_ocr_options()?;
+    if cli.ocr_retypeset {
+        eprintln!(
+            "Warning: --ocr-retypeset is an experimental feature; only high-confidence OCR lines are redrawn as visible text, while figures, photos, ruby, colored text, and low-confidence lines stay as the original image. Review the output carefully."
+        );
+    }
 
     if cli.inputs.len() > 1 && cli.output.is_some() {
         return Err(pdfukei::PdfukeiError::MultipleInputsWithSingleOutput.into());
@@ -167,6 +172,7 @@ fn run_single(
         ocr_result.as_ref(),
         metadata.as_ref(),
         cli.force_ocr,
+        ocr_options,
     )?;
 
     match cli.format {
@@ -471,6 +477,7 @@ fn run_batch(
                 ocr_res.as_ref(),
                 metadata.as_ref(),
                 cli.force_ocr,
+                ocr_options,
             )?;
             Ok((report, ocr_res, metadata, output_path))
         })();
@@ -564,6 +571,7 @@ fn split_and_extract_ocr(
 
 /// Embed the OCR text layer and AI metadata (when present), then atomically
 /// save the document.
+#[allow(clippy::too_many_arguments)]
 fn embed_and_save(
     input: &Path,
     output_path: &Path,
@@ -572,6 +580,7 @@ fn embed_and_save(
     ocr_result: Option<&OcrDocumentResult>,
     metadata: Option<&MetadataSuggestion>,
     force_ocr: bool,
+    ocr_options: &OcrOptions,
 ) -> Result<()> {
     commit_document(
         input,
@@ -581,6 +590,7 @@ fn embed_and_save(
         ocr_result,
         metadata,
         TextEmbedMode::from(force_ocr),
+        Some(ocr_options),
     )
     .map_err(|e| match e {
         pdfukei::PdfukeiError::TransparentText(_) | pdfukei::PdfukeiError::Io { .. } => e,

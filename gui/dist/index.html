@@ -302,6 +302,14 @@
             <span>既存テキスト層を置き換える</span>
           </label>
 
+          <label class="checkbox-row" for="opt-ocr-retypeset" id="ocr-retypeset-row" hidden>
+            <input type="checkbox" id="opt-ocr-retypeset" />
+            <span>テキストを読みやすいフォントで再描画（<span class="beta-badge">実験的</span>）</span>
+          </label>
+          <p id="ocr-retypeset-note" class="beta-note" hidden>
+            実験的機能（experimental）: 高信頼のOCR行だけをベクター文字で再描画します。図表・写真・ルビ・低信頼行・色付き文字は元画像のまま残ります。結果を必ず確認してください。
+          </p>
+
           <div class="field-row" id="ocr-report-row" hidden>
             <button type="button" id="btn-ocr-report" class="text-action">OCRの計測記録を送る…</button>
             <p id="ocr-report-note" class="report-note" role="status" hidden></p>

@@ -183,6 +183,9 @@ const el = {
   ocrModelRow: document.getElementById("ocr-model-row"),
   optForceOcr: document.getElementById("opt-force-ocr"),
   forceOcrRow: document.getElementById("force-ocr-row"),
+  optOcrRetypeset: document.getElementById("opt-ocr-retypeset"),
+  ocrRetypesetRow: document.getElementById("ocr-retypeset-row"),
+  ocrRetypesetNote: document.getElementById("ocr-retypeset-note"),
   optSuggest: document.getElementById("opt-suggest"),
   aiSettingsBlock: document.getElementById("ai-settings-block"),
   aiProvider: document.getElementById("ai-provider"),
@@ -2048,6 +2051,7 @@ function applyAiSettingsToDom() {
   if (el.optOcrEngine) el.optOcrEngine.value = ocr.engine;
   if (el.optOcrModel) el.optOcrModel.value = ocr.model;
   if (el.optForceOcr) el.optForceOcr.checked = ocr.forceOcr === true;
+  if (el.optOcrRetypeset) el.optOcrRetypeset.checked = ocr.retypeset === true;
   if (el.optSuggest) el.optSuggest.checked = ai.suggest === true;
   if (el.aiProvider) el.aiProvider.value = ai.provider;
   if (el.aiBaseUrl) el.aiBaseUrl.value = ai.baseUrl;
@@ -2064,6 +2068,8 @@ function syncAiVisibility() {
   if (el.ocrEngineRow) el.ocrEngineRow.hidden = !ocrOn || state.ocrEngines.length <= 1;
   if (el.ocrModelRow) el.ocrModelRow.hidden = !ocrOn;
   if (el.forceOcrRow) el.forceOcrRow.hidden = !ocrOn;
+  if (el.ocrRetypesetRow) el.ocrRetypesetRow.hidden = !ocrOn;
+  if (el.ocrRetypesetNote) el.ocrRetypesetNote.hidden = !ocrOn;
   if (el.ocrReportRow) el.ocrReportRow.hidden = !ocrOn;
   if (el.aiSettingsBlock) el.aiSettingsBlock.hidden = !aiOn;
   const openai = aiOn && state.aiSettings.ai.provider === "openai-compat";
@@ -2464,6 +2470,7 @@ function wireEvents() {
           engineChosen: state.aiSettings.ocr.engineChosen === true,
           minScore: state.aiSettings.ocr.minScore,
           forceOcr: el.optForceOcr?.checked === true,
+          retypeset: el.optOcrRetypeset?.checked === true,
         },
         state.ocrEngines
       ),
@@ -2522,6 +2529,11 @@ function wireEvents() {
   });
 
   el.optForceOcr.addEventListener("change", () => {
+    readAiSettingsFromDom();
+    persistAiSettings();
+  });
+
+  el.optOcrRetypeset?.addEventListener("change", () => {
     readAiSettingsFromDom();
     persistAiSettings();
   });
