@@ -452,6 +452,11 @@ export function inputPageToOutputPage(inspection, inputPageNumber) {
   return pages.length > 0 ? pages[0].outputPageNumber : null;
 }
 
+/** Whether the figure/photo protection toggle is interactive (`whiten || darkenInk`). */
+export function isFigureProtectionControlEnabled(clean) {
+  return Boolean(clean?.whiten || clean?.darkenInk);
+}
+
 /** Map clean setting values to the equivalent non-default CLI flags. */
 export function cleanOptionsToCliArgs(clean) {
   const c = isPlainObject(clean) ? clean : {};
@@ -470,6 +475,7 @@ export function cleanOptionsToCliArgs(clean) {
   if (typeof c.inkStrength === "number" && Number.isFinite(c.inkStrength) && c.inkStrength !== 0.5) {
     args.push("--ink-strength", String(c.inkStrength));
   }
+  if (c.protectFigures === false) args.push("--no-protect-figures");
   if (c.despeckle) args.push("--despeckle");
   if (VALID_CLEAN_MODES.has(c.cleanMode) && c.cleanMode !== "auto") {
     args.push("--clean-mode", c.cleanMode);

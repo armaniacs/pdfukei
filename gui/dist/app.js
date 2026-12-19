@@ -15,6 +15,7 @@ import {
   getPageDewarpMesh,
   getPageDewarpMode,
   getPageRotation,
+  isFigureProtectionControlEnabled,
   isNoCleanPage,
   normalizeSelectedOutputPage,
   outputPagesForInputPage,
@@ -235,6 +236,8 @@ const el = {
   optCleanInkStrength: document.getElementById("opt-clean-ink-strength"),
   valCleanInkStrength: document.getElementById("val-clean-ink-strength"),
   inkStrengthRow: document.getElementById("ink-strength-row"),
+  optCleanProtectFigures: document.getElementById("opt-clean-protect-figures"),
+  protectFiguresRow: document.getElementById("protect-figures-row"),
   cleanAdvancedOptionsBadge: document.getElementById("clean-advanced-options-badge"),
   optCleanDpi: document.getElementById("opt-clean-dpi"),
   optCleanDewarp: document.getElementById("opt-clean-dewarp"),
@@ -451,6 +454,14 @@ function applyCleanOptionsToDom() {
   if (el.valCleanInkStrength) {
     el.valCleanInkStrength.textContent = Number(c.inkStrength).toFixed(2);
   }
+  const protectActive = isFigureProtectionControlEnabled(c);
+  if (el.optCleanProtectFigures) {
+    el.optCleanProtectFigures.checked = c.protectFigures !== false;
+    el.optCleanProtectFigures.disabled = !protectActive;
+  }
+  if (el.protectFiguresRow) {
+    el.protectFiguresRow.classList.toggle("disabled", !protectActive);
+  }
   if (el.optCleanDpi) el.optCleanDpi.value = String(c.cleanDpi);
   if (el.optCleanDewarp) el.optCleanDewarp.checked = c.dewarp === true;
   if (el.optCleanDewarpDepth) el.optCleanDewarpDepth.value = String(c.dewarpDepth);
@@ -467,6 +478,7 @@ function applyCleanOptionsToDom() {
       Math.abs(c.whitenStrength - DEFAULT_CLEAN_OPTIONS.whitenStrength) > 1e-6 ||
       c.darkenInk !== DEFAULT_CLEAN_OPTIONS.darkenInk ||
       Math.abs(c.inkStrength - DEFAULT_CLEAN_OPTIONS.inkStrength) > 1e-6 ||
+      c.protectFigures !== DEFAULT_CLEAN_OPTIONS.protectFigures ||
       c.despeckle !== DEFAULT_CLEAN_OPTIONS.despeckle ||
       c.cleanMode !== DEFAULT_CLEAN_OPTIONS.cleanMode ||
       Math.abs(c.cleanDpi - DEFAULT_CLEAN_OPTIONS.cleanDpi) > 1e-6 ||
@@ -486,6 +498,9 @@ function readCleanOptionsFromDom() {
     whitenStrength: Number(el.optCleanWhitenStrength?.value),
     darkenInk: el.optCleanDarkenInk?.checked === true,
     inkStrength: Number(el.optCleanInkStrength?.value),
+    protectFigures: el.optCleanProtectFigures
+      ? el.optCleanProtectFigures.checked === true
+      : DEFAULT_CLEAN_OPTIONS.protectFigures,
     despeckle: el.optCleanDespeckle?.checked === true,
     cleanMode: el.optCleanMode?.value || DEFAULT_CLEAN_OPTIONS.cleanMode,
     cleanDpi: Number(el.optCleanDpi?.value),
@@ -2004,6 +2019,7 @@ function wireEvents() {
     el.optCleanMode,
     el.optCleanDespeckle,
     el.optCleanDarkenInk,
+    el.optCleanProtectFigures,
     el.optCleanDewarp,
   ]) {
     input?.addEventListener("change", onCleanOptionChange);

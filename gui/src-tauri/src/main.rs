@@ -204,6 +204,8 @@ struct GuiCleanOptions {
     darken_ink: bool,
     #[serde(default = "default_ink_strength")]
     ink_strength: f64,
+    #[serde(default = "default_true")]
+    protect_figures: bool,
     #[serde(default)]
     despeckle: bool,
     #[serde(default = "default_clean_mode")]
@@ -218,6 +220,10 @@ struct GuiCleanOptions {
     rotate_pages: BTreeMap<usize, i64>,
     #[serde(default)]
     page_overrides: BTreeMap<usize, GuiCleanPageOverride>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_margin_mode() -> String {
@@ -251,6 +257,7 @@ impl Default for GuiCleanOptions {
             whiten_strength: default_whiten_strength(),
             darken_ink: false,
             ink_strength: default_ink_strength(),
+            protect_figures: true,
             despeckle: false,
             clean_mode: default_clean_mode(),
             clean_dpi: default_clean_dpi(),
@@ -311,7 +318,7 @@ impl GuiCleanOptions {
             whiten_strength: self.whiten_strength,
             darken_ink: self.darken_ink,
             ink_strength: self.ink_strength,
-            protect_figures: true,
+            protect_figures: self.protect_figures,
             despeckle: self.despeckle,
             mode,
             dpi: self.clean_dpi,
@@ -3533,6 +3540,32 @@ mod tests {
         let core = configured.to_core().expect("valid ink contrast options");
         assert!(core.darken_ink);
         assert!((core.ink_strength - 0.25).abs() < 1e-12);
+    }
+
+    #[test]
+    fn gui_clean_options_protect_figures_deserializes_default_true_and_overrides() {
+        let legacy: GuiCleanOptions = serde_json::from_value(serde_json::json!({
+            "darkenInk": true,
+            "inkStrength": 0.8
+        }))
+        .expect("legacy JSON without protectFigures");
+        assert!(legacy.protect_figures);
+        assert!(legacy.to_core().unwrap().protect_figures);
+
+        let enabled: GuiCleanOptions = serde_json::from_value(serde_json::json!({
+            "darkenInk": true,
+            "protectFigures": true
+        }))
+        .expect("protectFigures true");
+        assert!(enabled.to_core().unwrap().protect_figures);
+
+        let disabled: GuiCleanOptions = serde_json::from_value(serde_json::json!({
+            "darkenInk": true,
+            "protectFigures": false
+        }))
+        .expect("protectFigures false");
+        assert!(!disabled.protect_figures);
+        assert!(!disabled.to_core().unwrap().protect_figures);
     }
 
     #[test]

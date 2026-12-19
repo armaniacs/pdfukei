@@ -219,6 +219,27 @@ fn key_changes_with_darken_ink_and_ink_strength() {
 }
 
 #[test]
+fn key_changes_with_protect_figures() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("protect.pdf");
+    std::fs::write(&input, tiny_pdf_bytes()).unwrap();
+    let mut base = SplitOptions::default();
+    base.clean.darken_ink = true;
+    let base_key = SpeculativeKey::new(&input, &base, None).unwrap();
+
+    let mut off = base.clone();
+    off.clean.protect_figures = false;
+    let off_key = SpeculativeKey::new(&input, &off, None).unwrap();
+
+    assert_ne!(base_key.options_digest, off_key.options_digest);
+    assert_ne!(base_key.preview_digest, off_key.preview_digest);
+    assert_ne!(
+        base_key, off_key,
+        "stale protect_figures cache entries must not be reused"
+    );
+}
+
+#[test]
 fn key_changes_with_top_bottom_axis_order_and_overrides() {
     use pdfukei::detector::{PageOverride, SplitAxisMode, VerticalOrder};
 

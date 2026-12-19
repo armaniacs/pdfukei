@@ -50,6 +50,7 @@ test("roundtrips custom options and outputDir", () => {
         whitenStrength: 0.8,
         darkenInk: true,
         inkStrength: 0.75,
+        protectFigures: false,
         despeckle: true,
         cleanMode: "mono",
         cleanDpi: 200,
@@ -224,6 +225,7 @@ test("roundtrips clean settings through save and load", () => {
         whitenStrength: 0.25,
         darkenInk: true,
         inkStrength: 0.35,
+        protectFigures: false,
         despeckle: true,
         cleanMode: "gray",
         cleanDpi: 150,
@@ -306,6 +308,7 @@ test("migrates legacy clean JSON without darkenInk and inkStrength to safe defau
   const restored = loadSettings(storage);
   assert.equal(restored.options.clean.darkenInk, false);
   assert.equal(restored.options.clean.inkStrength, 0.5);
+  assert.equal(restored.options.clean.protectFigures, true);
   assert.equal(restored.options.clean.enabled, true);
   assert.equal(restored.options.clean.whiten, true);
   assert.equal(restored.options.clean.whitenStrength, 0.75);
@@ -324,4 +327,27 @@ test("sanitizeCleanOptions covers exactly the DEFAULT_CLEAN_OPTIONS schema keys"
     Object.keys(sanitizeOptions({})).sort(),
     Object.keys(DEFAULT_OPTIONS).sort()
   );
+});
+
+test("migrates legacy clean JSON without protectFigures to true and rejects non-booleans", () => {
+  const storage = createMemoryStorage({
+    [SETTINGS_STORAGE_KEY]: JSON.stringify({
+      version: 1,
+      options: {
+        ...DEFAULT_OPTIONS,
+        clean: {
+          enabled: false,
+          whiten: true,
+          darkenInk: true,
+        },
+      },
+      outputDir: null,
+    }),
+  });
+  const restored = loadSettings(storage);
+  assert.equal(restored.options.clean.protectFigures, true);
+  assert.equal(sanitizeCleanOptions({}).protectFigures, true);
+  assert.equal(sanitizeCleanOptions({ protectFigures: "no" }).protectFigures, true);
+  assert.equal(sanitizeCleanOptions({ protectFigures: 0 }).protectFigures, true);
+  assert.equal(sanitizeCleanOptions({ protectFigures: false }).protectFigures, false);
 });
