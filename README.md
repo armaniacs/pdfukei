@@ -103,6 +103,8 @@ pdfukei [OPTIONS] <INPUT>...
 | `--no-clean-pages <PAGES>` | (なし) | カンマ区切り 1 始まりの出力ページ番号で `--clean` 等の Form XObject 清書をスキップする（例: `1,3`） |
 | `--whiten` | `false` | オプトインの Layer 2 背景白地化（周辺減光・ノド影・グレー地色を純白へ平坦化。ページ画像を純 Rust JPEG で再エンコードし、旧画像・未到達オブジェクトは除去。単独指定時は Step 2 分割結果へ適用） |
 | `--whiten-strength <FLOAT>` | `0.5` | `--whiten` の白点引き上げの強さ（範囲 `0.0..=1.0`、大きいほど背景を純白へ寄せる） |
+| `--darken-ink` | `false` | オプトインの Layer 2 文字濃度補正（薄いスキャン文字の黒点をページごとに自動推定し、照明正規化後の輝度だけを 0 側へ引き下げる。色相は保持し、ページ画像を純 Rust JPEG で再エンコード。単独指定時は Step 2 分割結果へ適用） |
+| `--ink-strength <FLOAT>` | `0.5` | `--darken-ink` の補正の強さ（範囲 `0.0..=1.0`、`0.0` は恒等、大きいほど薄い文字を黒へ寄せる） |
 | `--clean-mode <MODE>` | `auto` | Layer 2 出力モード（`auto`: 無彩色ページはグレースケール JPEG・カラー要素を含むページは RGB JPEG / `gray`: 全ページをグレースケール JPEG / `mono`: Sauvola 局所適応二値化＋CCITT Group 4 1bit） |
 | `--clean-dpi <DPI>` | `300` | Layer 2 ラスタライズ上限 DPI（正の有限値、範囲 `72..=600`、長辺上限 4200px で過剰拡大を抑制） |
 | `--despeckle` | `false` | 300 DPI 換算で外形 3×3 px 以下の完全孤立した黒点ゴミのみを除去する保守的デスペックル（句読点・濁点・ルビは近傍に字画があるため保護） |

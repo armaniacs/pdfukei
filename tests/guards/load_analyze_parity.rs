@@ -357,3 +357,31 @@ fn layer2_redact_preview_skips_redundant_redaction_and_matches_split() {
         .expect("layer2 replacement must not turn preview text-layer summary into None");
     assert_eq!(text_layer.total_output_pages, report.output_pages);
 }
+
+/// `--ink-strength` without `--darken-ink` must not alter existing Layer 2 output bytes.
+#[test]
+fn ink_strength_without_darken_ink_keeps_whiten_output_bytes() {
+    let pdf = build_partial_image_pdf();
+    let base = SplitOptions {
+        clean: pdfukei::clean::CleanOptions {
+            whiten: true,
+            dpi: 72.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut with_ink = base.clone();
+    with_ink.clean.ink_strength = 0.9;
+
+    let output_bytes = |options: &SplitOptions| {
+        let (mut doc, _) = split_pdf_bytes(pdf.clone(), options).expect("split succeeds");
+        let mut out = Vec::new();
+        doc.save_to(&mut out).expect("serialize output");
+        out
+    };
+    assert_eq!(
+        output_bytes(&base),
+        output_bytes(&with_ink),
+        "--ink-strength without --darken-ink must keep --whiten output byte-identical"
+    );
+}

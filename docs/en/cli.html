@@ -236,6 +236,16 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <td>Whitening strength (0.0..=1.0; higher pushes the paper background toward pure white)</td>
 </tr>
 <tr>
+<td><code>--darken-ink</code></td>
+<td><code>false</code></td>
+<td>Opt-in Layer 2 ink darkening for faint scanned text (estimates a per-page black point and lowers luminance only after illumination normalization; hue is preserved and pages are re-encoded as pure-Rust JPEG; applied to Step 2 split output when used alone)</td>
+</tr>
+<tr>
+<td><code>--ink-strength &lt;FLOAT&gt;</code></td>
+<td><code>0.5</code></td>
+<td>Ink darkening strength (0.0..=1.0; 0.0 is identity and higher pushes faint ink toward black)</td>
+</tr>
+<tr>
 <td><code>--clean-mode &lt;MODE&gt;</code></td>
 <td><code>auto</code></td>
 <td>Layer 2 output mode (auto: grayscale JPEG for achromatic pages and RGB JPEG for pages with color / gray: grayscale JPEG for every page / mono: Sauvola local adaptive binarization + CCITT Group 4 1-bit)</td>

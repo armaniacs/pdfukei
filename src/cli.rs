@@ -174,6 +174,18 @@ pub struct Cli {
     #[arg(long, default_value_t = 0.5, allow_hyphen_values = true)]
     pub whiten_strength: f64,
 
+    /// Opt-in Layer 2 ink darkening for faint scanned text (re-encodes pages)
+    #[arg(long)]
+    pub darken_ink: bool,
+
+    /// Ink darkening strength in [0.0, 1.0] (0.0 is identity; higher pushes faint ink toward black)
+    #[arg(
+        long,
+        default_value_t = crate::clean::DEFAULT_INK_STRENGTH,
+        allow_hyphen_values = true
+    )]
+    pub ink_strength: f64,
+
     /// Layer 2 output mode (`auto` preserves detected color pages and grayscales, `gray` forces grayscale)
     #[arg(long, value_enum, default_value_t = CliCleanMode::Auto)]
     pub clean_mode: CliCleanMode,
@@ -498,6 +510,8 @@ impl Cli {
         }
         opts.clean.whiten = self.whiten;
         opts.clean.whiten_strength = self.whiten_strength;
+        opts.clean.darken_ink = self.darken_ink;
+        opts.clean.ink_strength = self.ink_strength;
         opts.clean.mode = self.clean_mode.into();
         opts.clean.dpi = self.clean_dpi;
         opts.clean.despeckle = self.despeckle;
@@ -1256,5 +1270,30 @@ mod tests {
             bad_cbox.to_split_options(),
             Err(PdfukeiError::InvalidContentBoxSpec(_))
         ));
+    }
+
+    #[test]
+    fn cli_parses_ink_flags_and_rejects_out_of_range_strength() {
+        let cli = Cli::parse_from(["pdfukei", "--darken-ink", "--ink-strength", "0.9", "a.pdf"]);
+        let opts = cli.to_split_options().unwrap();
+        assert!(opts.clean.darken_ink);
+        assert!((opts.clean.ink_strength - 0.9).abs() < 1e-12);
+        assert!(opts.clean.is_layer2_enabled());
+
+        let default_cli = Cli::parse_from(["pdfukei", "a.pdf"]);
+        let opts = default_cli.to_split_options().unwrap();
+        assert!(!opts.clean.darken_ink);
+        assert!((opts.clean.ink_strength - 0.5).abs() < 1e-12);
+
+        for bad in ["-0.1", "1.5", "NaN"] {
+            let invalid = Cli::parse_from(["pdfukei", "--ink-strength", bad, "a.pdf"]);
+            assert!(
+                matches!(
+                    invalid.to_split_options(),
+                    Err(PdfukeiError::InvalidInkStrength(_))
+                ),
+                "ink strength `{bad}` must be rejected"
+            );
+        }
     }
 }

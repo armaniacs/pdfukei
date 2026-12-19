@@ -39,6 +39,23 @@ const NATIVE_DPI_CAP_THRESHOLD: f64 = 150.0;
 const MAX_CLEAN_DPI: f64 = 600.0;
 /// Fraction of chromatic pixels at or above which `Auto` selects color JPEG.
 const COLOR_RATIO_THRESHOLD: f64 = 0.001;
+/// Percentile of illumination-normalized luminance used as the ink black point.
+const INK_BLACK_POINT_PERCENTILE: f64 = 1.0;
+/// Upper bound for the black point: lighter values are paper noise, not ink.
+const INK_BLACK_POINT_CAP: f64 = 160.0;
+/// Black points at or below this are already dark; the correction fades to zero.
+const INK_BLACK_POINT_FLOOR: f64 = 32.0;
+/// Black point at which the correction reaches full strength.
+const INK_BLACK_POINT_FULL: f64 = 128.0;
+/// Shadow knee above the black point; the tone curve is identity beyond it.
+const INK_KNEE_WIDTH: f64 = 48.0;
+
+/// Result of one page's ink-contrast pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct InkContrastOutcome {
+    pub black_point: u8,
+    pub applied: bool,
+}
 
 /// Apply opt-in Layer 2 background whitening/despeckle/dewarp across output pages.
 pub(crate) fn apply_layer2_whiten(
@@ -126,6 +143,8 @@ fn push_skipped_layer2_dto(
         dewarp_status: resolved.map(|d| d.status),
         dewarp_curvature: None,
         dewarp_mesh: None,
+        ink_black_point: None,
+        ink_applied: None,
     });
 }
 
@@ -145,6 +164,8 @@ fn push_pass_through_layer2_dto(
         dewarp_status: resolved.map(|d| d.status),
         dewarp_curvature: resolved.and_then(|d| d.curvature),
         dewarp_mesh: resolved.and_then(|d| d.mesh.clone()),
+        ink_black_point: None,
+        ink_applied: None,
     });
 }
 
@@ -348,6 +369,16 @@ fn apply_layer2_pages(
                 clean.whiten_strength,
             );
         }
+        let ink_outcome = if clean.darken_ink {
+            Some(darken_ink_rgb_in_place(
+                &mut rgb,
+                width as usize,
+                height as usize,
+                clean.ink_strength,
+            ))
+        } else {
+            None
+        };
         if clean.despeckle {
             despeckle_rgb_in_place(&mut rgb, width as usize, height as usize, target_dpi);
         }
@@ -389,6 +420,8 @@ fn apply_layer2_pages(
             dewarp_status,
             dewarp_curvature: resolved.and_then(|d| d.curvature),
             dewarp_mesh: resolved.and_then(|d| d.mesh.clone()),
+            ink_black_point: ink_outcome.map(|o| o.black_point),
+            ink_applied: ink_outcome.map(|o| o.applied),
         });
     }
 
@@ -768,6 +801,56 @@ pub(crate) fn soft_tone_curve(y_norm: f64, strength: f64) -> f64 {
     ((y_norm - black_point) / denom).clamp(0.0, 1.0) * 255.0
 }
 
+/// Estimate the ink black point as a low percentile of the normalized luma
+/// histogram, clamped to `INK_BLACK_POINT_CAP` so a nearly blank page cannot be
+/// crushed by treating paper noise as ink.
+pub(crate) fn estimate_ink_black_point(hist: &[u64; 256]) -> u8 {
+    let total: u64 = hist.iter().sum();
+    if total == 0 {
+        return 0;
+    }
+    let target = (((total as f64) * INK_BLACK_POINT_PERCENTILE / 100.0).ceil()).max(1.0) as u64;
+    let mut acc = 0u64;
+    for (value, &count) in hist.iter().enumerate() {
+        acc += count;
+        if acc >= target {
+            return (value as f64).min(INK_BLACK_POINT_CAP) as u8;
+        }
+    }
+    INK_BLACK_POINT_CAP as u8
+}
+
+/// Fade the correction out for pages whose ink is already dark so strokes are
+/// not thickened or crushed.
+fn ink_correction_trust(black_point: f64) -> f64 {
+    ((black_point - INK_BLACK_POINT_FLOOR) / (INK_BLACK_POINT_FULL - INK_BLACK_POINT_FLOOR))
+        .clamp(0.0, 1.0)
+}
+
+/// Ink contrast tone curve in illumination-normalized luminance space.
+///
+/// Pulls `black_point` toward 0 by `strength` (faded by [`ink_correction_trust`]),
+/// pins 0 and 255, and is identity at or above the shadow knee so midtones and
+/// paper are untouched. Monotone for every input.
+pub(crate) fn ink_tone_curve(y: f64, black_point: f64, strength: f64) -> f64 {
+    let y = y.clamp(0.0, 255.0);
+    let black_point = black_point.clamp(0.0, 255.0);
+    let amount = (strength.clamp(0.0, 1.0) * ink_correction_trust(black_point)).clamp(0.0, 1.0);
+    if amount <= 0.0 || black_point <= 0.0 {
+        return y;
+    }
+    let target_black = black_point * (1.0 - amount);
+    let knee = (black_point + INK_KNEE_WIDTH).min(255.0);
+    if y >= knee {
+        return y;
+    }
+    if y <= black_point {
+        return (y * target_black / black_point).clamp(0.0, 255.0);
+    }
+    let t = (y - black_point) / (knee - black_point).max(1e-6);
+    (target_black + t * (knee - target_black)).clamp(0.0, 255.0)
+}
+
 /// Minimum fraction of bright, low-chroma pixels required to trust the page
 /// as paper-backed. Full-bleed photos and large colorful maps fall below this
 /// threshold and are left un-whitened instead of being bleached white.
@@ -831,6 +914,71 @@ pub(crate) fn whiten_rgb_in_place(rgb: &mut [u8], width: usize, height: usize, s
             rgb[idx + 1] = clamp_u8(out_g);
             rgb[idx + 2] = clamp_u8(out_b);
         }
+    }
+}
+
+/// Apply the opt-in ink contrast curve in place.
+///
+/// Reuses the `--whiten` illumination estimate: the black point is estimated on
+/// illumination-normalized luminance, and the curve is applied in the same
+/// normalized space. Each pixel's output luminance shift is added to all three
+/// channels, so the chroma offsets (and therefore hue) are preserved while the
+/// paper is normalized toward white.
+pub(crate) fn darken_ink_rgb_in_place(
+    rgb: &mut [u8],
+    width: usize,
+    height: usize,
+    strength: f64,
+) -> InkContrastOutcome {
+    let no_op = InkContrastOutcome {
+        black_point: 0,
+        applied: false,
+    };
+    if width == 0 || height == 0 || rgb.len() < width * height * 3 {
+        return no_op;
+    }
+    let (background, w8, h8) = estimate_illumination_map(rgb, width, height);
+
+    let mut hist = [0u64; 256];
+    for y in 0..height {
+        for x in 0..width {
+            let idx = (y * width + x) * 3;
+            let luma = 0.299 * f64::from(rgb[idx])
+                + 0.587 * f64::from(rgb[idx + 1])
+                + 0.114 * f64::from(rgb[idx + 2]);
+            let bg = sample_bilinear(&background, w8, h8, x, y).max(32.0);
+            let normalized = (luma * 255.0 / bg).clamp(0.0, 255.0);
+            hist[normalized.round() as usize] += 1;
+        }
+    }
+    let black_point = estimate_ink_black_point(&hist);
+    let amount = strength.clamp(0.0, 1.0) * ink_correction_trust(f64::from(black_point));
+    if amount <= 0.0 {
+        return InkContrastOutcome {
+            black_point,
+            applied: false,
+        };
+    }
+
+    for y in 0..height {
+        for x in 0..width {
+            let idx = (y * width + x) * 3;
+            let r = f64::from(rgb[idx]);
+            let g = f64::from(rgb[idx + 1]);
+            let b = f64::from(rgb[idx + 2]);
+            let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+            let bg = sample_bilinear(&background, w8, h8, x, y).max(32.0);
+            let normalized = (luma * 255.0 / bg).clamp(0.0, 255.0);
+            let corrected = ink_tone_curve(normalized, f64::from(black_point), strength);
+            let delta = corrected - luma;
+            rgb[idx] = clamp_u8(r + delta);
+            rgb[idx + 1] = clamp_u8(g + delta);
+            rgb[idx + 2] = clamp_u8(b + delta);
+        }
+    }
+    InkContrastOutcome {
+        black_point,
+        applied: true,
     }
 }
 
@@ -1803,5 +1951,193 @@ mod tests {
             repair_large_foreground_with_iterations(&[f32::NAN, 200.0, 200.0, 200.0], 2, 2);
         assert_eq!(iterations, 0);
         assert!(out.iter().all(|v| v.is_finite()));
+    }
+
+    fn pixel_luma(rgb: &[u8], idx: usize) -> f64 {
+        0.299 * f64::from(rgb[idx])
+            + 0.587 * f64::from(rgb[idx + 1])
+            + 0.114 * f64::from(rgb[idx + 2])
+    }
+
+    fn hue_deg(r: f64, g: f64, b: f64) -> f64 {
+        let max = r.max(g).max(b);
+        let min = r.min(g).min(b);
+        let delta = max - min;
+        if delta <= 1e-9 {
+            return 0.0;
+        }
+        let h = if (max - r).abs() < 1e-9 {
+            60.0 * (((g - b) / delta) % 6.0)
+        } else if (max - g).abs() < 1e-9 {
+            60.0 * ((b - r) / delta + 2.0)
+        } else {
+            60.0 * ((r - g) / delta + 4.0)
+        };
+        (h + 360.0) % 360.0
+    }
+
+    fn hue_diff(a: f64, b: f64) -> f64 {
+        let d = (a - b).abs() % 360.0;
+        d.min(360.0 - d)
+    }
+
+    /// Background with 4px horizontal ink bars every 24 rows (thin enough for
+    /// the illumination closing to treat them as foreground).
+    fn synthetic_scan(w: usize, h: usize, bg: [u8; 3], ink: [u8; 3]) -> Vec<u8> {
+        let mut rgb = vec![0u8; w * h * 3];
+        for y in 0..h {
+            for x in 0..w {
+                let idx = (y * w + x) * 3;
+                let px = if y % 24 < 4 { ink } else { bg };
+                rgb[idx..idx + 3].copy_from_slice(&px);
+            }
+        }
+        rgb
+    }
+
+    fn ink_region_lumas(rgb: &[u8], w: usize, h: usize) -> Vec<f64> {
+        let mut out = Vec::new();
+        for y in 0..h {
+            if (1..3).contains(&(y % 24)) {
+                for x in 0..w {
+                    out.push(pixel_luma(rgb, (y * w + x) * 3));
+                }
+            }
+        }
+        out
+    }
+
+    fn background_region_lumas(rgb: &[u8], w: usize, h: usize) -> Vec<f64> {
+        let mut out = Vec::new();
+        for y in 0..h {
+            if (12..20).contains(&(y % 24)) {
+                for x in 0..w {
+                    out.push(pixel_luma(rgb, (y * w + x) * 3));
+                }
+            }
+        }
+        out
+    }
+
+    fn percentile(mut values: Vec<f64>, p: f64) -> f64 {
+        values.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let idx = ((p / 100.0) * values.len() as f64) as usize;
+        values[idx.min(values.len() - 1)]
+    }
+
+    #[test]
+    fn ink_black_point_is_low_percentile_and_capped() {
+        let mut hist = [0u64; 256];
+        hist[140] = 10;
+        hist[255] = 990;
+        assert_eq!(estimate_ink_black_point(&hist), 140);
+
+        // No ink evidence at all: the cap keeps paper noise from becoming ink.
+        let mut bright = [0u64; 256];
+        bright[255] = 1000;
+        assert_eq!(estimate_ink_black_point(&bright), INK_BLACK_POINT_CAP as u8);
+
+        assert_eq!(estimate_ink_black_point(&[0u64; 256]), 0);
+    }
+
+    #[test]
+    fn ink_tone_curve_is_identity_at_zero_strength_monotone_and_pins_endpoints() {
+        for y in [0.0, 17.0, 80.0, 140.0, 255.0] {
+            for black in [0.0, 20.0, 140.0, 255.0] {
+                assert_eq!(ink_tone_curve(y, black, 0.0), y);
+            }
+        }
+        for black in [0.0, 20.0, 64.0, 100.0, 140.0, 160.0, 200.0, 255.0] {
+            for strength in [0.0, 0.25, 0.5, 1.0] {
+                assert!(ink_tone_curve(0.0, black, strength).abs() < 1e-9);
+                assert!((ink_tone_curve(255.0, black, strength) - 255.0).abs() < 1e-9);
+                let mut prev = ink_tone_curve(0.0, black, strength);
+                for y in 1..=255 {
+                    let v = ink_tone_curve(f64::from(y), black, strength);
+                    assert!(
+                        v >= prev - 1e-9,
+                        "curve must be monotone: black={black} strength={strength} y={y}"
+                    );
+                    prev = v;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ink_tone_curve_leaves_already_dark_ink_untouched_and_scales_with_strength() {
+        for y in 0..=255 {
+            assert_eq!(ink_tone_curve(f64::from(y), 20.0, 1.0), f64::from(y));
+        }
+        let weak = ink_tone_curve(140.0, 140.0, 0.25);
+        let strong = ink_tone_curve(140.0, 140.0, 1.0);
+        assert!(strong < weak, "strong={strong} weak={weak}");
+    }
+
+    #[test]
+    fn darken_ink_lowers_thin_ink_and_normalizes_paper() {
+        let (w, h) = (240usize, 320usize);
+        let mut rgb = synthetic_scan(w, h, [245, 245, 245], [140, 140, 140]);
+        let outcome = darken_ink_rgb_in_place(&mut rgb, w, h, 1.0);
+        assert!(outcome.applied);
+        assert!(
+            (130..=160).contains(&outcome.black_point),
+            "black point {}",
+            outcome.black_point
+        );
+        let ink = percentile(ink_region_lumas(&rgb, w, h), 5.0);
+        assert!(ink <= 60.0, "ink 5th percentile {ink} must be <= 60");
+        let bg = percentile(background_region_lumas(&rgb, w, h), 50.0);
+        assert!(bg >= 250.0, "background {bg} must be >= 250");
+    }
+
+    #[test]
+    fn darken_ink_preserves_hue_and_stays_gray_for_gray_input() {
+        let (w, h) = (240usize, 320usize);
+        let mut rgb = synthetic_scan(w, h, [245, 245, 245], [205, 30, 30]);
+        let before_hue = {
+            let idx = (97 * w + 10) * 3;
+            hue_deg(
+                f64::from(rgb[idx]),
+                f64::from(rgb[idx + 1]),
+                f64::from(rgb[idx + 2]),
+            )
+        };
+        darken_ink_rgb_in_place(&mut rgb, w, h, 1.0);
+        let idx = (97 * w + 10) * 3;
+        let (r, g, b) = (
+            f64::from(rgb[idx]),
+            f64::from(rgb[idx + 1]),
+            f64::from(rgb[idx + 2]),
+        );
+        assert!(
+            hue_diff(hue_deg(r, g, b), before_hue) <= 5.0,
+            "red hue drifted: before={before_hue} after={}",
+            hue_deg(r, g, b)
+        );
+        assert!(r > g && r > b, "red must stay red: {r},{g},{b}");
+
+        let mut gray = synthetic_scan(w, h, [245, 245, 245], [140, 140, 140]);
+        darken_ink_rgb_in_place(&mut gray, w, h, 1.0);
+        for px in gray.as_chunks::<3>().0 {
+            assert_eq!(px[0], px[1], "gray input must stay gray");
+            assert_eq!(px[1], px[2], "gray input must stay gray");
+        }
+    }
+
+    #[test]
+    fn darken_ink_is_noop_for_already_dark_pages_and_zero_strength() {
+        let (w, h) = (240usize, 320usize);
+        let original = synthetic_scan(w, h, [255, 255, 255], [20, 20, 20]);
+        let mut rgb = original.clone();
+        let outcome = darken_ink_rgb_in_place(&mut rgb, w, h, 1.0);
+        assert!(!outcome.applied, "dark ink must not be corrected");
+        assert_eq!(rgb, original);
+
+        let mut thin = synthetic_scan(w, h, [245, 245, 245], [140, 140, 140]);
+        let before = thin.clone();
+        let outcome = darken_ink_rgb_in_place(&mut thin, w, h, 0.0);
+        assert!(!outcome.applied);
+        assert_eq!(thin, before, "strength 0 must be identity");
     }
 }

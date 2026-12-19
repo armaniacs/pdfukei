@@ -236,6 +236,16 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <td>白地化の強さ（0.0..=1.0。大きいほど背景を純白へ寄せる）</td>
 </tr>
 <tr>
+<td><code>--darken-ink</code></td>
+<td><code>false</code></td>
+<td>オプトインの Layer 2 文字濃度補正（薄いスキャン文字の黒点をページごとに自動推定し、照明正規化後の輝度だけを 0 側へ引き下げる。色相は保持し、ページ画像を純 Rust JPEG で再エンコード。単独指定時は Step 2 分割結果へ適用）</td>
+</tr>
+<tr>
+<td><code>--ink-strength &lt;FLOAT&gt;</code></td>
+<td><code>0.5</code></td>
+<td>文字濃度補正の強さ（0.0..=1.0。0.0 は恒等、大きいほど薄い文字を黒へ寄せる）</td>
+</tr>
+<tr>
 <td><code>--clean-mode &lt;MODE&gt;</code></td>
 <td><code>auto</code></td>
 <td>Layer 2 出力モード（auto: 無彩色はグレースケール JPEG・カラー要素ありは RGB JPEG / gray: 全ページグレースケール JPEG / mono: Sauvola 局所適応二値化＋CCITT Group 4 1bit）</td>

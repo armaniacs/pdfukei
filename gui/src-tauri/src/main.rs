@@ -248,6 +248,8 @@ impl GuiCleanOptions {
             margin_mode,
             whiten: self.whiten,
             whiten_strength: self.whiten_strength,
+            darken_ink: false,
+            ink_strength: pdfukei::clean::DEFAULT_INK_STRENGTH,
             despeckle: self.despeckle,
             mode,
             dpi: self.clean_dpi,
@@ -566,6 +568,9 @@ fn format_gui_error(err: PdfukeiError) -> String {
         PdfukeiError::Redact(msg) => format!("非表示側のデータを除去できません: {msg}"),
         PdfukeiError::InvalidWhitenStrength(v) => {
             format!("背景白地化の強さは 0.0〜1.0 の範囲で指定してください ({v})")
+        }
+        PdfukeiError::InvalidInkStrength(v) => {
+            format!("文字濃度補正の強さは 0.0〜1.0 の範囲で指定してください ({v})")
         }
         PdfukeiError::InvalidCleanDpi(v) => {
             format!("清書の解像度は 72〜600 DPI の範囲で指定してください ({v})")

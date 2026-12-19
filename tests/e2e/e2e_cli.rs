@@ -1,5 +1,8 @@
+use std::io::Write;
 use std::process::Command;
 
+use flate2::Compression;
+use flate2::write::ZlibEncoder;
 use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, Stream, dictionary};
 use pdfukei::geometry::{PdfRect, Rotation};
@@ -1409,4 +1412,271 @@ fn cli_auto_dewarp_json_overrides_pipeline_and_invalid_specs() {
         assert!(!out.status.success(), "expected failure for `{bad_spec}`");
         assert!(!bad_out.exists());
     }
+}
+
+fn zlib_compress(data: &[u8]) -> Vec<u8> {
+    let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(data).unwrap();
+    enc.finish().unwrap()
+}
+
+/// Single-page 240x320pt PDF showing one Flate RGB image: paper luma 245 with
+/// 4px horizontal ink bars (luma 140) every 24 rows.
+fn build_thin_scan_pdf() -> Vec<u8> {
+    let (w, h) = (240u32, 320u32);
+    let mut rgb = vec![0u8; (w * h * 3) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let idx = ((y * w + x) * 3) as usize;
+            let v = if y % 24 < 4 { 140u8 } else { 245u8 };
+            rgb[idx..idx + 3].copy_from_slice(&[v, v, v]);
+        }
+    }
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let mut img = Stream::new(
+        dictionary! {
+            "Type" => "XObject",
+            "Subtype" => "Image",
+            "Width" => i64::from(w),
+            "Height" => i64::from(h),
+            "ColorSpace" => "DeviceRGB",
+            "BitsPerComponent" => 8,
+            "Filter" => "FlateDecode",
+        },
+        zlib_compress(&rgb),
+    );
+    img.allows_compression = false;
+    let img_id = doc.add_object(img);
+    let ops = vec![
+        Operation::new("q", vec![]),
+        Operation::new(
+            "cm",
+            vec![
+                Object::Real(f64::from(w)),
+                0.into(),
+                0.into(),
+                Object::Real(f64::from(h)),
+                0.into(),
+                0.into(),
+            ],
+        ),
+        Operation::new("Do", vec![Object::Name(b"Im0".to_vec())]),
+        Operation::new("Q", vec![]),
+    ];
+    let content_id = doc.add_object(Stream::new(
+        dictionary! {},
+        Content { operations: ops }.encode().unwrap(),
+    ));
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), Object::Real(f64::from(w)), Object::Real(f64::from(h))],
+        "Contents" => content_id,
+        "Resources" => dictionary! {
+            "XObject" => dictionary! { "Im0" => Object::Reference(img_id) },
+        },
+    });
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(page_id)],
+            "Count" => 1,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog_id);
+    let mut out = Vec::new();
+    doc.save_to(&mut out).unwrap();
+    out
+}
+
+fn first_output_image_rgb(path: &std::path::Path) -> (u32, u32, Vec<u8>) {
+    let doc = Document::load(path).unwrap();
+    let page_id = *doc.get_pages().values().next().unwrap();
+    let page = doc.get_dictionary(page_id).unwrap();
+    let resources = match page.get(b"Resources").unwrap() {
+        Object::Reference(id) => doc.get_dictionary(*id).unwrap(),
+        Object::Dictionary(d) => d,
+        other => panic!("unexpected Resources: {other:?}"),
+    };
+    let xobjects = resources.get(b"XObject").unwrap().as_dict().unwrap();
+    let image_ref = xobjects
+        .iter()
+        .find_map(|(_, v)| v.as_reference().ok())
+        .unwrap();
+    let stream = doc.get_object(image_ref).unwrap().as_stream().unwrap();
+    let img = image::load_from_memory(&stream.content).unwrap();
+    let rgb = img.to_rgb8();
+    (rgb.width(), rgb.height(), rgb.into_raw())
+}
+
+fn region_luma_percentile(rgb: &[u8], w: u32, h: u32, rows: std::ops::Range<u32>, p: f64) -> f64 {
+    let mut values = Vec::new();
+    for y in 0..h {
+        if rows.contains(&(y % 24)) {
+            for x in 0..w {
+                let idx = ((y * w + x) * 3) as usize;
+                values.push(
+                    0.299 * f64::from(rgb[idx])
+                        + 0.587 * f64::from(rgb[idx + 1])
+                        + 0.114 * f64::from(rgb[idx + 2]),
+                );
+            }
+        }
+    }
+    values.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let idx = ((p / 100.0) * values.len() as f64) as usize;
+    values[idx.min(values.len() - 1)]
+}
+
+#[test]
+fn e2e_cli_darken_ink_improves_thin_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("thin.pdf");
+    std::fs::write(&input, build_thin_scan_pdf()).unwrap();
+    let output = dir.path().join("thin_out.pdf");
+
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--darken-ink",
+            "--ink-strength",
+            "1.0",
+            "--clean-dpi",
+            "72",
+            "-o",
+            output.to_str().unwrap(),
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei binary");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let (w, h, rgb) = first_output_image_rgb(&output);
+    let ink = region_luma_percentile(&rgb, w, h, 1..3, 5.0);
+    assert!(ink <= 60.0, "ink 5th percentile {ink} must be <= 60");
+    let bg = region_luma_percentile(&rgb, w, h, 12..20, 50.0);
+    assert!(bg >= 250.0, "background {bg} must be >= 250");
+}
+
+#[test]
+fn e2e_cli_darken_ink_dry_run_json_reports_black_point() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("thin.pdf");
+    std::fs::write(&input, build_thin_scan_pdf()).unwrap();
+
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--darken-ink",
+            "--dry-run",
+            "--format",
+            "json",
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei binary");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let page = &v["clean"]["pages"][0];
+    let black_point = page["ink_black_point"].as_u64().expect("ink_black_point");
+    assert!(black_point <= 255, "black point {black_point}");
+    assert!(
+        page["ink_applied"].is_boolean(),
+        "ink_applied must be a bool"
+    );
+    for key in [
+        "output_page_number",
+        "source_input_page",
+        "skew_deg",
+        "detected_color_space",
+        "effective_clean_mode",
+        "skipped_reason",
+    ] {
+        assert!(
+            page.get(key).is_some(),
+            "existing key `{key}` must stay: {page}"
+        );
+    }
+
+    // Without --darken-ink the new keys are absent (existing JSON contract unchanged).
+    let bare = Command::new(pdfukei_bin())
+        .args([
+            "--whiten",
+            "--dry-run",
+            "--format",
+            "json",
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei binary");
+    assert!(bare.status.success());
+    let v: serde_json::Value = serde_json::from_slice(&bare.stdout).unwrap();
+    assert!(v["clean"]["pages"][0].get("ink_black_point").is_none());
+    assert!(v["clean"]["pages"][0].get("ink_applied").is_none());
+}
+
+#[test]
+fn e2e_cli_ink_strength_out_of_range_fails_without_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("thin.pdf");
+    std::fs::write(&input, build_thin_scan_pdf()).unwrap();
+
+    for (idx, bad) in ["-0.1", "1.5", "NaN"].iter().enumerate() {
+        let output = dir.path().join(format!("bad_ink_{idx}.pdf"));
+        let out = Command::new(pdfukei_bin())
+            .args([
+                "--darken-ink",
+                "--ink-strength",
+                bad,
+                "-o",
+                output.to_str().unwrap(),
+                input.to_str().unwrap(),
+            ])
+            .output()
+            .expect("run pdfukei binary");
+        assert!(!out.status.success(), "ink strength `{bad}` must fail");
+        assert!(!output.exists(), "`{bad}` must not create an output file");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("ink-strength"),
+            "stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[test]
+fn e2e_cli_ink_options_without_darken_ink_leave_output_bytes_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("thin.pdf");
+    std::fs::write(&input, build_thin_scan_pdf()).unwrap();
+    let run = |extra: &[&str], name: &str| -> Vec<u8> {
+        let output = dir.path().join(name);
+        let out = Command::new(pdfukei_bin())
+            .args(["--whiten", "--clean-dpi", "72"])
+            .args(extra)
+            .args(["-o", output.to_str().unwrap(), input.to_str().unwrap()])
+            .output()
+            .expect("run pdfukei binary");
+        assert!(
+            out.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        std::fs::read(&output).unwrap()
+    };
+    let base = run(&[], "base.pdf");
+    let with_strength = run(&["--ink-strength", "0.9"], "strength.pdf");
+    assert_eq!(
+        base, with_strength,
+        "--ink-strength without --darken-ink must not change output bytes"
+    );
 }
