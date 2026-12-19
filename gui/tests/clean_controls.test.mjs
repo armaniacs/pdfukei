@@ -12,6 +12,8 @@ import {
   dragContentBoxEdge,
   getCleanModePage,
   getContentBox,
+  getPageDewarpMesh,
+  getPageDewarpMode,
   getPageRotation,
   inputPageToOutputPage,
   isNoCleanPage,
@@ -21,13 +23,18 @@ import {
   pruneCleanState,
   removeFileCleanState,
   resetContentBox,
+  resetPageDewarp,
   rotatePage,
   setCleanModePage,
   setContentBox,
   setNoCleanPage,
+  setPageDewarpMesh,
+  setPageDewarpMode,
   setPageRotation,
   toCleanBackendPayload,
 } from "../dist/clean_controls.js";
+
+import { createDewarpMesh } from "../dist/dewarp_mesh.js";
 
 const FILE = "/tmp/exam.pdf";
 
@@ -187,11 +194,15 @@ test("split output pages keep independent overrides and prune the second half", 
     contentBox: [0.1, 0.1, 0.9, 0.9],
     noClean: false,
     mode: "gray",
+    dewarpMode: null,
+    dewarpMesh: null,
   });
   assert.deepEqual(payload.pageOverrides[2], {
     contentBox: [0.2, 0.2, 0.8, 0.8],
     noClean: true,
     mode: "off",
+    dewarpMode: null,
+    dewarpMesh: null,
   });
 
   const pruned = pruneCleanState(state, FILE, { inputPages: 1, outputPages: 1 });
@@ -214,9 +225,27 @@ test("clean overrides serialize to backend payload and equivalent CLI flags", ()
   const payload = toCleanBackendPayload(state, FILE);
   assert.deepEqual(payload.rotatePages, { 1: 90, 3: 270 });
   assert.deepEqual(payload.pageOverrides, {
-    2: { contentBox: [0.1, 0.2, 0.9, 0.8], noClean: false, mode: "auto" },
-    4: { contentBox: null, noClean: false, mode: "off" },
-    5: { contentBox: null, noClean: true, mode: null },
+    2: {
+      contentBox: [0.1, 0.2, 0.9, 0.8],
+      noClean: false,
+      mode: "auto",
+      dewarpMode: null,
+      dewarpMesh: null,
+    },
+    4: {
+      contentBox: null,
+      noClean: false,
+      mode: "off",
+      dewarpMode: null,
+      dewarpMesh: null,
+    },
+    5: {
+      contentBox: null,
+      noClean: true,
+      mode: null,
+      dewarpMode: null,
+      dewarpMesh: null,
+    },
   });
 
   const flags = cleanOverridesToCliArgs(state, FILE);
@@ -276,4 +305,57 @@ test("clean overrides serialize to backend payload and equivalent CLI flags", ()
   const copy = cloneCleanState(state);
   copy.contentBoxes[FILE][2].x0 = 0.99;
   assert.equal(getContentBox(state, FILE, 2).x0, 0.1);
+});
+
+test("dewarp page mode and manual mesh stay exclusive, serialize, and prune", () => {
+  let state = createCleanState();
+  const mesh = createDewarpMesh(2.5);
+  state = setPageDewarpMode(state, FILE, 1, "auto");
+  state = setPageDewarpMode(state, FILE, 2, "off");
+  state = setPageDewarpMesh(state, FILE, 3, mesh);
+  assert.equal(getPageDewarpMode(state, FILE, 1), "auto");
+  assert.equal(getPageDewarpMode(state, FILE, 3), "");
+  assert.equal(getPageDewarpMesh(state, FILE, 3).depth, 2.5);
+  assert.equal(getPageDewarpMesh(state, FILE, 1), null);
+
+  // Mode and mesh are mutually exclusive per output page.
+  state = setPageDewarpMesh(state, FILE, 1, mesh);
+  assert.equal(getPageDewarpMode(state, FILE, 1), "");
+  assert.ok(getPageDewarpMesh(state, FILE, 1));
+  state = setPageDewarpMode(state, FILE, 1, "off");
+  assert.equal(getPageDewarpMesh(state, FILE, 1), null);
+
+  const payload = toCleanBackendPayload(state, FILE);
+  assert.equal(payload.pageOverrides[1].dewarpMode, "off");
+  assert.equal(payload.pageOverrides[2].dewarpMode, "off");
+  assert.equal(payload.pageOverrides[3].dewarpMesh.depthPerception, 2.5);
+  assert.deepEqual(payload.pageOverrides[3].dewarpMesh.topPts, mesh.top);
+
+  const flags = cleanOverridesToCliArgs(state, FILE);
+  assert.equal(flags[flags.indexOf("--dewarp-pages") + 1], "1:off,2:off");
+  assert.equal(
+    flags[flags.indexOf("--dewarp-mesh") + 1],
+    "3:0,0,0.5,0,1,0|0,1,0.5,1,1,1|2.5"
+  );
+  assert.deepEqual(cleanOptionsToCliArgs({ dewarp: true, dewarpDepth: 3.5 }), [
+    "--dewarp",
+    "--dewarp-depth",
+    "3.5",
+  ]);
+  assert.deepEqual(cleanOptionsToCliArgs({ dewarp: true, dewarpDepth: 2.0 }), ["--dewarp"]);
+
+  const pruned = pruneCleanState(state, FILE, { inputPages: 1, outputPages: 2 });
+  assert.equal(getPageDewarpMode(pruned, FILE, 1), "off");
+  assert.equal(getPageDewarpMesh(pruned, FILE, 3), null);
+  assert.equal(removeFileCleanState(pruned, FILE).dewarpMeshes[FILE], undefined);
+
+  // Deep clone keeps nested mesh arrays independent.
+  const copy = cloneCleanState(state);
+  copy.dewarpMeshes[FILE][3].top[1][0] = 0.9;
+  assert.equal(getPageDewarpMesh(state, FILE, 3).top[1][0], 0.5);
+
+  // Reset clears both maps for one page.
+  const reset = resetPageDewarp(state, FILE, 3);
+  assert.equal(getPageDewarpMesh(reset, FILE, 3), null);
+  assert.throws(() => setPageDewarpMesh(state, FILE, 0, mesh), RangeError);
 });

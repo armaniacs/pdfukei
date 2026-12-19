@@ -56,3 +56,20 @@ test("backend wires Tauri state, join on run, cache-backed After preview, and ca
     assert.ok(backendRs.includes(command), `invoke_handler must register ${command}`);
   }
 });
+
+test("dewarp mesh edits redraw at 60fps and only reschedule IPC on pointerup", () => {
+  const start = appJs.indexOf('el.dewarpHandles?.addEventListener("pointerdown"');
+  assert.ok(start >= 0, "dewarp handle drag handler must exist");
+  const end = appJs.indexOf('window.addEventListener("pointerup", onUp);', start);
+  assert.ok(end > start, "drag handler must register a pointerup listener");
+  const dragBlock = appJs.slice(start, end);
+  assert.match(dragBlock, /requestAnimationFrame\(/, "pointermove redraws via rAF");
+  assert.match(dragBlock, /drawDewarpOverlay\(/, "pointermove only redraws the SVG grid");
+  assert.doesNotMatch(dragBlock, /invoke\(/, "no IPC during pointermove");
+  assert.match(dragBlock, /setPageDewarpMesh\(/, "pointerup commits the draft mesh");
+  assert.match(dragBlock, /refreshAfterCleanOverride\(\)/, "pointerup reschedules once");
+  // Dewarp state flows into the speculative fingerprint payload.
+  assert.match(appJs, /cleanOverrides: toCleanBackendPayload\(state\.cleanControls, item\.path\)/);
+  assert.match(backendRs, /fn estimate_dewarp_mesh\(/);
+  assert.ok(backendRs.includes("estimate_dewarp_mesh,"), "invoke_handler registers estimate_dewarp_mesh");
+});

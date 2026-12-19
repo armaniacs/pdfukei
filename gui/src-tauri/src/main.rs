@@ -14,7 +14,8 @@ use pdfukei::ai::openai_compat::{
 };
 use pdfukei::ai::{AiProvider, MetadataSuggestion, OpenAiCompatRequest, SuggestionRequest};
 use pdfukei::clean::{
-    CleanMode, CleanOptions, MarginMode, NormalizedRect, PageCleanModeOverride, PageCleanOverride,
+    CleanMode, CleanOptions, DewarpMesh, MarginMode, NormalizedRect, PageCleanModeOverride,
+    PageCleanOverride, PageDewarpOverride,
 };
 use pdfukei::cli::{
     build_split_options, ensure_writable_output, file_name_of, find_duplicate_input,
@@ -31,7 +32,8 @@ use pdfukei::pipeline::{
     resolve_rename_decision, suggest_metadata_for_pages,
 };
 use pdfukei::preview::{
-    InspectResponseDto, inspect_pdf_file_with_text_layer, render_page_preview_png,
+    InspectResponseDto, estimate_cleaned_page_dewarp, inspect_pdf_file_with_text_layer,
+    render_page_preview_png,
 };
 use pdfukei::speculative::{
     ScheduleOutcome, SpeculativeKey, SpeculativeManager, SpeculativeResult, SpeculativeStatus,
@@ -95,8 +97,37 @@ struct OpenIssueResult {
     reason: Option<String>,
 }
 
+/// Manual dewarp mesh sent from the GUI (`--dewarp-mesh` equivalent).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GuiDewarpMesh {
+    #[serde(default)]
+    top_pts: Vec<[f64; 2]>,
+    #[serde(default)]
+    bottom_pts: Vec<[f64; 2]>,
+    #[serde(default = "default_dewarp_depth")]
+    depth_perception: f64,
+}
+
+fn default_dewarp_depth() -> f64 {
+    pdfukei::clean::DEFAULT_DEWARP_DEPTH
+}
+
+impl GuiDewarpMesh {
+    fn to_core(&self) -> Result<DewarpMesh, String> {
+        let mesh = DewarpMesh {
+            top_pts: self.top_pts.clone(),
+            bottom_pts: self.bottom_pts.clone(),
+            depth_perception: self.depth_perception,
+        };
+        mesh.validate().map_err(format_gui_error)?;
+        Ok(mesh)
+    }
+}
+
 /// Per-output-page clean override sent from the GUI (`--content-box`,
-/// `--no-clean-pages`, `--clean-mode-pages` equivalents).
+/// `--no-clean-pages`, `--clean-mode-pages`, `--dewarp-pages`, and
+/// `--dewarp-mesh` equivalents).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GuiCleanPageOverride {
@@ -106,6 +137,10 @@ struct GuiCleanPageOverride {
     no_clean: bool,
     #[serde(default)]
     mode: Option<String>,
+    #[serde(default)]
+    dewarp_mode: Option<String>,
+    #[serde(default)]
+    dewarp_mesh: Option<GuiDewarpMesh>,
 }
 
 impl GuiCleanPageOverride {
@@ -129,12 +164,22 @@ impl GuiCleanPageOverride {
             }
             _ => None,
         };
+        let dewarp_mode = match self.dewarp_mode.as_deref().map(str::trim) {
+            Some(s) if !s.is_empty() => {
+                Some(PageDewarpOverride::from_str(s).map_err(format_gui_error)?)
+            }
+            _ => None,
+        };
+        let dewarp_mesh = match &self.dewarp_mesh {
+            Some(mesh) => Some(mesh.to_core()?),
+            None => None,
+        };
         Ok(PageCleanOverride {
             content_box,
             no_clean: self.no_clean,
             mode,
-            dewarp_mesh: None,
-            dewarp_mode: None,
+            dewarp_mesh,
+            dewarp_mode,
         })
     }
 }
@@ -161,6 +206,10 @@ struct GuiCleanOptions {
     clean_mode: String,
     #[serde(default = "default_clean_dpi")]
     clean_dpi: f32,
+    #[serde(default)]
+    dewarp: bool,
+    #[serde(default = "default_dewarp_depth")]
+    dewarp_depth: f64,
     #[serde(default)]
     rotate_pages: BTreeMap<usize, i64>,
     #[serde(default)]
@@ -195,6 +244,8 @@ impl Default for GuiCleanOptions {
             despeckle: false,
             clean_mode: default_clean_mode(),
             clean_dpi: default_clean_dpi(),
+            dewarp: false,
+            dewarp_depth: default_dewarp_depth(),
             rotate_pages: BTreeMap::new(),
             page_overrides: BTreeMap::new(),
         }
@@ -251,8 +302,8 @@ impl GuiCleanOptions {
             despeckle: self.despeckle,
             mode,
             dpi: self.clean_dpi,
-            dewarp: false,
-            dewarp_depth: pdfukei::clean::DEFAULT_DEWARP_DEPTH,
+            dewarp: self.dewarp,
+            dewarp_depth: self.dewarp_depth,
             rotate_pages,
             page_overrides,
         };
@@ -286,6 +337,12 @@ impl GuiCleanFileOverrides {
             }
             if core.mode.is_some() {
                 entry.mode = core.mode;
+            }
+            if core.dewarp_mode.is_some() {
+                entry.dewarp_mode = core.dewarp_mode;
+            }
+            if core.dewarp_mesh.is_some() {
+                entry.dewarp_mesh = core.dewarp_mesh;
             }
         }
         clean.validate().map_err(format_gui_error)?;
@@ -1021,6 +1078,69 @@ async fn render_cleaned_page_preview(
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))?
+}
+
+/// One-page dewarp mesh/curvature estimate for the GUI mesh editor.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DewarpMeshOut {
+    top_pts: Vec<[f64; 2]>,
+    bottom_pts: Vec<[f64; 2]>,
+    depth_perception: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DewarpEstimateResponse {
+    status: pdfukei::clean::DewarpStatus,
+    curvature: Option<f64>,
+    mesh: Option<DewarpMeshOut>,
+}
+
+#[tauri::command]
+async fn estimate_dewarp_mesh(
+    path: String,
+    output_page_number: usize,
+    options: GuiSplitOptions,
+    page_overrides: Option<BTreeMap<usize, String>>,
+    clean_overrides: Option<GuiCleanFileOverrides>,
+) -> Result<DewarpEstimateResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        estimate_dewarp_mesh_impl(
+            path,
+            output_page_number,
+            options,
+            page_overrides,
+            clean_overrides,
+        )
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+fn estimate_dewarp_mesh_impl(
+    path: String,
+    output_page_number: usize,
+    options: GuiSplitOptions,
+    page_overrides: Option<BTreeMap<usize, String>>,
+    clean_overrides: Option<GuiCleanFileOverrides>,
+) -> Result<DewarpEstimateResponse, String> {
+    let overrides = parse_page_overrides(page_overrides)?;
+    let mut core_opts = options.to_core(overrides)?;
+    if let Some(clean_overrides) = clean_overrides {
+        clean_overrides.apply_to(&mut core_opts.clean)?;
+    }
+    let info = estimate_cleaned_page_dewarp(Path::new(&path), output_page_number, &core_opts)
+        .map_err(|e| format!("{:#}", format_gui_error(e)))?;
+    Ok(DewarpEstimateResponse {
+        status: info.status,
+        curvature: info.curvature,
+        mesh: info.mesh.map(|mesh| DewarpMeshOut {
+            top_pts: mesh.top_pts,
+            bottom_pts: mesh.bottom_pts,
+            depth_perception: mesh.depth_perception,
+        }),
+    })
 }
 
 /// Reject duplicate batch inputs with the same identity rule as the CLI
@@ -1953,6 +2073,7 @@ fn main() {
             inspect_pdf_file,
             render_page_preview,
             render_cleaned_page_preview,
+            estimate_dewarp_mesh,
             schedule_speculative_job,
             get_speculative_status,
             cancel_speculative_job,
@@ -3126,12 +3247,20 @@ mod tests {
             "despeckle": true,
             "cleanMode": "mono",
             "cleanDpi": 200,
+            "dewarp": true,
+            "dewarpDepth": 3.0,
             "rotatePages": { "1": 90, "3": -90 },
             "pageOverrides": {
                 "2": {
                     "contentBox": [0.1, 0.2, 0.9, 0.8],
                     "noClean": false,
-                    "mode": "off"
+                    "mode": "off",
+                    "dewarpMode": "auto",
+                    "dewarpMesh": {
+                        "topPts": [[0.0, 0.01], [1.0, 0.0]],
+                        "bottomPts": [[0.0, 0.99], [1.0, 1.0]],
+                        "depthPerception": 2.5
+                    }
                 }
             }
         }))
@@ -3144,6 +3273,8 @@ mod tests {
         assert!((core.whiten_strength - 0.7).abs() < 1e-12);
         assert_eq!(core.mode, CleanMode::Mono);
         assert_eq!(core.dpi, 200.0);
+        assert!(core.dewarp);
+        assert!((core.dewarp_depth - 3.0).abs() < 1e-12);
         assert_eq!(core.rotate_pages.get(&1), Some(&Rotation::Deg90));
         assert_eq!(core.rotate_pages.get(&3), Some(&Rotation::Deg270));
         let ov = core.page_overrides.get(&2).expect("page 2 override");
@@ -3158,6 +3289,10 @@ mod tests {
         );
         assert!(!ov.no_clean);
         assert_eq!(ov.mode, Some(PageCleanModeOverride::Off));
+        assert_eq!(ov.dewarp_mode, Some(PageDewarpOverride::Auto));
+        let mesh = ov.dewarp_mesh.as_ref().expect("manual mesh");
+        assert_eq!(mesh.top_pts.len(), 2);
+        assert!((mesh.depth_perception - 2.5).abs() < 1e-12);
     }
 
     #[test]
@@ -3207,15 +3342,55 @@ mod tests {
                 content_box: Some([0.8, 0.1, 0.2, 0.9]),
                 no_clean: false,
                 mode: None,
+                ..Default::default()
             },
         );
         assert!(bad_box.to_core().is_err());
 
-        let mut zero_page = base;
+        // Dewarp-specific validation: depth range, mode enum, and mesh bounds.
+        for bad in [
+            GuiCleanOptions {
+                dewarp_depth: 0.1,
+                ..base.clone()
+            },
+            GuiCleanOptions {
+                dewarp_depth: 6.0,
+                ..base.clone()
+            },
+            GuiCleanOptions {
+                dewarp_depth: f64::NAN,
+                ..base.clone()
+            },
+        ] {
+            assert!(bad.to_core().is_err());
+        }
+        let mut bad_dewarp_mode = base.clone();
+        bad_dewarp_mode.page_overrides.insert(
+            1,
+            GuiCleanPageOverride {
+                dewarp_mode: Some("manual".to_string()),
+                ..Default::default()
+            },
+        );
+        assert!(bad_dewarp_mode.to_core().is_err());
+        let mut zero_page = base.clone();
         zero_page
             .page_overrides
             .insert(0, GuiCleanPageOverride::default());
         assert!(zero_page.to_core().is_err());
+        let mut bad_mesh = base;
+        bad_mesh.page_overrides.insert(
+            1,
+            GuiCleanPageOverride {
+                dewarp_mesh: Some(GuiDewarpMesh {
+                    top_pts: vec![[0.0, 0.9], [1.0, 0.9]],
+                    bottom_pts: vec![[0.0, 0.1], [1.0, 0.1]],
+                    depth_perception: 2.0,
+                }),
+                ..Default::default()
+            },
+        );
+        assert!(bad_mesh.to_core().is_err());
     }
 
     #[test]
@@ -3225,7 +3400,15 @@ mod tests {
             "rotatePages": { "2": 90 },
             "pageOverrides": {
                 "1": { "noClean": true, "mode": "mono" },
-                "3": { "contentBox": [0.05, 0.05, 0.95, 0.95] }
+                "3": { "contentBox": [0.05, 0.05, 0.95, 0.95] },
+                "4": {
+                    "dewarpMode": "off",
+                    "dewarpMesh": {
+                        "topPts": [[0.0, 0.02], [1.0, 0.01]],
+                        "bottomPts": [[0.0, 0.98], [1.0, 0.99]],
+                        "depthPerception": 3.0
+                    }
+                }
             }
         }))
         .unwrap();
@@ -3236,6 +3419,9 @@ mod tests {
         assert_eq!(p1.mode, Some(PageCleanModeOverride::Mono));
         let p3 = core.page_overrides.get(&3).unwrap();
         assert!(p3.content_box.is_some());
+        let p4 = core.page_overrides.get(&4).unwrap();
+        assert_eq!(p4.dewarp_mode, Some(PageDewarpOverride::Off));
+        assert!((p4.dewarp_mesh.as_ref().unwrap().depth_perception - 3.0).abs() < 1e-12);
 
         let invalid: GuiCleanFileOverrides = serde_json::from_value(serde_json::json!({
             "rotatePages": { "1": 30 }
@@ -3302,6 +3488,69 @@ mod tests {
         let preview2 =
             pdfukei::preview::render_cleaned_page_preview_png(&input, 2, &core, 320.0).unwrap();
         assert!(preview2.png_bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+    }
+
+    #[test]
+    fn estimate_dewarp_mesh_ipc_returns_auto_and_manual_meshes_and_preview_dewarps() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("dewarp.pdf");
+        write_inspect_parity_pdf(&input, false);
+        let path = input.to_string_lossy().to_string();
+        let options = GuiSplitOptions {
+            clean: GuiCleanOptions {
+                dewarp: true,
+                clean_dpi: 72.0,
+                ..GuiCleanOptions::default()
+            },
+            ..default_gui_options()
+        };
+
+        // Auto estimate always returns a mesh (flat pages keep the identity-ish curve).
+        let estimate =
+            estimate_dewarp_mesh_impl(path.clone(), 1, options.clone(), None, None).unwrap();
+        let auto_mesh = estimate.mesh.expect("auto estimate returns a mesh");
+        assert!((0.5..=5.0).contains(&auto_mesh.depth_perception));
+
+        // Manual mesh override is returned verbatim (and wins over auto).
+        let manual = GuiDewarpMesh {
+            top_pts: vec![[0.0, 0.02], [0.5, 0.0], [1.0, 0.01]],
+            bottom_pts: vec![[0.0, 0.98], [0.5, 1.0], [1.0, 0.99]],
+            depth_perception: 2.5,
+        };
+        let clean_overrides = GuiCleanFileOverrides {
+            page_overrides: BTreeMap::from([(
+                1,
+                GuiCleanPageOverride {
+                    dewarp_mesh: Some(manual.clone()),
+                    ..Default::default()
+                },
+            )]),
+            ..Default::default()
+        };
+        let manual_estimate = estimate_dewarp_mesh_impl(
+            path.clone(),
+            1,
+            options.clone(),
+            None,
+            Some(clean_overrides.clone()),
+        )
+        .unwrap();
+        let manual_mesh = manual_estimate.mesh.expect("manual mesh");
+        assert!((manual_mesh.depth_perception - 2.5).abs() < 1e-12);
+
+        // After preview applies the dewarp and differs from the plain cleaned preview.
+        let mut core = options.to_core(BTreeMap::new()).unwrap();
+        let plain =
+            pdfukei::preview::render_cleaned_page_preview_png(&input, 1, &core, 320.0).unwrap();
+        clean_overrides.apply_to(&mut core.clean).unwrap();
+        let dearped =
+            pdfukei::preview::render_cleaned_page_preview_png(&input, 1, &core, 320.0).unwrap();
+        assert!(dearped.png_bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+        assert_ne!(plain.png_bytes, dearped.png_bytes);
+
+        // Out-of-range output pages surface as GUI Japanese errors.
+        let err = estimate_dewarp_mesh_impl(path, 99, options, None, None).unwrap_err();
+        assert!(!err.contains("--"), "no CLI terms in GUI errors: {err}");
     }
 
     #[test]
