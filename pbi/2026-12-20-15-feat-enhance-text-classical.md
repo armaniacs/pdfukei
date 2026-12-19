@@ -1,67 +1,76 @@
 # PBI: ぼやけた文字中心スキャンの古典的・決定論的可読化（`--enhance-text` / `--enhance-strength`）
 
 ## ユーザーストーリー
-ぼやけた文字中心のスキャン PDF を閲覧・印刷・OCR 前処理に使いたい利用者として、軽いピンボケ・薄い印字・低コントラストを、CPU 負荷の小さい決定論的な処理で読みやすくしたい、なぜなら重い AI や外部サービスを使わず、オフライン・短時間で、かつ字形を捏造せずに文字を確認できるようにしたいから
+ぼやけた文字中心のスキャン PDF を閲覧・印刷（および PBI-18 で `orono-tiny` OCR 非悪化が確認できた場合は OCR 前処理）に使いたい利用者として、軽いピンボケ・薄い印字・低コントラストを、CPU 負荷の小さい決定論的な処理で読みやすくしたい、なぜなら重い AI や外部サービスを使わず、オフライン・短時間で、かつ字形を捏造せずに文字を確認できるようにしたいから
 
 ## 優先度
-- 順位: ぼやけスキャン可読化 3系統のうち最優先（最初に実装する主役PBI）
-- RICE スコア: 3.8（Reach=9 / Impact=2.0 / Confidence=0.85 / Effort=4）
-- 根拠: 文字中心スキャンの閲覧・印刷・OCR 前処理に広く効く一方、学習モデルに比べて軽量・高速・オフライン・説明可能・字形ハルシネーションなしで導入リスクが低い。照明補正・暗側 USM・Sauvola は既にあるため、残る「ぼけ・淡い局所コントラスト・エッジの鈍り」を新しい決定論的パスで補う。詳細設計は [docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md](../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md)。
+- 順位: ぼやけスキャン可読化 3 系統のうち 1 番目（主役実装。**PR #116（PBI-11）マージおよび先行スパイク PBI-18 完了後**に着手）
+- RICE スコア: 3.8（Reach=9 / Impact=2.0 / Confidence=0.85 / Effort=4.0）
+- 根拠: 文字中心スキャンの閲覧・印刷に広く効く一方、学習モデルに比べて軽量・高速・オフライン・説明可能・字形ハルシネーションなしで導入リスクが低い。初稿 A2 に見つかった 3 つの数理的欠陥は先行スパイク [PBI-18](2026-12-20-18-feat-enhance-text-classical-spike.md) で解消してから実装する。台帳は [2026-12-20-00-backlog-blurry-scan-readability.md](2026-12-20-00-backlog-blurry-scan-readability.md)、詳細設計は [docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md](../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md)。
 
 ## ビジネス価値
-- 軽いぼけ・薄い印字のスキャンで、文字のエッジと局所コントラストが立ち、紙地を明るくせず（白ハローなし）読みやすくなる
-- 紙地・写真・薄灰色図版・高輝度黄色・小さなカラー凡例・ルビ/句読点・「口」「田」の内側を壊さず、既存の清書・図版保護・色相保持と組み合わせられる
+- 軽いぼけ・薄い印字のスキャンで、1〜2px 細線の芯・エッジ・局所コントラストが立ち、紙地超えの白ハローを出さず読みやすくなる（「OCR 前処理」効果は PBI-18 の `orono-tiny` CER 非悪化確認を条件に主張する）
+- 紙地・写真・薄灰色図版・高輝度黄色・小さなカラー凡例・ルビ/句読点・「口」「田」の内側を壊さず、既存の清書・図版保護・色相保持・PBI-11 と安全に組み合わせられる
 - 決定論的・純Rust・O(W×H) でオフライン動作し、追加のラスタライズや外部モデルダウンロードを必要としない
-- 測定方法: Rust 単体／統合テスト（強度0恒等、エッジ改善、白ハローなし、紙地ノイズ、カウンタ保持、図版/色/裏写り保護、処理時間・メモリ）、CLI/GUI バリデーション・設定移行テスト、`make ci`、`make e2e-app` がすべて緑であること
+- 測定方法: Rust 単体／統合テスト（単独強度 0 無劣化パススルー、併用強度 0 no-op、強度単調性、1〜2px 細線芯暗化、エッジ改善、紙地超え白ハローなし、紙地ノイズ、カウンタ保持、単独 `--enhance-text` を含む図版/色/裏写り保護、PBI-11 併用回帰、同時 `f32` バッファ有界性）、`--release` 性能実測記録、CLI/GUI バリデーション・設定移行テスト、`RUSTC_WRAPPER="" make ci`、`make e2e-app` がすべて緑であること
 
 ## BDD受け入れシナリオ
 
 ```gherkin
-Scenario: ぼやけて薄い文字が、紙地を白飛びさせず明確になる
+Scenario: ぼやけて薄い文字が、紙地超え白ハローなし・強度単調に明確になる
   Given 軽いぼけ・淡い印字・軽い照明ムラ・少量のノイズを含む文字中心のスキャン PDF がある
-  When  --enhance-text --enhance-strength 0.5 を指定して処理する
-  Then  ぼけ文字のエッジ勾配と局所コントラストが向上し、文字が読みやすくなる
-  And   紙地より明るい画素は増えず（白ハローなし）、平坦紙の輝度とノイズは悪化しない
+  When  --enhance-text と --enhance-strength（0.25 / 0.5 / 0.75 / 1.0）を指定して処理する
+  Then  1〜2px 細線ぼけの芯が暗化し、エッジ勾配と 10–90% 幅が向上し、強度を上げても改善効果が逆転しない
+  And   推定紙地背景を超える白ハローは発生せず、平坦紙の輝度とノイズは悪化しない
 
-Scenario: 既存の清書・保護機能と組み合わせても図版・色・カウンタを壊さない
+Scenario: 単独 --enhance-text および既存清書との併用でも図版・色・カウンタを壊さない
   Given カラー/モノクロ写真、薄灰色図版（202 / 238）、高輝度黄色、小さなカラー凡例、赤文字、薄い裏写り、「口」「田」の閉領域を含むページがある
-  When  --whiten / --darken-ink / --clean-mode mono のいずれかと --enhance-text を併用して処理する
-  Then  写真・薄灰色図版・黄色の階調と彩度、小凡例の色相/明度、暖色紙/白紙上の裏写りが保持される
-  And   「口」「田」の内側の白い領域は潰れず、赤文字の色相も保持される
+  When  --enhance-text を単独で、または --whiten / --darken-ink / --clean-mode mono と併用して処理する
+  Then  単独実行時にも図版保護マップが生成・適用され、写真・薄灰色図版・黄色の階調と彩度、小凡例の色相/明度、暖色紙/白紙上の裏写りが保持される
+  And   PBI-11（--whiten --darken-ink）併用時にも二重 3×3 USM による過濃化・ノイズ増幅が起きず、「口」「田」の内側の白い領域と赤文字の色相が保持される
 
-Scenario: 強度0・オプション未指定では既存出力と完全に同じ
+Scenario: 強度0・オプション未指定では既存出力と完全に同じ（I1 無劣化保持）
   Given 任意のスキャン PDF がある
-  When  --enhance-text を指定しない、または --enhance-text --enhance-strength 0.0 で処理する
-  Then  出力は本機能追加前と同一で、ぼけ改善処理は実行されない
+  When  --enhance-text を指定しない、または単独で --enhance-text --enhance-strength 0.0 で処理する
+  Then  Layer 2 はスキップされ、元画像 XObject の SHA-256 を含む出力は本機能追加前と同一である
+  When  --whiten 等の他 Layer 2 オプションと --enhance-text --enhance-strength 0.0 を併用する
+  Then  ぼけ改善パスは厳密 no-op になり、--enhance-text 未指定時と一致する
 
-Scenario: CLI・GUI・プレビュー・設定移行が同じ契約で動作する
+Scenario: CLI・GUI・プレビュー・比較モード・設定移行が同じ契約で動作する
   Given GUI の旧バージョン設定 JSON（enhanceText / enhanceStrength なし）がある
   When  GUI を起動して清書詳細設定を表示し、チェックボックスと強度スライダーを変更する
-  Then  設定は enhanceText=false / enhanceStrength=0.5 に後方互換補完され、変更すると After/比較プレビューへ反映される
-  When  CLI で範囲外の --enhance-strength を指定する
+  Then  設定は enhanceText=false / enhanceStrength=0.5 に後方互換補完され、保護トグル活性条件・変更ありバッジ・CLI 引数変換・After/比較プレビュー（PBI-14 比較時は Before で enhance_text=false）へ反映される
+  When  CLI で範囲外または非有限の --enhance-strength を指定する
   Then  明確なバリデーションエラーになり、出力ファイルを作らない
 ```
 
 ## 受け入れ基準
-- [ ] **新オプション（CLI/GUI/コア）**:
-  - `CleanOptions` に `enhance_text: bool`（既定 `false`）と `enhance_strength: f64`（既定 `0.5`、有限かつ `0.0..=1.0` のみ許可）を追加し、検証・指紋計算・`page_needs_layer2_without_dewarp` / `is_layer2_enabled` に反映する
-  - CLI に `--enhance-text` と `--enhance-strength <FLOAT>` を追加し、README オプション表と docs / CLI ヘルプを同期する
-  - `GuiCleanOptions` に `enhanceText` / `enhanceStrength` を追加し、既存設定 JSON は `false` / `0.5` に補完、GUI にチェックボックスと強度スライダーを追加する。`--enhance-text` オフ時の既存出力バイト列は完全不変
-- [ ] **決定論的アルゴリズム（設計書 4.4 の A2）**:
-  - 追加の外部クレート・外部PDFライブラリ・GPU/モデル推論を使わず純Rustで実装する
-  - 3×3 エッジ保持ノイズ抑制参照、2半径（DPI 連動）の局所平均、ノイズフロア付き暗側 valley のソフト閾値、彩度減衰ゲート `chroma_ink_weight`、保護マップ W1 ブレンド、3×3 近傍 min/max へのオーバーシュートクランプ、色相保持スケーリングを実装する
-  - 暗側のみ（画素を明るくしない）で動作し、`luma < 1e-6` のゼロ除算ガード、無彩色入力の RGB 厳密一致、保護マップ `p=1` の恒等変換を保証する
-  - 強度 `0.0` は厳密恒等。追加メモリは輝度系 `f32` バッファ 2〜3 本以内、計算量 O(W×H) とし、既存 Layer2 の単一パス・単一エンコードを維持する
+- [ ] **前提ゲート完了**:
+  - PR #116（PBI-11、`fix/ink-readability-thin-strokes`）が `main` にマージ済みである
+  - 先行スパイク [PBI-18](2026-12-20-18-feat-enhance-text-classical-spike.md) の結果メモ（`pbi/2026-12-20-18-enhance-text-classical-spike-results.md`）で確定数式・定数・PBI-11 共存方針・合成テストしきい値・OCR 主張可否が確定している
+- [ ] **新オプション（CLI/GUI/コア・全必須配線）**:
+  - `CleanOptions` に `enhance_text: bool`（既定 `false`）と `enhance_strength: f64`（既定 `0.5`、有限かつ `0.0..=1.0` のみ許可）を追加し、検証・網羅 `fingerprint()` に反映する
+  - **`page_needs_layer2_without_dewarp` / `is_layer2_enabled` は `self.enhance_text && self.enhance_strength > 0.0` で判定**する（単独 `--enhance-text --enhance-strength 0.0` で Layer 2 をスキップし、元画像 XObject の SHA-256 を不変に保つ）
+  - **`src/clean/enhance.rs:383-393` の `protection` 生成条件**に `|| (clean.enhance_text && clean.enhance_strength > 0.0)` を追加し、単独 `--enhance-text` でも既定 ON の図版保護が効くようにする
+  - CLI に `--enhance-text` と `--enhance-strength <FLOAT>` を追加し、`--no-protect-figures` のヘルプ文言（`src/cli.rs:250`）、README オプション表、docs / CLI ヘルプを同期する。`CleanPageDto` / `--dry-run --format json` の既存キーは不変（MVP では追加キーなし）
+  - `GuiCleanOptions` に `enhanceText` / `enhanceStrength` を追加し、既存設定 JSON は `false` / `0.5` に補完、GUI にチェックボックスと強度スライダーを追加する
+  - `gui/dist/clean_controls.js:456-458` の `isFigureProtectionControlEnabled`、`cleanOptionsToCliArgs`（L461–495）、`gui/dist/app.js:485-489` の「変更あり」判定に `enhanceText` / `enhanceStrength` を漏れなく反映する
+  - PBI-14（比較スライダー）実装済みの場合は `src/preview.rs` の `pre_layer2_comparison_options` で `clean.enhance_text = false` を OFF にする（`CleanOptions` 網羅 destructuring 推奨）
+- [ ] **決定論的アルゴリズム（PBI-18 スパイク確定式＋設計書 4.4 の数理不変条件）**:
+  - 追加の外部クレート・外部 PDF ライブラリ・GPU/モデル推論を使わず純 Rust で実装する
+  - 初稿 A2 の欠陥（`local_min_3x3(y_d)` 芯潰しクランプ・`strength` 比例の `floor`）を採用せず、**PBI-18 で確定した数式・定数**（固定/ノイズ推定フロア、1〜2px 細線芯暗化、紙地超え白ハローなし、彩度ゲート `chroma_ink_weight` 共有、保護マップ W1 ブレンド、色相保持スケーリング）を実装する
+  - `strength ∈ {0.0, 0.25, 0.5, 0.75, 1.0}` に対する改善効果の単調性、`luma < 1e-6` ゼロ除算ガード、無彩色入力（`r == g && g == b`）の RGB 厳密一致、保護マップ `p=1` の恒等変換を保証する
+  - 強度 `0.0` は厳密恒等。計算量 O(W×H)、同時確保 `f32` バッファは再利用設計により **`<= 3` 本**（150 DPI 約 8.7 MB/本、既定 300 DPI 約 34.8 MB/本、4200px 上限 約 50 MB/本）、既存 Layer 2 の単一パス・単一エンコードを維持する
 - [ ] **安全性・品質**:
-  - ぼけ文字のエッジ勾配／局所コントラストが明確に改善する（合成ぼけ画像のテスト基準を満たす）
-  - 紙地より明るい画素を作らない（白ハローなし）、平坦紙の輝度変化 ±2 以内・ノイズ標準偏差が悪化しない
-  - 「口」「田」「日」のカウンタ保持（内側の明るさ・面積）、小さなカラー凡例の色相ズレ ≤ 5°・明度/彩度保持、写真・薄灰色図版の平均輝度差 ≤ 5、高輝度黄色の彩度保持、白紙/暖色紙の薄い裏写り保持を合成テストで固定する
-  - 既存の PBI-04 / PBI-08 / PBI-11 系の清書・保護・白地化・文字濃化・Sauvolaテストが回帰なく緑である
+  - PBI-18 確定しきい値に従い、1〜2px 細線ぼけの芯暗化・エッジ勾配・10–90% 幅が改善し、推定紙地を超える白ハローなし、平坦紙ノイズ非悪化を確認する
+  - 「口」「田」「日」のカウンタ保持、小さなカラー凡例の色相ズレ ≤ 5°・明度/彩度保持、写真・薄灰色図版の平均輝度差 ≤ 5、高輝度黄色の彩度保持、白紙/暖色紙の薄い裏写り保持を合成テストで固定する
+  - 単独 `--enhance-text` での図版保護、および PBI-11 併用（`--whiten --darken-ink --enhance-text`）で二重 3×3 USM による劣化が起きないこと、PBI-04 / PBI-08 / PBI-11 系・Sauvola テストの回帰なしを確認する
+  - PBI-18 で `orono-tiny` OCR CER 非悪化が確定した場合のみ、合成ぼけ OCR 回帰確認または関連文書記述を保持する
 - [ ] **性能・品質ゲート**:
-  - 合成ページでの追加処理時間（例: 150 DPI 片面 +20ms 前後以内）と追加メモリが有界であることを測定・記録する
+  - `--release` ビルドで 150 DPI / 300 DPI / 4200px 上限の追加処理時間とピークメモリを計測・記録する（**`Cargo.toml:61-67` の dev/test は `opt-level = 0` のため、ミリ秒上限アサーションを `make ci` には入れない**）
   - `RUSTC_WRAPPER="" make ci` 全緑、可能な環境では `make e2e-app` も全緑
 - [ ] **ドキュメント**:
-  - `README.md`、`docs/cli.html` / `docs/en/cli.html`（CLIオプション表）、`docs/guide.html` / `docs/en/guide.html`（日英ID一致）、`CHANGELOG.md` を更新する
+  - `README.md`、`docs/cli.html` / `docs/en/cli.html`（CLI オプション表）、`docs/guide.html` / `docs/en/guide.html`（日英 ID 一致）、`CHANGELOG.md` を更新する
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -78,23 +87,25 @@ Scenario: CLI・GUI・プレビュー・設定移行が同じ契約で動作す�
 
 ### 単体テスト
 - `src/clean/enhance.rs`:
-  - 強度 0 恒等、暗側のみ（明るくしない）、局所 min/max クランプ、保護 p=1 恒等、`luma < 1e-6`、無彩色厳密一致、カウンタ/紙地の局所ケース
-  - `CleanOptions` バリデーション・指紋計算・enable predicate
-- `gui/tests/settings.test.mjs` / `clean_controls.test.mjs`: 旧設定補完、UI 値の読み取り、スライダー連動、CLI 等価変換
-- `src/cli.rs`: フラグ解析・既定値・範囲外拒否・ヘルプ
+  - 強度 0 恒等、`strength ∈ {0.0, 0.25, 0.5, 0.75, 1.0}` の改善単調性、1〜2px ぼけ細線の芯暗化、推定紙地超え白ハローなし、保護 `p=1` 恒等、`luma < 1e-6`、無彩色厳密一致、カウンタ/紙地の局所ケース
+  - `CleanOptions` バリデーション・指紋計算・`enhance_text && enhance_strength > 0.0` による enable predicate
+- `src/preview.rs`（PBI-14 統合時）: `pre_layer2_comparison_options` が `enhance_text = false` に落とすこと
+- `gui/tests/settings.test.mjs` / `clean_controls.test.mjs`: 旧設定補完、`isFigureProtectionControlEnabled`、`cleanOptionsToCliArgs`、UI 値の読み取り、スライダー連動、CLI 等価変換
+- `src/cli.rs`: フラグ解析・既定値・範囲外拒否・ヘルプ（`--no-protect-figures` 文言含む）
 
 ## 実装アプローチ
-- **Outside-In**: まず `tests/integration/clean_text_enhance.rs` と GUI/CLI 契約テストを失敗状態で追加し、続いて `src/clean/enhance.rs` のアルゴリズム単体テスト・`CleanOptions` テストを失敗させてから実装する
-- **Red-Green-Refactor**: アルゴリズムの各要素（近傍フィルタ、局所平均、valley、クランプ、色変換、保護ブレンド）を小さな純関数に分けて単体テストし、統合テストで画質・保護・性能を確認する。グリーン後に重複・ヘルパーを整理する
-- **既存コードとの統合**: `apply_layer2_pages` の既存順序（whiten → darken_ink → 新パス → despeckle → encode）に最小差分で追加し、PBI-11 のヘルパーと共有できる部分は共有する
+- **Outside-In**: まず `tests/integration/clean_text_enhance.rs`（単独強度 0 SHA-256 不変・単独図版保護・PBI-11 併用・強度単調性含む）と GUI/CLI 契約テストを失敗状態で追加し、続いて `src/clean/enhance.rs` のアルゴリズム単体テスト・`CleanOptions` テストを失敗させてから実装する
+- **Red-Green-Refactor**: PBI-18 確定式の各要素を小さな純関数に分けて単体テストし、統合テストで画質・保護・併用を確認する。グリーン後に重複・ヘルパーを整理する
+- **既存コードとの統合**: PBI-11 マージ後の `src/clean/enhance.rs` に対し、PBI-18 の統合方針（単一パス統合またはゲイン調整）で最小差分に組み込み、`chroma_ink_weight` 等の既存ヘルパーを共有する
+- **任意分割**: 差分が大きくなる場合は、I6（CLI-first）に従い **Slice 1: Core + CLI**、**Slice 2: GUI + プレビュー/比較連動** の 2 PR に分割してよい
 
 ## 見積もり
-4 SP（要チームでの見積もり）
+4 SP（要チームでの見積もり。PBI-18 完了前提）
 
 ## 技術的考慮事項
-- 依存関係: 新規クレートなし。PBI-11（PR #116、2026-12-19-11）がマージ済みなら保護・彩度・USM ヘルパーを共有する。未マージでも本 PBI は独立して動作し、既存の `--whiten` / `--darken-ink` の挙動を変えない。PBI-14（比較プレビュー）実装済みなら清書前後スライダーで効果を確認できる
-- テスタビリティ: 決定論的な合成劣化画像（固定シード、乱数不使用または固定LFSR）と指標（勾配、標準偏差、カウンタ面積、色相差、平均輝度差、処理時間）で自動テスト可能にする。外部 PDF/画像は使わない
-- 非機能要件: O(W×H)、追加メモリ有界、既定 OFF で完全互換、純Rust（I3）、無劣化分割既定不変（I1）、ゼロビルド GUI（I4）、CLI/GUI コア共有（I5）。詳細は [設計書 4章](../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md)
+- 依存関係: 新規クレートなし。**PR #116（PBI-11、`fix/ink-readability-thin-strokes`）マージおよび先行スパイク PBI-18 完了が必須前提**。PBI-14（比較プレビュー）は実装前のマージ推奨（統合時は `pre_layer2_comparison_options` 更新必須）。
+- テスタビリティ: 決定論的な合成劣化画像（固定シード、乱数不使用または固定 LFSR）と指標（芯輝度、勾配、10–90% 幅、標準偏差、カウンタ面積、色相差、平均輝度差）で自動テスト可能にする。外部 PDF/画像は使わない。時間計測は `--release` で行い、`-O0` の `make ci` には入れない。
+- 非機能要件: O(W×H)、同時確保 `f32` バッファ `<= 3` 本（150 DPI ~8.7 MB / 300 DPI ~34.8 MB / 4200px ~50 MB per buf）、既定 OFF ＆ 単独強度 0 で完全無劣化互換（`I1`）、純Rust（`I3`）、ゼロビルド GUI（`I4`）、CLI/GUI コア共有（`I5`）、CLI-first（`I6`）。詳細は [設計書 4章](../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md)
 
 ## 実装者向け注記
 
@@ -114,27 +125,30 @@ cargo run -- --help | grep -E "whiten|darken-ink|enhance|enhance-strength" || tr
 - 2026-12-20 時点で本機能は**未実装**であることを確認済み
 
 ### 実装手順
-1. **失敗テストを追加**:
-   - `tests/integration/clean_text_enhance.rs` に合成ぼけ画像の画質改善・白ハローなし・カウンタ/図版/色/裏写り保護・強度0恒等・既存清書回帰テスト
-   - `src/clean/enhance.rs` にアルゴリズム単体テストと `CleanOptions` 検証・指紋テスト
-   - `src/cli.rs`・`gui/src-tauri/src/main.rs`・`gui/tests/settings.test.mjs`・`gui/tests/clean_controls.test.mjs` にオプション解析/移行/変換の失敗テスト
-2. **コア実装**: `CleanOptions` のフィールド追加・検証・指紋・predicate、`enhance_text_rgb_in_place[_with_protection]`（設計書 A2）を純関数群に分けて実装し、単体・統合テストをグリーンにする
-3. **GUI/CLI 配線**: `src/cli.rs` フラグ、`GuiCleanOptions` と `to_core`、GUI HTML/CSS/JS（チェックボックス・強度スライダー・設定 JSON 補完・プレビュー更新）、README/docs/CHANGELOG を同期する
-4. **品質・性能確認**: `RUSTC_WRAPPER="" make ci` 全緑、可能なら `make e2e-app`、処理時間・メモリを計測して記録する
+1. **前提確認**: PR #116（PBI-11）マージと `pbi/2026-12-20-18-enhance-text-classical-spike-results.md`（PBI-18 確定仕様）を確認する
+2. **失敗テストを追加**:
+   - `tests/integration/clean_text_enhance.rs` に合成ぼけ画像の画質改善・単独強度 0 SHA-256 不変・単独 `--enhance-text` 図版保護・PBI-11 併用・強度単調性・カウンタ/色/裏写り保護テスト
+   - `src/clean/enhance.rs` に PBI-18 確定式の単体テストと `CleanOptions` 検証・指紋・predicate（`enhance_text && enhance_strength > 0.0`）テスト
+   - `src/cli.rs`・`gui/src-tauri/src/main.rs`・`gui/tests/settings.test.mjs`・`gui/tests/clean_controls.test.mjs`（＋PBI-14 統合時は `src/preview.rs`）に失敗テスト
+3. **コア実装**: `CleanOptions` のフィールド追加・検証・指紋・predicate、`protection` 生成条件拡張（`src/clean/enhance.rs:383-393`）、PBI-18 確定式の実装（再利用 `f32` バッファ `<= 3` 本）で単体・統合テストをグリーンにする
+4. **GUI/CLI/比較配線**: `src/cli.rs`（`--no-protect-figures` ヘルプ含む）、`GuiCleanOptions` と `to_core`、`gui/dist/clean_controls.js`（`isFigureProtectionControlEnabled`・`cleanOptionsToCliArgs`）、`gui/dist/app.js`（「変更あり」バッジ・設定 JSON 補完・プレビュー更新）、`src/preview.rs`（PBI-14 `pre_layer2_comparison_options`）、README/docs/CHANGELOG を同期する
+5. **品質・性能確認**: `RUSTC_WRAPPER="" make ci` 全緑、可能な環境では `make e2e-app`、`--release` で処理時間・ピークメモリを計測して記録する
 
 ### 落とし穴
-- **白ハロー・文字太り**: 対称 USM や CLAHE 単独は白ハローや紙地ノイズ・文字太りを起こしやすい。暗側 valley と近傍 min/max クランプ、ノイズフロア、ソフト閾値を守ること。強いぼけを無理に回復しようとしない（PBI-16 へ分離）
-- **「口」「田」の内側潰れ**: 内側の明るい画素は `mean - y < 0` なので原理的に触らないが、ぼけで狭くなった隙間を近傍平均とクランプが誤って暗くしないよう、合成カウンタテストを必ず通すこと
-- **紙地・写真・黄色・小凡例の保護**: 図版保護 `W1` と彩度減衰ゲートを省略しない。保護なし（`--no-protect-figures`）でも強度・クランプのテストを用意する。暖色紙 [240,237,232] や薄い裏写り [228,228,228] の既存基準を悪化させない
-- **強度0と既定OFFの完全互換**: 強度0で早期 return し、未指定時は関数を呼ばない。既存 E2E のバイト一致テストを破らない
-- **`luma == 0` とグレースケール厳密一致**: `scale = y_out / luma` の前に `luma < 1e-6` をガードし、`r == g == b` は3チャンネルへ同じ `clamp_u8(y_out)` を代入する
-- **整数オーバーフロー・非有限**: 画像サイズ 0・巨大・NaN/Inf 入力で panic しない。`CleanOptions::validate` で `enhance_strength` の範囲を拒否する
-- **PBI-11とのレイヤー共有**: 現在の main には PBI-11 の `chroma_ink_weight` 等が無い場合がある。ヘルパー重複を避けつつ、PBI-11 の既存テスト・挙動を変えないこと
-- **ドキュメント同期**: 新規 CLI フラグは `tests/guards/cli_help_parity.rs` が README オプション表を検査し、`docs/cli.html` / `docs/en/cli.html` は `tests/guards/docs_site.rs` が CLI 表と突合する。3箇所（README / docs日英 / CLI help）を同期する
+- **初稿 A2 欠陥の再発**: `local_min_3x3(y_d)` クランプや `strength` に比例する `floor` を使わない。必ず PBI-18 確定式と単調性テストを通すこと
+- **単独強度 0 の再圧縮**: `is_layer2_enabled()` 等に `self.enhance_text` だけを書くと、単独 `--enhance-text --enhance-strength 0.0` が不可逆 JPEG 再圧縮される。必ず `self.enhance_text && self.enhance_strength > 0.0` にすること
+- **単独実行時の図版保護漏れ**: `src/clean/enhance.rs:383-393` と `gui/dist/clean_controls.js:456-458` の両方を更新しないと、単独 `--enhance-text` で保護が無音で無効化される
+- **PBI-11 との二重 3×3 USM**: PBI-11 マージ後に後段へ無調整の 3×3 USM を足すとノイズ・裏写りが悪化する。PBI-18 の統合方針に従うこと
+- **PBI-14 比較スライダーの差分ゼロ**: `pre_layer2_comparison_options` で `enhance_text = false` を忘れると Before/After が同一になる
+- **紙地・写真・黄色・小凡例の保護**: 図版保護 `W1` と彩度減衰ゲート `chroma_ink_weight` を省略しない。暖色紙 [240,237,232] や薄い裏写り [228,228,228] の既存基準を悪化させない
+- **dev/test の `-O0` 計測罠**: `Cargo.toml:61-67` で `pdfukei` は `opt-level = 0` のため、ミリ秒上限テストを `make ci` に入れない（`--release` で計測記録）
+- **`luma == 0` とグレースケール厳密一致・非有限防御**: `luma < 1e-6` ガード、`r == g && g == b` 厳密一致、サイズ 0・巨大・NaN/Inf 拒否
+- **ドキュメント同期**: `tests/guards/cli_help_parity.rs` と `tests/guards/docs_site.rs` を通すため、README / docs 日英 / CLI help を同期する
 
 ## Definition of Done
+- [ ] PR #116（PBI-11）マージおよび PBI-18 スパイク完了が確認されている
 - [ ] 全 BDD シナリオが Rust 単体／統合／CLI・GUI テストとして実装されパスする
 - [ ] `RUSTC_WRAPPER="" make ci` が全緑で通る（可能な環境では `make e2e-app` も全緑）
-- [ ] 性能（追加処理時間）と追加メモリの実測値を記録した
+- [ ] `--release` での追加処理時間と同時 `f32` バッファ（`<= 3` 本）・メモリの実測値を記録した
 - [ ] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` 更新済み
 - [ ] コードレビュー・リファクタリング完了（グリーン後）

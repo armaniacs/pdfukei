@@ -1,11 +1,14 @@
 # ぼやけた文字中心スキャン PDF の可読化 設計書
 
-作成日: 2026-12-20
+作成日: 2026-12-20（2026-12-20 独立査読反映・改訂）
+ラウンド台帳: [pbi/2026-12-20-00-backlog-blurry-scan-readability.md](../../../pbi/2026-12-20-00-backlog-blurry-scan-readability.md)
 対象 PBI:
+- 先行スパイク（古典アルゴリズム比較）: [pbi/2026-12-20-18-feat-enhance-text-classical-spike.md](../../../pbi/2026-12-20-18-feat-enhance-text-classical-spike.md)
+- 衛生・台帳同期（独立 chore）: [pbi/2026-12-20-19-chore-pbi-hygiene-and-ledger-sync.md](../../../pbi/2026-12-20-19-chore-pbi-hygiene-and-ledger-sync.md)
 - 主役（古典・決定論的）: [pbi/2026-12-20-15-feat-enhance-text-classical.md](../../../pbi/2026-12-20-15-feat-enhance-text-classical.md)
-- 学習ベース復元・超解像（評価スパイク）: [pbi/2026-12-20-16-backlog-learned-document-restoration.md](../../../pbi/2026-12-20-16-backlog-learned-document-restoration.md)
 - OCR ベース可読化（評価スパイク）: [pbi/2026-12-20-17-backlog-ocr-document-readability.md](../../../pbi/2026-12-20-17-backlog-ocr-document-readability.md)
-ステータス: 設計完了・実装未着手
+- 学習ベース復元・超解像（評価スパイク）: [pbi/2026-12-20-16-backlog-learned-document-restoration.md](../../../pbi/2026-12-20-16-backlog-learned-document-restoration.md)
+ステータス: 査読反映済み・先行スパイク待機（実装未着手）
 
 ---
 
@@ -26,27 +29,30 @@
 
 | 助言の項目 | 既存実装（現行 main / 別ブランチ PR） | 残るギャップ |
 |---|---|---|
-| 背景推定・照明除算 | `--whiten` の 1/8 縮小モルフォロジー閉操作＋照明正規化（`src/clean/enhance.rs`）。PBI-11（PR #116）で `--whiten --darken-ink` 統合単一パス・広域ガンマ・ソフト減衰テールに改善済み | 局所的なぼけ・滲みへの直接的なエッジ回復は無い |
-| 文字の濃度補正 | `--darken-ink`（黒点推定＋トーンカーブ）。PBI-11 で暗側 3×3 USM（`alpha=0.9, noise_floor=10`）・彩度減衰ゲート・W1 図版保護を追加 | USM は小半径の暗側 valley のみ。ぼけ幅に応じた多スケール局所コントラスト・ノイズ制御は未実装 |
+| 背景推定・照明除算 | `--whiten` の 1/8 縮小モルフォロジー閉操作＋照明正規化（`src/clean/enhance.rs`）。PBI-11（PR #116、`fix/ink-readability-thin-strokes`、**未マージ**）で `--whiten --darken-ink` 統合単一パス・広域ガンマ・ソフト減衰テールに改善済み | **PR #116 の先行マージが必須**。局所的なぼけ・滲みへの直接的なエッジ回復は未実装 |
+| 文字の濃度補正 | `--darken-ink`（黒点推定＋トーンカーブ）。PBI-11（PR #116、未マージ）で暗側 3×3 USM（`INK_USM_ALPHA=0.9`, `INK_USM_NOISE_FLOOR=10.0`）・彩度減衰ゲート・`JPEG_QUALITY=92` を追加 | ぼけ幅に応じた多スケール局所コントラスト・ノイズ制御は未実装。後段に無調整で 3×3 USM を重ねると二重適用になる |
+| ストローク補正（検討メモ `2026-12-19-12`） | `feat/ocr-retypeset-experimental` ブランチの検討メモにて「C: ストローク補正（RICE 1.76）」として検討済み（未実装） | 「口」「田」の内側潰れリスクが高いため**保留（不採用扱い）**。PBI-18 で残課題が確認された場合のみ再検討 |
 | 傾き・湾曲・余白 | Layer1 `--clean` の `--deskew` / `--crop-border` / `--unify-margins`、Layer1/Layer2 の `--dewarp`、`--rotate-pages`、`--auto-rotate` | 幾何補正は既にある。ぼけ画質の復元・可読化とは独立 |
 | 適応的二値化 | `--clean-mode mono` の Sauvola 二値化＋CCITT G4、`--despeckle`（孤立ゴミ除去） | グレー/カラーの閲覧可読性向上は対象外。ぼけ画像での二値化前処理改善の余地 |
-| OCR＋透明テキスト | `--ocr` のオフライン日本語 OCR と `3 Tr` 不可視テキスト埋め込み（`src/ocr`, `src/pdf_text`） | 見た目の復元はしない（検索・コピー用） |
-| OCR＋可視再描画 | PBI-13 / PR #117（`feat/ocr-retypeset-experimental`、未マージ）で実験的に実装済み。高信頼行のみベクター輪郭＋紙地パッチで再描画し透明テキスト併用 | 図表・ルビ・色文字は元画像維持。構造化テキスト出力や MRC は未着手 |
-| 学習ベース復元・超解像 | **未実装**（検索でも該当なし。既存の OCR は `pure-onnx-ocr` / `tract` 系の純Rust推論基盤のみ） | 候補モデル・評価データ・配布検証・ハルシネーション評価が未整備 |
-| CLAHE / デコンボリューション | **未実装** | 古典の主役 PBI で「ぼけ向け軽量・ハローなし」方式を実装する |
-| プレビュー比較 UI | PBI-14 / `feat/preview-compare-slider` で設計済み（`Before | 比較 | After` の清書前後スライダー） | 清書オプション追加時の比較確認に活用できる（実装は別PBI） |
+| OCR＋透明テキスト | `--ocr` のオフライン日本語 OCR（既定 `orono-tiny`）と `3 Tr` 不可視テキスト埋め込み（`src/ocr`, `src/pdf_text`）。`--dry-run --format json` で `lines`（`text`/`confidence`/`vertical`/`quad`/`polygon`）を出力可能（`src/ocr/mod.rs:159-185`） | 見た目の復元はしない（検索・コピー用） |
+| OCR＋可視再描画 | PBI-13 / PR #117（`feat/ocr-retypeset-experimental`、未マージ）で実験的に実装済み。高信頼行のみベクター輪郭＋紙地パッチで再描画し透明テキスト併用 | 未解決の品質課題 5 点: (1) 縦書き OpenType `vert` GSUB 未置換（`retypeset.rs:483-501`）、(2) 横書き非均等伸縮 `sx != sy`（`retypeset.rs:502-529`）、(3) 出力全ページの再ラスタライズ（`retypeset.rs:631`）、(4) ベクターパス展開による PDF 容量増、(5) 前段コンテンツストリームの CTM 隔離（`retypeset.rs:535-560`）。構造化テキスト出力・MRC は未着手 |
+| 学習ベース復元・超解像 | **未実装**（検索でも該当なし。既存の推論依存は **`orono-tiny = "=0.2.6"` と `pure-onnx-ocr = "0.3.2"` の両方**が `tract-onnx 0.23.11` に依存、`Cargo.lock` 確認済み） | 候補モデル・ライセンス・`tract-onnx` 互換性・評価データ・配布検証・ハルシネーション評価が未整備 |
+| CLAHE / デコンボリューション | **未実装** | PBI-18 スパイクで複数古典候補を比較確定した上で PBI-15 で実装する |
+| プレビュー比較 UI | PBI-14 / `feat/preview-compare-slider` で設計済み（`Before | 比較 | After` の清書前後スライダー、未マージ） | `pre_layer2_comparison_options`（`src/preview.rs`）に `enhance_text = false` を追加する整合が必須。設計書 L4 の絶対 `file:///` リンクも要相対化 |
 
 CLI には現時点でぼけ改善専用のオプションは無い。既存の既定分割・無劣化クロップ（`I1`）、純Rust（`I3`、外部PDFライブラリ禁止）、ゼロビルドGUI（`I4`）、CLI/GUI コア共有（`I5`）は不変制約とする。
 
 ---
 
-## 3. 3系統の位置づけと優先順位
+## 3. 全体構成と優先順位（RICE・SP 統一）
 
-| PBI | 系統 | 種別 | 優先度 | 見積もり | 成果物 |
-|---|---|---|---:|---:|---|
-| PBI-15 | 古典的・決定論的ぼけ改善 | `feat` | 高（最初に実装） | 5 SP | `--enhance-text` / `--enhance-strength` のコア＋CLI＋GUI＋プレビュー |
-| PBI-16 | 学習ベース文書復元・超解像 | `backlog`（評価スパイク） | 低（古典の結果次第） | 5 SP | 候補モデル評価レポート＋go/no-go 判定。原則として製品コードは変更しない |
-| PBI-17 | OCR ベース可読化（MRC/構造化テキスト再構成） | `backlog`（評価スパイク） | 中〜低（既存 OCR 機能との整理後） | 5 SP | 既存透明 OCR/PBI-13 を踏まえた方式評価・プロトタイプ方針 |
+| 順位 | PBI | 系統 / 種別 | 優先度 | RICE | 見積もり | 成果物 |
+|---:|---|---|---|---:|---:|---|
+| 1 | PBI-18 | 古典アルゴリズム比較（`spike`） | 最優先（PBI-15 先行必須） | **16.2** | 2 SP | `pbi/2026-12-20-18-enhance-text-classical-spike-results.md`。PR #116 マージ後に数式・PBI-11 共存・OCR 非悪化・`--release` 性能を確定 |
+| 2 | PBI-19 | PBI 衛生・台帳同期（`chore`） | 並行実行可（独立） | **5.7** | 1 SP | PBI-01〜10 完了照合・アーカイブ・`file:///Users/` 相対化・親台帳同期 |
+| 3 | PBI-15 | 古典的・決定論的ぼけ改善（`feat`・3 系統の 1 番目） | 高（主役実装） | **3.8** | 4 SP | `--enhance-text` / `--enhance-strength` のコア＋CLI＋GUI＋プレビュー（必要時は Core+CLI / GUI に 2 分割可） |
+| 4 | PBI-17 | OCR ベース可読化（`backlog` スパイク・3 系統の 2 番目） | 中〜低（PBI-15 実測後） | **2.4** | 5 SP | 構造化 Markdown/HTML sidecar を最優先に、PBI-13 品質監査・MRC を比較評価 |
+| 5 | PBI-16 | 学習ベース文書復元・超解像（`backlog` スパイク・3 系統の 3 番目） | 低（強ぼけ残課題確認時） | **1.0** | 5 SP | Phase 1 早期棄却ゲート＋候補モデル評価レポート＋go/no-go 判定。製品コードは変更しない |
 
 ### 判断軸（助言の整理を反映）
 - **閲覧・共有用の見た目改善（今回の主役）**: 決定論的な局所コントラスト＋弱いエッジ回復＋ノイズ制御。オフライン・低 CPU・字形を捏造しない。
@@ -72,64 +78,57 @@ CLI には現時点でぼけ改善専用のオプションは無い。既存の�
 - 反復デコンボリューション（Wiener / Richardson-Lucy）の本番搭載。PSF 推定が難しくリンギング・二重線リスクが高いため、初期PBIでは採用しない（将来の拡張候補として PBI の技術的考慮事項に記載）
 - OCR モデルの追加・再学習（PBI-17 へ分離）
 
-### 4.2 アルゴリズム選定（2〜3案の比較）
+### 4.2 アルゴリズム選定（初稿 A2 の欠陥と PBI-18 スパイク候補）
 
-| 案 | 内容 | 長所 | 短所 / リスク | 判定 |
+> [!WARNING]
+> **独立査読で確認された初稿 A2 の 3 つの数理的欠陥（採用見送り・要スパイク修正）**
+> 1. **`local_min_3x3(y_d)` / `local_max_3x3(y_d)` クランプによる芯の無効化と明化**: 2px ぼけ線（紙 245、黒 60 / 淡 140、σ=1.2、strength=0.5）では芯の輝度が変化ゼロ（`140.0→140.0` / `185.4→185.4`）で最大エッジ勾配が低下（`46.2→43.5` / `26.2→25.6`）。1px ぼけ線（黒 100、σ=1.8、strength=0.5）では隣接差が `RANGE_T=10` 未満のため `y_d` が `212.85→214.47` に持ち上がり、クランプで **`+1.61` 明化**して「暗側のみ」基準に違反する。
+> 2. **`floor = 4.0 + 8.0 * strength` による強度非単調性**: 強度を上げると閾値も上昇するため、淡いぼけ線（黒 190、σ=1.5）の暗化が `strength=0.50` の `0.90` から `strength=1.00` で `0.45` へ半減する（黒 215 では `strength >= 0.75` で `0.000`）。
+> 3. **完全暗側限定の原理的限界**: ステップエッジ（245→60、σ=1.0〜2.0）の明側裾が動かないため、10–90% 幅の縮小は 3.8〜7.0% に留まり、狭いカウンタ（「口」「田」「日」）内の曇りを締められない。
+
+そのため本設計書では採用式を固定せず、**PBI-18 スパイク（PR #116 マージ後）** で次の候補を同一の権利明確な合成ぼけスイートで比較して確定する。
+
+| 候補 | 内容 | 長所 | 短所 / 検証論点 | 位置づけ |
 |---|---|---|---|---|
-| A1 | タイル CLAHE＋対称 USM＋事前デノイズ | 局所コントラストが強い | 紙地ノイズ・網点・写真の増幅、タイル境界、白ハロー、明るい紙地の持ち上がり | 補助要素のみ参考。単独採用しない |
-| **A2（採用）** | **ハローなし多スケール暗側局所コントラスト＋弱エッジ回復＋ノイズフロア／オーバーシュート制限** | O(W×H)・低メモリ・高速、紙地を明るくしない（白ハロー原理的に出ない）、「口」「田」の明るい内側を暗くしない、PBI-11 の暗側 USM 思想と整合 | 強い面ボケの完全復元はできない（軽いぼけ・滲み向け）。強度は控えめ | **採用** |
-| A3 | Wiener / Richardson-Lucy デコンボリューション＋PSF 推定 | 一様なボケなら原理的に回復 | 反復計算・PSF推定・リンギング・二重線・JPEGノイズ増幅、実装と検証が重い | 初期PBIでは不採用。PBI-16 の評価でも古典ベースラインとして比較検討 |
+| `B0` | PBI-11 ベースライン（`--whiten --darken-ink`） | 実装済み・実測済み | 多スケールぼけ制御なし | 比較基準 |
+| `C1` | **A2 修正版**: 多スケール暗側 valley（固定/ノイズ推定フロア、`local_min_3x3(y_d)` 廃止、厳密 `y_out <= luma`＋有界暗側飽和） | 白ハロー 0、紙地を明るくしない、カウンタを暗くしない | 明側裾・カウンタ曇り改善が限定的 | スパイク候補 |
+| `C2` | **紙地上限付き非対称多スケール USM**: 暗側芯回復＋推定紙地背景 `bg` を上限とした明側裾引き締め | 紙地超えの白ハローを出さずに 10–90% 幅とカウンタ曇りを改善可能 | ノイズ・裏写り・小凡例の悪化抑制閾値を校正要 | スパイク候補 |
+| `C3` | **有界 1〜2 反復の正則化 Richardson-Lucy / ショック補助鋭化** | 一様ぼけの回復力が高い | リンギング・二重線・ノイズ増幅・速度低下 | 参照ベースライン |
 
-A2 の直感: ぼけた文字のエッジは「暗い芯 → 中間調の肩 → 紙地」と広がる。暗い画素より周囲平均が明るい場所（valley > 0）だけを弱く暗くしていくと、肩が締まってエッジが立ち、紙地は明るくならない。周囲平均が画素より暗い「文字の内側の白い隙間」は valley < 0 なので触らない。これが「口」「田」の潰れを避ける根拠になる。
+### 4.3 処理パイプライン・互換性・必須配線
 
-### 4.3 処理パイプラインと適用順
+**前提**: **PR #116（PBI-11、`fix/ink-readability-thin-strokes`）を先に `main` へマージする**。PBI-11 はすでに暗側 3×3 USM・彩度ゲート・JPEG Q92 を実装しているため、未マージ状態での実装は二重 3×3 USM と大規模コンフリクトを招く。
 
-Layer2 のラスタライズ後（既存の `apply_layer2_pages` 相当）に、既存の `--whiten` → `--darken-ink` の後、`--despeckle` / 最終エンコードの前に新しい決定論的パスを追加する。
+Layer2 のラスタライズ後（既存の `apply_layer2_pages`）に、PBI-18 で確定した統合方針（単一パス統合、またはゲイン減衰・役割分離）に従って組み込む。
 
 - `CleanOptions` に追加:
   - `pub enhance_text: bool`（既定 `false`）
   - `pub enhance_strength: f64`（既定 `0.5`、`0.0..=1.0` の有限値のみ許可）
-- `CleanOptions::validate` で範囲検証、指紋計算（CLI/GUI の投機キャッシュ、`OcrOptions` とは独立）、`page_needs_layer2_without_dewarp` / `is_layer2_enabled` に `enhance_text` を追加。
-- `--whiten` / `--darken-ink` / `--enhance-text` が複数有効な場合は、同一ページの RGB バッファに対して順に適用し、再レンダリング・再ラスタライズを増やさない。
-- `--clean-mode mono` の場合は Sauvola 二値化の前に適用されるため、二値化結果の可読性も改善しうる（ただし `mono` は階調を失うため、写真混在ページでは従来どおり `auto` / `gray` 推奨の注意を維持）。
-- PBI-11（PR #116）が取り込まれている場合は、`ink_correction_trust` / `chroma_ink_weight` / 保護マップブレンド（W1）等の既存ヘルパーと定数を可能な範囲で共有する。未取込の main 上で実装する場合も、新パスは独立して動作し、既存 `--whiten` / `--darken-ink` の既存挙動を変更しない。
-- 「既定 OFF で完全互換」: `enhance_text == false` のときは関数自体を呼ばず、出力 PDF は従来と同一。
+- **`--enhance-text --enhance-strength 0.0` の無劣化互換（`I1`）**:
+  - `page_needs_layer2_without_dewarp` と `is_layer2_enabled` には **`self.enhance_text && self.enhance_strength > 0.0`** を追加する。
+  - これにより、`--enhance-text --enhance-strength 0.0` 単独実行時は Layer 2 自体をスキップして元画像 XObject のバイト列（SHA-256）を完全不変に保つ。他の Layer 2 オプション併用時は RGB バッファ処理が厳密 no-op になる。
+- `CleanOptions::validate` で範囲・有限値検証、網羅 `fingerprint()`（`OcrOptions` とは独立）に `enhance_text` / `enhance_strength` を追加。
+- **PBI-15 で漏れなく更新すべき配線箇所**:
+  1. `src/clean/enhance.rs:383-393`: `protection` 生成条件を `clean.protect_figures && (clean.whiten || clean.darken_ink || (clean.enhance_text && clean.enhance_strength > 0.0))` に拡張する（単独 `--enhance-text` でも既定 ON の図版保護が効くようにする）。
+  2. `src/cli.rs:250`: `--no-protect-figures` のヘルプ文言に `--enhance-text`（text enhancement）を含める。
+  3. `gui/dist/clean_controls.js:456-458`: `isFigureProtectionControlEnabled(clean)` に `|| (clean?.enhanceText && clean?.enhanceStrength > 0)` を反映する。同 `cleanOptionsToCliArgs`（L461–495）と `gui/dist/app.js:485-489` の「変更あり」判定にも追加する。
+  4. `src/preview.rs`（PBI-14 実装時）: `pre_layer2_comparison_options` で `clean.enhance_text = false` を明示的に OFF にする（将来の追加漏れ防止のため `CleanOptions` 網羅 destructuring を推奨）。
+  5. `CleanPageDto` / `--dry-run --format json`: 既存 JSON スキーマを不変に維持する（MVP では新規キーを追加しない）。
+- `--whiten` / `--darken-ink` / `--enhance-text` 併用時は二重 3×3 USM にならないよう、PBI-18 で確定した単一パス統合またはゲイン調整を適用し、再レンダリング・再ラスタライズを増やさない。
+- `--clean-mode mono` の場合は Sauvola 二値化の前に適用する。
 
-### 4.4 画素処理仕様（A2）
+### 4.4 確定アルゴリズムが満たすべき数理的不変条件
 
-入力: RGB8 バッファ（Layer2 パス後の値）、`width`、`height`、`strength = enhance_strength.clamp(0.0, 1.0)`、`protection: Option<&FigureProtectionMap>`、`dpi`。
+PBI-18 スパイクで採用される最終数式（`C1` / `C2` 等）は、少なくとも次の不変条件をすべて満たすこと。
 
-1. **早期 no-op**: `width == 0 || height == 0 || rgb.len() < width*height*3 || strength <= 0.0` は何もしない（厳密恒等）。
-2. **輝度配列**: `luma = 0.299*r + 0.587*g + 0.114*b` を `f32`（または十分精度のある `f64` 演算）で全画素分保持。追加バッファは輝度系 2〜3 本以内に抑え、O(W×H) で計算する。
-3. **軽量エッジ保持ノイズ抑制参照 `y_d`**:
-   - 3×3 バイラテラル風フィルタ（空間重みは二項 `[1,2,1;2,4,2;1,2,1]` 相当、値域重みは線形減衰 `w = max(0, 1 - |Δy| / RANGE_T)`、初期値 `RANGE_T = 10.0`）で `y_d` を作る。
-   - 目的は JPEG モスキート／紙地高周波の抑制であり、`exp()` を使わない軽量計算にする。フィルタ後の `y_d` は valley 計算に使い、出力の基準輝度は原 `luma` を基本とする（紙地・写真をフィルタで塗り替えない）。
-4. **局所平均**: 次の2半径の箱平均（分離可能な prefix sum＋縦スライディング、O(W×H)）を計算する。
-   - 小半径 `r_small`: エッジ回復用。`max(1, round(2.0 * dpi / 300.0))`（150DPIで1px、300DPIで2px）
-   - 大半径 `r_large`: 局所コントラスト用。`max(3, round(10.0 * dpi / 300.0))`（150DPIで5px、300DPIで10px）
-   - 端はクランプし、画像外は参照しない。
-5. **ノイズフロア付き暗側 valley**:
-   - `floor = 4.0 + 8.0 * strength`（luma 階調。強度が高いほどノイズを拾わないよう下限を上げる）
-   - `valley_s = (mean_small(y_d) - y_d - floor).max(0.0)`
-   - `valley_l = (mean_large(y_d) - y_d - floor).max(0.0)`
-   - 平滑化: `valley_s' = valley_s * valley_s / (valley_s + floor)`、`valley_l' = valley_l * valley_l / (valley_l + floor)` のようなソフト閾値（微小ノイズを連続的に減衰し、強いエッジは残す）
-6. **彩度・保護ゲート**:
-   - 既存の `chroma_ink_weight(r,g,b) = ((56 - chroma) / 36).clamp(0.15, 1.0)` を再利用し、高彩度の小凡例・色マークへの影響を 15% 以下に抑える。
-   - 保護マップがある場合は `p = map.sample_bilinear(x, y, width, height)` とし、W1 ブレンド `orig * p + target * (1 - p)` を適用する（`p = 1` で厳密恒等）。
-7. **輝度更新**:
-   - `ink_gain_small = 0.85`、`ink_gain_large = 0.45` を初期値とする。
-   - `k = strength * chroma_weight * (1 - p)`
-   - `delta = k * (ink_gain_small * valley_s' + ink_gain_large * valley_l')`
-   - `y_pre = luma - delta`
-   - オーバーシュートクランプ: 3×3 近傍の `y_d` の最小値（および高輝度側の最大値）へ `y_pre` をクランプする。すなわち `y_out = y_pre.clamp(local_min_3x3, local_max_3x3)`。これにより近傍に存在しない黒潰れ・白ハローを防ぐ（暗側のみなので主に下限クランプが効く）。
-   - 紙地は `valley` が 0 付近なので変化しない。平坦紙ノイズは 3 の floor とソフト閾値で抑える。
-8. **色相保持スケーリング**:
-   - `luma < 1e-6` のときは `(y_out, y_out, y_out)`。
-   - 無彩色入力 `r == g && g == b` は `v = clamp_u8(y_out)` を3チャンネルへ代入して厳密一致を保証する。
-   - それ以外は `scale = y_out / luma`、`(r*scale, g*scale, b*scale)` を `clamp_u8` し、W1 ブレンドと合成する。色相は概ね保持される（チャンネル飽和時はクリップ）。
-9. **決定論性**: 乱数・時刻・環境依存なし。同じ入力・オプションで常に同じ RGB 出力。
-
-> 定数（`RANGE_T`、`floor`、半径、`ink_gain_*`、`0.85/0.45`）は初期値であり、4.6 の合成テストと性能テストで校正する。ただし本 PBI の受け入れ基準（強度0恒等、白ハローなし、紙地・カウンタ・保護対象の保持、性能上限）は固定する。
+1. **早期 no-op**: `width == 0 || height == 0 || rgb.len() < width * height * 3 || strength <= 0.0` で厳密恒等。
+2. **強度の単調性**: `strength ∈ {0.0, 0.25, 0.5, 0.75, 1.0}` に対し、対象となるぼけ細線・淡文字のエッジ改善が逆転・減衰しないこと（ノイズフロアは強度に比例させず、固定値または局所ノイズ推定を使う）。
+3. **細線ぼけの芯暗化**: `local_min_3x3(y_d)` のような芯潰しクランプを使わず、1〜2px ぼけ線の芯濃度とエッジ勾配・10–90% 幅が改善すること。
+4. **紙地超え白ハロー禁止**: 採用方式が `C1`（暗側限定）でも `C2`（紙地上限付き非対称）でも、推定紙地背景 `bg`（または平坦紙値）を超える白ハローを生成しないこと。
+5. **ノイズ制御とカウンタ保護**: 固定/ノイズ推定フロアとソフト閾値で平坦紙ノイズの悪化を抑え、「口」「田」「日」の内側カウンタを潰さないこと。
+6. **彩度ゲート・保護マップ**: PBI-11 の `chroma_ink_weight` を共有して高彩度小凡例への影響を抑え、保護マップがある場合は W1 ブレンド `orig * p + target * (1 - p)` で `p = 1` 厳密恒等とする。
+7. **色相保持・数値安全性**: `luma < 1e-6` のゼロ除算ガード、無彩色入力（`r == g && g == b`）の 3 チャンネル厳密一致、非有限・巨大サイズでの panic なし。
+8. **決定論性・計算量・メモリ**: 乱数・時刻・環境依存なし。計算量 O(W×H)、同時確保 `f32` バッファは **`<= 3` 本**（バッファ再利用）。
 
 ### 4.5 CLI / GUI / プレビュー契約
 
@@ -157,29 +156,34 @@ Layer2 のラスタライズ後（既存の `apply_layer2_pages` 相当）に、
   - 「口」「田」「日」の内側背景（カウンタ）の面積・明るさが保持される（例: 内側画素の暗化 2 階調以内、面積保持 95% 以上）
   - 小さなカラー凡例の色相ズレ ≤ 5°・明度/彩度比 ≥ 0.7、写真・淡灰図版の平均輝度差 ≤ 5、黄色の彩度保持、暖色紙上の裏写り保持（既存 PBI-08/11 の基準と整合）
   - `--whiten` / `--darken-ink` / `--clean-mode mono` / `--clean`（Layer1）/ `--dewarp` との組み合わせで順序・結果が破綻しない
-  - 既存の清書テスト群（PBI-04/08/11 系、Layer2、写真保護、デスペックル）が回帰なく緑
-  - 処理時間の上限（例: 150DPI 合成ページで `--enhance-text` 追加分が 20ms 前後以内、あるいは既存テスト基準比で一定以内）と追加メモリが有界であること（O(W×H)、輝度系 2〜3 バッファ）
+  - 「OCR 前処理」の主張は、PBI-18 で合成ぼけ日本語ページの `orono-tiny` CER/WER 非悪化（または改善）が確認できた場合のみ維持する。未検証・悪化時は「視覚・印刷可読性向上」にスコープを限定する。
+  - 既存の清書テスト群（PBI-04/08/11 系、Layer2、写真保護、デスペックル）および単独 `--enhance-text` 保護・強度単調性・二重 USM 併用テストが回帰なく緑
+  - **性能・メモリの検証分離**: `Cargo.toml:61-67` の `[profile.dev]` ではワークスペースクレート `pdfukei` が **`opt-level = 0`** のため、`make ci` にミリ秒単位の実行時間上限アサーションを入れない。処理時間は `--release` ビルドで計測して記録し、`make ci` では決定論性・画質・同時 `f32` バッファ本数有界性のみを検証する
 - **CLI / GUI テスト**:
-  - `src/cli.rs`: `--enhance-text` / `--enhance-strength` の既定値・範囲外拒否・ヘルプ、`should_panic` なし
+  - `src/cli.rs`: `--enhance-text` / `--enhance-strength` の既定値・範囲外拒否・ヘルプ、`--no-protect-figures` ヘルプ同期、`should_panic` なし
   - `gui/src-tauri/src/main.rs`: `GuiCleanOptions` デシリアライズ補完、コア変換パリティ、エラー日本語化
-  - `gui/tests/settings.test.mjs` / `clean_controls.test.mjs`: 旧設定 JSON 補完、UI スライダー連動、`cleanPreviewSignature` への反映
+  - `gui/tests/settings.test.mjs` / `clean_controls.test.mjs`: 旧設定 JSON 補完、UI スライダー連動、`isFigureProtectionControlEnabled`・`cleanOptionsToCliArgs`・`cleanPreviewSignature` への反映
   - `tests/guards/cli_help_parity.rs` / `docs_site.rs`: README/docs のオプション整合
   - `RUSTC_WRAPPER="" make ci` 全緑（可能なら `make e2e-app`）
 
 ### 4.7 性能・メモリ要件
 
-- O(W×H)。3×3 近傍参照＋分離可能な箱平均（行 prefix sum＋縦スライディング）で、追加 O(W×H) パスは数回以内に抑える。
-- 追加メモリは輝度・局所平均用の `f32` バッファ 2〜3 本（150 DPI 片面で約 8.7MB/本以下を目標）と O(W+H) の一時領域。既存の Layer2 予算（片面 1240×1754 で `y_norm`/`local_mean` 各 ~8.7MB）を踏まえ、二重に大きな `f64` バッファを確保しない。
+- O(W×H)。分離可能な箱平均（行 prefix sum＋縦スライディング）を中心に、追加 O(W×H) パスは最小限に抑える。
+- **解像度別の `f32` バッファ 1 本あたり容量**:
+  - 150 DPI 片面（`1240×1754`）: **約 8.7 MB/本**
+  - 既定 300 DPI 片面（`2480×3508`、`src/clean/mod.rs:217`）: **約 34.8 MB/本**（3 本で約 104 MB）
+  - 4200px 上限（`4200×2970`、`src/clean/enhance.rs:36`）: **約 50.0 MB/本**（3 本で約 150 MB）
+- `luma`, `y_d`, `mean_small`, `mean_large` を同時に 4 本確保すると上限時 ~200 MB になるため、最終パスで `luma` を RGB から再計算する・`mean` 領域を再利用する等で **同時 `f32` バッファ `<= 3` 本**に収める。
 - 既存の 1 パス レンダリング・保護マップ推定・単一エンコードを維持し、追加のラスタライズや PDF 再走査を発生させない。
 
 ### 4.8 互換性・落とし穴
 
-- `enhance_text == false` で既存出力バイト列が不変であること（既存 CLI/E2E テストで固定）。
-- `--whiten` 単独（`--enhance-text` なし）の既存 `soft_tone_curve` 挙動、`--darken-ink` 単独の既存挙動、`--clean-mode mono` の CCITT 出力を壊さない。
+- `enhance_text == false`、および単独 `--enhance-text --enhance-strength 0.0` は Layer 2 自体をスキップし、元画像 XObject のバイト列が不変であること（`I1`）。他 Layer 2 併用時の `enhance_strength == 0.0` は RGB パス厳密 no-op。
+- `--whiten` 単独（`--enhance-text` なし）の既存 `soft_tone_curve` 挙動、`--darken-ink` 単独・PBI-11 統合パスの既存挙動、`--clean-mode mono` の CCITT 出力を壊さない。
 - `--clean-mode mono` では `--enhance-text` が二値化前の RGB に作用するため、二値化マスクの微細な変化（孤立点・句読点）を合成テストで確認する。
-- 保護マップは `protect_figures=false` でも安全に動く（保護なしなら全面適用になるため、強度・クランプ・ノイズフロアのテストを別途用意）。全面写真ページ等では保護 ON 既定でブレンドにより保持される。
-- 既存の PBI-11 実装が未マージのブランチで作業する場合、`chroma_ink_weight` / `ink_correction_trust` 等のヘルパー共有を無理に前提にせず、重複を最小化しつつ独立実装する。PBI-11 マージ後は共通化リファクタリングを行う。
-- `CleanOptions` の全構造体リテラル・指紋・GUI DTO・`--dry-run` テストをコンパイルエラーで漏れなく検出する（既存の exhaustive 構造体パターンに従う）。
+- 保護マップ生成条件（`src/clean/enhance.rs:383-393`）および GUI 保護トグル条件（`gui/dist/clean_controls.js:456-458`）の更新を忘れると、単独 `--enhance-text` で保護が無音で無効化される。`--no-protect-figures` 時の挙動上限もテストする。
+- **PR #116（PBI-11）を先にマージ**してから PBI-18 / PBI-15 に着手し、二重 3×3 USM とコンフリクトを回避する。
+- `CleanOptions` の全構造体リテラル・指紋・GUI DTO・PBI-14 の `pre_layer2_comparison_options` を網羅的に更新する（exhaustive destructuring 推奨）。
 
 ---
 
@@ -188,11 +192,15 @@ Layer2 のラスタライズ後（既存の `apply_layer2_pages` 相当）に、
 ### 5.1 目的
 強いぼけ・低解像度スキャンに対して、文書特化の学習復元/超解像が安全に追加価値を出せるか、または見送るべきかを定量的に判断する。**この PBI では製品機能を実装しない。**
 
-### 5.2 候補と評価軸
-- 文書特化の軽量 Deblur / Denoise / Binarization / Super-Resolution モデル（ONNX 等）を候補とする。既存の純Rust推論基盤（`pure-onnx-ocr` が利用する `tract` 系、外部ネイティブランタイム必須ではない）で実行可能かを確認する。
-- 評価データは合成劣化（ぼけ・低解像度・JPEG圧縮・ノイズ・照明ムラ）＋自前生成/権利明確なページのみを使い、外部の過去問 PDF・抽出画像はコミットしない。
-- 評価指標: 人間の可読性、OCR の CER/WER、CJK 画数/濁点/句読点/ルビのトポロジー保持（カウンタ面積、ストローク本数、誤字形率）、ハルシネーション発生率、紙地・写真・カラーの保持、処理時間/ピークメモリ、モデルサイズ・ライセンス・オフライン配布可否、SHA-256 固定可否。
-- モデルのライセンスが再配布・オフライン利用に適さない、またはハルシネーションが許容基準を超える場合は**不採用（no-go）**とし、その結果を文書化する。
+### 5.2 候補と評価軸（Phase 1 早期棄却ゲート）
+- 既存の純 Rust 推論依存は **`orono-tiny = "=0.2.6"` と `pure-onnx-ocr = "0.3.2"` の両方が `tract-onnx 0.23.11` に依存**している（`Cargo.lock`）。`ort` / `onnxruntime` 等のネイティブランタイムは既定ビルド禁止（`tests/guards/architecture_guard.rs`）。
+- 現代の文書復元モデル（NAFNet / SwinIR / Real-ESRGAN 等）は `tract-onnx` 未対応オペレータや過大な CPU 推論時間になりやすいため、精度評価に進む前に次の **Phase 1 早期棄却ゲート** を通す:
+  1. **ライセンス・学習データ権利**: 重みと学習データの両方が Apache-2.0 / MIT / BSD 等の商用可・再配布可ライセンスであること（CC-BY-NC・研究専用・権利不明は即 no-go）。
+  2. **`tract-onnx` 互換性**: 純 Rust `tract-onnx`（`ort` 非使用）で ONNX ロード・CPU 推論できること。
+  3. **CPU 速度・メモリ上限**: `--release` 計測で 150 DPI 片面あたり上限目安（例: `2〜3 秒/頁` 以内）と実用メモリ内に収まること。
+- 評価データは合成劣化（ぼけ・低解像度・JPEG 圧縮・ノイズ・照明ムラ）＋自前生成/権利明確なページのみを使い、外部の過去問 PDF・抽出画像はコミットしない。
+- Phase 2 評価指標: 人間の可読性、OCR の CER/WER、CJK 画数/濁点/句読点/ルビのトポロジー保持（カウンタ面積、ストローク本数、誤字形率）、ハルシネーション発生率上限（PBI-15 比の明確な優位性と文字化け/濁点欠落率）、紙地・写真・カラーの保持、モデルサイズ・SHA-256 固定可否。
+- ゲート未達またはハルシネーションが許容基準を超える場合は**不採用（no-go）**とし、その結果を文書化する。
 
 ### 5.3 採用時の制約（将来実装する場合）
 - 既定 OFF の実験的（experimental）オプションとして追加し、同じページ内の文字を捏造しないことを明示する。原本保持（元画像・元PDFは非破壊）を必須とする。
@@ -203,10 +211,13 @@ Layer2 のラスタライズ後（既存の `apply_layer2_pages` 相当）に、
 
 ## 6. OCR ベース可読化（PBI-17: 評価・方針決定スパイク）
 
-### 6.1 既存との差分
-- 透明テキスト OCR（`--ocr`）は既に main にある。同一ページ可視再描画（D1）は PBI-13 / PR #117 で experimental 実装済み（未マージ）。
-- 本 PBI はそれらを重複実装せず、助言にある **MRC（背景＋前景マスク）／クリーンなテキスト再構成（Markdown・HTML・再描画PDF）** のうち、ぼやけた文字中心スキャンに有効な方式を評価し、追加実装の価値と境界を決める。
-- 候補: (a) 既存 OCR テキストを読みやすい構造化 Markdown/HTML として別途出力する（検索・閲覧・LLM 入力向け）、(b) 高精細背景＋前景テキストの MRC 生成、(c) 既存 D1 再描画の信頼度・ルビ・図表・数式・色文字の安全域評価、の比較。
+### 6.1 既存との差分と評価優先順位
+- 透明テキスト OCR（`--ocr`）は既に main にある。`--dry-run --format json` が `lines`（`text`, `confidence`, `vertical`, `quad`, `polygon`）を出力済み（`src/ocr/mod.rs:159-185`）。
+- 同一ページ可視再描画（D1）は PBI-13 / PR #117（`feat/ocr-retypeset-experimental`、未マージ）で実験的に実装済み。
+- 本 PBI は重複実装を避け、次の優先順で評価する:
+  1. **(a) 最有力: 既存 OCR 結果からの構造化 Markdown / HTML sidecar 出力** — 原本 PDF 完全非破壊・モデル追加不要で、閲覧・検索・LLM 入力の即効性が高い。
+  2. **(b) 既存 PBI-13（PR #117）の品質・安全性監査** — 査読で特定済みの 5 点（縦書き `vert` GSUB 未置換 `retypeset.rs:483-501`、横書き非均等伸縮 `sx != sy` `retypeset.rs:502-529`、出力全ページの再ラスタライズ `retypeset.rs:631`、ベクターパス展開による容量膨張、前段コンテンツストリームの CTM 隔離 `retypeset.rs:535-560`）と誤認識固定化リスクを実測・評価する。
+  3. **(c) 低優先: MRC（高精細背景＋前景マスク＋前景カラー）** — 純 Rust での高品質実装コストとマスク境界での字形欠損リスクが大きいため、(a)(b) で明確な不足が残る場合のみ検討する。
 - 図表・数式・段組・ルビ・誤認識の扱いを評価し、レイアウト復元が危険なページは元画像保持／フォールバックする方針を定める。
 
 ### 6.2 評価指標と制約
@@ -218,11 +229,13 @@ Layer2 のラスタライズ後（既存の `apply_layer2_pages` 相当）に、
 
 ## 7. 全体のロードマップとガードレール
 
-1. **PBI-15 を実装**（古典・決定論的・軽量高速）。合成テストと性能上限を含めて `make ci` 全緑にする。
-2. PBI-15 の実測（可読性指標・処理時間・破綻ケース）を記録し、必要なら定数・強度カーブを校正する。PBI-14 の比較スライダーが実装済みなら、清書前後比較で目視確認できる。
-3. 強いぼけ・低解像度の残課題が定量的に確認できた場合に PBI-16 のスパイクを実施する。go の場合も experimental・非破壊・モデル取得検証を必須とする。
-4. OCR ベース（PBI-17）は既存透明 OCR / D1 の評価とあわせて側面支援の価値を確認し、必要なら別 PBI に切り出す。
-5. いずれの段階でも既定の無劣化分割（`I1`）、純Rust（`I3`）、ゼロビルド GUI（`I4`）、CLI/GUI コア共有（`I5`）を破らない。外部の過去問 PDF・抽出画像・権利不明モデルはコミットしない。
+1. **PR #116（PBI-11）を `main` にマージ**（細画・ルビ修正、暗側 3×3 USM、彩度ゲート、JPEG Q92）。PBI-18 / PBI-15 のベースライン確定と二重適用回避の必須前提。
+2. **PBI-14（比較スライダー・推奨）と PBI-19（PBI 衛生・台帳同期）を並行整備**。PBI-14 実装時は `pre_layer2_comparison_options` で `enhance_text = false` も OFF にする。
+3. **PBI-18（古典的ぼけ改善スパイク）を実施**し、初稿 A2 の欠陥を解消した確定数式・定数・PBI-11 共存方針・`orono-tiny` CER 非悪化・`--release` 速度/メモリを確定する。
+4. **PBI-15（古典的・決定論的可読化）を実装**（必要時は Core+CLI / GUI の 2 PR に分割）。保護マップ条件・GUI 保護トグル・単独強度 0 パススルー・比較オプションを漏れなく配線し、`make ci`（＋`make e2e-app`）全緑にする。
+5. **PBI-17（OCR ベース可読化スパイク・3 系統 2 番目）** を実施し、構造化 Markdown/HTML sidecar を最優先に PBI-13 監査・MRC の採否を判定する。
+6. **PBI-16（学習ベース復元・超解像スパイク・3 系統 3 番目）** は PBI-15 適用後も強ぼけ・低解像度の残課題が定量的に確認された場合のみ着手し、Phase 1 早期棄却ゲート（ライセンス・`tract-onnx` 互換・CPU 速度）を先に通す。
+7. いずれの段階でも既定の無劣化分割（`I1`）、純Rust（`I3`）、ゼロビルド GUI（`I4`）、CLI/GUI コア共有（`I5`）、CLI-first（`I6`）、ネットワーク境界（`I7`）を破らない。外部の過去問 PDF・抽出画像・権利不明モデルはコミットしない。
 
 ## 8. 検証コマンド（実装時）
 
