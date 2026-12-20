@@ -25,10 +25,9 @@ use crate::detector::rgba_premul_to_grayscale_on_white;
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
 
-use super::compose::{
-    ANALYSIS_DPI, analysis_render_scale, page_has_non_default_user_unit, page_has_non_empty_annots,
-};
-use super::{CleanOptions, PageCleanModeOverride, PageDewarpOverride};
+use super::CleanOptions;
+use super::compose::{ANALYSIS_DPI, analysis_render_scale};
+use super::plan::decide_page_for_doc;
 
 /// Default cylindrical depth perception factor (`--dewarp-depth`).
 pub const DEFAULT_DEWARP_DEPTH: f64 = 2.0;
@@ -187,12 +186,8 @@ pub(crate) fn resolve_dewarp_for_pages(
         }
         let ov = clean.page_overrides.get(&out_num);
         let page_id = ordered_page_ids[idx];
-        let skipped = ov.is_some_and(|o| {
-            o.no_clean
-                || matches!(o.mode, Some(PageCleanModeOverride::Off))
-                || matches!(o.dewarp_mode, Some(PageDewarpOverride::Off))
-        }) || page_has_non_empty_annots(doc, page_id)?
-            || page_has_non_default_user_unit(doc, page_id)?;
+        let decision = decide_page_for_doc(doc, page_id, clean, out_num)?;
+        let skipped = decision.layer2_skip.is_some() || decision.dewarp_mode == DewarpMode::Off;
         if skipped {
             resolved.insert(
                 out_num,
@@ -205,7 +200,7 @@ pub(crate) fn resolve_dewarp_for_pages(
             continue;
         }
 
-        match clean.effective_dewarp_mode(out_num) {
+        match decision.dewarp_mode {
             DewarpMode::Off => {
                 resolved.insert(
                     out_num,

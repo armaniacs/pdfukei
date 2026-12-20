@@ -7,6 +7,7 @@ pub mod dewarp;
 pub(crate) mod encode;
 pub(crate) mod enhance;
 pub(crate) mod orientation;
+pub(crate) mod plan;
 pub mod protect;
 
 pub use border::detect_content_box;

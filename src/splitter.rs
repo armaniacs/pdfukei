@@ -484,12 +484,21 @@ pub(crate) fn plan_output_pages(
                     second_box
                 };
                 let redaction = if options.redact_hidden {
-                    let page_has_annots = if options.clean.is_layer2_enabled() {
-                        crate::clean::compose::page_has_non_empty_annots(doc, info.page_id)?
+                    let decision = if options.clean.is_layer2_enabled() {
+                        crate::clean::plan::decide_page_for_doc(
+                            doc,
+                            info.page_id,
+                            &options.clean,
+                            out_num,
+                        )?
                     } else {
-                        false
+                        crate::clean::plan::decide_page(
+                            &options.clean,
+                            out_num,
+                            crate::clean::plan::PageFacts::default(),
+                        )
                     };
-                    if layer2_replaces_page(&options.clean, out_num, page_has_annots) {
+                    if decision.layer2_replaces_page {
                         None
                     } else {
                         Some(crate::redact::RedactPageTarget {
@@ -750,16 +759,6 @@ pub(crate) fn single_kept_flags_for_layout(
             })
         })
         .collect()
-}
-
-/// Return `true` when Layer 2 will physically replace the given output page
-/// (so Step 2 `--redact-hidden` does not need to process it first).
-pub(crate) fn layer2_replaces_page(
-    clean: &CleanOptions,
-    out_num: usize,
-    page_has_annots: bool,
-) -> bool {
-    !page_has_annots && clean.page_guaranteed_layer2(out_num)
 }
 
 /// Read the effective `CropBox` (or fallback `MediaBox`) of a page from a `lopdf::Document`.

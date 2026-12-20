@@ -16,7 +16,7 @@ use crate::pdf_obj::deref_object;
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
 
-use super::compose::{page_has_non_empty_annots, unified_target_size_for_layout};
+use super::compose::unified_target_size_for_layout;
 use super::dewarp::{
     CylindricalDewarpModel, DewarpStatus, ResolvedPageDewarp, dewarp_rgb_catmull_rom,
 };
@@ -24,6 +24,7 @@ use super::encode::{
     EncodedPageImage, dict_image_dimension, encode_ccitt_g4, encode_jpeg_gray, encode_jpeg_rgb,
     replace_page_with_image,
 };
+use super::plan::decide_page_for_doc;
 use super::protect::{
     FigureProtectionEstimator, FigureProtectionMap, SignalFigureProtectionEstimator,
 };
@@ -247,7 +248,7 @@ fn apply_layer2_pages(
     for &idx in indices {
         check_layer2_cancel(cancel)?;
         let out_num = output_layout[idx].output_page_number;
-        let skip = page_skip_reason(doc, ordered_page_ids[idx], out_num, clean)?;
+        let skip = decide_page_for_doc(doc, ordered_page_ids[idx], clean, out_num)?.layer2_skip;
         let resolved = resolved_dewarp.get(&out_num);
         let dewarp_applied =
             resolved.is_some_and(|d| d.status == DewarpStatus::Applied && d.mesh.is_some());
@@ -579,29 +580,6 @@ fn apply_layer2_pages(
         },
         warnings,
     })
-}
-
-fn page_skip_reason(
-    doc: &Document,
-    page_id: ObjectId,
-    out_num: usize,
-    clean: &CleanOptions,
-) -> Result<Option<CleanSkipReason>> {
-    if let Some(ov) = clean.page_overrides.get(&out_num) {
-        if ov.no_clean {
-            return Ok(Some(CleanSkipReason::UserOverride));
-        }
-        if matches!(ov.mode, Some(PageCleanModeOverride::Off)) {
-            return Ok(Some(CleanSkipReason::UserOverride));
-        }
-    }
-    if page_has_non_empty_annots(doc, page_id)? {
-        return Ok(Some(CleanSkipReason::Annotations));
-    }
-    if super::compose::page_has_non_default_user_unit(doc, page_id)? {
-        return Ok(Some(CleanSkipReason::UserUnit));
-    }
-    Ok(None)
 }
 
 fn effective_mode_for_page(clean: &CleanOptions, out_num: usize) -> CleanMode {
