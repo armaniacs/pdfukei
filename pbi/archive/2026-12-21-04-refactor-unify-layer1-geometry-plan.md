@@ -6,7 +6,7 @@ pdfukei のメンテナとして、Layer 1 の余白統一・傾き補正・版�
 ## 優先度
 - 順位: 大局的コードレビュー・保守性改善ラウンド 4 番目（PBI-01 のページ判定計画後）
 - RICE スコア: 2.80（Reach=8 / Impact=2.0 / Confidence=0.70 / Effort=4.0）
-- 根拠: keep-size の単ページ保持、DPI スケール、余白統一など、Layer 1 の仕様変更はベクター版とラスター版の両方に波及する。計画を純粋型へ抽出すれば、片側修正による形状不一致を防げる。台帳は [2026-12-21-00-backlog-holistic-maintainability.md](2026-12-21-00-backlog-holistic-maintainability.md)。
+- 根拠: keep-size の単ページ保持、DPI スケール、余白統一など、Layer 1 の仕様変更はベクター版とラスター版の両方に波及する。計画を純粋型へ抽出すれば、片側修正による形状不一致を防げる。台帳は [2026-12-21-00-backlog-holistic-maintainability.md](../2026-12-21-00-backlog-holistic-maintainability.md)。
 
 ## ビジネス価値
 - 湾曲補正ありページと湾曲補正なしページで、同じ `--clean` / `--margin-mode` / `--content-box` / single-kept 条件の出力寸法・版面・傾きが一致する
@@ -118,8 +118,15 @@ cargo run -- --help | grep -E "clean|deskew|crop-border|unify-margins|margin-mod
 - **プレビュー対象限定**: プレビュー用の Layer 1 は対象ページだけを書き換え、他ページの出力を変えない
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] Layer 1 の trim / unify / keep-size / single-kept / content-box / skew の分岐がベクター版とラスター版で共有されている
-- [ ] 湾曲あり・なし、プレビュー・出力のパリティテストがパスし、既存出力の回帰がない
-- [ ] コードレビュー・リファクタリング完了（グリーン後）
-- [ ] `RUSTC_WRAPPER="" make ci` と `make e2e-app` が全緑である
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] Layer 1 の trim / unify / keep-size / single-kept / content-box / skew の分岐がベクター版とラスター版で共有されている
+- [x] 湾曲あり・なし、プレビュー・出力のパリティテストがパスし、既存出力の回帰がない
+- [x] コードレビュー・リファクタリング完了（グリーン後）
+- [x] `RUSTC_WRAPPER="" make ci` と `make e2e-app` が全緑である（697 tests passed / GUI E2E passed）
+
+## 実装結果（2026-12-21）
+- `src/clean/geometry_plan.rs` を新設し、`Layer1Plan` / `Layer1Mode`（ClipOnly / Trim / Unified）/ 純粋関数 `plan_layer1`、`should_apply_skew`、`SKEW_APPLY_MIN_ABS_DEG`、`FULL_CONTENT_BOX`、統一キャンバス計算 `unified_target_size_for_pages` / `unified_target_size_for_dims` を追加した。
+- `compose_planned_page` は `plan_layer1` の値から PDF 行列（`m_place(scale, offset_x, offset_y)`）とクリップ矩形を生成するだけに整理した。`apply_layer1_clean` / `apply_layer1_preview_pages` の傾き・content_box 検出結果はそのまま同じ計画関数へ渡る。
+- `apply_post_dewarp_layer1_rgb` は trim / unified / single-kept / clip-only の分岐とスケール決定を `plan_layer1` に委譲し、ラスター側にはピクセル境界・キャンバス丸め・長辺 4200px 上限・整数中央配置だけを残した。
+- `apply_layer2_pages` の unified canvas 計算（`unified_target_size_for_layout`）も `geometry_plan::unified_target_size_for_pages` を利用するよう統合した。
+- 計画単体テスト（分岐表・A4/B5 向き・単ページ保持・clip-only・skew しきい値・0/非有限/巨大寸法・決定論性）と、湾曲あり/なしの寸法・content box・プレビュー比率パリティ統合テスト `tests/integration/clean_geometry_parity.rs` を追加した。

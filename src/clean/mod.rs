@@ -6,6 +6,7 @@ pub(crate) mod deskew;
 pub mod dewarp;
 pub(crate) mod encode;
 pub(crate) mod enhance;
+pub(crate) mod geometry_plan;
 pub(crate) mod orientation;
 pub(crate) mod plan;
 pub mod protect;

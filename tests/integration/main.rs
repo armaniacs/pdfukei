@@ -7,6 +7,7 @@ mod common;
 mod batch_input_validation;
 mod clean_dewarp;
 mod clean_figure_protection;
+mod clean_geometry_parity;
 mod clean_ink;
 mod clean_layer1_attributes;
 mod clean_layer2;
