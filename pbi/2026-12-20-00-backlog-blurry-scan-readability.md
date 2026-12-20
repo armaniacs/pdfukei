@@ -83,3 +83,4 @@
 - Real-ESRGAN・SwinIR は DIV2K の学術研究目的限定など学習データ権利が不通過、DocDiff は学習データの商用/再配布ライセンス未明示、DE-GAN は重みが学術研究専用のため失格。NAFNet は学習データ（SIDD MIT / GoPro・REDS CC BY 4.0）は明確だが、上流事前学習重みのライセンスが未明示（公式 issue #194 未回答）でライセンスゲート不通過。
 - 参考として公開変換 NAFNet width32 ONNX をリポジトリ外で `tract-onnx 0.23.11` + `--release` 実測: 約 0.30 秒/256×256 タイル、A4 150 DPI 換算で概算 10.5 秒/頁（単一ストリーム、重なり・前後処理別）となり、2〜3 秒/頁の速度ゲートも超過した。
 - Phase 1 通過候補が 0 件のため Phase 2 精度評価は N/A（未実施）。製品コード・CLI/GUI・モデル追加なし。再開条件は結果メモ参照。
+- PBI-16 の no-go を受け、製品実装ではなく独立 Rust ライブラリ公開と `pdfukei` 統合を主成果とする研究開発トラック [権利クリーンな日本語文書復元・超解像 研究ラウンド台帳](2026-12-20-00-backlog-license-clean-document-restoration-research.md) を新設（PBI-21〜26、任意発信 PBI-27。研究計画: [docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md](../docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md)）。研究実装結果は独立 Rust ライブラリ（仮称 `doc-restoration-rs` / `doc-restoration`）として公開し、`pdfukei` は公開クレートを exact pin で利用する。学会発表・論文は任意。
