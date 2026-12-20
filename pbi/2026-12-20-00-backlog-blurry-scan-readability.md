@@ -36,7 +36,7 @@
 | 2 | [2026-12-20-19-chore-pbi-hygiene-and-ledger-sync.md](2026-12-20-19-chore-pbi-hygiene-and-ledger-sync.md) | `chore` / READY（独立） | 1 | 6 | 1.0 | 0.95 | 1.0 | **5.7** | なし（並行可） |
 | 3 | [2026-12-20-15-feat-enhance-text-classical.md](2026-12-20-15-feat-enhance-text-classical.md) | `feat` / 待機（3 系統の 1 番目・主役） | 4 | 9 | 2.0 | 0.85 | 4.0 | **3.8** | PR #116 ＋ PBI-18（PBI-14 推奨） |
 | 4 | [2026-12-20-17-backlog-ocr-document-readability.md](2026-12-20-17-backlog-ocr-document-readability.md) | `backlog`（スパイク・3 系統の 2 番目） | 5 | 8 | 2.5 | 0.60 | 5.0 | **2.4** | PBI-15 実測後 |
-| 5 | [2026-12-20-16-backlog-learned-document-restoration.md](2026-12-20-16-backlog-learned-document-restoration.md) | `backlog`（スパイク・3 系統の 3 番目） | 5 | 6 | 2.0 | 0.40 | 5.0 | **1.0** | PBI-15 実測で強ぼけ残課題確認時 |
+| 5 | [2026-12-20-16-backlog-learned-document-restoration.md](2026-12-20-16-backlog-learned-document-restoration.md) | `backlog` / **no-go（Phase 1 棄却）**（スパイク・3 系統の 3 番目） | 5 | 6 | 2.0 | 0.40 | 5.0 | **1.0** | PBI-15 実測で強ぼけ残課題確認時 |
 
 注記: `2026-12-20-15` は必要に応じて **Core + CLI** と **GUI + プレビュー連動** の 2 PR に垂直分割できる（I6 遵守）。
 
@@ -76,3 +76,10 @@
 - [PBI-17 結果メモ](2026-12-20-17-ocr-document-readability-spike-results.md): **(a) 構造化 Markdown / HTML sidecar は go**、**(b) PBI-13 / PR #117 の可視再描画は no-go（未マージ維持）**、**(c) MRC は no-go / 保留**。
 - 後続実装 PBI: [2026-12-20-20-feat-ocr-structured-sidecar.md](2026-12-20-20-feat-ocr-structured-sidecar.md)（Core + CLI + GUI、`--ocr-sidecar <DIR>` を実装・検証完了。GUI は OCR 設定チェックボックスから出力先フォルダへ保存）。
 - PBI-17 は評価スパイクのため製品コード（`src/`・`gui/`・`Cargo.toml`・`tests/`）は未変更。外部の過去問 PDF・抽出画像は不使用。
+
+## PBI-16 結果（2026-12-20）
+
+- [PBI-16 Phase 1 ゲート結果メモ](2026-12-20-16-learned-document-restoration-phase1-gate-results.md): **no-go（Phase 1 早期棄却ゲートで全候補不通過）**。
+- Real-ESRGAN・SwinIR は DIV2K の学術研究目的限定など学習データ権利が不通過、DocDiff は学習データの商用/再配布ライセンス未明示、DE-GAN は重みが学術研究専用のため失格。NAFNet は学習データ（SIDD MIT / GoPro・REDS CC BY 4.0）は明確だが、上流事前学習重みのライセンスが未明示（公式 issue #194 未回答）でライセンスゲート不通過。
+- 参考として公開変換 NAFNet width32 ONNX をリポジトリ外で `tract-onnx 0.23.11` + `--release` 実測: 約 0.30 秒/256×256 タイル、A4 150 DPI 換算で概算 10.5 秒/頁（単一ストリーム、重なり・前後処理別）となり、2〜3 秒/頁の速度ゲートも超過した。
+- Phase 1 通過候補が 0 件のため Phase 2 精度評価は N/A（未実施）。製品コード・CLI/GUI・モデル追加なし。再開条件は結果メモ参照。
