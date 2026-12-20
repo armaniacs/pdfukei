@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `--redact-hidden` と Layer 2（`--whiten` 等）を併用したとき、非既定 `/UserUnit` を持つページは Layer 2 がスキップされるにもかかわらず Step 2 redaction を省略し、非表示側の画像データが残ることがあった問題を修正。あわせてページ単位の清書・redaction 判定を `src/clean/plan.rs` の単一計画へ集約し、Layer 1/2・湾曲推定・分割・プレビューのスキップ理由と置換判定を統一した
+
 ## [0.9.9] - 2026-12-20
 
 ### Added

@@ -11,6 +11,7 @@ mod clean_ink;
 mod clean_layer1_attributes;
 mod clean_layer2;
 mod clean_mono_despeckle;
+mod clean_plan_parity;
 mod clean_single_page_size;
 mod clean_text_enhance;
 mod integration_test;

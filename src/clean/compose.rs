@@ -18,6 +18,7 @@ use crate::{PdfukeiError, Result};
 use super::border::detect_content_box;
 use super::deskew::{detect_skew_deg, rotate_gray_upright};
 use super::dewarp::{DewarpStatus, ResolvedPageDewarp};
+use super::plan::decide_page_for_doc;
 use super::{
     CleanOptions, CleanPageDto, CleanReport, CleanSkipReason, CleanSummaryDto, MarginMode,
     NormalizedRect,
@@ -149,23 +150,18 @@ pub(crate) fn apply_layer1_clean(
         let ov = clean.page_overrides.get(&out_num);
         let manual_box = ov.and_then(|o| o.content_box);
 
-        let skipped = if ov.is_some_and(|o| o.no_clean) {
-            Some(CleanSkipReason::UserOverride)
-        } else if page_has_non_empty_annots(doc, page_id)? {
+        let skipped = decide_page_for_doc(doc, page_id, clean, out_num)?.skip;
+        if skipped == Some(CleanSkipReason::Annotations) {
             warnings.push(format!(
                 "Warning: output page {out_num} (from input page {}) contains /Annots; skipped clean composition",
                 layout.source_input_page
             ));
-            Some(CleanSkipReason::Annotations)
-        } else if page_has_non_default_user_unit(doc, page_id)? {
+        } else if skipped == Some(CleanSkipReason::UserUnit) {
             warnings.push(format!(
                 "Warning: output page {out_num} (from input page {}) has non-default /UserUnit; skipped clean composition",
                 layout.source_input_page
             ));
-            Some(CleanSkipReason::UserUnit)
-        } else {
-            None
-        };
+        }
 
         let dewarp_applied = resolved_dewarp
             .get(&out_num)
@@ -413,16 +409,8 @@ pub(crate) fn apply_layer1_preview_pages(
         let out_num = output_layout[idx].output_page_number;
         let ov = clean.page_overrides.get(&out_num);
         let manual_box = ov.and_then(|o| o.content_box);
-        if ov.is_some_and(|o| o.no_clean) {
-            results[pos] = Some(CleanSkipReason::UserOverride);
-            continue;
-        }
-        if page_has_non_empty_annots(doc, page_id)? {
-            results[pos] = Some(CleanSkipReason::Annotations);
-            continue;
-        }
-        if page_has_non_default_user_unit(doc, page_id)? {
-            results[pos] = Some(CleanSkipReason::UserUnit);
+        if let Some(reason) = decide_page_for_doc(doc, page_id, clean, out_num)?.skip {
+            results[pos] = Some(reason);
             continue;
         }
         if resolved_dewarp
@@ -583,12 +571,8 @@ pub(crate) fn unified_target_size_for_layout(
     let mut dims: Vec<(f64, f64)> = Vec::new();
     for (i, l) in output_layout.iter().enumerate() {
         let out_num = l.output_page_number;
-        let skipped = clean
-            .page_overrides
-            .get(&out_num)
-            .is_some_and(|o| o.no_clean)
-            || page_has_non_empty_annots(doc, ordered_page_ids[i])?
-            || page_has_non_default_user_unit(doc, ordered_page_ids[i])?;
+        let decision = decide_page_for_doc(doc, ordered_page_ids[i], clean, out_num)?;
+        let skipped = decision.skip.is_some();
         if clean.margin_mode == MarginMode::KeepSize
             && (single_kept.get(i).copied().unwrap_or(false) || skipped)
         {
@@ -623,39 +607,6 @@ fn unified_target_size_for_dims(dims: &[(f64, f64)], mode: MarginMode) -> (f64, 
         MarginMode::KeepSize | MarginMode::Trim => (med_w, med_h),
         MarginMode::A4 => fit_orientation(A4_PORTRAIT_PT),
         MarginMode::B5 => fit_orientation(B5_PORTRAIT_PT),
-    }
-}
-
-/// True when the page carries a `/UserUnit` that changes physical sizing
-/// (any non-default value or malformed value). A value of exactly 1 is treated
-/// as equivalent to the PDF default.
-pub(crate) fn page_has_non_default_user_unit(doc: &Document, page_id: ObjectId) -> Result<bool> {
-    let dict = doc.get_dictionary(page_id).map_err(|_| {
-        PdfukeiError::PdfStructure(format!("Missing dictionary for page {page_id:?}"))
-    })?;
-    let Ok(value) = dict.get(b"UserUnit") else {
-        return Ok(false);
-    };
-    let resolved = deref_object(doc, value)?;
-    let unit = match resolved {
-        Object::Integer(i) => *i as f64,
-        Object::Real(r) => *r,
-        _ => return Ok(true),
-    };
-    Ok(!(unit.is_finite() && (unit - 1.0).abs() < 1e-9))
-}
-
-pub(crate) fn page_has_non_empty_annots(doc: &Document, page_id: ObjectId) -> Result<bool> {
-    let dict = doc.get_dictionary(page_id).map_err(|_| {
-        PdfukeiError::PdfStructure(format!("Missing dictionary for page {page_id:?}"))
-    })?;
-    let Ok(annots) = dict.get(b"Annots") else {
-        return Ok(false);
-    };
-    match deref_object(doc, annots)? {
-        Object::Array(items) => Ok(!items.is_empty()),
-        Object::Null => Ok(false),
-        _ => Ok(true),
     }
 }
 
@@ -907,25 +858,5 @@ mod tests {
         );
         // Normal pages keep the 150 DPI base scale.
         assert_eq!(analysis_render_scale(842.0, base), base);
-    }
-
-    #[test]
-    fn page_has_non_empty_annots_detects_direct_and_indirect_arrays() {
-        let mut doc = Document::with_version("1.5");
-        let empty_id = doc.add_object(Object::Array(vec![]));
-        let annot_id = doc.add_object(dictionary! { "Subtype" => "Highlight" });
-        let nonempty_id = doc.add_object(Object::Array(vec![Object::Reference(annot_id)]));
-
-        let p_none = doc.add_object(dictionary! { "Type" => "Page" });
-        let p_empty_dir =
-            doc.add_object(dictionary! { "Type" => "Page", "Annots" => Vec::<Object>::new() });
-        let p_empty_ref = doc.add_object(dictionary! { "Type" => "Page", "Annots" => empty_id });
-        let p_nonempty_ref =
-            doc.add_object(dictionary! { "Type" => "Page", "Annots" => nonempty_id });
-
-        assert!(!page_has_non_empty_annots(&doc, p_none).unwrap());
-        assert!(!page_has_non_empty_annots(&doc, p_empty_dir).unwrap());
-        assert!(!page_has_non_empty_annots(&doc, p_empty_ref).unwrap());
-        assert!(page_has_non_empty_annots(&doc, p_nonempty_ref).unwrap());
     }
 }

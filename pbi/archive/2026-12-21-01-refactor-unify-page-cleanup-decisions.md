@@ -6,7 +6,7 @@ pdfukei のメンテナとして、出力ページごとの「適用するか・
 ## 優先度
 - 順位: 大局的コードレビュー・保守性改善ラウンド 1 番目（全清書・redaction 経路の土台。先行必須）
 - RICE スコア: 5.40（Reach=9 / Impact=2.0 / Confidence=0.90 / Effort=3.0）
-- 根拠: ページスキップ条件の変更が 6 箇所へ波及し、v0.9.8 でも preview の text-layer 要約と本体分割で redaction 条件がずれた修正が入った。判定を純粋関数へ集約すれば、今後の清書・redaction 変更の波及コストと不一致リスクを下げられる。台帳は [2026-12-21-00-backlog-holistic-maintainability.md](2026-12-21-00-backlog-holistic-maintainability.md)。
+- 根拠: ページスキップ条件の変更が 6 箇所へ波及し、v0.9.8 でも preview の text-layer 要約と本体分割で redaction 条件がずれた修正が入った。判定を純粋関数へ集約すれば、今後の清書・redaction 変更の波及コストと不一致リスクを下げられる。台帳は [2026-12-21-00-backlog-holistic-maintainability.md](../2026-12-21-00-backlog-holistic-maintainability.md)。
 
 ## ビジネス価値
 - プレビュー・dry-run JSON・本番出力で、ページごとのスキップ理由と適用有無が常に一致する
@@ -116,8 +116,14 @@ cargo run -- --help | grep -E "clean|redact|dewarp|mode-pages"
 - プレビューは対象ページだけを処理するため、ページ全体の判定計画を作っても I/O を対象外ページへ広げない
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] E2E・統合・単体テストの回帰がすべてパスし、既存の出力 PDF バイト・dry-run JSON・警告・プレビュー画素が不変である
-- [ ] `compose` / `enhance` / `dewarp` / `splitter` / `preview` に重複したスキップ条件が残っていない
-- [ ] コードレビュー・リファクタリング完了（グリーン後）
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑である
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] E2E・統合・単体テストの回帰がすべてパスし、既存の出力 PDF バイト・dry-run JSON・警告・プレビュー画素が不変である（非既定 `/UserUnit` + Layer 2 で Step 2 redaction が省略されていた不整合のみ共通判定で修正し、回帰テストを追加）
+- [x] `compose` / `enhance` / `dewarp` / `splitter` / `preview` に重複したスキップ条件が残っていない
+- [x] コードレビュー・リファクタリング完了（グリーン後）
+- [x] `RUSTC_WRAPPER="" make ci` が全緑である（673 tests passed）
+
+## 実装結果（2026-12-21）
+- `src/clean/plan.rs` を新設し、`PageFacts` / `PageCleanDecision` / 純粋関数 `decide_page` と、override を考慮してページ事実を読む `decide_page_for_doc` を追加した。
+- `compose.rs`（Layer 1 本番・プレビュー・統一キャンバス中央値除外）、`enhance.rs`（Layer 2）、`dewarp/mod.rs`（湾曲推定）、`splitter.rs`（Step 2 redaction 省略）の重複判定を共通判定へ置換した。`preview.rs` の text-layer 要約は既に共有の `plan_output_pages` 経由で同じ判定を利用する。
+- `page_has_non_empty_annots` / `page_has_non_default_user_unit` と検出テストを `plan.rs` へ移し、判定単体テスト・統合パリティテスト `tests/integration/clean_plan_parity.rs` を追加した。
+- 統一により、非既定 `/UserUnit` で Layer 2 がスキップされるページが Step 2 redaction の省略対象から外れるようにした（`--redact-hidden --whiten` で非表示側が残る不整合の修正）。
