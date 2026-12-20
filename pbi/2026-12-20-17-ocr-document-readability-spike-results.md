@@ -2,7 +2,7 @@
 
 実施日: 2026-12-20
 前提: [PBI-15](archive/2026-12-20-15-feat-enhance-text-classical.md) 実装・PBI-18 結果確定後。製品コード（`src/`・`gui/`・`Cargo.toml`・`tests/`）は未変更。
-関連: [PBI-17](archive/2026-12-20-17-backlog-ocr-document-readability.md) / [バックログ台帳](2026-12-20-00-backlog-blurry-scan-readability.md) / [設計書 6章](../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md) / [後続 PBI-20](archive/2026-12-20-20-feat-ocr-structured-sidecar.md)
+関連: [PBI-17](archive/2026-12-20-17-backlog-ocr-document-readability.md) / [バックログ台帳](2026-12-20-00-backlog-blurry-scan-readability.md) / [設計書 6章](../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md) / [後続 PBI-20](archive/2026-12-20-20-feat-ocr-structured-sidecar.md) / [検討メモ](2026-12-19-12-scan-enhancement-advice-review.md)
 
 ## 結論（判定・引き継ぎ）
 
@@ -11,6 +11,7 @@
   - 原本 PDF は完全非破壊（全 3 ページで生成前後の SHA-256 一致）。原型ハーネスは 3 ページ・MD/HTML 両形式・2 モードで 33.7 ms。
   - 保守的フォールバック（低信頼度 `< 0.85`・表グリッド・数式/ garbled 行を可視警告つきで省略）により、誤認識の整形固定化（garbled 出力）を 0 件にできる。代わりに表・数式領域は coverage が下がるため、sidecar は「原本の補助」と明示する。
 - **(b) PBI-13（PR #117、`feat/ocr-retypeset-experimental`）の可視再描画: no-go（このままでは正式化しない）**
+  - 2026-12-20 追記: 判定を受けて PR #117 はマージせずクローズし、リモートブランチを削除した（検討メモ [2026-12-19-12-scan-enhancement-advice-review.md](2026-12-19-12-scan-enhancement-advice-review.md) は main に保存）。
   - 既知の 5 課題をコードと実バイナリ計測で確認。PDF サイズが **+41.8〜+64.6%**、1 ページ追加時間 +31〜51 ms、4 ページ PDF で +69.9 ms。
   - 高信頼度でも誤認識行がそのまま鮮明なベクター文字として再描画される（`やまの漢完から…` conf 0.95、`ずひよう…` conf 1.00 の領域が実際に描き替わり、ピクセル平均差 37.2 / 30.1）。
   - 原本 PDF・元画像 XObject は不変で長所もあるが、5 課題と誤認識固定化を修正するまで `main` へマージしない。
@@ -25,7 +26,7 @@
 | 機能 | 現状（2026-12-20） | 本スパイクの評価対象外 / 対象 |
 |---|---|---|
 | 透明テキスト OCR `--ocr` / `src/pdf_text` | `main` に実装済み。`--dry-run --format json` が `ocr.pages[].lines[]` に `text` / `confidence` / `vertical` / `quad` / `polygon` と `vertical_layout` 等を出力 | 既存契約は変更しない。**(a) の入力** |
-| PBI-13 実験的可視再描画 | ブランチ `feat/ocr-retypeset-experimental`（`add776c`、PR #117 OPEN・未マージ）。`--ocr-retypeset` / `--ocr-retypeset-font`、GUI チェックボックス、`src/pdf_text/retypeset.rs` | **(b) 品質・安全性監査** |
+| PBI-13 実験的可視再描画 | ブランチ `feat/ocr-retypeset-experimental`（`add776c`、PR #117 は評価後にクローズ・未マージ）。`--ocr-retypeset` / `--ocr-retypeset-font`、GUI チェックボックス、`src/pdf_text/retypeset.rs` | **(b) 品質・安全性監査** |
 | 構造化テキスト出力 | 未実装 | **(a) 最優先で評価** |
 | MRC | 未実装 | **(c) 低優先で机上評価** |
 
@@ -154,6 +155,6 @@
 ## 7. 後続 PBI・検証
 
 - **後続実装 PBI**: [2026-12-20-20-feat-ocr-structured-sidecar.md](archive/2026-12-20-20-feat-ocr-structured-sidecar.md)（Core + CLI の垂直スライス、`--ocr-sidecar <DIR>`。本 PBI-17 では製品コード・CLI/GUI 契約を変更しない）。
-- **判定サマリ**: (a) go / 後続 PBI-20、(b) no-go（PR #117 は未マージ維持・正式化しない）、(c) no-go / 保留。
+- **判定サマリ**: (a) go / 後続 PBI-20、(b) no-go（PR #117 はクローズ・未マージで正式化しない）、(c) no-go / 保留。
 - **ハーネス所在**: リポジトリ外スクラッチ `$TMP/opencode/pbi17/`（`dataset.py`、`sidecar.py`、`selftest_sidecar.py`、`audit_branch.py`、`out/*.json`。PR #117 比較用 worktree は監査後に削除済み）。合成データ・計測結果 JSON のみ。
 - **検証**: 小サンプル自己テスト 17/17、PR #117 ブランチ既存統合テスト 3/3（本監査で追試）、製品コード未変更で `RUSTC_WRAPPER="" make ci` 全緑。
