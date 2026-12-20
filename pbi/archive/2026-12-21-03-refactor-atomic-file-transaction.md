@@ -6,7 +6,7 @@ pdfukei のメンテナとして、PDF 保存・sidecar 公開・通信ログ更
 ## 優先度
 - 順位: 大局的コードレビュー・保守性改善ラウンド 3 番目（低コストで着手できる Quick Win）
 - RICE スコア: 4.50（Reach=6 / Impact=2.0 / Confidence=0.75 / Effort=2.0）
-- 根拠: v0.9.8〜v0.9.9 で原子的保存・バックアップ・権限・ロールバックの修正が多数入った領域であり、共通化の効果が高い。汎用処理が OCR sidecar に置かれている責務境界の逆転も解消できる。台帳は [2026-12-21-00-backlog-holistic-maintainability.md](2026-12-21-00-backlog-holistic-maintainability.md)。
+- 根拠: v0.9.8〜v0.9.9 で原子的保存・バックアップ・権限・ロールバックの修正が多数入った領域であり、共通化の効果が高い。汎用処理が OCR sidecar に置かれている責務境界の逆転も解消できる。台帳は [2026-12-21-00-backlog-holistic-maintainability.md](../2026-12-21-00-backlog-holistic-maintainability.md)。
 
 ## ビジネス価値
 - 失敗時に既存出力を壊さず、一時ファイル・部分成果物を残さないという安全性契約が 1 つの実装で保証される
@@ -116,9 +116,15 @@ grep -RIn "PdfSave\|Sidecar(\|AiMetadata(\|OcrModel(\|0o600\|O_NOFOLLOW" src/ te
 - エラーを `io::Error` のまま上位へ漏らさず、呼び出し側で既存の `PdfukeiError` variant へ変換する
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 汎用バックアップ処理が `ocr::sidecar` から共通基盤へ移り、`pipeline` が OCR モジュールへ依存しない
-- [ ] PDF・sidecar・ログ・モデルの保存経路が共通の原子的書き込み基盤を利用する
-- [ ] 既存のエラー分類・文言・権限・失敗時ロールバックのテストがすべて通る
-- [ ] コードレビュー・リファクタリング完了（グリーン後）
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑である
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 汎用バックアップ処理が `ocr::sidecar` から共通基盤へ移り、`pipeline` が OCR モジュールへ依存しない（`pipeline` は OCR の sidecar 整形/検証のみ参照）
+- [x] PDF・sidecar・ログ・モデルの保存経路が共通の原子的書き込み基盤を利用する
+- [x] 既存のエラー分類・文言・権限・失敗時ロールバックのテストがすべて通る
+- [x] コードレビュー・リファクタリング完了（グリーン後）
+- [x] `RUSTC_WRAPPER="" make ci` が全緑である（684 tests passed）
+
+## 実装結果（2026-12-21）
+- `src/safe_fs.rs` に `StagedFile`（create/create_with/write_all_and_flush/commit/Drop クリーンアップ）、`write_atomic` / `write_atomic_with`、`OutputBackup`（capture/restore/discard/Drop ロールバック）を追加した。
+- `pipeline.rs` の PDF バックアップを `OutputBackup` に置換し、`ocr::sidecar` から汎用の `backup_existing_output` / `restore_output_backup` / `discard_output_backup` を削除した。
+- `splitter::save_split_document`（PDF）、`ai/openai_compat::write_single_file`（通信ログ）、`ocr/model_store::download_and_verify_atomic`（モデル `.part`）、`ocr/sidecar`（Markdown/HTML の一時ファイルと 2 ファイル公開・ロールバック）を共通基盤へ寄せた。メタデータ引き継ぎ・SHA-256 検証・サイズ上限・進捗通知は各モジュールに残した。
+- `safe_fs` に失敗注入・権限・バックアップ復元/破棄・シンボリックリンクの単体テスト、`sidecar` に 2 ファイル目公開失敗時のロールバックテストを追加した。

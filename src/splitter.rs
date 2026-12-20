@@ -331,29 +331,15 @@ pub fn save_split_document(input: &Path, output: &Path, doc: &mut Document) -> R
             source,
         })?;
     }
-    let (tmp, mut file) = crate::safe_fs::create_unique_temp_file_with(|| tmp_sibling_path(output))
-        .map_err(|source| PdfukeiError::PdfSave {
-            path: output.to_path_buf(),
-            source,
-        })?;
-    let write_result = doc
-        .save_to(&mut file)
-        .and_then(|()| std::io::Write::flush(&mut file));
-    drop(file);
-    if let Err(source) = write_result {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(PdfukeiError::PdfSave {
-            path: output.to_path_buf(),
-            source,
-        });
-    }
-    if let Err(source) = std::fs::rename(&tmp, output) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(PdfukeiError::PdfSave {
-            path: output.to_path_buf(),
-            source,
-        });
-    }
+    crate::safe_fs::write_atomic_with(
+        output,
+        || tmp_sibling_path(output),
+        |file| doc.save_to(file),
+    )
+    .map_err(|source| PdfukeiError::PdfSave {
+        path: output.to_path_buf(),
+        source,
+    })?;
     preserve_file_metadata(input, output);
     Ok(())
 }

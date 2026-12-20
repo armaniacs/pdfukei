@@ -7,11 +7,9 @@
 //! normalized into authoritative-looking text.
 
 use std::fmt::Write as _;
-use std::fs::File;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use crate::safe_fs::create_unique_temp_file;
+use crate::safe_fs::{OutputBackup, StagedFile};
 use crate::{PdfukeiError, Result};
 
 use super::{OcrDocumentResult, OcrPageResult, OcrTextLine};
@@ -636,62 +634,8 @@ pub fn validate_sidecar_output(input: &Path, dir: &Path, force: bool) -> Result<
 #[derive(Debug)]
 pub struct StagedSidecar {
     paths: SidecarPaths,
-    temp_markdown: PathBuf,
-    temp_html: PathBuf,
-    committed: bool,
-}
-
-fn reserve_backup(target: &Path) -> Result<Option<PathBuf>> {
-    if !target.exists() {
-        return Ok(None);
-    }
-    if target.is_dir() {
-        return Err(PdfukeiError::Sidecar(format!(
-            "output path '{}' is a directory",
-            target.display()
-        )));
-    }
-    let (backup, file) = create_unique_temp_file(target, "backup").map_err(|source| {
-        PdfukeiError::Sidecar(format!(
-            "failed to reserve backup for '{}': {source}",
-            target.display()
-        ))
-    })?;
-    drop(file);
-    if let Err(source) = std::fs::remove_file(&backup) {
-        return Err(PdfukeiError::Sidecar(format!(
-            "failed to prepare backup for '{}': {source}",
-            target.display()
-        )));
-    }
-    if let Err(source) = std::fs::rename(target, &backup) {
-        let _ = std::fs::remove_file(&backup);
-        return Err(PdfukeiError::Sidecar(format!(
-            "failed to stage backup for '{}': {source}",
-            target.display()
-        )));
-    }
-    Ok(Some(backup))
-}
-
-/// Move an existing output aside so a failed multi-file commit can restore it.
-pub(crate) fn backup_existing_output(target: &Path) -> Result<Option<PathBuf>> {
-    reserve_backup(target)
-}
-
-/// Restore a backup created by [`backup_existing_output`] (or remove `target` if `backup` is `None`).
-pub(crate) fn restore_output_backup(target: &Path, backup: Option<PathBuf>) {
-    let _ = std::fs::remove_file(target);
-    if let Some(backup) = backup {
-        let _ = std::fs::rename(backup, target);
-    }
-}
-
-/// Delete a backup after a successful commit.
-pub(crate) fn discard_output_backup(backup: Option<PathBuf>) {
-    if let Some(backup) = backup {
-        let _ = std::fs::remove_file(backup);
-    }
+    markdown: StagedFile,
+    html: StagedFile,
 }
 
 impl StagedSidecar {
@@ -722,12 +666,11 @@ impl StagedSidecar {
                 }
             }
         }
-        let (temp_markdown, temp_html) = write_pair_temp(paths, content)?;
+        let (markdown, html) = write_pair_temp(paths, content)?;
         Ok(Self {
             paths: paths.clone(),
-            temp_markdown,
-            temp_html,
-            committed: false,
+            markdown,
+            html,
         })
     }
 
@@ -735,7 +678,7 @@ impl StagedSidecar {
     ///
     /// Existing sidecars are backed up first so a failure while publishing the
     /// second file restores the first instead of leaving a mixed pair.
-    pub fn commit(mut self, force: bool) -> Result<()> {
+    pub fn commit(self, force: bool) -> Result<()> {
         for path in [&self.paths.markdown, &self.paths.html] {
             if path.exists() {
                 if path.is_dir() {
@@ -749,78 +692,59 @@ impl StagedSidecar {
                 }
             }
         }
-        let md_backup = reserve_backup(&self.paths.markdown)?;
-        let html_backup = match reserve_backup(&self.paths.html) {
-            Ok(backup) => backup,
-            Err(err) => {
-                restore_output_backup(&self.paths.markdown, md_backup);
-                return Err(err);
-            }
-        };
-        if let Err(source) = std::fs::rename(&self.temp_markdown, &self.paths.markdown) {
-            restore_output_backup(&self.paths.markdown, md_backup);
-            restore_output_backup(&self.paths.html, html_backup);
+        let md_backup = OutputBackup::capture(&self.paths.markdown)
+            .map_err(|source| PdfukeiError::Sidecar(source.to_string()))?;
+        let html_backup = OutputBackup::capture(&self.paths.html)
+            .map_err(|source| PdfukeiError::Sidecar(source.to_string()))?;
+        let StagedSidecar {
+            paths,
+            markdown,
+            html,
+        } = self;
+        if let Err(source) = markdown.commit() {
+            drop(md_backup);
+            drop(html_backup);
             return Err(PdfukeiError::Sidecar(format!(
                 "failed to publish sidecar '{}': {source}",
-                self.paths.markdown.display()
+                paths.markdown.display()
             )));
         }
-        if let Err(source) = std::fs::rename(&self.temp_html, &self.paths.html) {
-            let _ = std::fs::remove_file(&self.paths.markdown);
-            restore_output_backup(&self.paths.markdown, md_backup);
-            restore_output_backup(&self.paths.html, html_backup);
+        if let Err(source) = html.commit() {
+            drop(md_backup);
+            drop(html_backup);
             return Err(PdfukeiError::Sidecar(format!(
                 "failed to publish sidecar '{}': {source}",
-                self.paths.html.display()
+                paths.html.display()
             )));
         }
-        discard_output_backup(md_backup);
-        discard_output_backup(html_backup);
-        self.committed = true;
+        md_backup.discard();
+        html_backup.discard();
         Ok(())
     }
 }
 
-impl Drop for StagedSidecar {
-    fn drop(&mut self) {
-        if !self.committed {
-            let _ = std::fs::remove_file(&self.temp_markdown);
-            let _ = std::fs::remove_file(&self.temp_html);
-        }
-    }
-}
-
-fn write_temp_payload(target: &Path, content: &str) -> Result<PathBuf> {
-    let (tmp, mut file): (PathBuf, File) =
-        create_unique_temp_file(target, "tmp-sidecar").map_err(|source| {
-            PdfukeiError::Sidecar(format!(
-                "failed to create sidecar temp file for '{}': {source}",
-                target.display()
-            ))
-        })?;
-    let write_result = file
-        .write_all(content.as_bytes())
-        .and_then(|()| file.flush());
+fn write_temp_payload(target: &Path, content: &str) -> Result<StagedFile> {
+    let (staged, mut file) = StagedFile::create(target, "tmp-sidecar").map_err(|source| {
+        PdfukeiError::Sidecar(format!(
+            "failed to create sidecar temp file for '{}': {source}",
+            target.display()
+        ))
+    })?;
+    let write_result = StagedFile::write_all_and_flush(&mut file, content.as_bytes());
     drop(file);
     if let Err(source) = write_result {
-        let _ = std::fs::remove_file(&tmp);
         return Err(PdfukeiError::Sidecar(format!(
             "failed to write sidecar temp file for '{}': {source}",
             target.display()
         )));
     }
-    Ok(tmp)
+    Ok(staged)
 }
 
-fn write_pair_temp(paths: &SidecarPaths, content: &OcrSidecar) -> Result<(PathBuf, PathBuf)> {
+fn write_pair_temp(paths: &SidecarPaths, content: &OcrSidecar) -> Result<(StagedFile, StagedFile)> {
     let md = write_temp_payload(&paths.markdown, &content.markdown)?;
-    match write_temp_payload(&paths.html, &content.html) {
-        Ok(html) => Ok((md, html)),
-        Err(err) => {
-            let _ = std::fs::remove_file(&md);
-            Err(err)
-        }
-    }
+    let html = write_temp_payload(&paths.html, &content.html)?;
+    Ok((md, html))
 }
 
 /// Convenience helper: stage and immediately commit both sidecar files.
@@ -1177,6 +1101,50 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(names.len(), 2, "no temp/backup files may remain: {names:?}");
+    }
+
+    #[test]
+    fn staged_sidecar_commit_failure_rolls_back_first_published_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let md_dir = dir.path().join("md");
+        let html_dir = dir.path().join("html");
+        std::fs::create_dir_all(&md_dir).unwrap();
+        std::fs::create_dir_all(&html_dir).unwrap();
+        let paths = SidecarPaths {
+            directory: md_dir.clone(),
+            markdown: md_dir.join("scan.md"),
+            html: html_dir.join("scan.html"),
+        };
+        std::fs::write(&paths.markdown, "old md\n").unwrap();
+        let content = OcrSidecar {
+            markdown: "new md\n".to_string(),
+            html: "new html\n".to_string(),
+            kept_lines: 1,
+            uncertain_lines: 0,
+        };
+        let staged = StagedSidecar::stage(&paths, &content, true).unwrap();
+        // Remove the HTML destination directory after staging so the second
+        // rename fails after the Markdown file has already been published.
+        std::fs::remove_dir_all(&html_dir).unwrap();
+        let err = staged.commit(true).unwrap_err();
+        assert!(
+            matches!(err, PdfukeiError::Sidecar(ref msg) if msg.contains("failed to publish sidecar")),
+            "unexpected error: {err:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&paths.markdown).unwrap(),
+            "old md\n",
+            "existing markdown must be restored after second-file failure"
+        );
+        let names: Vec<String> = std::fs::read_dir(&md_dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            vec!["scan.md"],
+            "no temp/backup leftovers: {names:?}"
+        );
     }
 
     #[test]
