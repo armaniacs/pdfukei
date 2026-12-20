@@ -136,6 +136,10 @@ pub enum PdfukeiError {
     #[error("Transparent text embedding failed: {0}")]
     TransparentText(String),
 
+    /// Structured OCR Markdown / HTML sidecar output failed.
+    #[error("OCR sidecar output failed: {0}")]
+    Sidecar(String),
+
     /// Hidden-side image data could not be removed (`--redact-hidden`).
     #[error("Cannot remove hidden-side image data: {0}")]
     Redact(String),

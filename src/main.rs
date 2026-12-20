@@ -15,7 +15,7 @@ use pdfukei::ocr::{
 };
 use pdfukei::pdf_text::{TextEmbedMode, TextLayerPage, extract_document_text, page_text_presence};
 use pdfukei::pipeline::{
-    commit_document, metadata_pages, resolve_output_path, resolve_rename_decision,
+    commit_document_with_sidecar, metadata_pages, resolve_output_path, resolve_rename_decision,
     split_pdf_file_with_ocr, suggest_metadata_for_pages,
 };
 use pdfukei::preview::inspect_pdf_file;
@@ -79,6 +79,7 @@ fn main() -> Result<()> {
     if cli.inputs.len() > 1 && cli.output.is_some() {
         return Err(pdfukei::PdfukeiError::MultipleInputsWithSingleOutput.into());
     }
+    cli.validate_ocr_sidecar_outputs()?;
 
     let mut ocr_backend = if cli.ocr {
         Some(build_backend_reporting_downloads(&ocr_options)?)
@@ -159,7 +160,7 @@ fn run_single(
         &doc,
         &mut used_names,
     )?;
-    embed_and_save(
+    let sidecar = embed_and_save(
         input,
         &output_path,
         &mut doc,
@@ -167,6 +168,8 @@ fn run_single(
         ocr_result.as_ref(),
         metadata.as_ref(),
         cli.force_ocr,
+        cli.ocr_sidecar.as_deref(),
+        cli.force,
     )?;
 
     match cli.format {
@@ -204,6 +207,13 @@ fn run_single(
                     if report.effective_rtl { "RTL" } else { "LTR" },
                     output_path.display()
                 );
+                if let Some(ref sidecar) = sidecar {
+                    println!(
+                        "OCR sidecar: {} , {}",
+                        sidecar.markdown.display(),
+                        sidecar.html.display()
+                    );
+                }
             }
         }
     }
@@ -440,12 +450,7 @@ fn run_batch(
             continue;
         }
 
-        let outcome: anyhow::Result<(
-            SplitReport,
-            Option<OcrDocumentResult>,
-            Option<MetadataSuggestion>,
-            std::path::PathBuf,
-        )> = (|| {
+        let outcome: anyhow::Result<BatchFileOutcome> = (|| {
             let base_output = resolve_batch_output_path(input, cli.output_dir.as_deref());
             let (mut doc, report, ocr_res) = split_and_extract_ocr(
                 input,
@@ -463,7 +468,7 @@ fn run_batch(
                 &doc,
                 &mut used_names,
             )?;
-            embed_and_save(
+            let sidecar = embed_and_save(
                 input,
                 &output_path,
                 &mut doc,
@@ -471,11 +476,25 @@ fn run_batch(
                 ocr_res.as_ref(),
                 metadata.as_ref(),
                 cli.force_ocr,
+                cli.ocr_sidecar.as_deref(),
+                cli.force,
             )?;
-            Ok((report, ocr_res, metadata, output_path))
+            Ok(BatchFileOutcome {
+                report,
+                ocr_res,
+                metadata,
+                output_path,
+                sidecar,
+            })
         })();
         match outcome {
-            Ok((report, ocr_res, metadata, output_path)) => {
+            Ok(BatchFileOutcome {
+                report,
+                ocr_res,
+                metadata,
+                output_path,
+                sidecar,
+            }) => {
                 succeeded += 1;
                 if cli.format == OutputFormat::Text && !cli.quiet {
                     if let Some(ref clean) = report.clean {
@@ -494,6 +513,13 @@ fn run_batch(
                     }
                     if let Some(ref meta) = metadata {
                         print_metadata_summary(meta);
+                    }
+                    if let Some(ref sidecar) = sidecar {
+                        println!(
+                            "OCR sidecar: {} , {}",
+                            sidecar.markdown.display(),
+                            sidecar.html.display()
+                        );
                     }
                 }
                 let mut entry = split_summary_json(input, &output_path, &report);
@@ -543,6 +569,15 @@ fn run_batch(
     Ok(())
 }
 
+/// Collected per-file result for a real batch run.
+struct BatchFileOutcome {
+    report: SplitReport,
+    ocr_res: Option<OcrDocumentResult>,
+    metadata: Option<MetadataSuggestion>,
+    output_path: std::path::PathBuf,
+    sidecar: Option<pdfukei::ocr::SidecarPaths>,
+}
+
 /// Split `input` and optionally run OCR extraction (no embedding, no saving).
 fn split_and_extract_ocr(
     input: &Path,
@@ -562,8 +597,9 @@ fn split_and_extract_ocr(
     Ok((prepared.doc, prepared.report, prepared.ocr))
 }
 
-/// Embed the OCR text layer and AI metadata (when present), then atomically
-/// save the document.
+/// Embed the OCR text layer and AI metadata (when present), atomically save
+/// the document, and optionally publish structured OCR sidecars.
+#[allow(clippy::too_many_arguments)]
 fn embed_and_save(
     input: &Path,
     output_path: &Path,
@@ -572,8 +608,10 @@ fn embed_and_save(
     ocr_result: Option<&OcrDocumentResult>,
     metadata: Option<&MetadataSuggestion>,
     force_ocr: bool,
-) -> Result<()> {
-    commit_document(
+    sidecar_dir: Option<&Path>,
+    force: bool,
+) -> Result<Option<pdfukei::ocr::SidecarPaths>> {
+    Ok(commit_document_with_sidecar(
         input,
         output_path,
         doc,
@@ -581,12 +619,13 @@ fn embed_and_save(
         ocr_result,
         metadata,
         TextEmbedMode::from(force_ocr),
+        sidecar_dir,
+        force,
     )
     .map_err(|e| match e {
         pdfukei::PdfukeiError::TransparentText(_) | pdfukei::PdfukeiError::Io { .. } => e,
         other => other,
-    })?;
-    Ok(())
+    })?)
 }
 
 /// Best-effort embedded-text presence and clean report for dry-run display:

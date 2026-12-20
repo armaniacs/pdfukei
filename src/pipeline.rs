@@ -17,6 +17,10 @@ use crate::ai::{MetadataSuggestion, SuggestionRequest, metadata_context, suggest
 use crate::cli::{ensure_writable_output, resolve_renamed_output};
 use crate::metadata::embed_ai_metadata;
 use crate::ocr::measurement::OcrMeasurement;
+use crate::ocr::sidecar::{
+    SidecarPaths, StagedSidecar, backup_existing_output, discard_output_backup, format_ocr_sidecar,
+    restore_output_backup, validate_sidecar_output,
+};
 use crate::ocr::{
     OcrBackend, OcrDocumentResult, OcrOptions, extract_ocr_on_split_document_with_progress,
 };
@@ -192,6 +196,59 @@ pub fn commit_document(
     apply_ai_metadata(doc, metadata);
     save_document(input, output, doc)?;
     Ok(())
+}
+
+/// Embed OCR text + AI metadata, save the PDF, and optionally publish
+/// structured Markdown/HTML OCR sidecars beside it.
+///
+/// Validation and sidecar staging happen before the PDF is replaced; if the
+/// PDF save or sidecar commit fails, previously existing files are restored
+/// and no partial PDF/sidecar pair is left behind.
+#[allow(clippy::too_many_arguments)]
+pub fn commit_document_with_sidecar(
+    input: &Path,
+    output: &Path,
+    doc: &mut Document,
+    report: &SplitReport,
+    ocr_result: Option<&OcrDocumentResult>,
+    metadata: Option<&MetadataSuggestion>,
+    text_mode: TextEmbedMode,
+    sidecar_dir: Option<&Path>,
+    force: bool,
+) -> Result<Option<SidecarPaths>> {
+    validate_output_target(input, output, force)?;
+    let sidecar = match (sidecar_dir, ocr_result) {
+        (Some(dir), Some(ocr)) => {
+            let paths = validate_sidecar_output(input, dir, force)?;
+            let rendered = format_ocr_sidecar(ocr);
+            let staged = StagedSidecar::stage(&paths, &rendered, force)?;
+            Some((paths, staged))
+        }
+        (Some(_), None) => {
+            return Err(PdfukeiError::Sidecar(
+                "OCR result was not available for sidecar output".to_string(),
+            ));
+        }
+        (None, _) => None,
+    };
+    let backup = if sidecar.is_some() {
+        backup_existing_output(output)?
+    } else {
+        None
+    };
+    if let Err(err) = commit_document(input, output, doc, report, ocr_result, metadata, text_mode) {
+        restore_output_backup(output, backup);
+        return Err(err);
+    }
+    let Some((paths, staged)) = sidecar else {
+        return Ok(None);
+    };
+    if let Err(err) = staged.commit(force) {
+        restore_output_backup(output, backup);
+        return Err(err);
+    }
+    discard_output_backup(backup);
+    Ok(Some(paths))
 }
 
 #[cfg(test)]

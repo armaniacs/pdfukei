@@ -7,7 +7,14 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+use sha2::{Digest, Sha256};
+
 use crate::common::ocr_model::{build_spread_scan_pdf, write_synthetic_ppocrv6_dir};
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
 
 fn pdfukei_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_pdfukei"))
@@ -280,4 +287,300 @@ fn e2e_cli_ocr_report_requires_ocr() {
         .expect("run pdfukei");
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("--ocr"));
+}
+
+#[test]
+fn e2e_cli_ocr_sidecar_writes_markdown_html_and_preserves_pdfs() {
+    let dir = tempfile::tempdir().unwrap();
+    let pdf_path = dir.path().join("spread.pdf");
+    let original_bytes = build_spread_scan_pdf();
+    std::fs::write(&pdf_path, &original_bytes).unwrap();
+    let input_sha = sha256_hex(&original_bytes);
+    let model_dir = dir.path().join("ppocrv6_small");
+    write_synthetic_ppocrv6_dir(&model_dir);
+    let sidecar_dir = dir.path().join("sidecars");
+
+    let base_output = dir.path().join("baseline_single.pdf");
+    let base = Command::new(pdfukei_bin())
+        .env_remove("PDFUKEI_OCR_ENGINE")
+        .args([
+            "--ocr",
+            "--ocr-engine",
+            "pp-ocrv6",
+            "--ocr-model",
+            "small",
+            "--ocr-model-dir",
+            model_dir.to_str().unwrap(),
+            "--ocr-min-score",
+            "0.5",
+            "--direction",
+            "ltr",
+            "-o",
+            base_output.to_str().unwrap(),
+            pdf_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei baseline");
+    assert!(
+        base.status.success(),
+        "baseline failed: {}",
+        String::from_utf8_lossy(&base.stderr)
+    );
+    assert!(
+        !sidecar_dir.exists(),
+        "sidecar dir must not be created without --ocr-sidecar"
+    );
+
+    let sidecar_output = dir.path().join("sidecar_single.pdf");
+    let out = Command::new(pdfukei_bin())
+        .env_remove("PDFUKEI_OCR_ENGINE")
+        .args([
+            "--ocr",
+            "--ocr-sidecar",
+            sidecar_dir.to_str().unwrap(),
+            "--ocr-engine",
+            "pp-ocrv6",
+            "--ocr-model",
+            "small",
+            "--ocr-model-dir",
+            model_dir.to_str().unwrap(),
+            "--ocr-min-score",
+            "0.5",
+            "--direction",
+            "ltr",
+            "-o",
+            sidecar_output.to_str().unwrap(),
+            pdf_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei with sidecar");
+    assert!(
+        out.status.success(),
+        "sidecar run failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // The PDF output is byte-identical whether or not a sidecar was requested,
+    // and the original input is untouched.
+    assert_eq!(
+        std::fs::read(&base_output).unwrap(),
+        std::fs::read(&sidecar_output).unwrap(),
+        "sidecar must not change the output PDF"
+    );
+    assert_eq!(
+        sha256_hex(&std::fs::read(&pdf_path).unwrap()),
+        input_sha,
+        "input PDF SHA-256 must not change"
+    );
+
+    let md_path = sidecar_dir.join("spread.md");
+    let html_path = sidecar_dir.join("spread.html");
+    let md = std::fs::read_to_string(&md_path).expect("markdown sidecar");
+    let html = std::fs::read_to_string(&html_path).expect("html sidecar");
+    assert!(md.contains("> 注記:"), "md note missing: {md}");
+    assert!(md.contains("原本 PDF"), "md authority note missing: {md}");
+    assert!(html.contains("<html lang=\"ja\">"), "html lang missing");
+    assert!(
+        html.contains("<meta charset=\"utf-8\">"),
+        "utf-8 meta missing"
+    );
+    assert!(
+        html.contains("<aside class=\"ocr-note\""),
+        "html note missing"
+    );
+    assert!(
+        html.contains("data-layout=\"horizontal\""),
+        "html layout missing"
+    );
+    assert!(!html.contains("<script"), "script must not be emitted");
+    assert!(!md.contains("<script"), "script must not be emitted in md");
+    assert!(!html.contains("http://") && !html.contains("https://"));
+    assert!(!md.contains("http://") && !md.contains("https://"));
+    // The synthetic recognizer emits "日" at ~0.75 confidence, below the
+    // sidecar's 0.85 confidence floor, so the conservative fallback reports
+    // the omission instead of printing unverified text.
+    let omitted_md = md.contains("不確実な OCR 行");
+    let omitted_html = html.contains("<aside class=\"ocr-uncertain\" role=\"note\">");
+    assert!(
+        omitted_md && omitted_html,
+        "low-confidence synthetic OCR line must be reported as omitted: md={md} html={html}"
+    );
+    assert!(
+        !md.contains("\n日"),
+        "low-confidence text must not be printed"
+    );
+    assert!(
+        std::fs::read_dir(&sidecar_dir).unwrap().count() == 2,
+        "only markdown and html sidecars should remain"
+    );
+    assert_eq!(
+        sha256_hex(&std::fs::read(&pdf_path).unwrap()),
+        input_sha,
+        "input PDF SHA-256 must remain unchanged after sidecar write"
+    );
+}
+
+#[test]
+fn e2e_cli_ocr_sidecar_dry_run_validation_and_force() {
+    let dir = tempfile::tempdir().unwrap();
+    let pdf_path = dir.path().join("spread.pdf");
+    let original_bytes = build_spread_scan_pdf();
+    std::fs::write(&pdf_path, &original_bytes).unwrap();
+    let model_dir = dir.path().join("ppocrv6_small");
+    write_synthetic_ppocrv6_dir(&model_dir);
+    let sidecar_dir = dir.path().join("sidecars");
+
+    // Missing --ocr is rejected by the parser before any work.
+    let missing_ocr = dir.path().join("missing_ocr_single.pdf");
+    let out = Command::new(pdfukei_bin())
+        .env_remove("PDFUKEI_OCR_ENGINE")
+        .args([
+            "--ocr-sidecar",
+            sidecar_dir.to_str().unwrap(),
+            "-o",
+            missing_ocr.to_str().unwrap(),
+            pdf_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei");
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("--ocr-sidecar") && stderr.contains("--ocr"),
+        "expected requires error, got: {stderr}"
+    );
+    assert!(!missing_ocr.exists());
+    assert!(!sidecar_dir.exists());
+
+    // Dry-run validates options but writes neither sidecars nor directories.
+    let out = Command::new(pdfukei_bin())
+        .env_remove("PDFUKEI_OCR_ENGINE")
+        .args([
+            "--ocr",
+            "--ocr-sidecar",
+            sidecar_dir.to_str().unwrap(),
+            "--ocr-engine",
+            "pp-ocrv6",
+            "--ocr-model",
+            "small",
+            "--ocr-model-dir",
+            model_dir.to_str().unwrap(),
+            "--direction",
+            "ltr",
+            "--dry-run",
+            "--format",
+            "json",
+            pdf_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei dry-run");
+    assert!(
+        out.status.success(),
+        "dry-run failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert!(
+        json.get("ocr").is_some(),
+        "existing dry-run OCR JSON unchanged"
+    );
+    assert!(
+        !sidecar_dir.exists(),
+        "dry-run must not create sidecar files"
+    );
+    assert!(!dir.path().join("spread_single.pdf").exists());
+    assert_eq!(std::fs::read(&pdf_path).unwrap(), original_bytes);
+
+    // Invalid sidecar destination (an existing regular file) must fail before
+    // writing any PDF or sidecar.
+    let not_a_dir = dir.path().join("not-a-dir");
+    std::fs::write(&not_a_dir, b"keep").unwrap();
+    let bad_out = dir.path().join("bad_single.pdf");
+    let out = Command::new(pdfukei_bin())
+        .env_remove("PDFUKEI_OCR_ENGINE")
+        .args([
+            "--ocr",
+            "--ocr-sidecar",
+            not_a_dir.to_str().unwrap(),
+            "--ocr-engine",
+            "pp-ocrv6",
+            "--ocr-model",
+            "small",
+            "--ocr-model-dir",
+            model_dir.to_str().unwrap(),
+            "--direction",
+            "ltr",
+            "-o",
+            bad_out.to_str().unwrap(),
+            pdf_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei invalid destination");
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("not a directory"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!bad_out.exists());
+    assert_eq!(std::fs::read(&not_a_dir).unwrap(), b"keep");
+    assert_eq!(std::fs::read(&pdf_path).unwrap(), original_bytes);
+
+    // Existing sidecar files are refused without --force, then replaced with it.
+    std::fs::create_dir_all(&sidecar_dir).unwrap();
+    let existing_md = sidecar_dir.join("spread.md");
+    std::fs::write(&existing_md, b"old markdown").unwrap();
+    let refused_out = dir.path().join("refused_single.pdf");
+    let base_args = |out_path: &PathBuf| {
+        vec![
+            "--ocr".to_string(),
+            "--ocr-sidecar".to_string(),
+            sidecar_dir.to_string_lossy().into_owned(),
+            "--ocr-engine".to_string(),
+            "pp-ocrv6".to_string(),
+            "--ocr-model".to_string(),
+            "small".to_string(),
+            "--ocr-model-dir".to_string(),
+            model_dir.to_string_lossy().into_owned(),
+            "--direction".to_string(),
+            "ltr".to_string(),
+            "-o".to_string(),
+            out_path.to_string_lossy().into_owned(),
+            pdf_path.to_string_lossy().into_owned(),
+        ]
+    };
+    let out = Command::new(pdfukei_bin())
+        .env_remove("PDFUKEI_OCR_ENGINE")
+        .args(base_args(&refused_out))
+        .output()
+        .expect("run pdfukei refused");
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("already exists") && stderr.contains("--force"),
+        "{stderr}"
+    );
+    assert!(
+        !refused_out.exists(),
+        "no PDF may be written when sidecar is refused"
+    );
+    assert_eq!(std::fs::read(&existing_md).unwrap(), b"old markdown");
+
+    let forced_out = dir.path().join("forced_single.pdf");
+    let mut forced_args = base_args(&forced_out);
+    forced_args.insert(1, "--force".to_string());
+    let out = Command::new(pdfukei_bin())
+        .env_remove("PDFUKEI_OCR_ENGINE")
+        .args(forced_args)
+        .output()
+        .expect("run pdfukei forced");
+    assert!(
+        out.status.success(),
+        "forced run failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(forced_out.exists());
+    assert_ne!(std::fs::read(&existing_md).unwrap(), b"old markdown");
+    assert!(sidecar_dir.join("spread.html").exists());
+    assert_eq!(std::fs::read(&pdf_path).unwrap(), original_bytes);
 }

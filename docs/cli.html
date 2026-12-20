@@ -336,6 +336,11 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <td>オンデバイス日本語 OCR を各出力ページに実行（エンジンは --ocr-engine。--dry-run --format json で抽出結果を確認可）</td>
 </tr>
 <tr>
+<td><code>--ocr-sidecar &lt;DIR&gt;</code></td>
+<td>-</td>
+<td>--ocr 必須。既存 OCR 結果から構造化 Markdown / HTML sidecar を &lt;DIR&gt;/&lt;入力名&gt;.md と .html に出力（原本 PDF・画像・OCR JSON・透明テキストは無変更）。信頼度 0.85 未満・3×3 以上の短い数値セル表・ASCII 数式/括弧/バックスラッシュ行（高信頼度の純数値等式を除く）は省略して警告注記と原本参照を明記。HTML はエスケープ済みで script・外部リンクなし。--dry-run 時は生成せず、既存 sidecar は --force なしで拒否</td>
+</tr>
+<tr>
 <td><code>--ocr-engine &lt;ID&gt;</code></td>
 <td><code>orono-tiny</code>（推奨）</td>
 <td>OCR エンジン ID（環境変数 PDFUKEI_OCR_ENGINE でも指定可。一覧は --list-ocr-engines）</td>

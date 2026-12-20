@@ -304,6 +304,10 @@ pub struct Cli {
     #[arg(long)]
     pub ocr: bool,
 
+    /// Write structured Markdown/HTML OCR sidecars into DIR (requires --ocr; emits <DIR>/<input-stem>.md and .html)
+    #[arg(long, value_name = "DIR", requires = "ocr")]
+    pub ocr_sidecar: Option<PathBuf>,
+
     /// OCR engine id (default and recommended: `orono-tiny`, suited to mixed vertical and horizontal text; also settable via PDFUKEI_OCR_ENGINE)
     #[arg(long, value_name = "ID")]
     pub ocr_engine: Option<String>,
@@ -474,6 +478,27 @@ impl Cli {
     /// Pure check: writes nothing.
     pub fn find_duplicate_input(&self) -> Option<PathBuf> {
         find_duplicate_input(&self.inputs)
+    }
+
+    /// Validate `--ocr-sidecar` destinations for every input before processing.
+    ///
+    /// Pure check: creates no directories or files (safe for `--dry-run`).
+    pub fn validate_ocr_sidecar_outputs(&self) -> Result<()> {
+        let Some(ref dir) = self.ocr_sidecar else {
+            return Ok(());
+        };
+        if !self.ocr {
+            return Err(PdfukeiError::Sidecar(
+                "--ocr-sidecar requires --ocr".to_string(),
+            ));
+        }
+        for input in &self.inputs {
+            // Dry-run never writes files, so existing sidecars are not an
+            // overwrite conflict there; path shape is still validated.
+            let allow_existing = self.force || self.dry_run;
+            crate::ocr::sidecar::validate_sidecar_output(input, dir, allow_existing)?;
+        }
+        Ok(())
     }
 
     /// Resolve the output PDF path for a single input.
@@ -958,6 +983,26 @@ mod tests {
         assert_eq!(effective_ocr_engine(None, Some(" b ")), "b");
         assert_eq!(effective_ocr_engine(None, None), "orono-tiny");
         assert_eq!(effective_ocr_engine(Some(""), None), "orono-tiny");
+    }
+
+    #[test]
+    fn cli_parses_ocr_sidecar_and_requires_ocr() {
+        let cli = Cli::parse_from([
+            "pdfukei",
+            "--ocr",
+            "--ocr-sidecar",
+            "/tmp/sidecars",
+            "scan.pdf",
+        ]);
+        assert_eq!(cli.ocr_sidecar, Some(PathBuf::from("/tmp/sidecars")));
+        assert!(cli.validate_ocr_sidecar_outputs().is_ok());
+
+        let rejected =
+            Cli::try_parse_from(["pdfukei", "--ocr-sidecar", "/tmp/sidecars", "scan.pdf"]);
+        assert!(
+            rejected.is_err(),
+            "--ocr-sidecar must require --ocr at parse time"
+        );
     }
 
     #[test]

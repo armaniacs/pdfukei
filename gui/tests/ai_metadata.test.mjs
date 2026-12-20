@@ -61,6 +61,7 @@ test("roundtrips OCR/AI settings without secrets", () => {
       engineChosen: true,
       minScore: 0.7,
       forceOcr: true,
+      sidecar: true,
     },
     ai: {
       suggest: true,
@@ -261,13 +262,22 @@ test("builders keep IPC shapes stable and secrets out of settings", () => {
   );
 
   assert.equal(buildBatchOcrParams({ enabled: false }), null);
-  assert.deepEqual(buildBatchOcrParams({ enabled: true, model: "small", minScore: 0.5 }), {
-    engine: "orono-tiny",
-    model: "small",
-    minScore: 0.5,
-    noSplit: false,
-    forceOcr: false,
-  });
+  assert.deepEqual(
+    buildBatchOcrParams({ enabled: true, model: "small", minScore: 0.5, sidecar: true }),
+    {
+      engine: "orono-tiny",
+      model: "small",
+      minScore: 0.5,
+      noSplit: false,
+      forceOcr: false,
+      sidecar: true,
+    }
+  );
+  assert.equal(
+    buildBatchOcrParams({ enabled: true, model: "small", minScore: 0.5 }).sidecar,
+    false,
+    "sidecar defaults off for existing saved settings"
+  );
   assert.equal(buildBatchAiParams({ ai: { suggest: false } }), null);
   const batch = buildBatchAiParams({
     ai: { suggest: true, provider: "heuristic", applyRename: true },

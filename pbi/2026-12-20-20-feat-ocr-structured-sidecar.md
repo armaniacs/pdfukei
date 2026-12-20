@@ -43,26 +43,27 @@ Scenario: オプション・検証・後方互換
 ```
 
 ## 受け入れ基準
-- [ ] **コア（純 Rust・I5/I6）**:
+- [x] **コア（純 Rust・I5/I6）**:
   - ルート `pdfukei` クレートに共有の sidecar フォーマッタ（Markdown / HTML）を追加し、`OcrDocumentResult` / `OcrPageResult` の既存データだけを入力にする。新規外部クレート・新規モデル・追加 OCR 推論・外部通信なし
   - 見出し判定（ページ先頭付近の大きい行）・段落/改行の保持・OCR の読み順保持・`vertical_layout` の `data-writing-mode="vertical-rl"` 反映・全テキストの HTML エスケープ・Markdown エスケープ（外部 URL / 絶対リンク / `<script>` を出さない）
   - 固定フォールバック: `confidence < 0.85` を省略、3×3 以上の短い数値セルグリッドを表として省略、ASCII 数式/括弧/バックスラッシュ等（高信頼度の純数値等式を除く）を省略し、省略件数を警告注記（Markdown は引用、HTML は `<aside class="ocr-uncertain">`）で明示。ルビ・色・図版を捏造せず、原本参照の注記を入れる
   - HTML は妥当な UTF-8 文書（`lang="ja"`、外部 `src`/`href`/`script` なし）。Markdown は UTF-8・決定論的（乱数・時刻・環境依存なし）
-- [ ] **CLI-first**:
+- [x] **CLI-first**:
   - `--ocr-sidecar <DIR>`（`--ocr` 必須）を追加し、`<DIR>/<input-stem>.md` と `<DIR>/<input-stem>.html` を出力する（ディレクトリ作成・既存ファイル上書き方針は既存 `--output-dir` / `--force` と整合させ、失敗時に中途半端な PDF/sidecar を残さない）
   - `--dry-run` 時はファイルを書き出さず、sidecar を生成しない（既存 dry-run 契約を壊さない）。`--help`・README オプション表・docs 日英・`CHANGELOG.md` を同期する
   - 既存 `--ocr` / `--force-ocr` / 透明テキスト埋め込み・`--dry-run --format json` の既存キーは不変
-- [ ] **安全性・非破壊**:
+- [x] **安全性・非破壊**:
   - 入力 PDF の SHA-256 が処理前後で不変。出力 PDF は `--ocr` のみ指定時と同一（sidecar は追加ファイルのみ）
   - 0 ページ・空行・NaN/非有限 confidence・巨大座標・特殊文字でも panic しない。処理前にオプション/出力先を検証し、範囲外・`--ocr` 欠落・不正パスで出力を作らない
   - 合成テストデータは権利明確なもの（OFL フォント・自前図形）のみ。外部の過去問 PDF・抽出画像・個人情報を使わない
-- [ ] **テスト**:
+- [x] **テスト**:
   - 単体: 見出し/段落/縦書き/読み順、フォールバック（低信頼・表・数式・数値等式例外）、HTML エスケープ、外部参照なし、Markdown 絶対リンクなし、CER/WER 補助
   - 統合（`tests/integration/` 新規 or 既存拡張）: 合成劣化 PDF に `--ocr` 相当 + sidecar 出力、原本 SHA-256 不変、既存 `--ocr` 出力不変、縦横・ルビ・表・色文字・低コントラスト行の期待動作
   - CLI E2E: `--ocr-sidecar` の正常生成、`--ocr` 欠落エラー、出力先エラー、`--ocr-sidecar` 未指定の既存出力不変
   - `RUSTC_WRAPPER="" make ci` 全緑（GUI 変更を含める場合は `make e2e-app` も）
-- [ ] **ドキュメント**: README・CLI ヘルプ・`docs/cli.html` / `docs/en/cli.html`・必要に応じ `docs/guide.html` / `docs/en/guide.html`（日英 `id` 一致）・`CHANGELOG.md` を更新
-- [ ] **スコープ外（明記）**: 可視テキスト再描画（PBI-13 は no-go）、MRC、OCR エンジン/モデル追加、色・図版の sidecar 埋め込み、ルビの再認識・捏造、GUI への sidecar ボタン追加（必要なら別 PBI に垂直分割）
+- [x] **ドキュメント**: README・CLI ヘルプ・`docs/cli.html` / `docs/en/cli.html`・必要に応じ `docs/guide.html` / `docs/en/guide.html`（日英 `id` 一致）・`CHANGELOG.md` を更新
+- [x] **GUI（ユーザー指示により追加）**: OCR 設定の「OCR結果をMarkdown / HTMLでも保存（出力先フォルダ）」チェックボックス（既定 OFF・設定保存）を追加し、出力先フォルダ（未指定なら元 PDF と同じフォルダ）へ共有コア `commit_document_with_sidecar` で sidecar を出力する。上書きは既存の「既存の出力ファイルを上書きする」に従い、ログに出力パスを表示する
+- [x] **スコープ外（明記）**: 可視テキスト再描画（PBI-13 は no-go）、MRC、OCR エンジン/モデル追加、色・図版の sidecar 埋め込み、ルビの再認識・捏造
 
 ## テスト戦略（t_wadaスタイル）
 - Outside-In: まず sidecar フォーマッタの単体テストと合成 PDF 統合テスト（原本不変・フォールバック・エスケープ・縦書き）を赤で追加し、次に CLI 検証、最後にドキュメントを同期する。
@@ -79,8 +80,8 @@ Scenario: オプション・検証・後方互換
 - 参考: PBI-17 の原型ハーネスはリポジトリ外スクラッチにあり、製品へは持ち込まない。
 
 ## Definition of Done
-- [ ] 単体・統合・CLI E2E テストがすべてパスし、合成データのみで検証されている
-- [ ] 原本 PDF 不変・既存 `--ocr` 出力不変・既存 JSON キー不変がテストで固定されている
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑（GUI 変更時は `make e2e-app` も全緑）
-- [ ] README / docs 日英 / CHANGELOG が同期されている
-- [ ] コードレビュー・リファクタリング完了
+- [x] 単体・統合・CLI E2E テストがすべてパスし、合成データのみで検証されている
+- [x] 原本 PDF 不変・既存 `--ocr` 出力不変・既存 JSON キー不変がテストで固定されている
+- [x] `RUSTC_WRAPPER="" make ci` が全緑（GUI 変更時は `make e2e-app` も全緑）
+- [x] README / docs 日英 / CHANGELOG が同期されている
+- [x] コードレビュー・リファクタリング完了

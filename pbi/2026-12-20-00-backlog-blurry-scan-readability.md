@@ -74,5 +74,5 @@
 ## PBI-17 結果と後続（2026-12-20）
 
 - [PBI-17 結果メモ](2026-12-20-17-ocr-document-readability-spike-results.md): **(a) 構造化 Markdown / HTML sidecar は go**、**(b) PBI-13 / PR #117 の可視再描画は no-go（未マージ維持）**、**(c) MRC は no-go / 保留**。
-- 後続実装 PBI: [2026-12-20-20-feat-ocr-structured-sidecar.md](2026-12-20-20-feat-ocr-structured-sidecar.md)（Core + CLI の垂直スライス、`--ocr-sidecar <DIR>`）。
+- 後続実装 PBI: [2026-12-20-20-feat-ocr-structured-sidecar.md](2026-12-20-20-feat-ocr-structured-sidecar.md)（Core + CLI + GUI、`--ocr-sidecar <DIR>` を実装・検証完了。GUI は OCR 設定チェックボックスから出力先フォルダへ保存）。
 - PBI-17 は評価スパイクのため製品コード（`src/`・`gui/`・`Cargo.toml`・`tests/`）は未変更。外部の過去問 PDF・抽出画像は不使用。

@@ -339,6 +339,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 
           <h3 id="ocr-layer">透明テキスト OCR の埋め込み（日本語・オフライン）</h3>
           <p>「透明テキストOCRを埋め込む（日本語・オフライン）」をオンにすると、分割後の各ページへ元画像を再圧縮せずに日本語の透明テキスト層（<code>ToUnicode</code> CMap つき）を追記し、検索・コピー可能な PDF を作ります。4 方向の回転・縦書き／横書き・極小ルビ（ふりがな）の除外・簡体字から日本新字体への正規化に対応しています。</p>
+          <p>「OCR結果をMarkdown / HTMLでも保存（出力先フォルダ）」をオンにすると、出力先フォルダ（未指定なら元PDFと同じフォルダ）へ <code>&lt;入力名&gt;.md</code> と <code>&lt;入力名&gt;.html</code> の補助テキストを保存します。信頼度 0.85 未満・表グリッド・数式は省略して警告を表示し、ルビ・色・図版は含めず原本 PDF を正本とします。CLI では <code>--ocr --ocr-sidecar &lt;DIR&gt;</code> で同じ内容を出力できます。</p>
 
           <div class="spec-table-wrap">
             <table class="spec-table">

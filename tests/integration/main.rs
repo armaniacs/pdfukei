@@ -14,6 +14,7 @@ mod clean_mono_despeckle;
 mod clean_single_page_size;
 mod clean_text_enhance;
 mod integration_test;
+mod ocr_sidecar;
 mod pdf_text_embed;
 mod redact_hidden;
 mod redact_hidden_slice2;

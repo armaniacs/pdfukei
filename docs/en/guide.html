@@ -339,6 +339,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 
           <h3 id="ocr-layer">Transparent-text Japanese OCR (offline)</h3>
           <p>Turn on 「透明テキストOCRを埋め込む（日本語・オフライン）」 to append an invisible Japanese text layer (with <code>ToUnicode</code> CMap) to each exported page without re-encoding scan images. It supports all four page rotations, vertical and horizontal layouts, tiny ruby (furigana) filtering, and simplified-to-Japanese kanji normalization.</p>
+          <p>Turn on 「OCR結果をMarkdown / HTMLでも保存（出力先フォルダ）」 to also save supplementary <code>&lt;input-stem&gt;.md</code> and <code>&lt;input-stem&gt;.html</code> files in the output folder (or beside the input when no output folder is chosen). Lines below 0.85 confidence, table grids, and math are omitted with a warning; ruby, colors, and figures are never fabricated and the original PDF remains authoritative. The CLI offers the same output with <code>--ocr --ocr-sidecar &lt;DIR&gt;</code>.</p>
 
           <div class="spec-table-wrap">
             <table class="spec-table">
