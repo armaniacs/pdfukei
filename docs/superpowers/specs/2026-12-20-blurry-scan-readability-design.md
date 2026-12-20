@@ -8,7 +8,7 @@
 - 主役（古典・決定論的）: [pbi/archive/2026-12-20-15-feat-enhance-text-classical.md](../../../pbi/archive/2026-12-20-15-feat-enhance-text-classical.md)
 - OCR ベース可読化（評価スパイク）: [pbi/archive/2026-12-20-17-backlog-ocr-document-readability.md](../../../pbi/archive/2026-12-20-17-backlog-ocr-document-readability.md)
 - 学習ベース復元・超解像（評価スパイク）: [pbi/archive/2026-12-20-16-backlog-learned-document-restoration.md](../../../pbi/archive/2026-12-20-16-backlog-learned-document-restoration.md)
-ステータス: **ラウンド完了（2026-12-20）** — PBI-18→15（`--enhance-text`）・PBI-17→20（`--ocr-sidecar`）は実装・検証済み、PBI-11/16/19 を含め本体 PBI は `pbi/archive/` にアーカイブ済み。PBI-16 は no-go で研究開発は `doc-restoration-rs` へ移管、PBI-26 は `pdfukei` 0.10.0 以降。PBI-13 / PR #117 は no-go（未マージ）、PBI-14 は main に復活し実装は `pdfukei` 0.10.0 以降。
+ステータス: **ラウンド完了（2026-12-20）** — PBI-18→15（`--enhance-text`）・PBI-17→20（`--ocr-sidecar`）は実装・検証済み、PBI-11/16/19 を含め本体 PBI は `pbi/archive/` にアーカイブ済み。PBI-16 は no-go で研究開発は `doc-restoration-rs` へ移管、PBI-26 は `pdfukei` 0.10.0 以降。PBI-13 / PR #117 は no-go・PR #117 クローズ（未マージ）、PBI-14 は main に復活し実装は `pdfukei` 0.10.0 以降。
 
 > この文書の §1〜§7 は設計・計画時点（2026-12-20）の記録です。完了時点の現状は上記ステータスと [ラウンド台帳](../../../pbi/2026-12-20-00-backlog-blurry-scan-readability.md) を参照してください。実装済みの主な機能は `--enhance-text` / `--enhance-strength`（PBI-15）と `--ocr-sidecar`（PBI-20）で、PBI-16 は Phase 1 ゲート no-go、PBI-13 は no-go、PBI-14 は 0.9.9 では未実装（0.10.0 以降）です。
 
@@ -37,7 +37,7 @@
 | 傾き・湾曲・余白 | Layer1 `--clean` の `--deskew` / `--crop-border` / `--unify-margins`、Layer1/Layer2 の `--dewarp`、`--rotate-pages`、`--auto-rotate` | 幾何補正は既にある。ぼけ画質の復元・可読化とは独立 |
 | 適応的二値化 | `--clean-mode mono` の Sauvola 二値化＋CCITT G4、`--despeckle`（孤立ゴミ除去） | グレー/カラーの閲覧可読性向上は対象外。ぼけ画像での二値化前処理改善の余地 |
 | OCR＋透明テキスト | `--ocr` のオフライン日本語 OCR（既定 `orono-tiny`）と `3 Tr` 不可視テキスト埋め込み（`src/ocr`, `src/pdf_text`）。`--dry-run --format json` で `lines`（`text`/`confidence`/`vertical`/`quad`/`polygon`）を出力可能（`src/ocr/mod.rs:159-185`）。PBI-20 で構造化 Markdown/HTML sidecar `--ocr-sidecar <DIR>` を追加済み | 見た目の復元はしない（検索・コピー・補助テキスト用） |
-| OCR＋可視再描画 | PBI-13 / PR #117（`feat/ocr-retypeset-experimental`、未マージ）で実験的に実装済み。高信頼行のみベクター輪郭＋紙地パッチで再描画し透明テキスト併用。**PBI-17 で no-go 判定済み（PR は未マージ維持）** | 未解決の品質課題 5 点: (1) 縦書き OpenType `vert` GSUB 未置換（`retypeset.rs:483-501`）、(2) 横書き非均等伸縮 `sx != sy`（`retypeset.rs:502-529`）、(3) 出力全ページの再ラスタライズ（`retypeset.rs:631`）、(4) ベクターパス展開による PDF 容量増、(5) 前段コンテンツストリームの CTM 隔離（`retypeset.rs:535-560`）。MRC は no-go / 保留、構造化テキスト出力は PBI-20 で実装済み |
+| OCR＋可視再描画 | PBI-13 / PR #117（`feat/ocr-retypeset-experimental`、未マージ）で実験的に実装済み。高信頼行のみベクター輪郭＋紙地パッチで再描画し透明テキスト併用。**PBI-17 で no-go 判定済み・PR #117 はクローズ（未マージ）** | 未解決の品質課題 5 点: (1) 縦書き OpenType `vert` GSUB 未置換（`retypeset.rs:483-501`）、(2) 横書き非均等伸縮 `sx != sy`（`retypeset.rs:502-529`）、(3) 出力全ページの再ラスタライズ（`retypeset.rs:631`）、(4) ベクターパス展開による PDF 容量増、(5) 前段コンテンツストリームの CTM 隔離（`retypeset.rs:535-560`）。MRC は no-go / 保留、構造化テキスト出力は PBI-20 で実装済み |
 | 学習ベース復元・超解像 | **PBI-16 で Phase 1 ゲート no-go**（既存候補はライセンス・学習データ・速度で不通過。参考実測 NAFNet は概算 10.5 秒/頁）。研究開発は独立リポジトリ [armaniacs/doc-restoration-rs](https://github.com/armaniacs/doc-restoration-rs) へ移管 | 権利クリーンな独立 Rust ライブラリ公開・評価基盤は新リポジトリの PBI-21〜33 で実施。`pdfukei` 側の統合 PBI-26 は `pdfukei` 0.10.0 以降 |
 | CLAHE / デコンボリューション | PBI-18 スパイクで候補比較・数式確定し、PBI-15 で `--enhance-text` / `--enhance-strength` として実装済み（`src/clean/enhance.rs`） | 概ね解消。強ぼけ・低解像度の残課題は研究トラックで扱う |
 | プレビュー比較 UI | PBI-14 を main の PBI として復活（[PBI-14](../../../pbi/2026-12-20-14-feat-preview-compare-slider.md) / [設計書](2026-12-20-preview-compare-slider-design.md)）。実装は `pdfukei` 0.10.0 以降（0.9.9 では未実装） | 実装時に `pre_layer2_comparison_options`（`src/preview.rs`）で `enhance_text = false` も OFF にする整合が必要（PBI-15 対応）。設計書のローカル絶対リンクは相対化済み |
@@ -215,7 +215,7 @@ PBI-18 スパイクで採用される最終数式（`C1` / `C2` 等）は、少�
 
 ### 6.1 既存との差分と評価優先順位
 - 透明テキスト OCR（`--ocr`）は既に main にある。`--dry-run --format json` が `lines`（`text`, `confidence`, `vertical`, `quad`, `polygon`）を出力済み（`src/ocr/mod.rs:159-185`）。
-- 同一ページ可視再描画（D1）は PBI-13 / PR #117（`feat/ocr-retypeset-experimental`、未マージ）で実験的に実装済み。
+- 同一ページ可視再描画（D1）は PBI-13 / PR #117（`feat/ocr-retypeset-experimental`、未マージ）で実験的に実装済み（PR #117 は PBI-17 の no-go 判定を受けてクローズ済み）。
 - 本 PBI は重複実装を避け、次の優先順で評価する:
   1. **(a) 最有力: 既存 OCR 結果からの構造化 Markdown / HTML sidecar 出力** — 原本 PDF 完全非破壊・モデル追加不要で、閲覧・検索・LLM 入力の即効性が高い。
   2. **(b) 既存 PBI-13（PR #117）の品質・安全性監査** — 査読で特定済みの 5 点（縦書き `vert` GSUB 未置換 `retypeset.rs:483-501`、横書き非均等伸縮 `sx != sy` `retypeset.rs:502-529`、出力全ページの再ラスタライズ `retypeset.rs:631`、ベクターパス展開による容量膨張、前段コンテンツストリームの CTM 隔離 `retypeset.rs:535-560`）と誤認識固定化リスクを実測・評価する。

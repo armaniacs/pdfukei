@@ -4,7 +4,7 @@
 
 詳細設計書: [2026-12-20-blurry-scan-readability-design.md](../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md)
 
-> 2026-12-20 完了: PBI-11・15・16・17・18・19・20 の実装・検証・結果記録が完了し、PBI 本体は `pbi/archive/` へアーカイブしました（結果メモは `pbi/` 直下に保持）。PBI-16 の no-go を受け、学習ベース研究開発は独立リポジトリ [armaniacs/doc-restoration-rs](https://github.com/armaniacs/doc-restoration-rs) へ移管済みです。PBI-14（比較スライダー）は main の PBI として復活させ、実装は `pdfukei` 0.10.0 以降とします（0.9.9 では未実装）。PBI-13 / PR #117 は PBI-17 で no-go 判定済みで、未マージのままクローズ判断待ちです。
+> 2026-12-20 完了: PBI-11・15・16・17・18・19・20 の実装・検証・結果記録が完了し、PBI 本体は `pbi/archive/` へアーカイブしました（結果メモは `pbi/` 直下に保持）。PBI-16 の no-go を受け、学習ベース研究開発は独立リポジトリ [armaniacs/doc-restoration-rs](https://github.com/armaniacs/doc-restoration-rs) へ移管済みです。PBI-14（比較スライダー）は main の PBI として復活させ、実装は `pdfukei` 0.10.0 以降とします（0.9.9 では未実装）。PBI-13 / PR #117 は PBI-17 で no-go 判定済みで、2026-12-20 に未マージのままクローズし、リモートブランチを削除しました。検討メモは [2026-12-19-12-scan-enhancement-advice-review.md](2026-12-19-12-scan-enhancement-advice-review.md) として main に保存しています。
 
 ## 設計方針と不変条件
 
@@ -24,7 +24,7 @@
 |---|---|---|---|
 | **PBI-11**（細画・ルビ白飛び修正、RICE 8.5） | `fix/ink-readability-thin-strokes` / PR #116 | **マージ済み**（`e690312`）・アーカイブ済み | PBI-18 / PBI-15 の前提として先に統合済み。暗側 3×3 USM（`INK_USM_*`）・`box_mean_separable_f32`・`chroma_ink_weight`・広域ガンマ・`JPEG_QUALITY = 92` が main に存在する |
 | **PBI-14**（清書前後スライダー比較、RICE 5.4） | `feat/preview-compare-slider` | **main の PBI として復活**（設計書を `docs/superpowers/specs/` へ取り込み済み）。実装は **`pdfukei` 0.10.0 以降** | 0.9.9 には含めない（[PBI-14](2026-12-20-14-feat-preview-compare-slider.md) / [設計書](../docs/superpowers/specs/2026-12-20-preview-compare-slider-design.md)）。実装時は `pre_layer2_comparison_options` で `enhance_text = false` も OFF にし、PBI-15 の保護条件・PBI-20 と整合させる。旧ブランチは参考扱いでマージ不要 |
-| **PBI-13**（OCR 可視再描画 experimental）＆検討メモ（`2026-12-19-12`） | `feat/ocr-retypeset-experimental` / PR #117 | **no-go 判定済み・未マージ維持** | PBI-17 の評価対象。コード査読で確認済みの品質課題（縦書き `vert` GSUB 未置換・非均等伸縮 `sx != sy`・全頁再ラスタ・ベクターパス展開による容量増・前段 CTM 隔離）は評価・記録済み。検討メモの「C: ストローク補正」はカウンタ潰れリスクが高く保留（不採用扱い）。PR #117 のクローズ時に孤立メモの処遇を台帳へ記録する |
+| **PBI-13**（OCR 可視再描画 experimental）＆検討メモ（`2026-12-19-12`） | `feat/ocr-retypeset-experimental` / PR #117 | **no-go 判定済み・PR #117 クローズ（未マージ）** | PBI-17 の評価対象。コード査読で確認済みの品質課題（縦書き `vert` GSUB 未置換・非均等伸縮 `sx != sy`・全頁再ラスタ・ベクターパス展開による容量増・前段 CTM 隔離）は評価・記録済み。検討メモの「C: ストローク補正」はカウンタ潰れリスクが高く保留（不採用扱い）。2026-12-20 に PR #117 をクローズしリモートブランチを削除、孤立メモは [2026-12-19-12-scan-enhancement-advice-review.md](2026-12-19-12-scan-enhancement-advice-review.md) として main に保持 |
 
 ※ 上記の別ブランチ所有ファイルは本ラウンドのアーカイブ PR では変更していない。
 
@@ -48,7 +48,7 @@
 
 - **完了済み**: PR #116（PBI-11）は main にマージ済み（`e690312`）。PBI-19、PBI-18、PBI-15（`f567015`）、PBI-17、PBI-16（no-go）、PBI-20（`49dcad0`、PR #118）を実施・検証し、本体 PBI を `pbi/archive/` へアーカイブした。
 - **PBI-14（比較スライダー）**: 実装は `pdfukei` 0.10.0 以降へ延期。設計・PBI は main に取り込み済み（[PBI-14](2026-12-20-14-feat-preview-compare-slider.md)）。
-- **PBI-13 / PR #117**: PBI-17 で no-go 判定済み。PR は未マージのまま残り、クローズ判断と孤立メモの処遇記録は継続タスク。
+- **PBI-13 / PR #117**: PBI-17 で no-go 判定済み。2026-12-20 に PR #117 をクローズ（未マージ）し、リモートブランチを削除。検討メモは [2026-12-19-12-scan-enhancement-advice-review.md](2026-12-19-12-scan-enhancement-advice-review.md) として main に保存。closed PR #117（commit `add776c`）は参照可能。
 - **研究開発**: PBI-16 の no-go を受け、学習ベース復元は独立リポジトリ [armaniacs/doc-restoration-rs](https://github.com/armaniacs/doc-restoration-rs)（PBI-21〜25・27〜33）へ移管済み。`pdfukei` 側の統合 [PBI-26](2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md) は `pdfukei` 0.10.0 以降で実施する（0.9.9 では未導入）。
 
 ## 依存マップとファイル所有権
@@ -76,7 +76,7 @@
 
 ## PBI-17 結果と後続（2026-12-20）
 
-- [PBI-17 結果メモ](2026-12-20-17-ocr-document-readability-spike-results.md): **(a) 構造化 Markdown / HTML sidecar は go**、**(b) PBI-13 / PR #117 の可視再描画は no-go（未マージ維持）**、**(c) MRC は no-go / 保留**。
+- [PBI-17 結果メモ](2026-12-20-17-ocr-document-readability-spike-results.md): **(a) 構造化 Markdown / HTML sidecar は go**、**(b) PBI-13 / PR #117 の可視再描画は no-go（PR #117 クローズ・未マージ）**、**(c) MRC は no-go / 保留**。
 - 後続実装 PBI: [2026-12-20-20-feat-ocr-structured-sidecar.md](archive/2026-12-20-20-feat-ocr-structured-sidecar.md)（Core + CLI + GUI、`--ocr-sidecar <DIR>` を実装・検証完了・アーカイブ済み。GUI は OCR 設定チェックボックスから出力先フォルダへ保存）。
 - PBI-17 は評価スパイクのため製品コード（`src/`・`gui/`・`Cargo.toml`・`tests/`）は未変更。外部の過去問 PDF・抽出画像は不使用。
 
@@ -92,4 +92,4 @@
 
 - 完了・アーカイブ: PBI-11（PR #116）、PBI-15（`--enhance-text`、`f567015`）、PBI-16（Phase 1 no-go）、PBI-17（OCR 可読化スパイク）、PBI-18（古典スパイク）、PBI-19（PBI 衛生・台帳同期）、PBI-20（`--ocr-sidecar`、PR #118、`49dcad0`）。
 - 結果メモは `pbi/2026-12-20-{16-learned-document-restoration-phase1-gate-results,17-ocr-document-readability-spike-results,18-enhance-text-classical-spike-results}.md` を `pbi/` 直下に保持。
-- 後続: PBI-14（比較スライダー）は main の PBI として復活し、実装は `pdfukei` 0.10.0 以降。研究開発 PBI-21〜33 は `doc-restoration-rs`、製品統合 PBI-26 は `pdfukei` 0.10.0 以降。PBI-13 / PR #117 は no-go・未マージのままクローズ判断待ち。
+- 後続: PBI-14（比較スライダー）は main の PBI として復活し、実装は `pdfukei` 0.10.0 以降。研究開発 PBI-21〜33 は `doc-restoration-rs`、製品統合 PBI-26 は `pdfukei` 0.10.0 以降。PBI-13 / PR #117 は no-go・PR #117 クローズ（未マージ）、検討メモは main に保存済み。

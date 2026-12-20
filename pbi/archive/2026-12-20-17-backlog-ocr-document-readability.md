@@ -109,7 +109,7 @@ cargo run -- --help | grep -iE "ocr|text|retypeset|force"
 ## 実施結果（2026-12-20）
 
 - 評価レポート: [2026-12-20-17-ocr-document-readability-spike-results.md](../2026-12-20-17-ocr-document-readability-spike-results.md)
-- 判定: **(a) 構造化 Markdown / HTML sidecar は go** → 後続実装 PBI [2026-12-20-20-feat-ocr-structured-sidecar.md](2026-12-20-20-feat-ocr-structured-sidecar.md) を起票。**(b) PBI-13 可視再描画は no-go**（5 課題＋高信頼誤認識固定化を実測確認、PR #117 は未マージ維持）。**(c) MRC は no-go / 保留**。
+- 判定: **(a) 構造化 Markdown / HTML sidecar は go** → 後続実装 PBI [2026-12-20-20-feat-ocr-structured-sidecar.md](2026-12-20-20-feat-ocr-structured-sidecar.md) を起票。**(b) PBI-13 可視再描画は no-go**（5 課題＋高信頼誤認識固定化を実測確認、PR #117 は 2026-12-20 にクローズ・未マージ）。**(c) MRC は no-go / 保留**。
 - 詳細・実測値・フォールバック方針は結果レポートを参照。
 
 ## Definition of Done
