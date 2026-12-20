@@ -4,7 +4,7 @@
 Rust 開発者・文書処理アプリのメンテナとして、権利クリーンな日本語文書復元モデルの推論実装を、`pdfukei` に依存しない再利用可能な Rust クレート（`orono-tiny-rs` / `orono-tiny` と同型の独立ライブラリ）として使いたい、なぜならモデル・ライセンス・API・ベンチマークを独立にバージョン管理・公開でき、`pdfukei` を含む任意の Rust アプリが crates.io 経由で薄く利用できるようにしたいから
 
 ## 優先度
-- 研究ラウンド内順位: 5 / 7（PBI-21〜24 の成果と go 判定に依存。完了後 PBI-26 で `pdfukei` が利用する）
+- 研究ラウンド内順位: 5 / 6（PBI-21〜24 の成果と go 判定に依存。完了後 PBI-26 で `pdfukei` が利用する）
 - RICE 目安: 4.55（Reach=7 / Impact=3.0 / Confidence=0.65 / Effort=3.0）
 - 根拠: 研究で得られた実装結果を `pdfukei` の内部モジュールに閉じず、`orono-tiny-rs` と同様に独立した Rust 向けライブラリとして公開する方針が確定した。`pdfukei` は公開後のクレートを exact pin で依存する。台帳は [研究ラウンド台帳](2026-12-20-00-backlog-license-clean-document-restoration-research.md)、計画は [研究計画書](../docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md)。
 

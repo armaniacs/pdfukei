@@ -4,7 +4,7 @@
 `pdfukei` の利用者・メンテナとして、独立公開された `doc-restoration` Rust クレートを `pdfukei` の opt-in 機能として利用し、CLI・GUI からぼやけた日本語スキャンを復元したい、なぜならモデル推論を `pdfukei` 内に複製せず、`orono-tiny` と同じ exact pin 依存・モデルストア・薄いアダプタ構成で、既定の無劣化出力と既存機能を壊さずに利用したいから
 
 ## 優先度
-- 研究ラウンド内順位: 6 / 7（PBI-25 の公開済みクレートに依存。研究 go 判定後の製品統合）
+- 研究ラウンド内順位: 6 / 6（PBI-25 の公開済みクレートに依存。研究 go 判定後の製品統合）
 - RICE 目安: 6.30（Reach=9 / Impact=3.0 / Confidence=0.70 / Effort=3.0）
 - 根拠: 研究実装は独立 Rust ライブラリとして公開し、`pdfukei` はそれを利用する方針。本 PBI が `pdfukei` の製品コードを変更する唯一の PBI であり、`orono-tiny = "=0.2.6"` の exact pin + `src/ocr/orono_model_store.rs` と同じパターンを踏襲する。台帳は [研究ラウンド台帳](2026-12-20-00-backlog-license-clean-document-restoration-research.md)、計画は [研究計画書](../docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md)。
 
@@ -139,4 +139,4 @@ grep -n "GuiOcrOptions\|opt-ocr\|DEFAULT_OCR_SETTINGS\|buildBatchOcrParams" gui/
 - [ ] 未指定時の出力 PDF バイト一致・既存 `--enhance-text`/OCR/分割/清書/sidecar 契約不変・純 Rust/ネイティブランタイム禁止ガードがテストで固定されている
 - [ ] GUI の設定（既定 OFF・後方互換）・バッチ引数・進捗/エラー・モデルステージング（必要時）が実装され、JS/Rust 契約テストと `make e2e-app` が通る
 - [ ] README（オプション表）・`docs/cli.html` / `docs/en/cli.html`・必要に応じ日英 guide・`CHANGELOG.md` が同期され、`RUSTC_WRAPPER="" make ci` が全緑である
-- [ ] 結果メモを `pbi/` に記録し、研究ラウンド台帳・メイン台帳と PBI-27 の着手可否を更新している
+- [ ] 結果メモを `pbi/` に記録し、研究ラウンド台帳・メイン台帳を更新している（任意発信 PBI-27 は必要に応じ状態のみ記録）
