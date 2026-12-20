@@ -4,8 +4,8 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="color-scheme" content="light dark" />
-<meta name="description" content="見開きと単ページが混在するスキャンPDFを、無劣化で単ページに分割する macOS / Windows アプリ。" />
-<title>pdfukei | 見開きPDFを無劣化で自動分割</title>
+<meta name="description" content="見開きと単ページが混在するスキャンPDFを無劣化で分割し、スキャン清書・湾曲補正・オフラインOCR/AI支援まで備えた macOS / Windows アプリ。" />
+<title>pdfukei | 見開きPDFを無劣化で自動分割・清書</title>
 <link rel="icon" type="image/png" href="assets/icon.png" />
 <link rel="stylesheet" href="styles.css" />
 </head>
@@ -25,6 +25,7 @@
 <a href="index.html" aria-current="page">概要</a>
 <a href="guide.html">利用ガイド</a>
 <a href="cli.html">CLI</a>
+<a href="updates.html">更新情報</a>
 <a href="ocr-performance.html">OCR性能</a>
 <a href="https://github.com/armaniacs/pdfukei">GitHub</a>
 <a href="en/index.html" lang="en" hreflang="en">English</a>
@@ -35,10 +36,11 @@
 <main>
 <section id="top" class="hero-surface"><div class="hero-inner">
 <h1>見開きPDFだけを、無劣化で正確に切り分ける。</h1>
-<p class="hero-lead">スキャンした本や試験問題のPDFをドロップするだけ。見開きと単ページを見分けて、読みやすい単ページのPDFにする macOS / Windows アプリです。</p>
+<p class="hero-lead">スキャンした本や試験問題のPDFをドロップするだけ。見開きと単ページを見分けて無劣化で単ページに分割し、必要なら黒枠・傾き・薄い文字・湾曲を整え、OCRで検索・コピーできるPDFにします。macOS / Windows アプリです。</p>
 <div class="hero-actions">
 <a href="https://github.com/armaniacs/pdfukei/releases/latest" class="btn-primary">最新版をダウンロード</a>
 <a href="guide.html" class="btn-secondary">利用ガイドを見る</a>
+<a href="updates.html" class="btn-secondary">v0.9.9 の新機能</a>
 </div>
 <div class="stage-showcase"><div class="mac-frame">
 <img src="assets/shot-spread.png" alt="縦書き見開きページの分割プレビュー" width="2360" height="1560" />
@@ -72,14 +74,45 @@
 </div>
 <div class="feature-row reverse"><div class="feature-copy">
 <h3>文字が画像のままで検索・整理しにくい</h3>
-<p>オフライン日本語OCR（orono-tiny。PP-OCRv6 も選択可）で無劣化の透明テキストを埋め込み、検索・コピーできるPDFにします。さらにAIによるファイル名案・12カテゴリ分類・要約の提案（ベータ）に対応し、承認した名前での書き出しや PDF の XMP（<code>dc:subject</code>）・<code>/Info</code> メタデータ埋め込みまで行えます。</p>
+<p>オフライン日本語OCR（orono-tiny。PP-OCRv6 も選択可）で無劣化の透明テキストを埋め込み、検索・コピーできるPDFにします。OCR結果から構造化された Markdown / HTML の補助テキストも保存できます。さらにAIによるファイル名案・12カテゴリ分類・要約の提案（ベータ）に対応し、承認した名前での書き出しや PDF の XMP（<code>dc:subject</code>）・<code>/Info</code> メタデータ埋め込みまで行えます。</p>
 </div>
 <figure class="shot-figure">
 <img src="assets/shot-ocr-ai.png" alt="OCR・AI（ベータ）の設定と提案カード、テキスト層ありバッジ付きの縦書き見開きプレビュー" loading="lazy" width="2360" height="1560" />
 </figure>
 </div>
 </div></section>
-<section id="steps" class="band"><div class="band-inner">
+<section id="whats-new" class="band"><div class="band-inner">
+<h2>v0.9.9 の新機能 — スキャンを読みやすく整える</h2>
+<p class="band-intro">v0.9.7 から、分割したあとのページを整える清書機能、上下2分割、湾曲補正、プレビューの閲覧・編集、OCRの構造化 sidecar が加わりました。すべて必要なときだけ使うオプトインで、既定の無劣化分割は変わりません。</p>
+<div class="principles-grid">
+<div class="principle">
+<h3>スキャン清書</h3>
+<p>黒枠・傾き・余白を画像の再圧縮なしで整える Layer 1 と、背景白地化・文字濃度補正・古典的な文字明瞭化を行う Layer 2。写真・図版は自動で保護し、モノクロ CCITT G4 や孤立ゴミ除去にも対応します。</p>
+</div>
+<div class="principle">
+<h3>上下2分割</h3>
+<p>上綴じ冊子や縦長2-upのスキャンを、安全な自動判定で上下に分割します。通常の縦長単ページは誤分割せず、ページごとに「左右 | 上下」の切替と出力順の指定ができます。</p>
+</div>
+<div class="principle">
+<h3>湾曲補正とメッシュ編集</h3>
+<p>ノド湾曲・撮影歪みを純Rustで自動推定して平面展開します。平坦ページは無劣化のまま保持。GUIでは青いメッシュと赤い制御点をドラッグしてページごとに微調整できます。</p>
+</div>
+<div class="principle">
+<h3>Before / After とズーム</h3>
+<p>分割ページを2枚カードで同時表示し、クリックした面だけ回転・版面調整・白地化モード切替が可能。縦横比どおりのフィット、25〜400%ズーム、手のひら移動、高解像度差し替え、バックグラウンド先読みで確認と実行が軽くなります。</p>
+</div>
+<div class="principle">
+<h3>OCR sidecar</h3>
+<p>OCR結果から Markdown / HTML の補助テキストを保存します。低信頼度・表・数式は省略して警告し、ルビや色は捏造しません。原本PDFを正本としたまま、検索・コピー・要約入力に使えます。</p>
+</div>
+<div class="principle">
+<h3>非表示側のデータ除去と堅牢性</h3>
+<p>片面出力で外した側の画像データを <code>--redact-hidden</code> で除去し、未対応形式は理由つきで失敗します。PDFの展開サイズ・寸法上限、原子的な一時ファイル、HTTPS必須化など安全面の修正も入っています。</p>
+</div>
+</div>
+<p class="cta-note"><a href="updates.html">v0.9.7 からの変更点をすべて見る（更新情報）</a></p>
+</div></section>
+<section id="steps" class="band band-surface"><div class="band-inner">
 <h2>使い方は3ステップ</h2>
 <div class="principles-grid">
 <div class="principle">
@@ -91,12 +124,12 @@
 <p>分割線と判定理由をページごとに確認し、必要なら直します。</p>
 </div>
 <div class="principle">
-<h3>3. 実行する</h3>
-<p>「分割を実行」を押すと、元のPDFは変えずに単ページPDFを書き出します。完了後は対象ファイル一覧に変換後のファイル名と Finder / Explorer リンクが表示されます。</p>
+<h3>3. 整えて実行する</h3>
+<p>必要ならスキャン清書（白地化・文字濃化・明瞭化・湾曲補正）や OCR をオンにして「分割を実行」。元のPDFは変えずに単ページPDFを書き出し、完了後は一覧に変換後のファイル名と Finder / Explorer リンクが表示されます。</p>
 </div>
 </div>
 </div></section>
-<section id="install" class="band band-surface"><div class="band-inner">
+<section id="install" class="band"><div class="band-inner">
 <h2>インストール</h2>
 <div class="cta-actions">
 <a href="https://github.com/armaniacs/pdfukei/releases/latest" class="btn-primary">GitHub Releases からダウンロード</a>
@@ -134,16 +167,16 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 <a href="guide.html#first-launch">初回起動の手順を見る</a>
 </p>
 </div></section>
-<section id="trust" class="band"><div class="band-inner">
+<section id="trust" class="band band-surface"><div class="band-inner">
 <h2>安心して使えるように</h2>
 <div class="principles-grid">
 <div class="principle">
-<h3>画質が落ちない</h3>
-<p>画像を再圧縮しません。ページの表示範囲（CropBox）だけを書き換えます。</p>
+<h3>既定は無劣化</h3>
+<p>分割は画像を再圧縮せず CropBox だけを書き換えます。清書はオプトインで、Layer 1 は無劣化、Layer 2 だけが再エンコードします。</p>
 </div>
 <div class="principle">
 <h3>端末の中で完結</h3>
-<p>PDFを外部へ送信しません。</p>
+<p>PDFを外部へ送信しません。OCR・清書・プレビューはローカルで動き、OpenAI互換AIは明示的に選んだときだけ通信します。</p>
 </div>
 <div class="principle">
 <h3>オープンソース</h3>

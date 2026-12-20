@@ -25,6 +25,7 @@
 <a href="index.html">概要</a>
 <a href="guide.html">利用ガイド</a>
 <a href="cli.html" aria-current="page">CLI</a>
+<a href="updates.html">更新情報</a>
 <a href="ocr-performance.html">OCR性能</a>
 <a href="https://github.com/armaniacs/pdfukei">GitHub</a>
 <a href="en/cli.html" lang="en" hreflang="en">English</a>
@@ -49,7 +50,7 @@
 </ul></aside>
 <article class="guide-article">
 <h1>コマンドライン版</h1>
-<p class="guide-lead">アプリと同じ判定と分割を、ターミナルやスクリプトから使えます。</p>
+<p class="guide-lead">アプリと同じ判定・分割・スキャン清書を、ターミナルやスクリプトから使えます。v0.9.7 以降に追加されたオプションは<a href="updates.html">更新情報</a>で解説しています。</p>
 <section id="install" class="guide-section">
 <h2>導入</h2>
 <h3>crates.io (Rust 1.85 以降)</h3>
@@ -84,7 +85,19 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf
 pdfukei --drop-pages 1,10 input.pdf -o output.pdf
 
 # 削除対象のページを出力PDFから物理的に削除
-pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></pre>
+pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf
+
+# スキャン清書（無劣化補正・白地化・文字濃化・明瞭化）
+pdfukei --clean --whiten --darken-ink --enhance-text scan.pdf -o scan_clean.pdf
+
+# 上下2分割（上→下の順）
+pdfukei --split-tb-pages 2,5 --vertical-order ttb booklet.pdf -o booklet_single.pdf
+
+# 湾曲補正と OCR、構造化 Markdown / HTML sidecar を同時に出力
+pdfukei --dewarp --ocr --ocr-sidecar sidecars scan.pdf -o scan_ocr.pdf
+
+# 上部のみ残し、外した下側の画像データを PDF から除去
+pdfukei --top-pages 2,5 --redact-hidden booklet.pdf -o booklet_top.pdf</code></pre>
 </section>
 <section id="options" class="guide-section">
 <h2>オプション</h2>

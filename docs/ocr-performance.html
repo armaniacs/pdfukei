@@ -25,6 +25,7 @@
 <a href="index.html">概要</a>
 <a href="guide.html">利用ガイド</a>
 <a href="cli.html">CLI</a>
+<a href="updates.html">更新情報</a>
 <a href="ocr-performance.html" aria-current="page">OCR性能</a>
 <a href="https://github.com/armaniacs/pdfukei">GitHub</a>
 <a href="en/ocr-performance.html" lang="en" hreflang="en">English</a>
@@ -210,7 +211,7 @@
 </div>
 </div>
 
-<p>データセットは個人情報や著作権を含み得るためリポジトリに含めていません。正解テキストを用意していないので CER（文字誤り率）は測っていません。行数や平均信頼度はエンジンごとに意味が異なるため、ここでは速度とメモリだけを比較しています。生データは <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 の計測記録</a> と <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/2026-12-16-v0.9.5-v0.9.6-main.md">v0.9.5・v0.9.6 の計測記録</a>（GitHub）にあります。</p>
+<p>データセットは個人情報や著作権を含み得るためリポジトリに含めていません。正解テキストを用意していないので CER（文字誤り率）は測っていません。行数や平均信頼度はエンジンごとに意味が異なるため、ここでは速度とメモリだけを比較しています。生データは <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 の計測記録</a>・<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 の計測記録</a>・<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/2026-12-16-v0.9.5-v0.9.6-main.md">v0.9.5・v0.9.6 の計測記録</a>（GitHub）にあります。</p>
 </section>
 
 <section id="history" class="guide-section">
@@ -243,6 +244,20 @@
 <span class="perf-version-date">2026-12-16</span>
 </div>
 <p><strong>orono-tiny 0.2.4 と複数ページ並列 OCR、解答用紙判定の刷新。</strong>pdfukei 側では、複数ページをまとめて渡す <code>OcrBackend::recognize_images</code> 経路を追加し、orono-tiny のページ並列 API（<code>PagesOptions</code> の既定 concurrency 2）を使うようにしました。結果は入力順に並べ直し、進捗は完了順に通知します。上流の 0.2.1〜0.2.3 では、検出器の <code>ReduceMax</code> 書き換えと専用スレッドプール、DyReLU の行列積分割による大量のスライスコピー除去、ReLU の単項演算化、モデル読み込みの並列化と plan の事前構築、<code>ReduceMaxAxis2</code> などの最適化が入り、0.2.4 では aarch64 向け検出器 <code>ReduceMax</code> の NEON 化と内部のエラー処理・ページ並列判定の修正が入りました。固定形状 plan のキャッシュは既定で無効（容量 0）になり、メモリを大幅に下げる代わりに、同じ形が繰り返し現れるページや行数の多いページでは認識が相対的に遅くなるトレードオフがあります。実測では 9 ページ（16 出力ページ）が 8.60 秒（v0.9.5 比 5.82 倍、v0.9.6 比 3.82 倍）、ピーク RSS 1139 MiB になりました。1 ページの <code>shakai_p9.pdf</code> は 1.13 秒でしたが、解答用紙のグリッド判定を刷新したことで出力が 2 ページから 1 ページに変わっており、短縮には処理ページ数の減少も含みます。このリリースでは <code>hayro</code> 0.10 / <code>lopdf</code> 0.48 などの依存ライブラリ更新も行っています。</p>
+</li>
+<li class="perf-version">
+<div class="perf-version-head">
+<h3 class="perf-version-tag">v0.9.8</h3>
+<span class="perf-version-date">2026-12-17</span>
+</div>
+<p><strong>orono-tiny 0.2.6 と堅牢性の更新。</strong><code>orono-tiny</code> を 0.2.4 から 0.2.5・0.2.6 へ更新しました。RGB ページからの行 crop 直接サンプリング、推論ロジットのフルコピー廃止、letterbox リサイズの行ストリーミング化による速度・メモリ改善と、入力サイズ上限・panic から <code>OronoError</code> への変換・ダウンロード一時ファイルの安全化を取り込み、固定モデルのリビジョンと SHA-256 は 0.2.5 と同一です。あわせて <code>fax</code> 0.3.0 と推移的依存を更新しました。2026-12-17 の <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 計測記録</a>では、v0.9.7 と比べて shakai_p9.pdf の OCR が 1.155 → 1.401 秒、kokugo.pdf が 9.329 → 10.835 秒でした。分割のみの処理も 0.07〜0.12 秒程度で揺れており、短時間サンプルとホスト負荷のノイズを含むため、上流の改善傾向は同一条件での追加計測で確認する必要があります。<code>--ocr-sidecar</code> はこの版の段階では未追加で、OCR 以外の redaction・堅牢性修正が中心でした。</p>
+</li>
+<li class="perf-version">
+<div class="perf-version-head">
+<h3 class="perf-version-tag">v0.9.9</h3>
+<span class="perf-version-date">2026-12-20</span>
+</div>
+<p><strong>OCR 結果の構造化出力と計測の安定化。</strong>OCR の推論エンジンと既定モデル（<code>orono-tiny</code> 0.2.6）は v0.9.8 から変わっていません。代わりに、既存 OCR 結果から Markdown / HTML の補助テキストを出力する <code>--ocr-sidecar</code> と GUI の「OCR結果をMarkdown / HTMLでも保存」が加わりました。また、バッチ後の AI 提案プレビューで OCR を実行すると計測記録の件数が混ざる問題を修正し、直近のバッチ分だけを集計するようにしました。透明テキスト埋め込みの本番 <code>unwrap</code> も除去し、壊れた PDF で panic せずエラーを返します。OCR エンジン自体は v0.9.8 のままなので、この版の速度比較は未計測です。</p>
 </li>
 </ol>
 </section>
@@ -296,7 +311,7 @@
 <h2>5. これからの追跡方法</h2>
 <p>このページの数値は 2026-12-16 時点のスナップショットです。今後のリリースでは、前回リリースと今回リリースの release バイナリを同じ固定 PDF・同じマシンで測り、結果を <code>docs/release-metrics/</code> に Markdown と JSON で残す運用にしています。計測スクリプトは分割のみと OCR 有効の両方を測り、OCR のエンジン・モデル・行数・平均信頼度を記録します。正解テキストを用意したデータセットでは CER も記録し、速度だけでなく精度の退行も追えるようにします。</p>
 <p>既定エンジンの切り替えが速さに与えた影響と、同じエンジン内の最適化の影響を分けて見たいときは、CLI の <code>--ocr-engine</code> と <code>--ocr-model</code> を固定して比較します。数値はホストの負荷や熱状態でも揺れるため、絶対値よりも、同じ手順で測った新旧の差分と出力の一致を重視します。</p>
-<p><a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/README.md">計測手順と記録の一覧（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/scripts/benchmark-ocr-release.py">計測スクリプト（GitHub）</a></p>
+<p><a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/README.md">計測手順と記録の一覧（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/scripts/benchmark-ocr-release.py">計測スクリプト（GitHub）</a></p>
 </section>
 </article></div>
 <footer class="site-footer">

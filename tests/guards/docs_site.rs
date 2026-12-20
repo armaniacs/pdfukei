@@ -6,10 +6,11 @@ use std::path::{Path, PathBuf};
 use clap::CommandFactory;
 use pdfukei::cli::Cli;
 
-const PAGES: [&str; 4] = [
+const PAGES: [&str; 5] = [
     "index.html",
     "guide.html",
     "cli.html",
+    "updates.html",
     "ocr-performance.html",
 ];
 
