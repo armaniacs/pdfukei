@@ -1,7 +1,7 @@
 # 学習ベース文書復元・超解像 Phase 1 早期棄却ゲート結果（PBI-16）
 
 実施日: 2026-12-20
-対象 PBI: [2026-12-20-16-backlog-learned-document-restoration.md](2026-12-20-16-backlog-learned-document-restoration.md)
+対象 PBI: [2026-12-20-16-backlog-learned-document-restoration.md](archive/2026-12-20-16-backlog-learned-document-restoration.md)
 前提: [PBI-18/15 古典的ぼけ改善結果](2026-12-20-18-enhance-text-classical-spike-results.md) / [PBI-17 OCR 可読化スパイク結果](2026-12-20-17-ocr-document-readability-spike-results.md)
 関連: [ぼやけスキャン可読化 台帳](2026-12-20-00-backlog-blurry-scan-readability.md) / [設計書 5章](../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md)
 

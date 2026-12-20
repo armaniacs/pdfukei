@@ -2,7 +2,7 @@
 
 実施日: 2026-12-20
 前提: PR #116（PBI-11、`fix/ink-readability-thin-strokes`）の `main` マージ後（merge commit `8381cc9`）に計測。
-関連: [PBI-18](2026-12-20-18-feat-enhance-text-classical-spike.md) / [PBI-15](2026-12-20-15-feat-enhance-text-classical.md) / [バックログ台帳](2026-12-20-00-backlog-blurry-scan-readability.md) / [設計書](../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md)
+関連: [PBI-18](archive/2026-12-20-18-feat-enhance-text-classical-spike.md) / [PBI-15](archive/2026-12-20-15-feat-enhance-text-classical.md) / [バックログ台帳](2026-12-20-00-backlog-blurry-scan-readability.md) / [設計書](../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md)
 
 ## 結論（go / no-go）
 

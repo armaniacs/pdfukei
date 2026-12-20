@@ -6,7 +6,7 @@
 ## 優先度
 - 順位: ぼやけスキャン可読化ラウンド 1 番目（PBI-15 の先頭必須スパイク）
 - RICE スコア: 16.2（Reach=9 / Impact=2.0 / Confidence=0.90 / Effort=1.0）
-- 根拠: PBI-15 のアルゴリズム・閾値・PBI-11 統合方式・OCR 前処理主張の可否・性能上限を最小工数（2 SP）で確定し、手戻りを防ぐ。台帳は [2026-12-20-00-backlog-blurry-scan-readability.md](2026-12-20-00-backlog-blurry-scan-readability.md)、設計書は [2026-12-20-blurry-scan-readability-design.md](../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md)。
+- 根拠: PBI-15 のアルゴリズム・閾値・PBI-11 統合方式・OCR 前処理主張の可否・性能上限を最小工数（2 SP）で確定し、手戻りを防ぐ。台帳は [2026-12-20-00-backlog-blurry-scan-readability.md](../2026-12-20-00-backlog-blurry-scan-readability.md)、設計書は [2026-12-20-blurry-scan-readability-design.md](../../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md)。
 
 ## ビジネス価値
 - 机上の数式を実装前に反証・校正し、`--enhance-text` が本当に 1〜2px 細線ぼけ・淡い印字・滲みを読みやすくすることを定量証明できる

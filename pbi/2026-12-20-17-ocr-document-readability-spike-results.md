@@ -1,12 +1,12 @@
 # OCR ベース可読化 評価・方針決定スパイク結果（PBI-17）
 
 実施日: 2026-12-20
-前提: [PBI-15](2026-12-20-15-feat-enhance-text-classical.md) 実装・PBI-18 結果確定後。製品コード（`src/`・`gui/`・`Cargo.toml`・`tests/`）は未変更。
-関連: [PBI-17](2026-12-20-17-backlog-ocr-document-readability.md) / [バックログ台帳](2026-12-20-00-backlog-blurry-scan-readability.md) / [設計書 6章](../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md) / [後続 PBI-20](2026-12-20-20-feat-ocr-structured-sidecar.md)
+前提: [PBI-15](archive/2026-12-20-15-feat-enhance-text-classical.md) 実装・PBI-18 結果確定後。製品コード（`src/`・`gui/`・`Cargo.toml`・`tests/`）は未変更。
+関連: [PBI-17](archive/2026-12-20-17-backlog-ocr-document-readability.md) / [バックログ台帳](2026-12-20-00-backlog-blurry-scan-readability.md) / [設計書 6章](../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md) / [後続 PBI-20](archive/2026-12-20-20-feat-ocr-structured-sidecar.md)
 
 ## 結論（判定・引き継ぎ）
 
-- **(a) 構造化 Markdown / HTML sidecar: go（採用、後続 [PBI-20](2026-12-20-20-feat-ocr-structured-sidecar.md) を起票）**
+- **(a) 構造化 Markdown / HTML sidecar: go（採用、後続 [PBI-20](archive/2026-12-20-20-feat-ocr-structured-sidecar.md) を起票）**
   - 既存 `--ocr --dry-run --format json` の `lines`（`text` / `confidence` / `vertical` / `quad` / `polygon`）だけで実装でき、新規モデル・追加 OCR パス・ネットワーク不要。
   - 原本 PDF は完全非破壊（全 3 ページで生成前後の SHA-256 一致）。原型ハーネスは 3 ページ・MD/HTML 両形式・2 モードで 33.7 ms。
   - 保守的フォールバック（低信頼度 `< 0.85`・表グリッド・数式/ garbled 行を可視警告つきで省略）により、誤認識の整形固定化（garbled 出力）を 0 件にできる。代わりに表・数式領域は coverage が下がるため、sidecar は「原本の補助」と明示する。
@@ -153,7 +153,7 @@
 
 ## 7. 後続 PBI・検証
 
-- **後続実装 PBI**: [2026-12-20-20-feat-ocr-structured-sidecar.md](2026-12-20-20-feat-ocr-structured-sidecar.md)（Core + CLI の垂直スライス、`--ocr-sidecar <DIR>`。本 PBI-17 では製品コード・CLI/GUI 契約を変更しない）。
+- **後続実装 PBI**: [2026-12-20-20-feat-ocr-structured-sidecar.md](archive/2026-12-20-20-feat-ocr-structured-sidecar.md)（Core + CLI の垂直スライス、`--ocr-sidecar <DIR>`。本 PBI-17 では製品コード・CLI/GUI 契約を変更しない）。
 - **判定サマリ**: (a) go / 後続 PBI-20、(b) no-go（PR #117 は未マージ維持・正式化しない）、(c) no-go / 保留。
 - **ハーネス所在**: リポジトリ外スクラッチ `$TMP/opencode/pbi17/`（`dataset.py`、`sidecar.py`、`selftest_sidecar.py`、`audit_branch.py`、`out/*.json`。PR #117 比較用 worktree は監査後に削除済み）。合成データ・計測結果 JSON のみ。
 - **検証**: 小サンプル自己テスト 17/17、PR #117 ブランチ既存統合テスト 3/3（本監査で追試）、製品コード未変更で `RUSTC_WRAPPER="" make ci` 全緑。

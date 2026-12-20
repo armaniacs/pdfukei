@@ -3,12 +3,14 @@
 作成日: 2026-12-20（2026-12-20 独立査読反映・改訂）
 ラウンド台帳: [pbi/2026-12-20-00-backlog-blurry-scan-readability.md](../../../pbi/2026-12-20-00-backlog-blurry-scan-readability.md)
 対象 PBI:
-- 先行スパイク（古典アルゴリズム比較）: [pbi/2026-12-20-18-feat-enhance-text-classical-spike.md](../../../pbi/2026-12-20-18-feat-enhance-text-classical-spike.md)
-- 衛生・台帳同期（独立 chore）: [pbi/2026-12-20-19-chore-pbi-hygiene-and-ledger-sync.md](../../../pbi/2026-12-20-19-chore-pbi-hygiene-and-ledger-sync.md)
-- 主役（古典・決定論的）: [pbi/2026-12-20-15-feat-enhance-text-classical.md](../../../pbi/2026-12-20-15-feat-enhance-text-classical.md)
-- OCR ベース可読化（評価スパイク）: [pbi/2026-12-20-17-backlog-ocr-document-readability.md](../../../pbi/2026-12-20-17-backlog-ocr-document-readability.md)
-- 学習ベース復元・超解像（評価スパイク）: [pbi/2026-12-20-16-backlog-learned-document-restoration.md](../../../pbi/2026-12-20-16-backlog-learned-document-restoration.md)
-ステータス: 査読反映済み・先行スパイク待機（実装未着手）
+- 先行スパイク（古典アルゴリズム比較）: [pbi/archive/2026-12-20-18-feat-enhance-text-classical-spike.md](../../../pbi/archive/2026-12-20-18-feat-enhance-text-classical-spike.md)
+- 衛生・台帳同期（独立 chore）: [pbi/archive/2026-12-20-19-chore-pbi-hygiene-and-ledger-sync.md](../../../pbi/archive/2026-12-20-19-chore-pbi-hygiene-and-ledger-sync.md)
+- 主役（古典・決定論的）: [pbi/archive/2026-12-20-15-feat-enhance-text-classical.md](../../../pbi/archive/2026-12-20-15-feat-enhance-text-classical.md)
+- OCR ベース可読化（評価スパイク）: [pbi/archive/2026-12-20-17-backlog-ocr-document-readability.md](../../../pbi/archive/2026-12-20-17-backlog-ocr-document-readability.md)
+- 学習ベース復元・超解像（評価スパイク）: [pbi/archive/2026-12-20-16-backlog-learned-document-restoration.md](../../../pbi/archive/2026-12-20-16-backlog-learned-document-restoration.md)
+ステータス: **ラウンド完了（2026-12-20）** — PBI-18→15（`--enhance-text`）・PBI-17→20（`--ocr-sidecar`）は実装・検証済み、PBI-11/16/19 を含め本体 PBI は `pbi/archive/` にアーカイブ済み。PBI-16 は no-go で研究開発は `doc-restoration-rs` へ移管、PBI-26 は `pdfukei` 0.10.0 以降。PBI-13 / PR #117 は no-go（未マージ）、PBI-14 は main に復活し実装は `pdfukei` 0.10.0 以降。
+
+> この文書の §1〜§7 は設計・計画時点（2026-12-20）の記録です。完了時点の現状は上記ステータスと [ラウンド台帳](../../../pbi/2026-12-20-00-backlog-blurry-scan-readability.md) を参照してください。実装済みの主な機能は `--enhance-text` / `--enhance-strength`（PBI-15）と `--ocr-sidecar`（PBI-20）で、PBI-16 は Phase 1 ゲート no-go、PBI-13 は no-go、PBI-14 は 0.9.9 では未実装（0.10.0 以降）です。
 
 ---
 
@@ -29,18 +31,18 @@
 
 | 助言の項目 | 既存実装（現行 main / 別ブランチ PR） | 残るギャップ |
 |---|---|---|
-| 背景推定・照明除算 | `--whiten` の 1/8 縮小モルフォロジー閉操作＋照明正規化（`src/clean/enhance.rs`）。PBI-11（PR #116、`fix/ink-readability-thin-strokes`、**未マージ**）で `--whiten --darken-ink` 統合単一パス・広域ガンマ・ソフト減衰テールに改善済み | **PR #116 の先行マージが必須**。局所的なぼけ・滲みへの直接的なエッジ回復は未実装 |
-| 文字の濃度補正 | `--darken-ink`（黒点推定＋トーンカーブ）。PBI-11（PR #116、未マージ）で暗側 3×3 USM（`INK_USM_ALPHA=0.9`, `INK_USM_NOISE_FLOOR=10.0`）・彩度減衰ゲート・`JPEG_QUALITY=92` を追加 | ぼけ幅に応じた多スケール局所コントラスト・ノイズ制御は未実装。後段に無調整で 3×3 USM を重ねると二重適用になる |
-| ストローク補正（検討メモ `2026-12-19-12`） | `feat/ocr-retypeset-experimental` ブランチの検討メモにて「C: ストローク補正（RICE 1.76）」として検討済み（未実装） | 「口」「田」の内側潰れリスクが高いため**保留（不採用扱い）**。PBI-18 で残課題が確認された場合のみ再検討 |
+| 背景推定・照明除算 | `--whiten` の 1/8 縮小モルフォロジー閉操作＋照明正規化（`src/clean/enhance.rs`）。PBI-11（PR #116、**マージ済み** `e690312`）で `--whiten --darken-ink` 統合単一パス・広域ガンマ・ソフト減衰テールに改善済み | 局所的なぼけ・滲みへの直接的なエッジ回復は PBI-15 `--enhance-text` で実装済み |
+| 文字の濃度補正 | `--darken-ink`（黒点推定＋トーンカーブ）。PBI-11（PR #116、マージ済み）で暗側 3×3 USM（`INK_USM_ALPHA=0.9`, `INK_USM_NOISE_FLOOR=10.0`）・彩度減衰ゲート・`JPEG_QUALITY=92` を追加 | ぼけ幅に応じた多スケール局所コントラスト・ノイズ制御は PBI-15 `--enhance-text` で実装済み（PBI-11 の USM は統合パスで二重適用を回避） |
+| ストローク補正（検討メモ `2026-12-19-12`） | `feat/ocr-retypeset-experimental` ブランチの検討メモにて「C: ストローク補正（RICE 1.76）」として検討済み（未実装） | 「口」「田」の内側潰れリスクが高いため**保留（不採用扱い）**。PBI-18 でも採用せず、PBI-13 は PBI-17 で no-go |
 | 傾き・湾曲・余白 | Layer1 `--clean` の `--deskew` / `--crop-border` / `--unify-margins`、Layer1/Layer2 の `--dewarp`、`--rotate-pages`、`--auto-rotate` | 幾何補正は既にある。ぼけ画質の復元・可読化とは独立 |
 | 適応的二値化 | `--clean-mode mono` の Sauvola 二値化＋CCITT G4、`--despeckle`（孤立ゴミ除去） | グレー/カラーの閲覧可読性向上は対象外。ぼけ画像での二値化前処理改善の余地 |
-| OCR＋透明テキスト | `--ocr` のオフライン日本語 OCR（既定 `orono-tiny`）と `3 Tr` 不可視テキスト埋め込み（`src/ocr`, `src/pdf_text`）。`--dry-run --format json` で `lines`（`text`/`confidence`/`vertical`/`quad`/`polygon`）を出力可能（`src/ocr/mod.rs:159-185`） | 見た目の復元はしない（検索・コピー用） |
-| OCR＋可視再描画 | PBI-13 / PR #117（`feat/ocr-retypeset-experimental`、未マージ）で実験的に実装済み。高信頼行のみベクター輪郭＋紙地パッチで再描画し透明テキスト併用 | 未解決の品質課題 5 点: (1) 縦書き OpenType `vert` GSUB 未置換（`retypeset.rs:483-501`）、(2) 横書き非均等伸縮 `sx != sy`（`retypeset.rs:502-529`）、(3) 出力全ページの再ラスタライズ（`retypeset.rs:631`）、(4) ベクターパス展開による PDF 容量増、(5) 前段コンテンツストリームの CTM 隔離（`retypeset.rs:535-560`）。構造化テキスト出力・MRC は未着手 |
-| 学習ベース復元・超解像 | **未実装**（検索でも該当なし。既存の推論依存は **`orono-tiny = "=0.2.6"` と `pure-onnx-ocr = "0.3.2"` の両方**が `tract-onnx 0.23.11` に依存、`Cargo.lock` 確認済み） | 候補モデル・ライセンス・`tract-onnx` 互換性・評価データ・配布検証・ハルシネーション評価が未整備 |
-| CLAHE / デコンボリューション | **未実装** | PBI-18 スパイクで複数古典候補を比較確定した上で PBI-15 で実装する |
-| プレビュー比較 UI | PBI-14 / `feat/preview-compare-slider` で設計済み（`Before | 比較 | After` の清書前後スライダー、未マージ） | `pre_layer2_comparison_options`（`src/preview.rs`）に `enhance_text = false` を追加する整合が必須。設計書 L4 の絶対 `file:///` リンクも要相対化 |
+| OCR＋透明テキスト | `--ocr` のオフライン日本語 OCR（既定 `orono-tiny`）と `3 Tr` 不可視テキスト埋め込み（`src/ocr`, `src/pdf_text`）。`--dry-run --format json` で `lines`（`text`/`confidence`/`vertical`/`quad`/`polygon`）を出力可能（`src/ocr/mod.rs:159-185`）。PBI-20 で構造化 Markdown/HTML sidecar `--ocr-sidecar <DIR>` を追加済み | 見た目の復元はしない（検索・コピー・補助テキスト用） |
+| OCR＋可視再描画 | PBI-13 / PR #117（`feat/ocr-retypeset-experimental`、未マージ）で実験的に実装済み。高信頼行のみベクター輪郭＋紙地パッチで再描画し透明テキスト併用。**PBI-17 で no-go 判定済み（PR は未マージ維持）** | 未解決の品質課題 5 点: (1) 縦書き OpenType `vert` GSUB 未置換（`retypeset.rs:483-501`）、(2) 横書き非均等伸縮 `sx != sy`（`retypeset.rs:502-529`）、(3) 出力全ページの再ラスタライズ（`retypeset.rs:631`）、(4) ベクターパス展開による PDF 容量増、(5) 前段コンテンツストリームの CTM 隔離（`retypeset.rs:535-560`）。MRC は no-go / 保留、構造化テキスト出力は PBI-20 で実装済み |
+| 学習ベース復元・超解像 | **PBI-16 で Phase 1 ゲート no-go**（既存候補はライセンス・学習データ・速度で不通過。参考実測 NAFNet は概算 10.5 秒/頁）。研究開発は独立リポジトリ [armaniacs/doc-restoration-rs](https://github.com/armaniacs/doc-restoration-rs) へ移管 | 権利クリーンな独立 Rust ライブラリ公開・評価基盤は新リポジトリの PBI-21〜33 で実施。`pdfukei` 側の統合 PBI-26 は `pdfukei` 0.10.0 以降 |
+| CLAHE / デコンボリューション | PBI-18 スパイクで候補比較・数式確定し、PBI-15 で `--enhance-text` / `--enhance-strength` として実装済み（`src/clean/enhance.rs`） | 概ね解消。強ぼけ・低解像度の残課題は研究トラックで扱う |
+| プレビュー比較 UI | PBI-14 を main の PBI として復活（[PBI-14](../../../pbi/2026-12-20-14-feat-preview-compare-slider.md) / [設計書](2026-12-20-preview-compare-slider-design.md)）。実装は `pdfukei` 0.10.0 以降（0.9.9 では未実装） | 実装時に `pre_layer2_comparison_options`（`src/preview.rs`）で `enhance_text = false` も OFF にする整合が必要（PBI-15 対応）。設計書のローカル絶対リンクは相対化済み |
 
-CLI には現時点でぼけ改善専用のオプションは無い。既存の既定分割・無劣化クロップ（`I1`）、純Rust（`I3`、外部PDFライブラリ禁止）、ゼロビルドGUI（`I4`）、CLI/GUI コア共有（`I5`）は不変制約とする。
+設計時点（初稿）では CLI にぼけ改善専用オプションが無かったが、現在は PBI-15 で `--enhance-text` / `--enhance-strength` が実装済み。既存の既定分割・無劣化クロップ（`I1`）、純Rust（`I3`、外部PDFライブラリ禁止）、ゼロビルドGUI（`I4`）、CLI/GUI コア共有（`I5`）は不変制約とする。
 
 ---
 
@@ -49,7 +51,7 @@ CLI には現時点でぼけ改善専用のオプションは無い。既存の�
 | 順位 | PBI | 系統 / 種別 | 優先度 | RICE | 見積もり | 成果物 |
 |---:|---|---|---|---:|---:|---|
 | 1 | PBI-18 | 古典アルゴリズム比較（`spike`） | 最優先（PBI-15 先行必須） | **16.2** | 2 SP | `pbi/2026-12-20-18-enhance-text-classical-spike-results.md`。PR #116 マージ後に数式・PBI-11 共存・OCR 非悪化・`--release` 性能を確定 |
-| 2 | PBI-19 | PBI 衛生・台帳同期（`chore`） | 並行実行可（独立） | **5.7** | 1 SP | PBI-01〜10 完了照合・アーカイブ・`file:///Users/` 相対化・親台帳同期 |
+| 2 | PBI-19 | PBI 衛生・台帳同期（`chore`） | 並行実行可（独立） | **5.7** | 1 SP | PBI-01〜10 完了照合・アーカイブ・ローカル絶対パスの相対化・親台帳同期 |
 | 3 | PBI-15 | 古典的・決定論的ぼけ改善（`feat`・3 系統の 1 番目） | 高（主役実装） | **3.8** | 4 SP | `--enhance-text` / `--enhance-strength` のコア＋CLI＋GUI＋プレビュー（必要時は Core+CLI / GUI に 2 分割可） |
 | 4 | PBI-17 | OCR ベース可読化（`backlog` スパイク・3 系統の 2 番目） | 中〜低（PBI-15 実測後） | **2.4** | 5 SP | 構造化 Markdown/HTML sidecar を最優先に、PBI-13 品質監査・MRC を比較評価 |
 | 5 | PBI-16 | 学習ベース文書復元・超解像（`backlog` スパイク・3 系統の 3 番目） | 低（強ぼけ残課題確認時） | **1.0** | 5 SP | Phase 1 早期棄却ゲート＋候補モデル評価レポート＋go/no-go 判定。製品コードは変更しない |
@@ -227,14 +229,14 @@ PBI-18 スパイクで採用される最終数式（`C1` / `C2` 等）は、少�
 
 ---
 
-## 7. 全体のロードマップとガードレール
+## 7. 全体のロードマップとガードレール（設計時点の計画・完了状況は冒頭参照）
 
-1. **PR #116（PBI-11）を `main` にマージ**（細画・ルビ修正、暗側 3×3 USM、彩度ゲート、JPEG Q92）。PBI-18 / PBI-15 のベースライン確定と二重適用回避の必須前提。
-2. **PBI-14（比較スライダー・推奨）と PBI-19（PBI 衛生・台帳同期）を並行整備**。PBI-14 実装時は `pre_layer2_comparison_options` で `enhance_text = false` も OFF にする。
-3. **PBI-18（古典的ぼけ改善スパイク）を実施**し、初稿 A2 の欠陥を解消した確定数式・定数・PBI-11 共存方針・`orono-tiny` CER 非悪化・`--release` 速度/メモリを確定する。
-4. **PBI-15（古典的・決定論的可読化）を実装**（必要時は Core+CLI / GUI の 2 PR に分割）。保護マップ条件・GUI 保護トグル・単独強度 0 パススルー・比較オプションを漏れなく配線し、`make ci`（＋`make e2e-app`）全緑にする。
-5. **PBI-17（OCR ベース可読化スパイク・3 系統 2 番目）** を実施し、構造化 Markdown/HTML sidecar を最優先に PBI-13 監査・MRC の採否を判定する。
-6. **PBI-16（学習ベース復元・超解像スパイク・3 系統 3 番目）** は PBI-15 適用後も強ぼけ・低解像度の残課題が定量的に確認された場合のみ着手し、Phase 1 早期棄却ゲート（ライセンス・`tract-onnx` 互換・CPU 速度）を先に通す。
+1. **PR #116（PBI-11）を `main` にマージ**（完了済み `e690312`）。
+2. **PBI-14（比較スライダー）と PBI-19（PBI 衛生・台帳同期）を並行整備**（PBI-19 完了。PBI-14 は main に復活し、実装は `pdfukei` 0.10.0 以降へ延期）。
+3. **PBI-18（古典的ぼけ改善スパイク）を実施**（完了）し、初稿 A2 の欠陥を解消した確定数式・定数・PBI-11 共存方針・`orono-tiny` CER 非悪化・`--release` 速度/メモリを確定する。
+4. **PBI-15（古典的・決定論的可読化）を実装**（完了 `f567015`）。保護マップ条件・GUI 保護トグル・単独強度 0 パススルーを配線し、`make ci`（＋`make e2e-app`）全緑にする。
+5. **PBI-17（OCR ベース可読化スパイク）** を実施（完了、構造化 Markdown/HTML sidecar が go）し、PBI-13 は no-go、MRC は保留と判定。後続 **PBI-20 `--ocr-sidecar`** を実装（完了 `49dcad0`・PR #118）。
+6. **PBI-16（学習ベース復元・超解像スパイク、Phase 1 no-go）** を実施（完了）。学習ベース研究開発は独立リポジトリ `doc-restoration-rs` の PBI-21〜33 へ移管し、`pdfukei` 統合 PBI-26 は `pdfukei` 0.10.0 以降とする。
 7. いずれの段階でも既定の無劣化分割（`I1`）、純Rust（`I3`）、ゼロビルド GUI（`I4`）、CLI/GUI コア共有（`I5`）、CLI-first（`I6`）、ネットワーク境界（`I7`）を破らない。外部の過去問 PDF・抽出画像・権利不明モデルはコミットしない。
 
 ## 8. 検証コマンド（実装時）

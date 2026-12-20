@@ -6,7 +6,7 @@
 ## 優先度
 - 順位: ぼやけスキャン可読化 3 系統のうち 3 番目（RICE 1.0。PBI-18/15 および PBI-17 の結果確認後に、強ぼけ残課題が定量的に残る場合のみ着手）
 - RICE スコア: 1.0（Reach=6 / Impact=2.0 / Confidence=0.40 / Effort=5.0）
-- 根拠: 強いぼけ・低解像度では効果が期待できるが、ハルシネーション・モデル重みと学習データの権利・`tract-onnx` 互換性・配布サイズ・CPU 推論コスト・評価データ整備の不確実性が高い。まず PBI-18/15 と PBI-17 で古典・OCR ベースの上限を確認する。台帳は [2026-12-20-00-backlog-blurry-scan-readability.md](2026-12-20-00-backlog-blurry-scan-readability.md)、詳細は [docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md](../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md) 5章。
+- 根拠: 強いぼけ・低解像度では効果が期待できるが、ハルシネーション・モデル重みと学習データの権利・`tract-onnx` 互換性・配布サイズ・CPU 推論コスト・評価データ整備の不確実性が高い。まず PBI-18/15 と PBI-17 で古典・OCR ベースの上限を確認する。台帳は [2026-12-20-00-backlog-blurry-scan-readability.md](../2026-12-20-00-backlog-blurry-scan-readability.md)、詳細は [docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md](../../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md) 5章。
 
 ## ビジネス価値
 - 学習モデル採用の可否を、定量的・再現可能な評価結果（CER/WER、字形トポロジー、ハルシネーション率、処理時間/メモリ、ライセンス）で判断できる
@@ -77,7 +77,7 @@ Scenario: 採用（go）の場合でも既存の非破壊・オフライン・�
 - 依存関係: PBI-18/15（古典的ぼけ改善）の実測結果。既存の純 Rust 推論依存は **`orono-tiny = "=0.2.6"` と `pure-onnx-ocr = "0.3.2"` の両方が `tract-onnx 0.23.11` に依存**している（`Cargo.lock`）。`ort` / `onnxruntime` 等のネイティブ推論ランタイムは既定ビルド禁止（`tests/guards/architecture_guard.rs`）
 - モデル配布: 採用時は固定 URL＋SHA-256 検証、オフライン時はキャッシュまたは明示パス、ライセンス表記を必須とする。モデル重みを無断でリポジトリ同梱しない
 - 評価の妥当性: PSNR/SSIM だけを追わず、人間の可読性と OCR の CER/WER、CJK の画数・濁点・句読点・ルビの保持、誤字形の混入を必ず見る。劣化条件は実際のスキャン（150–300 DPI、JPEG 圧縮、軽い傾き・照明ムラ）を模す
-- 非機能要件: CPU のみで実用的な推論時間・メモリに収まること、オフラインで動作すること、既定 OFF で原本保持。詳細は [設計書 5章](../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md)
+- 非機能要件: CPU のみで実用的な推論時間・メモリに収まること、オフラインで動作すること、既定 OFF で原本保持。詳細は [設計書 5章](../../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md)
 
 ## 実装者向け注記
 
@@ -120,5 +120,5 @@ grep -n "orono-tiny\|pure-onnx-ocr\|tract-onnx\|NATIVE_RUNTIME_CRATES" Cargo.tom
 ## 結果（2026-12-20）
 
 - **判定: no-go（Phase 1 早期棄却ゲートで全候補不通過）**。
-- 候補（NAFNet / Real-ESRGAN / SwinIR / DocDiff / DE-GAN）のライセンス・学習データ・`tract-onnx 0.23.11` 互換性・CPU 速度の調査と参考実測を [Phase 1 ゲート結果メモ](2026-12-20-16-learned-document-restoration-phase1-gate-results.md) に記録した。
+- 候補（NAFNet / Real-ESRGAN / SwinIR / DocDiff / DE-GAN）のライセンス・学習データ・`tract-onnx 0.23.11` 互換性・CPU 速度の調査と参考実測を [Phase 1 ゲート結果メモ](../2026-12-20-16-learned-document-restoration-phase1-gate-results.md) に記録した。
 - Phase 1 通過候補が 0 件のため Phase 2 精度評価は N/A（未実施）。製品コード・CLI/GUI・モデル配布の変更なし。再開条件は結果メモの「引き継ぎ」を参照。

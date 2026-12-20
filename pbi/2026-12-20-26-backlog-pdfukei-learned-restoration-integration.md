@@ -1,10 +1,12 @@
 # PBI: `pdfukei` の独立文書復元ライブラリ依存・統合（CLI/GUI・モデルストア）
 
+> ステータス: **READY（着手条件待ち）・実装は `pdfukei` 0.10.0 以降**（2026-12-20 オーナー決定。`doc-restoration-rs` PBI-25 の公開後、0.9.9 では未導入）
+
 ## ユーザーストーリー
 `pdfukei` の利用者・メンテナとして、独立公開された `doc-restoration` Rust クレートを `pdfukei` の opt-in 機能として利用し、CLI・GUI からぼやけた日本語スキャンを復元したい、なぜならモデル推論を `pdfukei` 内に複製せず、`orono-tiny` と同じ exact pin 依存・モデルストア・薄いアダプタ構成で、既定の無劣化出力と既存機能を壊さずに利用したいから
 
 ## 優先度
-- 独立リポジトリ側順位: 6 / 6（`doc-restoration-rs` PBI-25 の公開済みクレートに依存。研究 go 判定後の製品統合）
+- 独立リポジトリ側順位: 6 / 6（`doc-restoration-rs` PBI-25 の公開済みクレートに依存。研究 go 判定後の製品統合。**`pdfukei` 0.10.0 以降で実装**、0.9.9 には含めない）
 - RICE 目安: 6.30（Reach=9 / Impact=3.0 / Confidence=0.70 / Effort=3.0）
 - 根拠: 研究実装は独立 Rust ライブラリとして公開し、`pdfukei` はそれを利用する方針。本 PBI が `pdfukei` の製品コードを変更する唯一の PBI であり、`orono-tiny = "=0.2.6"` の exact pin + `src/ocr/orono_model_store.rs` と同じパターンを踏襲する。台帳は [研究ラウンド台帳](https://github.com/armaniacs/doc-restoration-rs/blob/main/pbi/2026-12-20-00-backlog-license-clean-document-restoration-research.md)、計画は [研究計画書](https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md)。
 
@@ -113,7 +115,8 @@ grep -n "GuiOcrOptions\|opt-ocr\|DEFAULT_OCR_SETTINGS\|buildBatchOcrParams" gui/
 - `pdfukei` は `orono-tiny = "=0.2.6"` を exact pin で依存し、`src/ocr/orono_model_store.rs` で固定 SHA-256 検証・キャッシュ・明示ディレクトリ・原子的取得を実装している。独立クレート統合の先例として踏襲する。
 - 共有保存処理は `src/pipeline.rs` の `commit_document` / `split_pdf_file_with_ocr`、出力先ガードは `src/cli.rs` の `ensure_writable_output`、GUI エラーは `format_gui_error`（網羅 match で日本語化必須）にある。既存の原子的保存・ロールバック契約を守る。
 - `tests/guards/architecture_guard.rs` は純 Rust・外部 PDF ライブラリ禁止・`ort`/`ort-sys`/`onnxruntime` 禁止・GUI ゼロビルド等を検査する。`tests/guards/cli_help_parity.rs` と `docs_site.rs` は README/docs 日英のオプション同期を要求する。
-- 2026-12-20 時点で `doc-restoration` クレートの依存・学習復元オプション・GUI 設定は未実装。PBI-25 の公開済みクレートとモデルマニフェストが入力になる。研究計画・PBI-21〜25・任意 PBI-27・研究ラウンド台帳は独立リポジトリ [armaniacs/doc-restoration-rs](https://github.com/armaniacs/doc-restoration-rs) で管理し、本 PBI は `pdfukei` 側の製品統合のみを扱う。
+- 2026-12-20 時点で `doc-restoration` クレートの依存・学習復元オプション・GUI 設定は未実装。PBI-25 の公開済みクレートとモデルマニフェストが入力になる。研究計画・PBI-21〜25・任意 PBI-27・PBI-28〜33・研究ラウンド台帳は独立リポジトリ [armaniacs/doc-restoration-rs](https://github.com/armaniacs/doc-restoration-rs) で管理し、本 PBI は `pdfukei` 側の製品統合のみを扱う。
+- **実装時期**: オーナー決定（2026-12-20）により、`doc-restoration` の `pdfukei` への利用は **`pdfukei` 0.10.0 以降**とする。PBI-25 完了後に着手条件を確認し、0.9.9 リリースには含めない。0.9.9 では既存の分割・清書・OCR・sidecar のみを提供する。
 - 本 PBI は PBI-25 完了後に着手する。`src/`・`gui/`・`Cargo.toml` の変更を伴うが、モデル推論ロジックは書かない。
 
 ### 実装手順
