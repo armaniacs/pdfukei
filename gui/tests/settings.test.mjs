@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
+  CLEAN_OPTION_FIELDS,
   DEFAULT_CLEAN_OPTIONS,
   DEFAULT_OPTIONS,
   SETTINGS_STORAGE_KEY,
+  applyCleanOptionsToDom,
+  cleanOptionsToCliArgs,
+  isCleanOptionsModified,
   loadSettings,
+  readCleanOptionsFromDom,
   sanitizeCleanOptions,
   sanitizeOptions,
   sanitizeSettings,
@@ -389,4 +397,136 @@ test("migrates legacy clean JSON without protectFigures to true and rejects non-
   assert.equal(sanitizeCleanOptions({ protectFigures: "no" }).protectFigures, true);
   assert.equal(sanitizeCleanOptions({ protectFigures: 0 }).protectFigures, true);
   assert.equal(sanitizeCleanOptions({ protectFigures: false }).protectFigures, false);
+});
+
+function createFakeDom() {
+  const nodes = new Map();
+  const makeNode = () => ({
+    checked: false,
+    value: "",
+    disabled: false,
+    textContent: "",
+    classes: new Set(),
+    classList: {
+      toggle(name, force) {
+        if (force) this.owner.classes.add(name);
+        else this.owner.classes.delete(name);
+      },
+      owner: null,
+    },
+  });
+  for (const field of CLEAN_OPTION_FIELDS) {
+    for (const id of [field.domId, field.outputId, field.rowId]) {
+      if (!id || nodes.has(id)) continue;
+      const node = makeNode();
+      node.classList.owner = node;
+      nodes.set(id, node);
+    }
+  }
+  return { nodes, getElement: (id) => nodes.get(id) ?? null };
+}
+
+test("clean option schema is the single list of fields and DOM bindings", () => {
+  assert.deepEqual(
+    CLEAN_OPTION_FIELDS.map((field) => field.key).sort(),
+    Object.keys(DEFAULT_CLEAN_OPTIONS).sort()
+  );
+  const distDir = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
+  const html = readFileSync(join(distDir, "index.html"), "utf8");
+  for (const field of CLEAN_OPTION_FIELDS) {
+    assert.ok(field.kind === "boolean" || field.kind === "enum" || field.kind === "number");
+    assert.ok(field.domId && html.includes(`id="${field.domId}"`), field.domId);
+    if (field.outputId) assert.ok(html.includes(`id="${field.outputId}"`), field.outputId);
+    if (field.rowId) assert.ok(html.includes(`id="${field.rowId}"`), field.rowId);
+  }
+});
+
+test("applyCleanOptionsToDom and readCleanOptionsFromDom derive from the schema", () => {
+  const dom = createFakeDom();
+  applyCleanOptionsToDom(DEFAULT_CLEAN_OPTIONS, dom.getElement);
+  for (const field of CLEAN_OPTION_FIELDS) {
+    const node = dom.nodes.get(field.domId);
+    if (field.kind === "boolean") {
+      assert.equal(node.checked, field.default, field.key);
+    } else {
+      assert.equal(node.value, String(field.default), field.key);
+    }
+  }
+  assert.equal(dom.nodes.get("opt-clean-protect-figures").checked, true);
+  assert.equal(dom.nodes.get("opt-clean-ink-strength").disabled, true);
+  assert.equal(dom.nodes.get("ink-strength-row").classes.has("disabled"), true);
+  assert.equal(dom.nodes.get("opt-clean-protect-figures").disabled, true);
+  assert.equal(dom.nodes.get("val-clean-whiten-strength").textContent, "0.50");
+  assert.equal(dom.nodes.get("val-clean-dewarp-depth").textContent, "2.0");
+
+  const custom = {
+    ...DEFAULT_CLEAN_OPTIONS,
+    enabled: true,
+    marginMode: "a4",
+    whiten: true,
+    whitenStrength: 0.75,
+    darkenInk: true,
+    inkStrength: 0.35,
+    enhanceText: true,
+    enhanceStrength: 0.6,
+    protectFigures: false,
+    despeckle: true,
+    cleanMode: "mono",
+    cleanDpi: 200,
+    dewarp: true,
+    dewarpDepth: 3.5,
+  };
+  applyCleanOptionsToDom(custom, dom.getElement);
+  assert.equal(dom.nodes.get("opt-clean-ink-strength").disabled, false);
+  assert.equal(dom.nodes.get("enhance-strength-row").classes.has("disabled"), false);
+  assert.equal(dom.nodes.get("opt-clean-protect-figures").disabled, false);
+  assert.equal(dom.nodes.get("opt-clean-protect-figures").checked, false);
+  assert.equal(dom.nodes.get("val-clean-ink-strength").textContent, "0.35");
+  assert.deepEqual(readCleanOptionsFromDom(dom.getElement), custom);
+});
+
+test("readCleanOptionsFromDom tolerates missing controls and clamps values", () => {
+  const dom = createFakeDom();
+  for (const node of dom.nodes.values()) {
+    if (typeof node.value === "string") node.value = "";
+    node.checked = false;
+  }
+  dom.nodes.get("opt-clean-protect-figures").checked = false;
+  const read = readCleanOptionsFromDom((id) => dom.nodes.get(id) ?? null);
+  assert.equal(read.protectFigures, false);
+  assert.deepEqual(readCleanOptionsFromDom(() => null), DEFAULT_CLEAN_OPTIONS);
+});
+
+test("isCleanOptionsModified compares numeric fields with 1e-6 tolerance", () => {
+  assert.equal(isCleanOptionsModified(DEFAULT_CLEAN_OPTIONS), false);
+  assert.equal(isCleanOptionsModified({ ...DEFAULT_CLEAN_OPTIONS, cleanDpi: 300.0000005 }), false);
+  assert.equal(isCleanOptionsModified({ ...DEFAULT_CLEAN_OPTIONS, cleanDpi: 300.001 }), true);
+  assert.equal(isCleanOptionsModified({ ...DEFAULT_CLEAN_OPTIONS, cleanMode: "mono" }), true);
+  assert.equal(isCleanOptionsModified({ ...DEFAULT_CLEAN_OPTIONS, protectFigures: false }), true);
+  assert.equal(isCleanOptionsModified({ ...DEFAULT_CLEAN_OPTIONS, enabled: true }), true);
+});
+
+test("cleanOptionsToCliArgs emits every schema-defined flag only when non-default", () => {
+  assert.deepEqual(cleanOptionsToCliArgs(DEFAULT_CLEAN_OPTIONS), []);
+  for (const field of CLEAN_OPTION_FIELDS) {
+    if (!field.cliFlag && !field.cliFalseFlag) continue;
+    if (field.kind === "boolean") {
+      const toggled = { ...DEFAULT_CLEAN_OPTIONS, [field.key]: !field.default };
+      const expected = field.cliFalseFlag && field.default === true
+        ? [field.cliFalseFlag]
+        : [field.cliFlag];
+      assert.deepEqual(cleanOptionsToCliArgs(toggled), expected, field.key);
+    } else if (field.kind === "enum") {
+      const changed = field.values.find((value) => value !== field.default);
+      const toggled = { ...DEFAULT_CLEAN_OPTIONS, [field.key]: changed };
+      assert.deepEqual(cleanOptionsToCliArgs(toggled), [field.cliFlag, changed], field.key);
+    } else {
+      const toggled = { ...DEFAULT_CLEAN_OPTIONS, [field.key]: field.min };
+      assert.deepEqual(
+        cleanOptionsToCliArgs(toggled),
+        [field.cliFlag, String(field.min)],
+        field.key
+      );
+    }
+  }
 });
