@@ -6,7 +6,7 @@
 ## 優先度
 - 順位: PBI-17 評価スパイクの go 判定による後続第 1 候補（OCR ベース可読化 3 系統の実装スライス）
 - RICE 目安: 6.0（Reach=9 / Impact=2.5 / Confidence=0.80 / Effort=3.0）
-- 根拠: [PBI-17 結果メモ](2026-12-20-17-ocr-document-readability-spike-results.md) で (a) 構造化 Markdown/HTML sidecar が最有力・go と判定。既存 `OcrDocumentResult` の `lines` だけで実装でき、新規モデル・追加 OCR パス不要。台帳は [2026-12-20-00-backlog-blurry-scan-readability.md](2026-12-20-00-backlog-blurry-scan-readability.md)、設計書は [docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md](../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md)。
+- 根拠: [PBI-17 結果メモ](../2026-12-20-17-ocr-document-readability-spike-results.md) で (a) 構造化 Markdown/HTML sidecar が最有力・go と判定。既存 `OcrDocumentResult` の `lines` だけで実装でき、新規モデル・追加 OCR パス不要。台帳は [2026-12-20-00-backlog-blurry-scan-readability.md](../2026-12-20-00-backlog-blurry-scan-readability.md)、設計書は [docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md](../../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md)。
 
 ## ビジネス価値
 - ぼやけ・低コントラストのスキャンでも、OCR で読めた文字を検索・コピー・LLM 入力しやすい Markdown / HTML として手元に残せる
@@ -16,7 +16,7 @@
 ## 背景（PBI-17 の確定事項）
 - `--ocr --dry-run --format json` の `ocr.pages[]` に `image_width_px` / `image_height_px` / `vertical_layout` / `lines[]`（`text`, `confidence`, `vertical`, `quad`, `polygon`）がある。
 - 既存 OCR は低信頼フィルタ（既定 `--ocr-min-score 0.5`）・ルビ除去・読み順ソート済み。ただし高信頼度の誤認識（例: confidence 0.95 の誤字）、表セルの行優先順の乱れ、数式/低コントラストの欠落が実測で確認された。
-- PBI-17 の保守的フォールバック実測: 3 ページ合成データで garbled 出力 0、CER は領域省略に伴い上昇するが coverage と警告で明示。HTML 妥当・外部参照なし・原本 SHA-256 不変。詳細は [結果メモ](2026-12-20-17-ocr-document-readability-spike-results.md)。
+- PBI-17 の保守的フォールバック実測: 3 ページ合成データで garbled 出力 0、CER は領域省略に伴い上昇するが coverage と警告で明示。HTML 妥当・外部参照なし・原本 SHA-256 不変。詳細は [結果メモ](../2026-12-20-17-ocr-document-readability-spike-results.md)。
 
 ## BDD受け入れシナリオ
 

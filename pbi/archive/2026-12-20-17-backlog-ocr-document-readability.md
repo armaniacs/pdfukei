@@ -6,7 +6,7 @@
 ## 優先度
 - 順位: ぼやけスキャン可読化 3 系統のうち 2 番目（RICE 2.4。PBI-18/15 の結果確認後に着手）
 - RICE スコア: 2.4（Reach=8 / Impact=2.5 / Confidence=0.60 / Effort=5.0）
-- 根拠: 透明テキスト OCR（`--dry-run --format json` で `lines` 出力済み）と PBI-13 / PR #117 の experimental 可視再描画が既にあり、追加価値は **(a) 構造化 Markdown/HTML sidecar 出力（最有力）**、**(b) PBI-13 の品質・安全監査**、**(c) MRC（低優先）** の評価にある。台帳は [2026-12-20-00-backlog-blurry-scan-readability.md](2026-12-20-00-backlog-blurry-scan-readability.md)、詳細は [docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md](../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md) 6章。
+- 根拠: 透明テキスト OCR（`--dry-run --format json` で `lines` 出力済み）と PBI-13 / PR #117 の experimental 可視再描画が既にあり、追加価値は **(a) 構造化 Markdown/HTML sidecar 出力（最有力）**、**(b) PBI-13 の品質・安全監査**、**(c) MRC（低優先）** の評価にある。台帳は [2026-12-20-00-backlog-blurry-scan-readability.md](../2026-12-20-00-backlog-blurry-scan-readability.md)、詳細は [docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md](../../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md) 6章。
 
 ## ビジネス価値
 - ぼやけたスキャンでも OCR が読める文字を、検索・コピー・閲覧・LLM 入力に適した形で活用できる可能性を評価できる
@@ -75,7 +75,7 @@ Scenario: 採用方式が決まった場合、独立した垂直スライスPBI�
 - 依存関係: 既存の `src/ocr`（オフライン OCR、行情報、信頼度、読順）、`src/pdf_text`（透明テキスト埋め込み）、PBI-13 / PR #117（実験的可視再描画）。新規モデルは原則不要だが、MRC 等で画像処理が必要な場合は既存の純Rust・`image` クレートの範囲で検討する
 - 既存契約: `--ocr` の JSON/CLI 契約、`--force-ocr`、透明テキストの無劣化追記、既定分割の無劣化（`I1`）、純Rust（`I3`）、ゼロビルド GUI（`I4`）、CLI/GUI 共有（`I5`）を破らない
 - 評価指標: 見た目の綺麗さだけでなく、検索・コピー・読み上げ・LLM 入力での実用性（読み順、段落、句読点、ルビの扱い、図表の欠落なし）を確認する。元画像保持と OCR 信頼度によるフォールバックを必須とする
-- 非機能要件: オフライン動作、処理時間・メモリ、著作権・プライバシー配慮。詳細は [設計書 6章](../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md)
+- 非機能要件: オフライン動作、処理時間・メモリ、著作権・プライバシー配慮。詳細は [設計書 6章](../../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md)
 
 ## 実装者向け注記
 
@@ -108,7 +108,7 @@ cargo run -- --help | grep -iE "ocr|text|retypeset|force"
 
 ## 実施結果（2026-12-20）
 
-- 評価レポート: [2026-12-20-17-ocr-document-readability-spike-results.md](2026-12-20-17-ocr-document-readability-spike-results.md)
+- 評価レポート: [2026-12-20-17-ocr-document-readability-spike-results.md](../2026-12-20-17-ocr-document-readability-spike-results.md)
 - 判定: **(a) 構造化 Markdown / HTML sidecar は go** → 後続実装 PBI [2026-12-20-20-feat-ocr-structured-sidecar.md](2026-12-20-20-feat-ocr-structured-sidecar.md) を起票。**(b) PBI-13 可視再描画は no-go**（5 課題＋高信頼誤認識固定化を実測確認、PR #117 は未マージ維持）。**(c) MRC は no-go / 保留**。
 - 詳細・実測値・フォールバック方針は結果レポートを参照。
 

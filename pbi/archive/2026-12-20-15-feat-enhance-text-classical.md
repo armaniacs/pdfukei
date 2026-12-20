@@ -6,7 +6,7 @@
 ## 優先度
 - 順位: ぼやけスキャン可読化 3 系統のうち 1 番目（主役実装。**PR #116（PBI-11）マージおよび先行スパイク PBI-18 完了後**に着手）
 - RICE スコア: 3.8（Reach=9 / Impact=2.0 / Confidence=0.85 / Effort=4.0）
-- 根拠: 文字中心スキャンの閲覧・印刷に広く効く一方、学習モデルに比べて軽量・高速・オフライン・説明可能・字形ハルシネーションなしで導入リスクが低い。初稿 A2 に見つかった 3 つの数理的欠陥は先行スパイク [PBI-18](2026-12-20-18-feat-enhance-text-classical-spike.md) で解消してから実装する。台帳は [2026-12-20-00-backlog-blurry-scan-readability.md](2026-12-20-00-backlog-blurry-scan-readability.md)、詳細設計は [docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md](../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md)。
+- 根拠: 文字中心スキャンの閲覧・印刷に広く効く一方、学習モデルに比べて軽量・高速・オフライン・説明可能・字形ハルシネーションなしで導入リスクが低い。初稿 A2 に見つかった 3 つの数理的欠陥は先行スパイク [PBI-18](2026-12-20-18-feat-enhance-text-classical-spike.md) で解消してから実装する。台帳は [2026-12-20-00-backlog-blurry-scan-readability.md](../2026-12-20-00-backlog-blurry-scan-readability.md)、詳細設計は [docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md](../../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md)。
 
 ## ビジネス価値
 - 軽いぼけ・薄い印字のスキャンで、1〜2px 細線の芯・エッジ・局所コントラストが立ち、紙地超えの白ハローを出さず読みやすくなる（「OCR 前処理」効果は PBI-18 の `orono-tiny` CER 非悪化確認を条件に主張する）
@@ -105,7 +105,7 @@ Scenario: CLI・GUI・プレビュー・比較モード・設定移行が同じ�
 ## 技術的考慮事項
 - 依存関係: 新規クレートなし。**PR #116（PBI-11、`fix/ink-readability-thin-strokes`）マージおよび先行スパイク PBI-18 完了が必須前提**。PBI-14（比較プレビュー）は実装前のマージ推奨（統合時は `pre_layer2_comparison_options` 更新必須）。
 - テスタビリティ: 決定論的な合成劣化画像（固定シード、乱数不使用または固定 LFSR）と指標（芯輝度、勾配、10–90% 幅、標準偏差、カウンタ面積、色相差、平均輝度差）で自動テスト可能にする。外部 PDF/画像は使わない。時間計測は `--release` で行い、`-O0` の `make ci` には入れない。
-- 非機能要件: O(W×H)、同時確保 `f32` バッファ `<= 3` 本（150 DPI ~8.7 MB / 300 DPI ~34.8 MB / 4200px ~50 MB per buf）、既定 OFF ＆ 単独強度 0 で完全無劣化互換（`I1`）、純Rust（`I3`）、ゼロビルド GUI（`I4`）、CLI/GUI コア共有（`I5`）、CLI-first（`I6`）。詳細は [設計書 4章](../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md)
+- 非機能要件: O(W×H)、同時確保 `f32` バッファ `<= 3` 本（150 DPI ~8.7 MB / 300 DPI ~34.8 MB / 4200px ~50 MB per buf）、既定 OFF ＆ 単独強度 0 で完全無劣化互換（`I1`）、純Rust（`I3`）、ゼロビルド GUI（`I4`）、CLI/GUI コア共有（`I5`）、CLI-first（`I6`）。詳細は [設計書 4章](../../docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md)
 
 ## 実装者向け注記
 
@@ -147,8 +147,8 @@ cargo run -- --help | grep -E "whiten|darken-ink|enhance|enhance-strength" || tr
 
 ## 実装完了メモ（2026-12-20）
 
-- コア・CLI・GUI・ドキュメントを実装済み。確定数式・性能実測・統合方針は [PBI-18 結果メモ](2026-12-20-18-enhance-text-classical-spike-results.md)（5.1 に PBI-15 実装後の `--release` 実バイナリ再計測を追記）を参照。
-- PBI-14（`feat/preview-compare-slider`）は本実装時点で未マージのため、`pre_layer2_comparison_options` への `enhance_text = false` 追加はマージ時の必須引き継ぎとして [2026-12-05-00-backlog.md](2026-12-05-00-backlog.md) に記載済み。
+- コア・CLI・GUI・ドキュメントを実装済み。確定数式・性能実測・統合方針は [PBI-18 結果メモ](../2026-12-20-18-enhance-text-classical-spike-results.md)（5.1 に PBI-15 実装後の `--release` 実バイナリ再計測を追記）を参照。台帳・関連 PBI は `pbi/archive/` にアーカイブ済み（[メイン台帳](../2026-12-05-00-backlog.md)）。
+- PBI-14（`feat/preview-compare-slider`）は本実装時点で未マージのため、`pre_layer2_comparison_options` への `enhance_text = false` 追加はマージ時の必須引き継ぎとして [メイン台帳](../2026-12-05-00-backlog.md) に記載済み。
 - `orono-tiny` OCR は PBI-18 合成ぼけページで CER/WER 非悪化（全経路 0.0）を確認済み。関連記述を保持する。
 
 ## Definition of Done

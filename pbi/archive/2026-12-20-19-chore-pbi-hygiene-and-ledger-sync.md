@@ -6,7 +6,7 @@
 ## 優先度
 - 順位: ぼやけスキャン可読化ラウンド 2 番目（独立ドキュメント衛生タスク。PR #116 / PBI-14 / PBI-18 と並行可）
 - RICE スコア: 5.7（Reach=6 / Impact=1.0 / Confidence=0.95 / Effort=1.0）
-- 根拠: コード変更ゼロ・低工数（1 SP）でバックログの信頼性を回復し、後続の PBI-15〜18 査読・運用ミスを防ぐ。台帳は [2026-12-20-00-backlog-blurry-scan-readability.md](2026-12-20-00-backlog-blurry-scan-readability.md)。
+- 根拠: コード変更ゼロ・低工数（1 SP）でバックログの信頼性を回復し、後続の PBI-15〜18 査読・運用ミスを防ぐ。台帳は [2026-12-20-00-backlog-blurry-scan-readability.md](../2026-12-20-00-backlog-blurry-scan-readability.md)。
 
 ## ビジネス価値
 - 「何が未実装で、何が `main` 実装済みか」を `pbi/` 直下だけで正確に判別できるようになる
@@ -33,11 +33,11 @@ Scenario: ローカル絶対リンクが除去され、親台帳が同期され�
   - 完了確認できた `pbi/2026-12-19-01..10`（および必要に応じて `2026-12-19-00-backlog-top-bottom-split.md` の状態記述）を `pbi/archive/` へ移動し、`2026-12-19-07-figure-protection-spike-results.md` 等の参照元相対リンクを更新する
 - [x] **ローカル絶対リンクの相対化**:
   - `pbi/2026-12-19-07..10`（移動後の `pbi/archive/` を含む）と `pbi/2026-12-19-07-figure-protection-spike-results.md` にある `file:///Users/...` リンクをリポジトリ相対リンクへ置換する
-  - `feat/preview-compare-slider`（PBI-14）がマージ済みの場合、その設計書 L4 の `file:///Users/...` も相対化する（未マージ時は別ブランチ作業で対応する旨をメモに残す）→ 2026-12-20 時点で未マージのため [2026-12-05-00-backlog.md](2026-12-05-00-backlog.md) に引き継ぎを記録済み
+  - `feat/preview-compare-slider`（PBI-14）がマージ済みの場合、その設計書 L4 の `file:///Users/...` も相対化する（未マージ時は別ブランチ作業で対応する旨をメモに残す）→ 2026-12-20 時点で未マージのため [2026-12-05-00-backlog.md](../2026-12-05-00-backlog.md) に引き継ぎを記録済み
 - [x] **親台帳の同期**:
   - `pbi/2026-12-05-00-backlog.md` に 2026-12-19 ラウンド（PBI-01〜10）のアーカイブ記録と、`2026-12-20-00-backlog-blurry-scan-readability.md` への導線を追記する
 - [x] **孤立メモの処遇記録**:
-  - `feat/ocr-retypeset-experimental`（PR #117）がマージまたはクローズされた際、`pbi/2026-12-19-12-scan-enhancement-advice-review.md` の処遇（参考メモとして保持またはアーカイブ）を台帳に記録する → PR #117 未マージ・メモ未収録の現状と引継ぎを [2026-12-05-00-backlog.md](2026-12-05-00-backlog.md) に記録済み
+  - `feat/ocr-retypeset-experimental`（PR #117）がマージまたはクローズされた際、`pbi/2026-12-19-12-scan-enhancement-advice-review.md` の処遇（参考メモとして保持またはアーカイブ）を台帳に記録する → PR #117 未マージ・メモ未収録の現状と引継ぎを [2026-12-05-00-backlog.md](../2026-12-05-00-backlog.md) に記録済み
 - [x] **品質ゲート・非変更制約**:
   - `src/`・`gui/`・`Cargo.toml`・`tests/` は変更しない
   - `pbi/` および `docs/` の編集対象に `file:///Users/` が 0 件で、相対リンク切れが 0 件である
