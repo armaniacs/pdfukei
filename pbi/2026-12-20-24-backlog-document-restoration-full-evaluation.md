@@ -4,7 +4,7 @@
 文書復元の研究者・共著者として、封印していた test split 上で事前固定した指標による本評価、複数 seed のばらつき、アブレーション、保護/可読性の評価、再現可能な成果物マニフェストを作りたい、なぜなら論文の主張を都合よく選んだ数値ではなく、再現可能で反証可能な実験結果に基づかせたいから
 
 ## 優先度
-- 研究ラウンド内順位: 4 / 5（PBI-21・22・23 に依存）
+- 研究ラウンド内順位: 4 / 7（PBI-21・22・23 に依存）
 - RICE 目安: 3.73（Reach=8 / Impact=2.0 / Confidence=0.70 / Effort=3.0）
 - 根拠: PBI-23 の予備ゲート結果（go またはベンチマーク／ネガティブ結果への pivot）を受け、論文として必要な完全な実験表・統計・再現性・倫理/保護評価を確定する。台帳は [研究ラウンド台帳](2026-12-20-00-backlog-license-clean-document-restoration-research.md)、計画は [研究計画書](../docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md)。
 
@@ -110,7 +110,7 @@ sed -n '1,160p' pbi/2026-12-20-16-learned-document-restoration-phase1-gate-resul
 2. 集計・信頼区間・表生成・成果物監査の小さなテストを先に書き、固定フィクスチャで期待 E2E 出力を定義する。
 3. 本評価コマンドを実装し、固定フィクスチャで決定論性・エラー処理を確認してから、test split（またはベンチマーク論文用の評価セット）を実行する。
 4. 複数 seed・アブレーション・保護/失敗例の集計、必要なら人手評価を実施する。
-5. 再現マニフェスト・ライセンス監査・結果メモ（数値と再現コマンド対応表）を作成し、`RUSTC_WRAPPER="" make ci` を確認する。台帳と [PBI-25](2026-12-20-25-backlog-document-restoration-paper-draft.md) を更新する。
+5. 再現マニフェスト・ライセンス監査・結果メモ（数値と再現コマンド対応表）を作成し、`RUSTC_WRAPPER="" make ci` を確認する。台帳と [PBI-25](2026-12-20-25-backlog-independent-rust-restoration-library.md)（独立ライブラリ公開）・[PBI-27](2026-12-20-27-backlog-document-restoration-paper-draft.md)（論文）の着手可否を更新する。
 
 ### 落とし穴
 - **test の後出し調整**: test 結果を見て都合の良い指標・閾値・seed を選ばない。凍結設定と逸脱記録を必ず残す。
@@ -124,4 +124,4 @@ sed -n '1,160p' pbi/2026-12-20-16-learned-document-restoration-phase1-gate-resul
 - [ ] 失敗例・保護指標・可能なら人手評価の結果と限界が結果メモに記録され、未実施項目は N/A と理由が明記されている
 - [ ] 再現マニフェストとライセンス/外部データ非混入の監査が実装・テストされ、数値と再現コマンドの対応が確認できる
 - [ ] 集計・監査スクリプトのテストがパスし、`RUSTC_WRAPPER="" make ci` が全緑で製品コードを変更していない
-- [ ] 結果メモを `pbi/` に記録し、研究ラウンド台帳と [PBI-25](2026-12-20-25-backlog-document-restoration-paper-draft.md) の着手可否を更新している
+- [ ] 結果メモを `pbi/` に記録し、研究ラウンド台帳と [PBI-25](2026-12-20-25-backlog-independent-rust-restoration-library.md)（独立ライブラリ公開）・[PBI-27](2026-12-20-27-backlog-document-restoration-paper-draft.md)（論文）の着手可否を更新している

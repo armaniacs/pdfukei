@@ -4,7 +4,7 @@
 文書復元の研究者として、合成データセット上で古典ベースラインと将来の学習モデルを、固定した OCR CER/WER・字形トポロジー・ハルシネーション・保護指標・CPU 速度で比較したい、なぜなら主観的な見た目や PSNR/SSIM だけでなく、再現可能で事前固定された指標により公平な比較と論文の主張を行いたいから
 
 ## 優先度
-- 研究ラウンド内順位: 2 / 5（PBI-21 の生成仕様に依存）
+- 研究ラウンド内順位: 2 / 7（PBI-21 の生成仕様に依存）
 - RICE 目安: 4.27（Reach=8 / Impact=2.0 / Confidence=0.80 / Effort=3.0）
 - 根拠: PBI-21 の正解・保護マスク・劣化メタデータを実際に評価値へ変換し、PBI-15 古典ベースラインの数値と PBI-23 モデル評価の共通土台を作る。台帳は [研究ラウンド台帳](2026-12-20-00-backlog-license-clean-document-restoration-research.md)、計画は [研究計画書](../docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md)。
 

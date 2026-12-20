@@ -4,7 +4,7 @@
 文書復元の研究者として、権利明確な合成日本語文書ページと正解テキスト・レイアウト・保護領域マスクを決定論的に生成したい、なぜなら外部の過去問 PDF・抽出画像・個人情報・権利不明フォントを使わずに、論文と評価を第三者が同一条件で再現できるようにしたいから
 
 ## 優先度
-- 研究ラウンド内順位: 1 / 5（PBI-21〜25 の基盤。PBI-22〜25 の前提）
+- 研究ラウンド内順位: 1 / 7（PBI-21〜27 の基盤。PBI-22〜27 の前提）
 - RICE 目安: 4.53（Reach=8 / Impact=2.0 / Confidence=0.85 / Effort=3.0）
 - 根拠: PBI-16 の Phase 1 ゲート結果（[レポート](2026-12-20-16-learned-document-restoration-phase1-gate-results.md)）を受け、製品実装ではなく論文レベルの研究トラックを開始する。まず権利クリーンなデータ基盤がないと、以後の学習・評価・公開が成立しない。台帳は [研究ラウンド台帳](2026-12-20-00-backlog-license-clean-document-restoration-research.md)、計画は [研究計画書](../docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md)。
 
