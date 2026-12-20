@@ -14,6 +14,7 @@ export const DEFAULT_OCR_SETTINGS = Object.freeze({
   engineChosen: false,
   minScore: 0.5,
   forceOcr: false,
+  sidecar: false,
 });
 
 export const DEFAULT_AI_SETTINGS = Object.freeze({
@@ -63,6 +64,7 @@ function sanitizeOcr(raw) {
       ? src.minScore
       : DEFAULT_OCR_SETTINGS.minScore,
     forceOcr: src.forceOcr === true,
+    sidecar: src.sidecar === true,
   };
 }
 
@@ -402,5 +404,6 @@ export function buildBatchOcrParams(ocr) {
     minScore: ocr.minScore,
     noSplit: false,
     forceOcr: ocr.forceOcr === true,
+    sidecar: ocr.sidecar === true,
   };
 }

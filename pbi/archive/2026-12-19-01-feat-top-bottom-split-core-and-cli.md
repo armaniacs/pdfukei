@@ -34,13 +34,13 @@ Scenario: 重複・0 ページの手動指定は即時エラーで拒否され�
 ```
 
 ## 受け入れ基準
-- [ ] `src/geometry.rs` に `SplitAxis::{LeftRight, TopBottom}` と `PdfRect::split_visual_top_bottom` / `PdfRect::split_visual_top_bottom_at` を追加し、全 4 回転（0/90/180/270）および非ゼロ原点・非対称 `split_frac`・`overlap`・`NaN` フォールバック・クランプで恒等式 `split_visual_top_bottom_at(rot, f, ov) == split_visual_left_right_at(rot - 90°, f, ov)` を満たす
-- [ ] `src/detector/mod.rs` に `SplitAxisMode::{Auto, LeftRight, TopBottom}`・`VerticalOrder::{TopToBottom, BottomToTop}` を追加し、`PageOverride`（`ForceSplitTopBottom` / `ForceTopOnly` / `ForceBottomOnly`）と `SplitDecision`（`SplitVerticalSpread` / `KeepTopOnly` / `KeepBottomOnly`）を拡張する。既存の左右 5 バリアントの `format_log()`・`action_code()`・`action_label()`・`reason_code()`・`reason_text()` は 1 文字も変更しない
-- [ ] `src/detector/image.rs` に `transpose_grayscale(gray, width, height)` を追加し、`--adaptive-gutter` と手動上下オーバーライドの組み合わせで転置画像から水平ノド `split_frac` を取得できるようにする
-- [ ] `src/splitter.rs` の `SplitOptions`（`split_axis`, `vertical_order`）および `fingerprint()` の網羅分解・`plan_output_pages`（`ttb` / `btt` 順序・`KeepTopOnly` / `KeepBottomOnly` の `RedactPageTarget` 生成）・`split_count` / `dropped_count` 集計を更新する
-- [ ] `src/preview.rs` の `PageInspection` / `PageInspectionDto` に `top_half_blank`・`bottom_half_blank`・`split_axis`・`split_frac` を後方互換で追加し、`load_analyze_parity` を維持する
-- [ ] `src/cli.rs` に `--vertical-order <ttb|btt>`・`--split-tb-pages`・`--top-pages`・`--bottom-pages` を追加し、全 8 ページオーバーライド間の `ConflictingPageOverride` と `ZeroPageNumber` 検証を実装する
-- [ ] `tests/guards/{architecture_guard,decision_display_parity,cli_help_parity,docs_site,load_analyze_parity}.rs` を同期し、`README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を更新して `make ci` が全緑で通る
+- [x] `src/geometry.rs` に `SplitAxis::{LeftRight, TopBottom}` と `PdfRect::split_visual_top_bottom` / `PdfRect::split_visual_top_bottom_at` を追加し、全 4 回転（0/90/180/270）および非ゼロ原点・非対称 `split_frac`・`overlap`・`NaN` フォールバック・クランプで恒等式 `split_visual_top_bottom_at(rot, f, ov) == split_visual_left_right_at(rot - 90°, f, ov)` を満たす
+- [x] `src/detector/mod.rs` に `SplitAxisMode::{Auto, LeftRight, TopBottom}`・`VerticalOrder::{TopToBottom, BottomToTop}` を追加し、`PageOverride`（`ForceSplitTopBottom` / `ForceTopOnly` / `ForceBottomOnly`）と `SplitDecision`（`SplitVerticalSpread` / `KeepTopOnly` / `KeepBottomOnly`）を拡張する。既存の左右 5 バリアントの `format_log()`・`action_code()`・`action_label()`・`reason_code()`・`reason_text()` は 1 文字も変更しない
+- [x] `src/detector/image.rs` に `transpose_grayscale(gray, width, height)` を追加し、`--adaptive-gutter` と手動上下オーバーライドの組み合わせで転置画像から水平ノド `split_frac` を取得できるようにする
+- [x] `src/splitter.rs` の `SplitOptions`（`split_axis`, `vertical_order`）および `fingerprint()` の網羅分解・`plan_output_pages`（`ttb` / `btt` 順序・`KeepTopOnly` / `KeepBottomOnly` の `RedactPageTarget` 生成）・`split_count` / `dropped_count` 集計を更新する
+- [x] `src/preview.rs` の `PageInspection` / `PageInspectionDto` に `top_half_blank`・`bottom_half_blank`・`split_axis`・`split_frac` を後方互換で追加し、`load_analyze_parity` を維持する
+- [x] `src/cli.rs` に `--vertical-order <ttb|btt>`・`--split-tb-pages`・`--top-pages`・`--bottom-pages` を追加し、全 8 ページオーバーライド間の `ConflictingPageOverride` と `ZeroPageNumber` 検証を実装する
+- [x] `tests/guards/{architecture_guard,decision_display_parity,cli_help_parity,docs_site,load_analyze_parity}.rs` を同期し、`README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を更新して `make ci` が全緑で通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -102,7 +102,7 @@ grep -rn "split_visual_left_right_at\|PageOverride\|ConflictingPageOverride\|cli
 - **`docs_site.rs` の日英一致**: `docs/cli.html` と `docs/en/cli.html` のオプション表・`id` 属性・`<pre class="cmd-block">` を完全一致させること。
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが E2E / 統合 / 単体テストとして実装されパスする
-- [ ] `make ci` が全緑で通る
-- [ ] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` 更新済み
-- [ ] コードレビュー・リファクタリング完了
+- [x] 全 BDD シナリオが E2E / 統合 / 単体テストとして実装されパスする
+- [x] `make ci` が全緑で通る
+- [x] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` 更新済み
+- [x] コードレビュー・リファクタリング完了

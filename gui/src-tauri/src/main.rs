@@ -28,8 +28,8 @@ use pdfukei::ocr::measurement::OcrMeasurement;
 use pdfukei::ocr::{ModelDownloadProgress, OcrOptions, build_backend_with_progress};
 use pdfukei::pdf_text::{TextEmbedMode, extract_document_text};
 use pdfukei::pipeline::{
-    RenameAction, commit_document, extract_ocr_after_split, metadata_pages, resolve_output_path,
-    resolve_rename_decision, suggest_metadata_for_pages,
+    RenameAction, commit_document_with_sidecar, extract_ocr_after_split, metadata_pages,
+    resolve_output_path, resolve_rename_decision, suggest_metadata_for_pages,
 };
 use pdfukei::preview::{
     InspectResponseDto, estimate_cleaned_page_dewarp, inspect_pdf_file_with_text_layer,
@@ -204,6 +204,10 @@ struct GuiCleanOptions {
     darken_ink: bool,
     #[serde(default = "default_ink_strength")]
     ink_strength: f64,
+    #[serde(default)]
+    enhance_text: bool,
+    #[serde(default = "default_enhance_strength")]
+    enhance_strength: f64,
     #[serde(default = "default_true")]
     protect_figures: bool,
     #[serde(default)]
@@ -238,6 +242,10 @@ fn default_ink_strength() -> f64 {
     pdfukei::clean::DEFAULT_INK_STRENGTH
 }
 
+fn default_enhance_strength() -> f64 {
+    pdfukei::clean::DEFAULT_ENHANCE_STRENGTH
+}
+
 fn default_clean_mode() -> String {
     "auto".to_string()
 }
@@ -257,6 +265,8 @@ impl Default for GuiCleanOptions {
             whiten_strength: default_whiten_strength(),
             darken_ink: false,
             ink_strength: default_ink_strength(),
+            enhance_text: false,
+            enhance_strength: default_enhance_strength(),
             protect_figures: true,
             despeckle: false,
             clean_mode: default_clean_mode(),
@@ -318,6 +328,8 @@ impl GuiCleanOptions {
             whiten_strength: self.whiten_strength,
             darken_ink: self.darken_ink,
             ink_strength: self.ink_strength,
+            enhance_text: self.enhance_text,
+            enhance_strength: self.enhance_strength,
             protect_figures: self.protect_figures,
             despeckle: self.despeckle,
             mode,
@@ -419,6 +431,9 @@ struct GuiOcrOptions {
     no_split: bool,
     #[serde(default)]
     force_ocr: bool,
+    /// Write structured Markdown/HTML OCR sidecars into the output directory.
+    #[serde(default)]
+    sidecar: bool,
 }
 
 fn default_ocr_engine() -> String {
@@ -659,6 +674,9 @@ fn format_gui_error(err: PdfukeiError) -> String {
         PdfukeiError::InvalidInkStrength(v) => {
             format!("文字濃度補正の強さは 0.0〜1.0 の範囲で指定してください ({v})")
         }
+        PdfukeiError::InvalidEnhanceStrength(v) => {
+            format!("文字の明瞭化の強さは 0.0〜1.0 の範囲で指定してください ({v})")
+        }
         PdfukeiError::InvalidCleanDpi(v) => {
             format!("清書の解像度は 72〜600 DPI の範囲で指定してください ({v})")
         }
@@ -681,6 +699,9 @@ fn format_gui_error(err: PdfukeiError) -> String {
         PdfukeiError::CleanCancelled => "清書処理がキャンセルされました".to_string(),
         PdfukeiError::CleanEncode(msg) => {
             format!("清書画像の出力エンコードに失敗しました: {msg}")
+        }
+        PdfukeiError::Sidecar(msg) => {
+            format!("OCR補助テキストの出力に失敗しました: {msg}")
         }
         PdfukeiError::Speculative(msg) => {
             format!("バックグラウンド処理に失敗しました: {msg}")
@@ -1540,6 +1561,26 @@ fn resolve_text_mode(
     TextEmbedMode::from(force)
 }
 
+/// Destination directory for GUI OCR sidecars (output dir when chosen, else
+/// the input's own directory, matching the default output PDF location).
+fn gui_sidecar_output_dir(
+    input_path: &Path,
+    out_dir: Option<&Path>,
+    ocr: Option<&GuiOcrOptions>,
+) -> Option<PathBuf> {
+    let ocr = ocr?;
+    if !ocr.sidecar {
+        return None;
+    }
+    if let Some(dir) = out_dir {
+        return Some(dir.to_path_buf());
+    }
+    match input_path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => Some(parent.to_path_buf()),
+        _ => Some(PathBuf::from(".")),
+    }
+}
+
 /// Validate the default output path before consuming a speculative cache entry.
 /// AI rename can change the destination later, so that path defers the check.
 fn pre_cache_ensure_writable(
@@ -1582,6 +1623,11 @@ fn process_single_file(
         None => None,
     };
     let default_output = resolve_batch_output_path(input_path, out_dir);
+    let sidecar_dir = gui_sidecar_output_dir(input_path, out_dir, ocr);
+    if let Some(ref dir) = sidecar_dir {
+        pdfukei::ocr::sidecar::validate_sidecar_output(input_path, dir, force)
+            .map_err(|e| format!("{:#}", format_gui_error(e)))?;
+    }
     // Check the default output guard before consuming a speculative result
     // when no AI rename can change the final destination.
     pre_cache_ensure_writable(input_path, &default_output, force, ai.is_some())
@@ -1807,7 +1853,7 @@ fn process_single_file(
         "save",
         format!("出力PDFを保存しています: {file_name}"),
     );
-    commit_document(
+    let sidecar_paths = commit_document_with_sidecar(
         input_path,
         &final_output,
         &mut doc,
@@ -1819,16 +1865,25 @@ fn process_single_file(
             force_ocr_overrides,
             file_str,
         ),
+        sidecar_dir.as_deref(),
+        force,
     )
     .map_err(|e| format!("{:#}", format_gui_error(e)))?;
 
-    let mut logs = Vec::with_capacity(report.detections.len() + 2);
+    let mut logs = Vec::with_capacity(report.detections.len() + 3);
     logs.push(format!("Direction: {}", report.direction_reason));
     logs.extend(report.detections.iter().map(|d| d.format_log()));
     if let Some(ref ocr) = ocr_result {
         logs.push(format!(
             "OCR: {}行を抽出 (モデル={}, 信頼度しきい値={})",
             ocr.total_lines, ocr.model, ocr.min_score
+        ));
+    }
+    if let Some(ref sidecar) = sidecar_paths {
+        logs.push(format!(
+            "OCR sidecar: {} , {}",
+            sidecar.markdown.display(),
+            sidecar.html.display()
         ));
     }
 
@@ -2688,6 +2743,7 @@ mod tests {
             min_score: 0.7,
             no_split: true,
             force_ocr: true,
+            sidecar: true,
         };
         let core = opts.to_core().expect("valid OCR options");
         assert_eq!(core.engine, "pp-ocrv6");
@@ -2727,7 +2783,46 @@ mod tests {
 
         let minimal: GuiOcrOptions = serde_json::from_str("{}").unwrap();
         assert_eq!(minimal.model, None);
+        assert!(
+            !minimal.sidecar,
+            "sidecar must default off for old settings"
+        );
         assert!(minimal.to_core().is_ok());
+
+        let with_sidecar: GuiOcrOptions =
+            serde_json::from_str(r#"{"enabled":true,"sidecar":true}"#).unwrap();
+        assert!(with_sidecar.sidecar);
+    }
+
+    #[test]
+    fn gui_sidecar_output_dir_uses_output_dir_or_input_parent() {
+        let ocr_on = GuiOcrOptions {
+            engine: "orono-tiny".to_string(),
+            model: None,
+            min_score: 0.5,
+            no_split: false,
+            force_ocr: false,
+            sidecar: true,
+        };
+        let ocr_off = GuiOcrOptions {
+            sidecar: false,
+            ..ocr_on.clone()
+        };
+        let input = Path::new("/tmp/books/scan.pdf");
+        assert_eq!(
+            gui_sidecar_output_dir(input, Some(Path::new("/tmp/out")), Some(&ocr_on)),
+            Some(PathBuf::from("/tmp/out"))
+        );
+        assert_eq!(
+            gui_sidecar_output_dir(input, None, Some(&ocr_on)),
+            Some(PathBuf::from("/tmp/books"))
+        );
+        assert_eq!(
+            gui_sidecar_output_dir(Path::new("scan.pdf"), None, Some(&ocr_on)),
+            Some(PathBuf::from("."))
+        );
+        assert_eq!(gui_sidecar_output_dir(input, None, Some(&ocr_off)), None);
+        assert_eq!(gui_sidecar_output_dir(input, None, None), None);
     }
 
     #[test]
@@ -2914,6 +3009,11 @@ mod tests {
                 "非表示側",
             ),
             (PdfukeiError::InvalidWhitenStrength(1.5), "背景白地化の強さ"),
+            (PdfukeiError::InvalidInkStrength(1.5), "文字濃度補正の強さ"),
+            (
+                PdfukeiError::InvalidEnhanceStrength(1.5),
+                "文字の明瞭化の強さ",
+            ),
             (PdfukeiError::InvalidCleanDpi(36.0), "清書の解像度"),
             (
                 PdfukeiError::InvalidMarginMode("letter".to_string()),
@@ -2948,6 +3048,10 @@ mod tests {
             (
                 PdfukeiError::CleanEncode("jpeg failure".to_string()),
                 "エンコード",
+            ),
+            (
+                PdfukeiError::Sidecar("directory is not writable".to_string()),
+                "OCR補助テキスト",
             ),
         ];
         for (err, expected) in cases {
@@ -3429,6 +3533,8 @@ mod tests {
             "whitenStrength": 0.7,
             "darkenInk": true,
             "inkStrength": 0.8,
+            "enhanceText": true,
+            "enhanceStrength": 0.6,
             "despeckle": true,
             "cleanMode": "mono",
             "cleanDpi": 200,
@@ -3458,6 +3564,8 @@ mod tests {
         assert!((core.whiten_strength - 0.7).abs() < 1e-12);
         assert!(core.darken_ink);
         assert!((core.ink_strength - 0.8).abs() < 1e-12);
+        assert!(core.enhance_text);
+        assert!((core.enhance_strength - 0.6).abs() < 1e-12);
         assert_eq!(core.mode, CleanMode::Mono);
         assert_eq!(core.dpi, 200.0);
         assert!(core.dewarp);
@@ -3504,6 +3612,18 @@ mod tests {
             },
             GuiCleanOptions {
                 ink_strength: f64::NAN,
+                ..base.clone()
+            },
+            GuiCleanOptions {
+                enhance_strength: -0.1,
+                ..base.clone()
+            },
+            GuiCleanOptions {
+                enhance_strength: 1.5,
+                ..base.clone()
+            },
+            GuiCleanOptions {
+                enhance_strength: f64::NAN,
                 ..base.clone()
             },
             GuiCleanOptions {
@@ -3639,6 +3759,56 @@ mod tests {
         .expect("protectFigures false");
         assert!(!disabled.protect_figures);
         assert!(!disabled.to_core().unwrap().protect_figures);
+    }
+
+    #[test]
+    fn gui_clean_options_enhance_text_deserializes_defaults_and_overrides() {
+        let legacy: GuiCleanOptions = serde_json::from_value(serde_json::json!({
+            "enabled": true,
+            "whiten": true,
+            "whitenStrength": 0.6
+        }))
+        .expect("legacy JSON without enhance text fields");
+        assert!(!legacy.enhance_text);
+        assert!((legacy.enhance_strength - pdfukei::clean::DEFAULT_ENHANCE_STRENGTH).abs() < 1e-12);
+        let core = legacy.to_core().expect("legacy defaults valid");
+        assert!(!core.enhance_text);
+        assert!((core.enhance_strength - 0.5).abs() < 1e-12);
+        assert!(!core.is_layer2_enabled() || core.whiten);
+
+        let configured: GuiCleanOptions = serde_json::from_value(serde_json::json!({
+            "enhanceText": true,
+            "enhanceStrength": 0.25
+        }))
+        .expect("configured enhance text fields");
+        let core = configured.to_core().expect("valid enhance text options");
+        assert!(core.enhance_text);
+        assert!((core.enhance_strength - 0.25).abs() < 1e-12);
+        assert!(core.is_layer2_enabled());
+
+        let zero: GuiCleanOptions = serde_json::from_value(serde_json::json!({
+            "enhanceText": true,
+            "enhanceStrength": 0.0
+        }))
+        .expect("zero enhance strength");
+        let core = zero.to_core().unwrap();
+        assert!(core.enhance_text);
+        assert!(
+            !core.is_layer2_enabled(),
+            "standalone strength 0 must not enable Layer 2"
+        );
+
+        let invalid: GuiCleanOptions = serde_json::from_value(serde_json::json!({
+            "enhanceText": true,
+            "enhanceStrength": 1.5
+        }))
+        .expect("serde accepts range; validation rejects");
+        let err = invalid.to_core().unwrap_err();
+        assert!(err.contains("文字の明瞭化の強さ"), "err={err}");
+        assert!(
+            !err.contains("--enhance-strength"),
+            "GUI error must be Japanese"
+        );
     }
 
     #[test]
@@ -3998,6 +4168,7 @@ mod tests {
             min_score: 0.5,
             no_split: false,
             force_ocr: false,
+            sidecar: false,
         };
         // Point the model directory at a missing path so a download attempt
         // would be required if the speculative job tried to fetch models.

@@ -33,20 +33,20 @@ Scenario: 旧バージョンの保存設定 JSON を読み込んでも既定値�
 ```
 
 ## 受け入れ基準
-- [ ] `gui/src-tauri/src/main.rs` の `GuiSplitOptions` に `splitAxis` / `verticalOrder` を追加し、`parse_page_overrides` で `"split_tb"`・`"top"`・`"bottom"` を受理してコア `pdfukei::splitter::SplitOptions` へ変換する（重複ロジックなし、I5 維持）
-- [ ] `gui/dist/settings.js` の `DEFAULT_OPTIONS` / `sanitizeOptions` に後方互換の `splitAxis: "auto"`・`verticalOrder: "ttb"` を追加する
-- [ ] DOM 非依存の純粋 ES Module（`gui/dist/split_controls.js`）を追加し、以下を提供する（ゼロビルド I4 維持）:
+- [x] `gui/src-tauri/src/main.rs` の `GuiSplitOptions` に `splitAxis` / `verticalOrder` を追加し、`parse_page_overrides` で `"split_tb"`・`"top"`・`"bottom"` を受理してコア `pdfukei::splitter::SplitOptions` へ変換する（重複ロジックなし、I5 維持）
+- [x] `gui/dist/settings.js` の `DEFAULT_OPTIONS` / `sanitizeOptions` に後方互換の `splitAxis: "auto"`・`verticalOrder: "ttb"` を追加する
+- [x] DOM 非依存の純粋 ES Module（`gui/dist/split_controls.js`）を追加し、以下を提供する（ゼロビルド I4 維持）:
   - 初期軸推定（`splitAxis` 優先、未分割時は `displayHeight > displayWidth` で `"tb"` 推定）
   - 選択軸に応じた 6 択ラベル・送信値定義
   - オーバーレイ描画状態計算（`isVertical`, `lineOffsetPct`（`splitFrac ?? 0.5`）, `overlapPct`, `maskClass`, バッジ文言）
   - ページ絞り込み（`"split"` が `"split"` と `"split_tb"` を含む）
-- [ ] `gui/dist/{index.html,styles.css,queue.js,app.js}` を更新する:
+- [x] `gui/dist/{index.html,styles.css,queue.js,app.js}` を更新する:
   - サイドバー「詳細設定」に `分割方向`（`自動 | 左右のみ | 上下`）と `上下分割の出力順`（`上 → 下 | 下 → 上`）を追加し、変更時に既存の `変更あり` バッジを点灯させる
   - ページ判定バーの 6 択セグメントの隣にコンパクトな `左右 | 上下` 軸トグルを配置する
   - `.split-overlay.is-vertical` で赤い水平破線・左右水平トンボ・上下オーバーラップ帯・`.mask-top` / `.mask-bottom`・上下バッジ（`出力 1・上` / `出力 2・下`、`btt` 反転、片面時 `出力・下` / `削除・上` 等）を描画し、既存左右オーバーレイも `splitFrac ?? 0.5` に追従させる
   - `--redact-hidden` チェックボックスの文言を「片面出力（左/右/上/下のみ）で外した側の画像データを除去（再符号化・未対応形式はエラー）」へ更新する
-- [ ] `tests/integration/speculative.rs` で `split_axis`・`vertical_order`・上下ページオーバーライド変更時に `SpeculativeKey`（`preview_digest` / `options_digest`）が変化し旧ジョブがキャンセルされることを確認する
-- [ ] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` を更新し、`make ci` および `make e2e-app` が全緑で通る
+- [x] `tests/integration/speculative.rs` で `split_axis`・`vertical_order`・上下ページオーバーライド変更時に `SpeculativeKey`（`preview_digest` / `options_digest`）が変化し旧ジョブがキャンセルされることを確認する
+- [x] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` を更新し、`make ci` および `make e2e-app` が全緑で通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -100,7 +100,7 @@ grep -rn "page-override\|split-overlay\|DEFAULT_OPTIONS\|actionShortLabel" gui/
 - **`docs_site.rs` の日英一致**: `docs/guide.html` と `docs/en/guide.html` の `id` 属性と `<pre class="cmd-block">` を完全同期すること。
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが E2E / 統合 / 単体テストとして実装されパスする
-- [ ] `make ci` および `make e2e-app` が全緑で通る
-- [ ] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` 更新済み
-- [ ] コードレビュー・リファクタリング完了
+- [x] 全 BDD シナリオが E2E / 統合 / 単体テストとして実装されパスする
+- [x] `make ci` および `make e2e-app` が全緑で通る
+- [x] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` 更新済み
+- [x] コードレビュー・リファクタリング完了

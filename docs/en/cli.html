@@ -271,9 +271,19 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <td>Ink darkening strength (0.0..=1.0; 0.0 is identity and higher pushes faint ink toward black)</td>
 </tr>
 <tr>
+<td><code>--enhance-text</code></td>
+<td><code>false</code></td>
+<td>Opt-in Layer 2 text readability enhancement for lightly blurred, faint, or low-contrast scans (multi-scale asymmetric USM on illumination-normalized luminance with an estimated paper-background ceiling; improves thin strokes, ruby, and edges without white halos, preserves hue, and shares figure protection and the chroma gate; applied to Step 2 split output when used alone)</td>
+</tr>
+<tr>
+<td><code>--enhance-strength &lt;FLOAT&gt;</code></td>
+<td><code>0.5</code></td>
+<td>Text enhancement strength (0.0..=1.0; 0.0 is identity and the value has no effect without <code>--enhance-text</code>)</td>
+</tr>
+<tr>
 <td><code>--no-protect-figures</code></td>
 <td><code>false</code></td>
-<td>Disable automatic photo and figure protection during Layer 2 (<code>--whiten</code> / <code>--darken-ink</code>); <code>--clean-mode mono</code> binarizes output to 1-bit, so <code>auto</code> or <code>gray</code> is recommended for pages with photos</td>
+<td>Disable automatic photo and figure protection during Layer 2 (<code>--whiten</code> / <code>--darken-ink</code> / <code>--enhance-text</code>); <code>--clean-mode mono</code> binarizes output to 1-bit, so <code>auto</code> or <code>gray</code> is recommended for pages with photos</td>
 </tr>
 <tr>
 <td><code>--clean-mode &lt;MODE&gt;</code></td>
@@ -324,6 +334,11 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></
 <td><code>--ocr</code></td>
 <td>-</td>
 <td>Run on-device Japanese OCR on each output page (engine: --ocr-engine; inspect with --dry-run --format json)</td>
+</tr>
+<tr>
+<td><code>--ocr-sidecar &lt;DIR&gt;</code></td>
+<td>-</td>
+<td>Requires --ocr. Write structured Markdown / HTML sidecars to &lt;DIR&gt;/&lt;input-stem&gt;.md and .html from the existing OCR result (source PDF, images, OCR JSON, and transparent text stay unchanged). Lines below 0.85 confidence, 3x3+ short numeric cell tables, and ASCII math/bracket/backslash lines (except high-confidence pure numeric equations) are omitted with a visible warning and original-PDF reference. HTML is escaped with no script or external links. --dry-run writes nothing; existing sidecars are refused without --force</td>
 </tr>
 <tr>
 <td><code>--ocr-engine &lt;ID&gt;</code></td>

@@ -1,7 +1,7 @@
 # GUI After プレビュー 2 面同時表示 設計書
 
 作成日: 2026-12-19
-対象 PBI: [2026-12-19-10-feat-gui-after-spread-preview.md](file:///Users/yaar/Playground/pdfukei/pbi/2026-12-19-10-feat-gui-after-spread-preview.md)
+対象 PBI: [2026-12-19-10-feat-gui-after-spread-preview.md](../../../pbi/archive/2026-12-19-10-feat-gui-after-spread-preview.md)
 採用方式: **アプローチ A（コア複数出力ページ単一パス描画 ＋ フロント 2 面カード表示）**
 
 ---
@@ -9,7 +9,7 @@
 ## 1. 背景と課題
 
 - 現在の **Before** プレビューでは、見開き 2 分割ページ（例: 社会・理科の過去問見開き）で左面（`出力 1・左`）と右面（`出力 2・右`）が 1 画面に同時に表示され、分割位置と両面の内容を一目で確認できる。
-- 一方、現在の **After** プレビューは `selectedOutputPageFor(item, pageInfo)` が返す **1 出力ページだけ**（既定は前半のみ）を描画している（[app.js](file:///Users/yaar/Playground/pdfukei/gui/dist/app.js#L1508-L1566)）。このため、後半ページ（例: 左開きなら右面、右開きなら左面）は上部の `出力ページ` ドロップダウンを手動で切り替えない限り確認できない。
+- 一方、現在の **After** プレビューは `selectedOutputPageFor(item, pageInfo)` が返す **1 出力ページだけ**（既定は前半のみ）を描画している（[app.js](../../../gui/dist/app.js#L1508-L1566)）。このため、後半ページ（例: 左開きなら右面、右開きなら左面）は上部の `出力ページ` ドロップダウンを手動で切り替えない限り確認できない。
 - 特に `--whiten` / `--darken-ink` / `写真・図を保護する` の調整時に、左右ページの文字濃度バランスや写真・淡灰図版・カラー図表の階調保持を Before と同じ視界で比較できず、見落としや操作の往復が発生する。
 
 ---

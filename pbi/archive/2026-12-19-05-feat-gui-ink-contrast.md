@@ -33,12 +33,12 @@ Scenario: 旧バージョンの保存設定 JSON を読み込んでも既定値�
 ```
 
 ## 受け入れ基準
-- [ ] `gui/src-tauri/src/main.rs` の `GuiCleanOptions` に `darkenInk` / `inkStrength`（`#[serde(default)]`、範囲外は拒否）を追加し、`to_core` でコアの `CleanOptions` へ変換する（重複ロジックなし、I5 維持）
-- [ ] `gui/dist/settings.js` の `DEFAULT_CLEAN_OPTIONS` / `sanitizeCleanOptions` に `darkenInk: false`・`inkStrength: 0.5`（0.0 から 1.0 へクランプ）を追加し、旧設定 JSON を補完する
-- [ ] `gui/dist/{index.html,app.js}` の「清書詳細設定」に「文字を濃くする」チェックボックスと強さスライダーを追加する。オンのときだけスライダーを有効にし、変更時に既存の `変更あり` バッジを点灯させる
-- [ ] 設定変更で `render_cleaned_page_preview` の After プレビューが更新され、`cancelSpeculativeJob` / `scheduleSpeculativeJob` で投機実行が作り直される
-- [ ] `tests/integration/speculative.rs` で `darken_ink`・`ink_strength` の変更が `SpeculativeKey`（`preview_digest` / `options_digest`）を変えることを確認する
-- [ ] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` を更新し、`make ci` および `make e2e-app` が全緑で通る
+- [x] `gui/src-tauri/src/main.rs` の `GuiCleanOptions` に `darkenInk` / `inkStrength`（`#[serde(default)]`、範囲外は拒否）を追加し、`to_core` でコアの `CleanOptions` へ変換する（重複ロジックなし、I5 維持）
+- [x] `gui/dist/settings.js` の `DEFAULT_CLEAN_OPTIONS` / `sanitizeCleanOptions` に `darkenInk: false`・`inkStrength: 0.5`（0.0 から 1.0 へクランプ）を追加し、旧設定 JSON を補完する
+- [x] `gui/dist/{index.html,app.js}` の「清書詳細設定」に「文字を濃くする」チェックボックスと強さスライダーを追加する。オンのときだけスライダーを有効にし、変更時に既存の `変更あり` バッジを点灯させる
+- [x] 設定変更で `render_cleaned_page_preview` の After プレビューが更新され、`cancelSpeculativeJob` / `scheduleSpeculativeJob` で投機実行が作り直される
+- [x] `tests/integration/speculative.rs` で `darken_ink`・`ink_strength` の変更が `SpeculativeKey`（`preview_digest` / `options_digest`）を変えることを確認する
+- [x] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` を更新し、`make ci` および `make e2e-app` が全緑で通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -89,7 +89,7 @@ grep -rn "whitenStrength\|optCleanWhitenStrength\|GuiCleanOptions" gui/
 - **`docs_site.rs` の日英一致**: `docs/guide.html` と `docs/en/guide.html` の `id` 属性を同期すること。
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが E2E / 統合 / 単体テストとして実装されパスする
-- [ ] `make ci` および `make e2e-app` が全緑で通る
-- [ ] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` 更新済み
-- [ ] コードレビュー・リファクタリング完了
+- [x] 全 BDD シナリオが E2E / 統合 / 単体テストとして実装されパスする
+- [x] `make ci` および `make e2e-app` が全緑で通る
+- [x] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` 更新済み
+- [x] コードレビュー・リファクタリング完了

@@ -41,15 +41,15 @@ Scenario: 範囲外の強さは即時エラーになり、推定結果は JSON �
 ```
 
 ## 受け入れ基準
-- [ ] `src/clean/mod.rs` の `CleanOptions` に `darken_ink: bool`（既定 false）と `ink_strength: f64`（既定 0.5、範囲 0.0..=1.0、範囲外は新エラー `InvalidInkStrength`）を追加し、`validate()`・`is_layer2_enabled()`・`page_needs_layer2_without_dewarp()` を更新する。`fingerprint()` の網羅分解に両フィールドを加える（投機キャッシュ誤ヒット防止）
-- [ ] `src/clean/enhance.rs` に、`--whiten` と同じ照明正規化後の解析画像からページごとの黒点を推定する純粋関数と、輝度のみに掛けるトーンカーブ（強さ 0 は恒等）を追加する。既存の照明推定は再実装せず共有する
-- [ ] 色相を保つ: RGB ページは輝度成分だけを補正し、彩度比を維持する。グレーページは `/DeviceGray` のまま出力する
-- [ ] 黒点が十分低いページは補正量がほぼ 0 になり、文字が潰れない（輝度 20 のページで変化 2 段階以内）
-- [ ] `--clean-mode auto|gray|mono` のすべてで動作する。`mono` では二値化の前段に適用する
-- [ ] `--no-clean-pages` と `--clean-mode-pages P:off` のページでは適用しない。`--redact-hidden`・`--rotate-pages`・`--ocr`・`--dewarp` と併用できる
-- [ ] `src/cli.rs` に `--darken-ink` と `--ink-strength <FLOAT>` を追加し、`build_split_options` を経由する GUI 側の変換パリティを壊さない
-- [ ] `--dry-run --format json` の `clean.pages[]` に `ink_black_point`（推定した黒点、0..=255）と `ink_applied`（bool）を追加する（既存キーは不変）
-- [ ] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を更新し、`tests/guards/{cli_help_parity,docs_site}.rs` を通して `make ci` が全緑で通る
+- [x] `src/clean/mod.rs` の `CleanOptions` に `darken_ink: bool`（既定 false）と `ink_strength: f64`（既定 0.5、範囲 0.0..=1.0、範囲外は新エラー `InvalidInkStrength`）を追加し、`validate()`・`is_layer2_enabled()`・`page_needs_layer2_without_dewarp()` を更新する。`fingerprint()` の網羅分解に両フィールドを加える（投機キャッシュ誤ヒット防止）
+- [x] `src/clean/enhance.rs` に、`--whiten` と同じ照明正規化後の解析画像からページごとの黒点を推定する純粋関数と、輝度のみに掛けるトーンカーブ（強さ 0 は恒等）を追加する。既存の照明推定は再実装せず共有する
+- [x] 色相を保つ: RGB ページは輝度成分だけを補正し、彩度比を維持する。グレーページは `/DeviceGray` のまま出力する
+- [x] 黒点が十分低いページは補正量がほぼ 0 になり、文字が潰れない（輝度 20 のページで変化 2 段階以内）
+- [x] `--clean-mode auto|gray|mono` のすべてで動作する。`mono` では二値化の前段に適用する
+- [x] `--no-clean-pages` と `--clean-mode-pages P:off` のページでは適用しない。`--redact-hidden`・`--rotate-pages`・`--ocr`・`--dewarp` と併用できる
+- [x] `src/cli.rs` に `--darken-ink` と `--ink-strength <FLOAT>` を追加し、`build_split_options` を経由する GUI 側の変換パリティを壊さない
+- [x] `--dry-run --format json` の `clean.pages[]` に `ink_black_point`（推定した黒点、0..=255）と `ink_applied`（bool）を追加する（既存キーは不変）
+- [x] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を更新し、`tests/guards/{cli_help_parity,docs_site}.rs` を通して `make ci` が全緑で通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -104,7 +104,7 @@ grep -rn "whiten_strength\|is_layer2_enabled\|page_needs_layer2_without_dewarp" 
 - **`docs_site.rs` の日英一致**: `docs/cli.html` と `docs/en/cli.html` のオプション表を完全一致させること。
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが E2E / 統合 / 単体テストとして実装されパスする
-- [ ] `make ci` が全緑で通る
-- [ ] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` 更新済み
-- [ ] コードレビュー・リファクタリング完了
+- [x] 全 BDD シナリオが E2E / 統合 / 単体テストとして実装されパスする
+- [x] `make ci` が全緑で通る
+- [x] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` 更新済み
+- [x] コードレビュー・リファクタリング完了

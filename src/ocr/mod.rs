@@ -7,6 +7,7 @@ pub mod model_store;
 pub mod orono_model_store;
 pub mod reading_order;
 pub mod render;
+pub mod sidecar;
 pub mod text_normalize;
 
 use std::path::{Path, PathBuf};
@@ -31,6 +32,9 @@ pub use reading_order::{OcrRawLine, OcrTextLine, filter_and_sort_lines};
 pub use render::{
     DEFAULT_OCR_DPI, RenderedOcrPage, render_split_document_pages,
     render_split_document_pages_with_cancel,
+};
+pub use sidecar::{
+    OcrSidecar, SidecarPaths, format_ocr_sidecar, sidecar_paths, validate_sidecar_output,
 };
 pub use text_normalize::normalize_ocr_text;
 

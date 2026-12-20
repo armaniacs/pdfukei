@@ -74,6 +74,34 @@ test("clean setting edits switch the preview to After so sliders update visibly"
   );
 });
 
+test("clean advanced settings include enhance text checkbox, slider, and wiring", () => {
+  const cleanMatch = html.match(
+    /<details id="clean-advanced-options" class="advanced-options">([\s\S]*?)<\/details>/
+  );
+  assert.ok(cleanMatch, "missing clean advanced settings details");
+  const inner = cleanMatch[1];
+  assert.match(inner, /id="opt-clean-enhance-text"/);
+  assert.match(inner, /id="opt-clean-enhance-strength"/);
+  assert.match(inner, /id="val-clean-enhance-strength"/);
+  assert.match(inner, /id="enhance-strength-row"/);
+  assert.match(
+    appJs,
+    /optCleanEnhanceText:\s*document\.getElementById\("opt-clean-enhance-text"\)/
+  );
+  assert.match(
+    appJs,
+    /optCleanEnhanceStrength:\s*document\.getElementById\("opt-clean-enhance-strength"\)/
+  );
+  assert.match(
+    appJs,
+    /el\.optCleanEnhanceStrength\?\.addEventListener\("input",[\s\S]*?ensureAfterPreviewForCleanEdit\(\)[\s\S]*?scheduleReinspect\(\)/
+  );
+  assert.match(
+    appJs,
+    /c\.enhanceText !== DEFAULT_CLEAN_OPTIONS\.enhanceText/
+  );
+});
+
 test("styles.css defines styles for brand-link and advanced-options", () => {
   assert.match(css, /\.brand-link \{/);
   assert.match(css, /\.advanced-options \{/);

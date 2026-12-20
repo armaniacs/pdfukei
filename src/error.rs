@@ -136,6 +136,10 @@ pub enum PdfukeiError {
     #[error("Transparent text embedding failed: {0}")]
     TransparentText(String),
 
+    /// Structured OCR Markdown / HTML sidecar output failed.
+    #[error("OCR sidecar output failed: {0}")]
+    Sidecar(String),
+
     /// Hidden-side image data could not be removed (`--redact-hidden`).
     #[error("Cannot remove hidden-side image data: {0}")]
     Redact(String),
@@ -147,6 +151,10 @@ pub enum PdfukeiError {
     /// `--ink-strength` is non-finite or outside `[0.0, 1.0]`.
     #[error("--ink-strength must be in the range [0.0, 1.0] (got {0})")]
     InvalidInkStrength(f64),
+
+    /// `--enhance-strength` is non-finite or outside `[0.0, 1.0]`.
+    #[error("--enhance-strength must be in the range [0.0, 1.0] (got {0})")]
+    InvalidEnhanceStrength(f64),
 
     /// `--clean-dpi` is non-finite or outside `[72.0, 600.0]`.
     #[error("--clean-dpi must be in the range [72.0, 600.0] (got {0})")]

@@ -231,9 +231,9 @@ rect.split_visual_top_bottom_at(rot, frac, ov)
 
 | 順番 | PBI | 見積もり | 価値単位 |
 |---|---|---:|---|
-| 1 | `pbi/2026-12-19-01-feat-top-bottom-split-core-and-cli.md` | 5 SP | CLI / ライブラリから任意ページ（`/Rotate` 0/90/180/270 含む）を無劣化で上下 2 分割・上のみ・下のみ出力（出力順・重なり・適応ノド・隠れ側除去・JSON 契約込み） |
-| 2 | `pbi/2026-12-19-02-feat-top-bottom-auto-detection.md` | 5 SP | 混在 PDF で大判縦長・2 倍サイズ整合・超縦長の上下見開きを安全条件つきで自動検出・水平ノド分割・解答用紙保護・白紙片面自動削除（`--split-axis auto\|lr\|tb`） |
-| 3 | `pbi/2026-12-19-03-feat-gui-top-bottom-split-preview.md` | 5 SP | デスクトップ GUI で水平分割線・上下マスク・バッジのプレビュー、軸トグル付き手動切替、詳細設定永続化、After プレビュー、投機実行連携まで完結 |
+| 1 | `pbi/archive/2026-12-19-01-feat-top-bottom-split-core-and-cli.md` | 5 SP | CLI / ライブラリから任意ページ（`/Rotate` 0/90/180/270 含む）を無劣化で上下 2 分割・上のみ・下のみ出力（出力順・重なり・適応ノド・隠れ側除去・JSON 契約込み） |
+| 2 | `pbi/archive/2026-12-19-02-feat-top-bottom-auto-detection.md` | 5 SP | 混在 PDF で大判縦長・2 倍サイズ整合・超縦長の上下見開きを安全条件つきで自動検出・水平ノド分割・解答用紙保護・白紙片面自動削除（`--split-axis auto\|lr\|tb`） |
+| 3 | `pbi/archive/2026-12-19-03-feat-gui-top-bottom-split-preview.md` | 5 SP | デスクトップ GUI で水平分割線・上下マスク・バッジのプレビュー、軸トグル付き手動切替、詳細設定永続化、After プレビュー、投機実行連携まで完結 |
 
 ### 検証ゲート
 

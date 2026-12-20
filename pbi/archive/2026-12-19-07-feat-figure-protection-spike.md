@@ -35,7 +35,7 @@ Scenario: 150 / 300 DPI の速度・メモリ目標と Apache-2.0 クリーン�
 - [x] `pbi/2026-12-19-07-figure-protection-spike-results.md` を作成し、以下 5 項目を記録する:
   1. **特徴量・閾値表**: マルチスケール縮小倍率・タイル寸法（`target_dpi` 比例）・中間調エントロピー／非二峰性・淡灰面（輝度 `~190–215`）・彩色密度・細線抑制・最小面積フィルタ・フェザリング半径の推奨値と、写真・網点・淡灰図・高輝度カラー図の検出率 vs 細線光学図・赤字・網掛け表セル・裏写りの誤保護率
   2. **黒点推定と疎テキストガード**: 保護領域除外（`p < 0.5`）時の `shallow/dark` 挙動（`浅野/rika-mondai (6).pdf` p.4 相当の左右文字濃度差 `black_point=126` vs `144` が `94` に引っ張られないこと）、および非白率が低い疎テキストページ（`< 3%` 等）で固定 1% タイルが紙地（`>= 240`→上限 `160`）へドリフトしない計算条件
-  3. **`whiten` 境界ハローと高輝度彩度保護**: `lerp(orig, whitened, 1.0 - p)` と強さ減衰の境界段差（ハロー）比較結果、および [enhance.rs](file:///Users/yaar/Playground/pdfukei/src/clean/enhance.rs#L911-L914) の `y_out > 238` 無彩色化ブレンドに対する高輝度黄色・シアン・橙画素の保護方式
+  3. **`whiten` 境界ハローと高輝度彩度保護**: `lerp(orig, whitened, 1.0 - p)` と強さ減衰の境界段差（ハロー）比較結果、および [enhance.rs](../../src/clean/enhance.rs#L911-L914) の `y_out > 238` 無彩色化ブレンドに対する高輝度黄色・シアン・橙画素の保護方式
   4. **速度・メモリ実測**: 150 DPI プレビュー（目標 `< 20 ms/page`）・300 DPI / 長辺上限 4200px（目標 `< 50 ms/page`）の所要時間と 1 ページあたりピーク追加メモリ（目安 `<= 16 MiB`）、および文字専用ページ `is_empty()` 高速パスの効果
   5. **決定論的合成 PDF レシピと PBI-08 数値受け入れ基準**: 薄文字＋暗写真・モノクロ網点写真・淡灰塗りつぶし図・高輝度カラー図（黄色等）・白黒細線光学図・網掛け表セル・赤字・裏写り・Type 2 MRC 相当・Type 4 1-bit 相当の合成生成手順と、定量アサートしきい値
 - [x] 実過去問コーパス（`/Users/yaar/Documents/2026/四谷大塚過去問` の `rika-mondai` / `shakai-mondai`）で任意ベンチマークを行う場合はリポジトリ外のスクラッチ領域でのみ実行し、**著作権のある PDF・抽出画像・問題文を `tests/fixtures/` やリポジトリへ一切コミットしない**
@@ -61,7 +61,7 @@ Scenario: 150 / 300 DPI の速度・メモリ目標と Apache-2.0 クリーン�
 2 SP（要チームでの見積もり）
 
 ## 技術的考慮事項
-- 依存関係: なし（本ラウンド先頭必須スライス）。設計書 [2026-12-19-figure-protection-design.md](file:///Users/yaar/Playground/pdfukei/docs/superpowers/specs/2026-12-19-figure-protection-design.md) および先行スパイク事例 [2026-12-18-30-dewarp-spike-results.md](file:///Users/yaar/Playground/pdfukei/pbi/2026-12-18-30-dewarp-spike-results.md) を参照。
+- 依存関係: なし（本ラウンド先頭必須スライス）。設計書 [2026-12-19-figure-protection-design.md](../../docs/superpowers/specs/2026-12-19-figure-protection-design.md) および先行スパイク事例 [2026-12-18-30-dewarp-spike-results.md](../2026-12-18-30-dewarp-spike-results.md) を参照。
 - テスタビリティ: 実 PDF はローカル検証のみにとどめ、結果メモには構造統計と決定論的合成レシピだけを記録する。
 - 非機能要件: `I3`（ピュア Rust）・`I6`（デフォルトビルドにネイティブ推論ランタイム禁止）・Apache-2.0 クリーンルーム要件を厳守。将来の ONNX 差し替え境界 `FigureProtectionEstimator` トレイトの入出力契約を確認する。
 

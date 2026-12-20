@@ -247,7 +247,19 @@ pub struct Cli {
     )]
     pub ink_strength: f64,
 
-    /// Disable automatic photo/figure protection during Layer 2 whitening and ink darkening
+    /// Opt-in Layer 2 text readability enhancement for blurred/faint scans (re-encodes pages)
+    #[arg(long)]
+    pub enhance_text: bool,
+
+    /// Text enhancement strength in [0.0, 1.0] (0.0 is identity; higher sharpens blurred strokes)
+    #[arg(
+        long,
+        default_value_t = crate::clean::DEFAULT_ENHANCE_STRENGTH,
+        allow_hyphen_values = true
+    )]
+    pub enhance_strength: f64,
+
+    /// Disable automatic photo/figure protection during Layer 2 whitening, ink darkening, and text enhancement (`--enhance-text`)
     #[arg(long)]
     pub no_protect_figures: bool,
 
@@ -291,6 +303,10 @@ pub struct Cli {
     /// Run on-device Japanese OCR on each output page (engine: --ocr-engine)
     #[arg(long)]
     pub ocr: bool,
+
+    /// Write structured Markdown/HTML OCR sidecars into DIR (requires --ocr; emits <DIR>/<input-stem>.md and .html)
+    #[arg(long, value_name = "DIR", requires = "ocr")]
+    pub ocr_sidecar: Option<PathBuf>,
 
     /// OCR engine id (default and recommended: `orono-tiny`, suited to mixed vertical and horizontal text; also settable via PDFUKEI_OCR_ENGINE)
     #[arg(long, value_name = "ID")]
@@ -464,6 +480,27 @@ impl Cli {
         find_duplicate_input(&self.inputs)
     }
 
+    /// Validate `--ocr-sidecar` destinations for every input before processing.
+    ///
+    /// Pure check: creates no directories or files (safe for `--dry-run`).
+    pub fn validate_ocr_sidecar_outputs(&self) -> Result<()> {
+        let Some(ref dir) = self.ocr_sidecar else {
+            return Ok(());
+        };
+        if !self.ocr {
+            return Err(PdfukeiError::Sidecar(
+                "--ocr-sidecar requires --ocr".to_string(),
+            ));
+        }
+        for input in &self.inputs {
+            // Dry-run never writes files, so existing sidecars are not an
+            // overwrite conflict there; path shape is still validated.
+            let allow_existing = self.force || self.dry_run;
+            crate::ocr::sidecar::validate_sidecar_output(input, dir, allow_existing)?;
+        }
+        Ok(())
+    }
+
     /// Resolve the output PDF path for a single input.
     ///
     /// Explicit `-o/--output` wins; otherwise `<stem>_single.pdf` beside the
@@ -590,6 +627,8 @@ impl Cli {
         opts.clean.whiten_strength = self.whiten_strength;
         opts.clean.darken_ink = self.darken_ink;
         opts.clean.ink_strength = self.ink_strength;
+        opts.clean.enhance_text = self.enhance_text;
+        opts.clean.enhance_strength = self.enhance_strength;
         opts.clean.protect_figures = !self.no_protect_figures;
         opts.clean.mode = self.clean_mode.into();
         opts.clean.dpi = self.clean_dpi;
@@ -852,6 +891,7 @@ pub fn resolve_renamed_output(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::CommandFactory;
 
     #[test]
     fn default_output_path_preserves_directory() {
@@ -943,6 +983,26 @@ mod tests {
         assert_eq!(effective_ocr_engine(None, Some(" b ")), "b");
         assert_eq!(effective_ocr_engine(None, None), "orono-tiny");
         assert_eq!(effective_ocr_engine(Some(""), None), "orono-tiny");
+    }
+
+    #[test]
+    fn cli_parses_ocr_sidecar_and_requires_ocr() {
+        let cli = Cli::parse_from([
+            "pdfukei",
+            "--ocr",
+            "--ocr-sidecar",
+            "/tmp/sidecars",
+            "scan.pdf",
+        ]);
+        assert_eq!(cli.ocr_sidecar, Some(PathBuf::from("/tmp/sidecars")));
+        assert!(cli.validate_ocr_sidecar_outputs().is_ok());
+
+        let rejected =
+            Cli::try_parse_from(["pdfukei", "--ocr-sidecar", "/tmp/sidecars", "scan.pdf"]);
+        assert!(
+            rejected.is_err(),
+            "--ocr-sidecar must require --ocr at parse time"
+        );
     }
 
     #[test]
@@ -1376,6 +1436,63 @@ mod tests {
                 "ink strength `{bad}` must be rejected"
             );
         }
+    }
+
+    #[test]
+    fn cli_parses_enhance_text_flags_and_rejects_out_of_range_strength() {
+        let cli = Cli::parse_from([
+            "pdfukei",
+            "--enhance-text",
+            "--enhance-strength",
+            "0.9",
+            "a.pdf",
+        ]);
+        let opts = cli.to_split_options().unwrap();
+        assert!(opts.clean.enhance_text);
+        assert!((opts.clean.enhance_strength - 0.9).abs() < 1e-12);
+        assert!(opts.clean.is_layer2_enabled());
+        assert!(opts.clean.page_needs_layer2_without_dewarp(1));
+
+        let default_cli = Cli::parse_from(["pdfukei", "a.pdf"]);
+        let opts = default_cli.to_split_options().unwrap();
+        assert!(!opts.clean.enhance_text);
+        assert!((opts.clean.enhance_strength - 0.5).abs() < 1e-12);
+        assert!(!opts.clean.is_layer2_enabled());
+
+        let zero_cli = Cli::parse_from([
+            "pdfukei",
+            "--enhance-text",
+            "--enhance-strength",
+            "0.0",
+            "a.pdf",
+        ]);
+        let opts = zero_cli.to_split_options().unwrap();
+        assert!(opts.clean.enhance_text);
+        assert!(!opts.clean.is_layer2_enabled());
+        assert!(!opts.clean.is_any_enabled());
+
+        for bad in ["-0.1", "1.5", "NaN", "inf"] {
+            let invalid = Cli::parse_from(["pdfukei", "--enhance-strength", bad, "a.pdf"]);
+            assert!(
+                matches!(
+                    invalid.to_split_options(),
+                    Err(PdfukeiError::InvalidEnhanceStrength(_))
+                ),
+                "enhance strength `{bad}` must be rejected"
+            );
+        }
+
+        let help = Cli::command().render_long_help().to_string();
+        let no_protect_help = help
+            .split("--no-protect-figures")
+            .nth(1)
+            .and_then(|s| s.split("\n\n").next())
+            .unwrap_or("")
+            .replace('\n', " ");
+        assert!(
+            no_protect_help.contains("--enhance-text"),
+            "no-protect-figures help must mention --enhance-text: {no_protect_help}"
+        );
     }
 
     #[test]

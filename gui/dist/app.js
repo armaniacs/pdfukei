@@ -183,6 +183,8 @@ const el = {
   ocrModelRow: document.getElementById("ocr-model-row"),
   optForceOcr: document.getElementById("opt-force-ocr"),
   forceOcrRow: document.getElementById("force-ocr-row"),
+  optOcrSidecar: document.getElementById("opt-ocr-sidecar"),
+  ocrSidecarRow: document.getElementById("ocr-sidecar-row"),
   optSuggest: document.getElementById("opt-suggest"),
   aiSettingsBlock: document.getElementById("ai-settings-block"),
   aiProvider: document.getElementById("ai-provider"),
@@ -241,6 +243,10 @@ const el = {
   optCleanInkStrength: document.getElementById("opt-clean-ink-strength"),
   valCleanInkStrength: document.getElementById("val-clean-ink-strength"),
   inkStrengthRow: document.getElementById("ink-strength-row"),
+  optCleanEnhanceText: document.getElementById("opt-clean-enhance-text"),
+  optCleanEnhanceStrength: document.getElementById("opt-clean-enhance-strength"),
+  valCleanEnhanceStrength: document.getElementById("val-clean-enhance-strength"),
+  enhanceStrengthRow: document.getElementById("enhance-strength-row"),
   optCleanProtectFigures: document.getElementById("opt-clean-protect-figures"),
   protectFiguresRow: document.getElementById("protect-figures-row"),
   cleanAdvancedOptionsBadge: document.getElementById("clean-advanced-options-badge"),
@@ -461,6 +467,16 @@ function applyCleanOptionsToDom() {
   if (el.valCleanInkStrength) {
     el.valCleanInkStrength.textContent = Number(c.inkStrength).toFixed(2);
   }
+  if (el.optCleanEnhanceText) el.optCleanEnhanceText.checked = c.enhanceText === true;
+  const enhanceEnabled = c.enhanceText === true;
+  if (el.optCleanEnhanceStrength) {
+    el.optCleanEnhanceStrength.value = String(c.enhanceStrength);
+    el.optCleanEnhanceStrength.disabled = !enhanceEnabled;
+  }
+  if (el.enhanceStrengthRow) el.enhanceStrengthRow.classList.toggle("disabled", !enhanceEnabled);
+  if (el.valCleanEnhanceStrength) {
+    el.valCleanEnhanceStrength.textContent = Number(c.enhanceStrength).toFixed(2);
+  }
   const protectActive = isFigureProtectionControlEnabled(c);
   if (el.optCleanProtectFigures) {
     el.optCleanProtectFigures.checked = c.protectFigures !== false;
@@ -485,6 +501,8 @@ function applyCleanOptionsToDom() {
       Math.abs(c.whitenStrength - DEFAULT_CLEAN_OPTIONS.whitenStrength) > 1e-6 ||
       c.darkenInk !== DEFAULT_CLEAN_OPTIONS.darkenInk ||
       Math.abs(c.inkStrength - DEFAULT_CLEAN_OPTIONS.inkStrength) > 1e-6 ||
+      c.enhanceText !== DEFAULT_CLEAN_OPTIONS.enhanceText ||
+      Math.abs(c.enhanceStrength - DEFAULT_CLEAN_OPTIONS.enhanceStrength) > 1e-6 ||
       c.protectFigures !== DEFAULT_CLEAN_OPTIONS.protectFigures ||
       c.despeckle !== DEFAULT_CLEAN_OPTIONS.despeckle ||
       c.cleanMode !== DEFAULT_CLEAN_OPTIONS.cleanMode ||
@@ -505,6 +523,8 @@ function readCleanOptionsFromDom() {
     whitenStrength: Number(el.optCleanWhitenStrength?.value),
     darkenInk: el.optCleanDarkenInk?.checked === true,
     inkStrength: Number(el.optCleanInkStrength?.value),
+    enhanceText: el.optCleanEnhanceText?.checked === true,
+    enhanceStrength: Number(el.optCleanEnhanceStrength?.value),
     protectFigures: el.optCleanProtectFigures
       ? el.optCleanProtectFigures.checked === true
       : DEFAULT_CLEAN_OPTIONS.protectFigures,
@@ -2048,6 +2068,7 @@ function applyAiSettingsToDom() {
   if (el.optOcrEngine) el.optOcrEngine.value = ocr.engine;
   if (el.optOcrModel) el.optOcrModel.value = ocr.model;
   if (el.optForceOcr) el.optForceOcr.checked = ocr.forceOcr === true;
+  if (el.optOcrSidecar) el.optOcrSidecar.checked = ocr.sidecar === true;
   if (el.optSuggest) el.optSuggest.checked = ai.suggest === true;
   if (el.aiProvider) el.aiProvider.value = ai.provider;
   if (el.aiBaseUrl) el.aiBaseUrl.value = ai.baseUrl;
@@ -2064,6 +2085,7 @@ function syncAiVisibility() {
   if (el.ocrEngineRow) el.ocrEngineRow.hidden = !ocrOn || state.ocrEngines.length <= 1;
   if (el.ocrModelRow) el.ocrModelRow.hidden = !ocrOn;
   if (el.forceOcrRow) el.forceOcrRow.hidden = !ocrOn;
+  if (el.ocrSidecarRow) el.ocrSidecarRow.hidden = !ocrOn;
   if (el.ocrReportRow) el.ocrReportRow.hidden = !ocrOn;
   if (el.aiSettingsBlock) el.aiSettingsBlock.hidden = !aiOn;
   const openai = aiOn && state.aiSettings.ai.provider === "openai-compat";
@@ -2391,6 +2413,7 @@ function wireEvents() {
     el.optCleanMode,
     el.optCleanDespeckle,
     el.optCleanDarkenInk,
+    el.optCleanEnhanceText,
     el.optCleanProtectFigures,
     el.optCleanDewarp,
   ]) {
@@ -2414,6 +2437,18 @@ function wireEvents() {
     if (el.valCleanInkStrength) {
       el.valCleanInkStrength.textContent = Number(
         state.options.clean.inkStrength
+      ).toFixed(2);
+    }
+    ensureAfterPreviewForCleanEdit();
+    persistSettings();
+    scheduleReinspect();
+  });
+
+  el.optCleanEnhanceStrength?.addEventListener("input", () => {
+    state.options.clean = readCleanOptionsFromDom();
+    if (el.valCleanEnhanceStrength) {
+      el.valCleanEnhanceStrength.textContent = Number(
+        state.options.clean.enhanceStrength
       ).toFixed(2);
     }
     ensureAfterPreviewForCleanEdit();
@@ -2464,6 +2499,7 @@ function wireEvents() {
           engineChosen: state.aiSettings.ocr.engineChosen === true,
           minScore: state.aiSettings.ocr.minScore,
           forceOcr: el.optForceOcr?.checked === true,
+          sidecar: el.optOcrSidecar?.checked === true,
         },
         state.ocrEngines
       ),
@@ -2522,6 +2558,11 @@ function wireEvents() {
   });
 
   el.optForceOcr.addEventListener("change", () => {
+    readAiSettingsFromDom();
+    persistAiSettings();
+  });
+
+  el.optOcrSidecar?.addEventListener("change", () => {
     readAiSettingsFromDom();
     persistAiSettings();
   });
