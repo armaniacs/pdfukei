@@ -25,6 +25,7 @@
 <a href="index.html">Overview</a>
 <a href="guide.html">User Guide</a>
 <a href="cli.html">CLI</a>
+<a href="updates.html">Updates</a>
 <a href="ocr-performance.html" aria-current="page">OCR Performance</a>
 <a href="https://github.com/armaniacs/pdfukei">GitHub</a>
 <a href="../ocr-performance.html" lang="ja" hreflang="ja">日本語</a>
@@ -210,7 +211,7 @@
 </div>
 </div>
 
-<p>The scans may contain personal or copyrighted material, so the dataset is not in the repository. There is no ground-truth transcription, so CER (character error rate) is not reported here. Line counts and mean confidence mean different things across engines, so this page compares speed and memory only. The raw data is in the <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 record</a> and the <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/2026-12-16-v0.9.5-v0.9.6-main.md">v0.9.5/v0.9.6 record</a> on GitHub.</p>
+<p>The scans may contain personal or copyrighted material, so the dataset is not in the repository. There is no ground-truth transcription, so CER (character error rate) is not reported here. Line counts and mean confidence mean different things across engines, so this page compares speed and memory only. The raw data is in the <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 record</a>, the <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 record</a>, and the <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/2026-12-16-v0.9.5-v0.9.6-main.md">v0.9.5/v0.9.6 record</a> on GitHub.</p>
 </section>
 
 <section id="history" class="guide-section">
@@ -243,6 +244,20 @@
 <span class="perf-version-date">2026-12-16</span>
 </div>
 <p><strong>orono-tiny 0.2.4, concurrent page OCR, and refreshed answer-sheet detection.</strong>pdfukei added an <code>OcrBackend::recognize_images</code> path that hands all pages to orono-tiny's concurrent page API (<code>PagesOptions</code>, default concurrency 2). Results are reassembled in input order and progress is reported in completion order. Upstream 0.2.1–0.2.3 brought a detector <code>ReduceMax</code> rewrite and private thread pool, DyReLU matmul splitting that removes many large slice copies, ReLU converted to a unary op, parallel model loading with eager symbolic plan construction, and <code>ReduceMaxAxis2</code>; 0.2.4 added aarch64 NEON detection <code>ReduceMax</code> plus internal error-handling and page-concurrency fixes. The default fixed-shape plan cache became disabled (capacity 0), greatly reducing memory but making recognition relatively slower on pages where shapes repeat or line counts are high. In our measurement the 9-page scan (16 output pages) took 8.60 seconds (5.82× faster than v0.9.5, 3.82× faster than v0.9.6) at 1139 MiB peak RSS. The 1-page shakai_p9.pdf scan took 1.13 seconds, but the refreshed answer-sheet grid detection changed its output from two pages to one page, so the shorter time also includes processing one fewer page. This release also updated dependencies including <code>hayro</code> 0.10 and <code>lopdf</code> 0.48.</p>
+</li>
+<li class="perf-version">
+<div class="perf-version-head">
+<h3 class="perf-version-tag">v0.9.8</h3>
+<span class="perf-version-date">2026-12-17</span>
+</div>
+<p><strong>orono-tiny 0.2.6 and robustness updates.</strong> <code>orono-tiny</code> was updated from 0.2.4 to 0.2.5 and 0.2.6. It brought direct line-crop sampling from RGB pages, removal of full logit copies, streaming line crops through letterbox resizing for speed and memory savings, input size limits, panic-to-<code>OronoError</code> conversion, and safer temporary download files. The pinned model revision and SHA-256 remain the same as 0.2.5. <code>fax</code> was updated to 0.3.0 and transitive dependencies were refreshed. In the <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 measurement record</a> on 2026-12-17, OCR took 1.155 → 1.401 s for shakai_p9.pdf and 9.329 → 10.835 s for kokugo.pdf compared with v0.9.7. Split-only processing also varied from about 0.07 to 0.12 s, so these short samples include host-load noise; the upstream improvement trend needs confirmation with further same-condition measurements. <code>--ocr-sidecar</code> was not in this version yet; the focus was redaction and robustness fixes outside OCR.</p>
+</li>
+<li class="perf-version">
+<div class="perf-version-head">
+<h3 class="perf-version-tag">v0.9.9</h3>
+<span class="perf-version-date">2026-12-20</span>
+</div>
+<p><strong>Structured OCR output and more stable measurement.</strong> The OCR inference engine and default model (<code>orono-tiny</code> 0.2.6) are unchanged from v0.9.8. Instead, this release adds <code>--ocr-sidecar</code> to write supplementary Markdown / HTML text from existing OCR output, plus the GUI option 「OCR結果をMarkdown / HTMLでも保存」. It also fixes OCR measurement counts mixing together when AI proposal preview ran OCR after a batch, so only the latest batch is aggregated. A production <code>unwrap</code> was removed from transparent-text embedding so broken PDFs return an error instead of panicking. Because the OCR engine is the same as v0.9.8, no new speed comparison was measured for this release.</p>
 </li>
 </ol>
 </section>
@@ -296,7 +311,7 @@
 <h2>5. How we track it</h2>
 <p>The numbers on this page are a snapshot as of 2026-12-16. For future releases, we measure the previous and new release binaries on the same fixed PDFs on the same machine and store the results as Markdown and JSON under <code>docs/release-metrics/</code>. The benchmark script measures both split-only and OCR-enabled runs and records the engine, model, line count, and mean confidence. When a dataset has ground-truth text, it also records CER so accuracy regressions can be tracked alongside speed.</p>
 <p>To separate the effect of changing the default engine from optimizations within one engine, pin <code>--ocr-engine</code> and <code>--ocr-model</code> in the comparison. Because numbers vary with host load and thermal state, we value the same-procedure old-versus-new difference and output parity over absolute values.</p>
-<p><a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/README.md">Procedure and records (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/scripts/benchmark-ocr-release.py">Benchmark script (GitHub)</a></p>
+<p><a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/README.md">Procedure and records (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/scripts/benchmark-ocr-release.py">Benchmark script (GitHub)</a></p>
 </section>
 </article></div>
 <footer class="site-footer">

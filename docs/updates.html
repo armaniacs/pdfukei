@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="color-scheme" content="light dark" />
+<meta name="description" content="pdfukei v0.9.9 の更新情報。v0.9.7 から追加されたスキャン清書、上下2分割、湾曲補正、プレビュー閲覧、OCR sidecar、安全性の改善をまとめて解説します。" />
+<title>pdfukei | v0.9.9 更新情報（v0.9.7 からの変更点）</title>
+<link rel="icon" type="image/png" href="assets/icon.png" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<header class="site-header solid">
+<div class="header-inner">
+<a href="index.html" class="brand-link" aria-label="pdfukei home">
+<svg viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
+            <rect x="2" y="5" width="10.5" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+            <rect x="15.5" y="5" width="10.5" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+            <line x1="14" y1="2.5" x2="14" y2="25.5" stroke="var(--trim)" stroke-width="1.8" stroke-dasharray="2.5 2.5" stroke-linecap="round" />
+          </svg>
+<span>pdfukei</span>
+</a>
+<div class="nav-right">
+<nav class="nav-links" aria-label="Main navigation">
+<a href="index.html">概要</a>
+<a href="guide.html">利用ガイド</a>
+<a href="cli.html">CLI</a>
+<a href="updates.html" aria-current="page">更新情報</a>
+<a href="ocr-performance.html">OCR性能</a>
+<a href="https://github.com/armaniacs/pdfukei">GitHub</a>
+<a href="en/updates.html" lang="en" hreflang="en">English</a>
+</nav>
+</div>
+</div>
+</header>
+<div class="guide-layout">
+<aside class="guide-toc">
+<p class="guide-toc-title">目次</p>
+<ul>
+<li><a href="#summary">1. まず押さえるポイント</a>
+</li>
+<li><a href="#scan-cleanup">2. スキャン清書（Layer 1 / Layer 2）</a>
+</li>
+<li><a href="#dewarp">3. 湾曲補正（Dewarping）</a>
+</li>
+<li><a href="#split-pages">4. 上下2分割とページ処理</a>
+</li>
+<li><a href="#gui-preview">5. GUI プレビューと自動先読み</a>
+</li>
+<li><a href="#ocr-ai">6. OCR sidecar・OCR/AI の改善</a>
+</li>
+<li><a href="#safety">7. 安全性・堅牢性・プライバシー</a>
+</li>
+<li><a href="#cli-options">8. 追加された CLI オプション一覧</a>
+</li>
+<li><a href="#compatibility">9. 互換性と注意点</a>
+</li>
+</ul></aside>
+<article class="guide-article">
+<h1>v0.9.9 更新情報: v0.9.7 から何が変わったか</h1>
+<p class="guide-lead">2026-12-16 の v0.9.7 から、2026-12-17 の v0.9.8、2026-12-20 の v0.9.9 までの変更をまとめます。既定の無劣化分割は変えず、必要なときだけ使うオプトインの「スキャン清書」「上下2分割」「湾曲補正」「プレビュー閲覧」「OCR sidecar」が加わり、あわせて安全性と堅牢性の修正が入りました。</p>
+
+<section id="summary" class="guide-section">
+<h2>1. まず押さえるポイント</h2>
+<p>v0.9.7 以降の中心は、<strong>分割したあとのスキャンを読みやすく整える清書</strong>、<strong>上下2分割とノド湾曲の補正</strong>、<strong>GUI での確認・編集しやすさ</strong>、<strong>OCR 結果の構造化テキスト出力</strong>です。v0.9.8 は OCR エンジンと依存の更新、redaction と堅牢性・プライバシーの修正が中心で、v0.9.9 は清書機能・上下2分割・湾曲補正・プレビュー・OCR sidecar の追加と、清書の統合・精度改善が中心です。</p>
+
+<div class="spec-table-wrap"><table class="spec-table"><thead><tr>
+<th>分類</th>
+<th>v0.9.7 から追加・改善されたこと</th>
+</tr></thead><tbody>
+<tr><td>スキャン清書 Layer 1</td><td>無劣化の黒枠除去・傾き補正・余白統一（<code>--clean</code> ほか）、ページの向き自動統一と手動回転、ノド位置の自動微調整。単ページ維持ページの元サイズ保持を修正</td></tr>
+<tr><td>スキャン清書 Layer 2</td><td>背景白地化 <code>--whiten</code>、文字濃度補正 <code>--darken-ink</code>、古典的文字明瞭化 <code>--enhance-text</code>、写真・図版保護と <code>--no-protect-figures</code>、モノクロ CCITT G4、孤立ゴミ除去 <code>--despeckle</code>、解像度指定、ページ別モード上書き</td></tr>
+<tr><td>上下2分割</td><td>上下見開きの安全な自動検出 <code>--split-axis</code>、手動指定 <code>--split-tb-pages</code> / <code>--top-pages</code> / <code>--bottom-pages</code>、出力順 <code>--vertical-order</code>、GUI の「左右 | 上下」切替</td></tr>
+<tr><td>湾曲補正</td><td>自動推定 <code>--dewarp</code> / <code>--dewarp-pages</code>、手動メッシュ <code>--dewarp-mesh</code> / <code>--dewarp-depth</code>、GUI の青いメッシュ編集、平坦ページの無劣化フォールバック</td></tr>
+<tr><td>GUI プレビュー</td><td>After の2面同時表示、出力ページ選択、ズーム・実寸・拡大・フィット・手のひら移動・高解像度差し替え、清書メッシュ編集、バックグラウンド先読み（投機実行）</td></tr>
+<tr><td>OCR・AI</td><td>構造化 Markdown / HTML sidecar <code>--ocr-sidecar</code> と GUI チェックボックス、<code>orono-tiny</code> 0.2.6、OCR 計測記録の混在修正、HTTPS 必須化・モデル検証・panic 修正</td></tr>
+<tr><td>非表示側の除去</td><td><code>--redact-hidden</code> による片面出力の非表示側画像データ・<code>/Thumb</code>・<code>/Metadata</code> 除去と、未対応形式の fail-closed エラー</td></tr>
+<tr><td>安全性・堅牢性</td><td>PDF 展開サイズ・寸法の上限、原子的な一時ファイル作成、通信ログの権限制限、キャンセル伝播、OCR/AI の panic 修正、エラー表示の日本語化</td></tr>
+</tbody></table></div>
+
+<p class="cta-note">新オプションを指定しない場合の出力は従来どおりです。既定の無劣化クロップ分割、透明テキスト OCR、既存の清書契約は維持されています。</p>
+
+<pre class="cmd-block"><code># v0.9.7 以降の新機能の一例（清書 + OCR sidecar）
+pdfukei --clean --whiten --darken-ink --enhance-text --ocr --ocr-sidecar sidecars scan.pdf -o scan_clean.pdf</code></pre>
+</section>
+
+<section id="scan-cleanup" class="guide-section">
+<h2>2. スキャン清書（Layer 1 / Layer 2）</h2>
+<p>スキャン清書は、スキャン時の黒枠・傾き・余白の不揃い、周辺減光・ノド影・グレー地色・薄い印字・軽いピンボケを整えるオプトイン機能です。画像の再圧縮を避ける Layer 1 と、ページ画像を再エンコードして調子を整える Layer 2 に分かれています。</p>
+<figure class="guide-shot">
+  <img src="assets/shot-cleanup.png" alt="スキャン清書の詳細設定と After プレビューの2枚ページカード" loading="lazy" width="2360" height="1560" />
+  <figcaption>清書詳細設定と、After プレビューで2枚のページカードを確認している画面</figcaption>
+</figure>
+
+<h3>Layer 1: 画像を再圧縮しない無劣化清書</h3>
+<ul>
+<li><code>--clean</code> は <code>--deskew</code>・<code>--crop-border</code>・<code>--unify-margins</code> の短縮指定です。元画像ストリームを再圧縮せず、Form XObject・座標変換行列・クリップパスで傾き補正・外周の黒いスキャナ枠除去・解答用紙の外枠保護・余白サイズ統一を行います。</li>
+<li><code>--margin-mode &lt;keep-size|trim|a4|b5&gt;</code> で余白統一の基準サイズを選べます。既定の <code>keep-size</code> では、単ページ維持（<code>KeepSingle</code>）になった解答用紙などのページは元のページサイズを保持し、見開きから分割したページだけを中央値サイズへ揃えます（v0.9.8 で修正）。</li>
+<li><code>--content-box &lt;P:X0,Y0,X1,Y1&gt;</code> で出力ページごとの版面矩形（左上原点の正規化座標 <code>0..1</code>）を指定でき、<code>--no-clean-pages &lt;PAGES&gt;</code> で指定ページの清書をスキップできます。</li>
+<li><code>--auto-rotate</code> は 90°/270° 横倒しの孤立ページを多数派の向き・文字方向へ自動統一し、<code>--rotate-pages &lt;P:DEG,...&gt;</code> は既存の <code>/Rotate</code> へ時計回りの追加回転を指定します。<code>--adaptive-gutter</code> は中央 ±5% の範囲で輝度分散が最小になるノド位置へ分割を微調整します。</li>
+<li>向き補正・清書の解析は協調キャンセルに対応し、<code>/Annots</code> を含むページや非既定の <code>/UserUnit</code> を持つページは安全にスキップします。余白統一（<code>--unify-margins</code>）の中央値計算でも、<code>/Annots</code>・<code>--no-clean-pages</code>・非既定 <code>/UserUnit</code> のスキップページを除外します。Layer 1 で Form XObject 化するときはページの <code>/Group</code> を移して透明合成を一度だけ適用します。</li>
+</ul>
+
+<h3>Layer 2: 白地化・文字濃化・明瞭化</h3>
+<ul>
+<li><strong>背景白地化</strong> <code>--whiten</code> / <code>--whiten-strength &lt;0.0..=1.0&gt;</code>（既定 0.5）: 1/8 縮小画像の照明面推定をもとに、周辺減光・ノド影・薄いグレー地色を純白へ寄せます。赤字・中間調の色相と階調を保ち、高輝度の有彩色や全面写真・大面積カラーマップは白飛びを避けるため適用をスキップします。通常の紙面では曲面フィットの反復を早期に省略して高速化しています。</li>
+<li><strong>文字濃度補正</strong> <code>--darken-ink</code> / <code>--ink-strength &lt;0.0..=1.0&gt;</code>: ページごとに黒点を推定し、照明正規化後の輝度だけを 0 側へ引き下げて薄い文字を読みやすくします。色相は保持し、十分に黒いページは補正しません。<code>--dry-run --format json</code> の <code>clean.pages[]</code> に <code>ink_black_point</code> / <code>ink_applied</code> が追加されました。</li>
+<li><strong>古典的文字明瞭化</strong> <code>--enhance-text</code> / <code>--enhance-strength &lt;0.0..=1.0&gt;</code>（既定 0.5）: 軽いピンボケ・薄い印字・低コントラスト向けに、既存の照明マップで正規化した輝度へ 3×3 と 7×7 の合成局所平均に対する非対称多スケールアンシャープマスク（固定デッドゾーン 3.0、暗側ゲイン 1.4・明側 1.0）を適用します。出力上限を推定紙地背景に厳密クランプするため、紙地を超える白ハローを出しません。色相を保持し、写真・図版保護マップと彩度ゲートを共有します。</li>
+<li><code>--whiten</code>・<code>--darken-ink</code>・<code>--enhance-text</code> の併用時は単一の Layer 2 RGB パスへ統合し、既存の暗側 3×3 USM をスキップして二重 USM による過濃化を防ぎます。v0.9.9 では広域パワーガンマ＋ソフト減衰テール、小凡例・色マーク向けの彩度減衰ゲート、高輝度有彩色保護を追加して暖色紙地・高輝度黄色・薄い裏写りの階調を維持し、JPEG 品質を 85 から 92 へ引き上げ、<code>auto</code> の色判定しきい値を 0.1% から 0.05% へ下げて地図の赤線など小さな色要素もカラーで保持します。</li>
+<li>追加処理は O(W×H) の純 Rust で、同時に使う full-res <code>f32</code> バッファは 3 本以内です。<code>--enhance-text --enhance-strength 0.0</code> 単独では Layer 2 をスキップして元画像 XObject の SHA-256 を不変に保ち、他 Layer 2 併用時の強度 0 は厳密な no-op です。</li>
+</ul>
+
+<h3>写真・図版の自動保護</h3>
+<p>白地化・文字濃化・文字明瞭化が有効なとき、純 Rust の連続保護マップ（<code>SignalFigureProtectionEstimator</code>）が既定で働き、自然写真・網点写真・淡灰色塗りつぶし図・高輝度カラー図版の階調や色抜けを防ぎます。<code>--no-protect-figures</code> または GUI の「写真・図を保護する」をオフにすると無効化できます。<code>--dry-run --format json</code> の <code>clean.pages[]</code> には <code>figure_protected_ratio</code> が追加されます。<code>mono</code> モードは最終 1-bit 符号化で階調が失われるため、写真混在ページは <code>auto</code> / <code>gray</code> を推奨します。</p>
+
+<h3>白黒二値化・デスペックル・ページ別上書き・DPI</h3>
+<ul>
+<li><code>--clean-mode &lt;auto|gray|mono&gt;</code>: <code>auto</code> は無彩色ページをグレースケール JPEG、カラー要素を含むページを RGB JPEG にし、<code>gray</code> は全ページをグレースケール JPEG にします。<code>mono</code> は Sauvola 局所適応二値化と CCITT Group 4（<code>/CCITTFaxDecode</code>、1-bit）で出力します。</li>
+<li><code>--despeckle</code>: 300 DPI 換算で外形 3×3 px 以下の完全に孤立した黒点だけを除去します。近傍に字画がある句読点・濁点・ルビは保護します。暗い紙面の隅が黒ベタ化する問題と、CCITT G4 エンコーダの幅・高さ 0 入力での panic も修正しました。</li>
+<li><code>--clean-dpi &lt;72..=600&gt;</code>（既定 300）: Layer 2 のラスタライズ上限 DPI を指定します。長辺上限は 4200px で、v0.9.8 で 288 DPI に固定されていた不具合を修正し、指定 DPI どおりに描画するようにしました。</li>
+<li><code>--clean-mode-pages &lt;P:MODE,...&gt;</code>: 1 始まりの出力ページ番号ごとに <code>auto</code> / <code>gray</code> / <code>mono</code> / <code>off</code> を上書きします。<code>off</code> のページは Layer 2 をスキップし、<code>--redact-hidden</code> 併用時は Step 2 の redaction 対象として保護されます。</li>
+<li>GUI では「清書詳細設定」から向き・余白・色モード・デスペックル・白地化の強さ・文字濃度・文字明瞭化・写真保護・DPI・湾曲の奥行き係数を調整でき、各機能がオフのときは対応スライダーが無効になります。変更時は「変更あり」バッジが表示され、After プレビューと投機実行へ反映されます。</li>
+</ul>
+</section>
+
+<section id="dewarp" class="guide-section">
+<h2>3. 湾曲補正（Dewarping）</h2>
+<p>ノド（綴じ目）の湾曲や撮影時の歪みを、純 Rust の円筒曲面モデルで平面展開する機能です。</p>
+<ul>
+<li><strong>自動推定</strong> <code>--dewarp</code> / <code>--dewarp-pages &lt;P:auto|off&gt;</code>: 150 DPI 解析画像（長辺上限 2048px）からページ上下端のエッジと、縦書き・横書きの日本語文字行の曲線を追跡し、ロバストフィットで曲面を推定します。平坦ページ・剛体スキュー・解答用紙外枠・白紙ページは <code>DewarpStatus::FlatSkipped</code> として再エンコードせず無劣化保持します。</li>
+<li><strong>手動メッシュ</strong> <code>--dewarp-mesh &lt;P:SPEC&gt;</code> / <code>--dewarp-depth &lt;0.5..=5.0&gt;</code>（既定 2.0）: 出力ページごとに上下の制御点を指定して円筒曲面を直接与えられます。手動指定は自動推定より優先され、<code>--dewarp-pages P:off</code> はそのページの湾曲補正だけをスキップします。内部は上下 natural cubic spline・4点射影ホモグラフィ・256 分割弧長 LUT・Catmull-Rom 補間で、対象ページだけを単一パスで補正します。</li>
+<li><code>--dry-run --format json</code> の <code>clean.pages[]</code> に <code>dewarp_status</code> / <code>dewarp_curvature</code> / <code>dewarp_mesh</code> が追加され、推定結果を実行前に確認できます。<code>--clean</code> 系オプション、<code>--rotate-pages</code>、<code>--redact-hidden</code>、<code>--ocr</code> と併用できます。</li>
+<li>GUI では「湾曲を補正する（ノド湾曲・撮影歪み）」をオンにすると、プレビューに青い格子メッシュとドラッグ可能な赤い制御点（上下曲線・四隅）が重なります。ドラッグ中は格子だけを 60fps で再描画し、確定時に After プレビューと先読みを 1 回だけ更新します。出力ページごとに 自動 / 手動メッシュ / オフ を選べ、2 分割ページでは左右独立のメッシュを保持します。「湾曲メッシュをリセット」で初期化でき、奥行き係数スライダ（0.5〜5.0）で曲面の強さを調整できます。</li>
+</ul>
+</section>
+
+<section id="split-pages" class="guide-section">
+<h2>4. 上下2分割とページ処理</h2>
+<h3>上下見開きの安全な自動検出（<code>--split-axis</code>）</h3>
+<p>上綴じの冊子や、縦長の用紙に 2 ページを上下に並べたスキャンを、水平ノドの検出で上下 2 ページに分割できるようになりました。縦長ページを 90° 転置した画像に既存のノド判定（解答用紙グリッド保護・中央横断図表保護・適応ノド・白紙片面判定）をそのまま適用します。</p>
+<ul>
+<li><code>--split-axis &lt;auto|lr|tb&gt;</code> の既定 <code>auto</code> は、横長ページを左右分割し、縦長ページは「大判（短辺 680pt 以上かつ長辺 950pt 以上）」「同じファイル内に半分サイズ（±15%）のページがある」「高さ/幅が 1.85 以上」のいずれかを満たす場合だけ上下分割を判定します。A4・B5・Letter・US Legal などの通常の縦長単ページは分割しません。<code>--no-visual</code> 時の <code>auto</code> は縦長を分割せず、<code>lr</code> は左右のみ、<code>tb</code> は上書きされていない全ページを上下で判定します。</li>
+<li>検出結果は <code>split_tb</code>、白紙片面は <code>top</code> / <code>bottom</code> として扱います。<code>--dry-run --format json</code> の各ページに <code>splitAxis</code>（<code>lr</code> / <code>tb</code>）・<code>splitFrac</code>・<code>topHalfBlank</code>・<code>bottomHalfBlank</code> が追加されました。</li>
+</ul>
+
+<h3>手動指定と出力順</h3>
+<ul>
+<li><code>--split-tb-pages &lt;PAGES&gt;</code> は指定ページを上下 2 分割し、<code>--top-pages &lt;PAGES&gt;</code> / <code>--bottom-pages &lt;PAGES&gt;</code> は上半分／下半分だけを残します。<code>--vertical-order &lt;ttb|btt&gt;</code>（既定 <code>ttb</code>）で上→下／下→上の出力順を指定できます。<code>/Rotate</code> 0/90/180/270° に対応し、<code>CropBox</code> の書き換えだけで再圧縮せずに分割します。</li>
+<li><code>--overlap</code>・<code>--adaptive-gutter</code>（水平ノド位置）・<code>--redact-hidden</code>（上のみ／下のみで外した側の画像データ除去）と併用できます。<code>--top-pages</code> / <code>--bottom-pages</code> は <code>CropBox</code> を書き換えるだけなので、非表示側のデータを消すには <code>--redact-hidden</code> が必要です。</li>
+<li>GUI ではページ判定バーに「左右 | 上下」トグルが追加され、6 択が「上下2分割 / 上のみ / 下のみ」に切り替わります。プレビューには赤い水平破線・左右端の目印・削除側マスク・「出力 1・上」「出力 2・下」「削除・上」などのバッジが表示され、分割位置は検出した <code>splitFrac</code>（未指定時 50%）に追従します。サイドバー詳細設定の「分割方向」「上下分割の出力順」で変更でき、「分割のみ」絞り込みも上下分割ページを含みます。</li>
+<li>既存の <code>--prune-dropped-pages</code> は、<code>--drop-pages</code> / <code>--drop-blank</code> で削除したページを出力 PDF から物理的に除去する機能です（v0.9.7 で追加済み）。片面出力の非表示側画像データを消す <code>--redact-hidden</code> とは対象が異なります。</li>
+</ul>
+
+<h3>非表示側の画像データ除去（<code>--redact-hidden</code>、既定オフ）</h3>
+<ul>
+<li><code>--left-pages</code> / <code>--right-pages</code>・白紙片面の自動削除に加え、<code>--top-pages</code> / <code>--bottom-pages</code> で外した側の画像データを出力 PDF から除去します。GUI では「片面出力（左/右/上/下のみ）で外した側の画像データを除去」に対応します。</li>
+<li>Flate 系（Gray/RGB/CMYK/Indexed/ICCBased、1/2/4/8/16 bit）・CCITT G4・JPEG baseline（ページ全体の単一画像と SMask/Mask）を処理できます。JPEG は境界ブロックのみ非可逆再エンコードされ、画質が変わる場合があります。</li>
+<li>ページの <code>/Thumb</code> と <code>/Metadata</code> も除去し、到達性走査で旧メタデータオブジェクトを掃除します。部分描画・ページ外はみ出し・複数画像・タイル・CCITT ステンシル・鏡像/90°配置・Flate インライン画像にも対応し、共有 XObject はページごとに独立複製します。</li>
+<li>未対応の形式（progressive JPEG・4 コンポーネント CMYK JPEG・JPEG 2000・JBIG2・CCITT G3）・配置・抽出不能なインライン画像・既存テキスト層（OCR 透明テキストを含む）・注釈などは、黙って成功扱いにせず理由つきのエラー（fail-closed）になります。v0.9.8 で CCITT の crop 不具合や除去漏れを修正し、極端な画像寸法・非有限値・演算オーバーフローでも panic や過大なメモリ確保を起こさないよう検査を追加しました。</li>
+</ul>
+</section>
+
+<section id="gui-preview" class="guide-section">
+<h2>5. GUI プレビューと自動先読み</h2>
+<h3>After プレビューの2面同時表示とページ別編集</h3>
+<ul>
+<li>左右 2 分割（LTR/RTL）・上下 2 分割（<code>ttb</code>/<code>btt</code>）の After プレビューを、Before と同じ空間配置の 2 枚のページカードで同時表示します（左開きは左に前半・右に後半、右開きは逆、上下分割は縦並び）。片面出力や単ページ維持は残る 1 枚のみ表示し、削除ページは Before 表示へ戻ります。</li>
+<li>2 枚表示時に編集したい面をクリックすると、再描画を待たずに選択枠が移ります。その面だけ 90° 左右回転（<code>--rotate-pages</code>）、版面枠の 4 辺ドラッグによる <code>content_box</code> 調整（左上原点・最小サイズ 0.05、<code>--content-box</code>）、無劣化清書のページ単位オフ（<code>--no-clean-pages</code>）、白地化モード（既定 / auto / gray / mono / オフ、<code>--clean-mode-pages</code>）の上書きができます。上部の「出力ページ」セレクタもカード選択と双方向同期し、<code>出力 4・左</code> / <code>出力 5・右</code> のように方向付きで表示されます。</li>
+<li>清書・OCR の設定変更や保護トグルにも After プレビューが追従し、そのまま「分割を実行」すると同じ設定で出力 PDF に反映されます。清書キャッシュをページ単位で分離し、OCR 有効時も投機キャッシュを再利用できます。</li>
+</ul>
+
+<h3>ズーム・パン・高解像度プレビュー</h3>
+<ul>
+<li>プレビューは実際の PDF の縦横比で表示し、初期状態では領域にフィットします。右上のズームバーから縮小・実寸（1pt = 96/72 CSS px の 100%）・拡大（25〜400% のプリセット）・フィット・手のひらツールを操作できます。</li>
+<li>2 本指スクロールは縦横へネイティブにスクロールし、Shift + ホイールは横スクロールです。手のひらツールをオンにするか Space キーを押している間はページをドラッグして移動できます。</li>
+<li>高倍率では必要な解像度のプレビュー（960 / 1600 / 2400px）へデバウンス付きで自動差し替えします。応答にはページの物理寸法（<code>pageWidthPt</code> / <code>pageHeightPt</code>）が含まれ、レイアウトとスライダー位置を保ちます。</li>
+</ul>
+
+<h3>自動先読み（投機実行）</h3>
+<ul>
+<li>PDF の解析完了後、設定を変更せずに約 300ms 経過すると、バックグラウンドでローカルな分割・清書（およびモデルが取得済みのローカル OCR）を先読みしてキャッシュします。「分割を実行」を押すと完了済みキャッシュを再利用して即座に原子的保存し、実行中なら進行中の処理へ合流して二重計算を避けます。</li>
+<li>設定変更・ページ上書き・キューからの削除・ウィンドウ終了時は即座にキャンセルして破棄し、デバウンス後に再実行します。外部通信（OpenAI 互換 API・未取得 OCR モデルのダウンロード）は一切投機実行せず、実行ボタンを押す前に出力先フォルダへファイルを作成しません。キャッシュは最大 2 ファイル・推定 256MB の LRU です。</li>
+<li>v0.9.8 で、A→B→A と素早く切り替えた際にキャンセル済みジョブが残って処理が走らない問題、投機ジョブ内の panic で待機が終わらない問題、64 ページ超の PDF が常に容量超過で追い出される問題を修正しました。メモリ推定は実際のストリーム量に基づく値へ見直され、キャッシュに収まらない結果や LRU 追い出し後でも合流済みの呼び出し元へ結果を返します。再試行時のキャッシュ復元、0 ページ要求時の panic 防止も入っています。</li>
+</ul>
+
+<h3>エラー表示・操作の改善</h3>
+<ul>
+<li>GUI の PDF 検査が同じファイルを二重に読み込み・解析していた無駄を解消し、I/O・PDF 解析・保存・OCR エンジン/モデル・重複入力など英語のままだったエラー表示を日本語化しました。</li>
+<li>GUI の OCR 計測記録が、バッチ後の AI 提案プレビューで OCR を実行すると件数が混ざる問題を修正し、直近のバッチ分だけを集計するようにしました。</li>
+<li>「清書詳細設定」は詳細パラメータを折りたたみ、既定値から変更がある場合に「変更あり」バッジを表示します。文字濃度・文字明瞭化など各スライダーは対応機能がオフのとき無効になります。</li>
+</ul>
+</section>
+
+<section id="ocr-ai" class="guide-section">
+<h2>6. OCR sidecar・OCR/AI の改善</h2>
+<h3>構造化 Markdown / HTML sidecar（<code>--ocr-sidecar &lt;DIR&gt;</code> / GUI）</h3>
+<ul>
+<li>既存のオフライン OCR 結果（<code>lines</code> のテキスト・信頼度・<code>vertical</code>・<code>quad</code> と <code>vertical_layout</code>）だけを入力に、純 Rust・決定論的な補助テキストを <code>&lt;DIR&gt;/&lt;入力名&gt;.md</code> と <code>.html</code> に出力します。</li>
+<li>見出し・段落/改行・読み順を保持し、縦書きは HTML の <code>data-writing-mode="vertical-rl"</code> で表現します。HTML は <code>lang="ja"</code>・全テキストエスケープ・<code>&lt;script&gt;</code> や外部参照なし、Markdown は外部 URL や絶対リンクを中和します。</li>
+<li>保守的フォールバックとして、信頼度 0.85 未満の行、3×3 以上の短い数値セルグリッドを形成する表領域、ASCII 数式・括弧・バックスラッシュを含む行（信頼度 0.95 以上の純数値等式を除く）を省略し、省略件数を Markdown 引用や HTML の <code>&lt;aside class="ocr-uncertain"&gt;</code> で明示します。ルビ・色・図版は捏造せず、原本 PDF を正本とする注記を入れます。</li>
+<li>CLI は <code>--ocr</code> 必須です。<code>--dry-run</code> 時は生成せず、無効な出力先や既存 sidecar は <code>--force</code> なしで処理前に拒否します。PDF 保存と sidecar 公開はステージング＋ロールバックで、失敗時に中途半端な成果物を残しません。入力 PDF・既存 OCR JSON・透明テキスト埋め込み・<code>--ocr</code> のみの出力 PDF は不変です。</li>
+<li>GUI は OCR 設定に「OCR結果をMarkdown / HTMLでも保存（出力先フォルダ）」を追加しました。既定オフで、出力先フォルダ（未指定時は元 PDF と同じフォルダ）へ保存し、ログにパスを表示します。</li>
+</ul>
+
+<h3>OCR エンジンと実行の更新</h3>
+<ul>
+<li>v0.9.8 で <code>orono-tiny</code> を 0.2.5・0.2.6 に更新しました（v0.9.7 の 0.2.4 から）。0.2.5 ではページ RGB 変換の共有、ランタイム能力定義の集約、tract plan 事前構築のキャッシュ残容量制限の修正を取り込みました。0.2.6 では RGB ページからの行 crop 直接サンプリング、推論ロジットのフルコピー廃止、letterbox リサイズの行ストリーミング化による速度・メモリ改善、入力サイズ上限、panic から <code>OronoError</code> への変換、ダウンロード一時ファイルの安全化を取り込みました。固定モデルのリビジョンと SHA-256 は 0.2.5 と同一です。</li>
+<li><code>fax</code> を 0.3.0 に更新し、推移的依存（<code>brotli</code>・<code>ctor</code>・<code>inventory</code>・<code>jobserver</code>・<code>link-section</code>・<code>zune-jpeg</code> など）も更新しました。既定 OCR エンジンは引き続き <code>orono-tiny</code> で、<code>pp-ocrv6</code> も <code>--ocr-engine</code> から選択できます。</li>
+<li>v0.9.9 で OCR 透明テキスト埋め込みの本番 <code>unwrap</code> を除去し、壊れた PDF でも panic せずエラーを返すようにしました。Apple Intelligence ブリッジのエラー経路のメモリリークも修正しています。</li>
+</ul>
+
+<h3>AI メタデータ通信・モデル取得の安全性</h3>
+<ul>
+<li>OpenAI 互換エンドポイントの <code>--ai-base-url</code> は <code>https://</code> を必須にし、<code>http://</code> はローカル開発用（<code>localhost</code> / <code>127.0.0.1</code> / <code>[::1]</code>）のみ許可するようにしました。URL に userinfo・query・fragment を含む場合は拒否し、通信ログやデバッグ出力へ資格情報が出ないよう保護します。API キーはメモリ専用欄または環境変数名で扱い、保存しません。</li>
+<li>v0.9.8 で OpenAI 互換プロバイダの HTTPS 通信が rustls の provider 未設定で panic する問題、AI メタデータ応答の JSON 抽出が閉じ括弧→開き括弧の順序で panic する問題を修正しました。</li>
+<li>モデルディレクトリの <code>SHA256SUMS</code> がディレクトリ外のパスを指す場合は拒否し、不一致エラーに実ファイルのハッシュ値を含めないようにしました。モデルダウンロードにはサイズ上限を追加しました。</li>
+<li>OCR の計測記録は直近のバッチ分だけを集計するよう修正し、認識テキスト・ファイル名・パスを含まず、自動送信しない方針は維持しています。</li>
+</ul>
+</section>
+
+<section id="safety" class="guide-section">
+<h2>7. 安全性・堅牢性・プライバシー</h2>
+<ul>
+<li><strong>壊れた PDF への耐性</strong>: 清書・プレビューの PDF 処理で <code>/Contents</code> ストリームの展開サイズに上限（512MiB）を設け、圧縮爆弾によるメモリ枯渇を防ぎます。極端に大きい <code>/MediaBox</code> や 0 幅・非有限のページ寸法は描画・解析前に検証し、長辺上限（検出 2048px / Layer 1 解析 2048px / Layer 2 4200px）へ制限します。壊れた PDF でも OOM・panic せず、エラーまたは制限された出力になります。</li>
+<li><strong>原子的なファイル作成・権限</strong>: PDF 分割の一時ファイル、通信ログ、モデルダウンロードの <code>.part</code> を <code>create_new</code> と一意な名前で安全に作成し、通信ログを Unix では作成時点から <code>0600</code> にしました。</li>
+<li><strong>キャンセルと一貫性</strong>: 入力解析（向き補正・<code>analyze_document</code>）と <code>--redact-hidden</code> のページループへ協調キャンセルを伝播し、ページ境界で <code>CleanCancelled</code> を返します。preview の text-layer 要約も splitter と同じ「Layer 2 が物理置換するページは Step 2 redaction をスキップする」条件を使うよう修正しました。</li>
+<li><strong>fail-closed</strong>: <code>--redact-hidden</code> の未対応形式・配置・既存テキスト層・注釈はエラーにし、黙って成功扱いにしません。AI の <code>apple</code> 明示時に別プロバイダへ silent fallback しないこと、<code>auto</code> が非対応環境で通信せずにルールベースへフォールバックすることも決定論的にテストされています。</li>
+<li><strong>外部送信の境界</strong>: OpenAI 互換プロバイダを明示したときだけ指定ベース URL へ通信します。OCR・清書・プレビュー・分割はローカルで完結し、外部モデルのダウンロードもオプトインの取得経路に限られます。投機実行は外部通信や未取得モデルのダウンロードを行いません。</li>
+<li><strong>内部品質</strong>: 出力ページ・CropBox・RTL 順・redaction 対象の計画を <code>splitter::plan_output_pages</code> に集約し、preview と本体分割が同じ計画関数を使うようにしました。1 ファイル処理の共通パイプライン化、オプション指紋の網羅的 destructuring、OCR ローカル準備判定の <code>EngineDescriptor</code> 集約、GUI の回転・ページ上書き変換の共通化も行われています。</li>
+<li><strong>テスト</strong>: 実機 Apple Intelligence に依存する E2E を <code>PDFUKEI_TEST_REAL_APPLE=1</code> の opt-in にし、通常の <code>make test</code> / <code>make ci</code> から分離しました。プロバイダ解決には注入 seam を追加し、<code>make e2e-real-apple</code> で実機検証を実行できます。</li>
+</ul>
+</section>
+
+<section id="cli-options" class="guide-section">
+<h2>8. 追加された CLI オプション一覧</h2>
+<p>v0.9.7 以降に追加された主な CLI オプションです（v0.9.7 時点の既存オプションと重複しません）。詳細な型・初期値・組み合わせは<a href="cli.html#options">CLI オプション一覧</a>を参照してください。</p>
+<div class="spec-table-wrap"><table class="spec-table"><thead><tr>
+<th>分類</th>
+<th>オプション</th>
+<th>概要</th>
+</tr></thead><tbody>
+<tr><td rowspan="7">Layer 1 清書</td><td><code>--clean</code></td><td><code>--deskew</code> + <code>--crop-border</code> + <code>--unify-margins</code> の短縮指定</td></tr>
+<tr><td><code>--deskew</code></td><td>150 DPI 解析で傾きを検出し、Form XObject の CTM で無劣化補正</td></tr>
+<tr><td><code>--crop-border</code></td><td>外周の黒いスキャナ枠・ノド縦筋を無劣化クリップ（解答枠は保護）</td></tr>
+<tr><td><code>--unify-margins</code></td><td>余白を統一し、版面を実寸 1:1 で中央配置</td></tr>
+<tr><td><code>--margin-mode &lt;MODE&gt;</code></td><td><code>keep-size</code> / <code>trim</code> / <code>a4</code> / <code>b5</code></td></tr>
+<tr><td><code>--content-box &lt;P:X0,Y0,X1,Y1&gt;</code></td><td>出力ページの版面矩形を正規化座標で指定</td></tr>
+<tr><td><code>--no-clean-pages &lt;PAGES&gt;</code></td><td>指定した出力ページの清書をスキップ</td></tr>
+<tr><td rowspan="3">向き・ノド</td><td><code>--auto-rotate</code></td><td>90°/270° 横倒しページの向きを多数派・文字方向へ自動統一</td></tr>
+<tr><td><code>--rotate-pages &lt;P:DEG,...&gt;</code></td><td>既存 <code>/Rotate</code> へ時計回りの追加回転を指定</td></tr>
+<tr><td><code>--adaptive-gutter</code></td><td>中央 ±5% の範囲で輝度分散最小のノド位置へ分割を微調整</td></tr>
+<tr><td rowspan="11">Layer 2 清書</td><td><code>--whiten</code></td><td>背景白地化（周辺減光・ノド影・グレー地色を純白へ）</td></tr>
+<tr><td><code>--whiten-strength &lt;FLOAT&gt;</code></td><td>白地化の強さ（0.0..=1.0、既定 0.5）</td></tr>
+<tr><td><code>--darken-ink</code></td><td>薄い文字の濃度補正（ページごとに黒点を推定）</td></tr>
+<tr><td><code>--ink-strength &lt;FLOAT&gt;</code></td><td>文字濃度補正の強さ（0.0..=1.0、既定 0.5）</td></tr>
+<tr><td><code>--enhance-text</code></td><td>軽いピンボケ・薄い印字向けの古典的文字明瞭化</td></tr>
+<tr><td><code>--enhance-strength &lt;FLOAT&gt;</code></td><td>文字明瞭化の強さ（0.0..=1.0、既定 0.5）</td></tr>
+<tr><td><code>--no-protect-figures</code></td><td>写真・図版の自動保護を無効化</td></tr>
+<tr><td><code>--clean-mode &lt;MODE&gt;</code></td><td><code>auto</code> / <code>gray</code> / <code>mono</code>（Sauvola + CCITT G4）</td></tr>
+<tr><td><code>--clean-dpi &lt;DPI&gt;</code></td><td>Layer 2 ラスタライズ DPI（72..=600、既定 300）</td></tr>
+<tr><td><code>--despeckle</code></td><td>300 DPI 換算で 3×3 px 以下の孤立黒点を除去</td></tr>
+<tr><td><code>--clean-mode-pages &lt;P:MODE,...&gt;</code></td><td>出力ページごとの <code>auto</code> / <code>gray</code> / <code>mono</code> / <code>off</code> 上書き</td></tr>
+<tr><td rowspan="4">湾曲補正</td><td><code>--dewarp</code></td><td>150 DPI 解析からノド湾曲・撮影歪みを自動推定して補正</td></tr>
+<tr><td><code>--dewarp-pages &lt;P:MODE,...&gt;</code></td><td>出力ページごとの <code>auto</code> / <code>off</code> 上書き</td></tr>
+<tr><td><code>--dewarp-mesh &lt;P:SPEC&gt;</code></td><td>出力ページごとの手動円筒曲面メッシュ指定</td></tr>
+<tr><td><code>--dewarp-depth &lt;FLOAT&gt;</code></td><td>湾曲の奥行き係数（0.5..=5.0、既定 2.0）</td></tr>
+<tr><td rowspan="5">分割・非表示除去</td><td><code>--split-axis &lt;AXIS&gt;</code></td><td><code>auto</code> / <code>lr</code> / <code>tb</code> の分割軸</td></tr>
+<tr><td><code>--split-tb-pages &lt;PAGES&gt;</code></td><td>指定ページを上下 2 分割</td></tr>
+<tr><td><code>--top-pages &lt;PAGES&gt;</code></td><td>指定ページの上半分のみ残す（除去は <code>--redact-hidden</code> 併用）</td></tr>
+<tr><td><code>--bottom-pages &lt;PAGES&gt;</code></td><td>指定ページの下半分のみ残す（除去は <code>--redact-hidden</code> 併用）</td></tr>
+<tr><td><code>--vertical-order &lt;ORDER&gt;</code></td><td>上下分割の出力順（<code>ttb</code> / <code>btt</code>）</td></tr>
+<tr><td rowspan="2">非表示除去・OCR</td><td><code>--redact-hidden</code></td><td>片面出力で外した側の画像データを除去（fail-closed）</td></tr>
+<tr><td><code>--ocr-sidecar &lt;DIR&gt;</code></td><td><code>--ocr</code> 必須。構造化 Markdown / HTML sidecar を出力</td></tr>
+</tbody></table></div>
+<p><code>--prune-dropped-pages</code> は v0.9.7 で追加済みの、削除ページを PDF から物理的に除去するオプションです。v0.9.8〜v0.9.9 では関連する安全性・ロールバック・キャンセル処理を強化しました。</p>
+</section>
+
+<section id="compatibility" class="guide-section">
+<h2>9. 互換性と注意点</h2>
+<ul>
+<li><strong>既定動作は不変</strong>: 新オプションを指定しない場合の分割・透明テキスト OCR・既存の清書契約は従来どおりです。<code>--enhance-text --enhance-strength 0.0</code> 単独では Layer 2 をスキップして元画像 XObject を無劣化保持し、他 Layer 2 併用時の強度 0 は厳密 no-op です。</li>
+<li><strong><code>--redact-hidden</code> の注意</strong>: 再符号化を行うため画質が変わる場合があり、未対応形式・配置・既存テキスト層・注釈はエラーになります。見える範囲を機密として配布する用途では、必ず出力 PDF を検証してください。既定オフです。</li>
+<li><strong><code>mono</code> と写真</strong>: <code>mono</code> は最終 1-bit 符号化で階調が失われるため、写真混在ページは <code>auto</code> / <code>gray</code> を推奨します。写真・図版保護は白地化・文字濃化・文字明瞭化のときに既定で有効です。</li>
+<li><strong>文字明瞭化の適用範囲</strong>: <code>--enhance-text</code> は軽いピンボケ・薄い印字・低コントラスト向けの古典的・決定論的処理です。強いぼけや低解像度の情報を復元する学習モデルではなく、字形を捏造しません。</li>
+<li><strong>sidecar は補助テキスト</strong>: 低信頼度・表・数式は省略され、ルビ・色・図版は含めません。原本 PDF を正本とし、重要な箇所は必ず原本を確認してください。</li>
+<li><strong>OCR・AI はベータ</strong>: 認識結果や提案内容を必ず確認してください。AI の外部通信は OpenAI 互換プロバイダを明示したときのみで、API キーは保存しません。</li>
+<li><strong>この版に含まれないもの</strong>: GUI プレビューの Before / 比較 / After スライダー比較（v0.10.0 以降で実装予定）と、独立文書復元ライブラリ <code>doc-restoration</code> の統合（同じく v0.10.0 以降）は v0.9.9 には含まれません。</li>
+<li><strong>入手方法</strong>: <a href="https://github.com/armaniacs/pdfukei/releases/latest">GitHub Releases</a>、Homebrew、Scoop、<code>cargo install pdfukei</code> から導入できます。使い方は<a href="guide.html">利用ガイド</a>、コマンドは<a href="cli.html">CLI ページ</a>を参照してください。</li>
+</ul>
+</section>
+</article></div>
+<footer class="site-footer">
+<div class="footer-inner">
+<span>pdfukei (Apache-2.0)</span>
+<div class="footer-links">
+<a href="https://github.com/armaniacs/pdfukei/releases/latest">ダウンロード</a>
+<a href="https://github.com/armaniacs/pdfukei/issues">要望・不具合</a>
+<a href="https://github.com/armaniacs/pdfukei/blob/main/LICENSE">Apache-2.0</a>
+</div>
+</div>
+</footer>
+</body>
+</html>

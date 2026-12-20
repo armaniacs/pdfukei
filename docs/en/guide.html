@@ -25,6 +25,7 @@
 <a href="index.html">Overview</a>
 <a href="guide.html" aria-current="page">User Guide</a>
 <a href="cli.html">CLI</a>
+<a href="updates.html">Updates</a>
 <a href="ocr-performance.html">OCR Performance</a>
 <a href="https://github.com/armaniacs/pdfukei">GitHub</a>
 <a href="../guide.html" lang="ja" hreflang="ja">日本語</a>
@@ -42,16 +43,18 @@
 </li>
 <li><a href="#review">3. Check and adjust</a>
 </li>
-<li><a href="#batch-metadata">4. Batch and output</a>
+<li><a href="#scan-cleanup">4. Scan cleanup (lossless cleanup and background whitening)</a>
 </li>
-<li><a href="#ocr-ai-metadata">5. OCR &amp; AI assistance (Beta)</a>
+<li><a href="#batch-metadata">5. Batch and output</a>
 </li>
-<li><a href="#troubleshooting">6. Troubleshooting</a>
+<li><a href="#ocr-ai-metadata">6. OCR &amp; AI assistance (Beta)</a>
+</li>
+<li><a href="#troubleshooting">7. Troubleshooting</a>
 </li>
 </ul></aside>
 <article class="guide-article">
 <h1>User Guide</h1>
-<p class="guide-lead">From installing the desktop app to adjusting its verdicts. The app interface is in Japanese, so button names are shown as they appear.</p>
+<p class="guide-lead">From installing the desktop app to adjusting its verdicts. The app interface is in Japanese, so button names are shown as they appear. New features since v0.9.7 are summarized on the <a href="updates.html">Updates</a> page.</p>
 <section id="install" class="guide-section">
 <h2>1. Install and first launch</h2>
 
@@ -194,7 +197,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
           </figure>
 
           <p>Uncheck Auto-drop blank pages/halves in the sidebar to keep blank sides, or override individual pages directly in the preview bar.</p>
-          <p>To also remove the image data of dropped pages from the output PDF file, turn on 「削除対象のページを出力PDFから完全に削除」 (Physically remove dropped pages from the output PDF) in the sidebar. When off, dropped pages disappear from the output page list but their data remains inside the PDF file.</p>
+          <p>To also remove the image data of dropped pages from the output PDF file, turn on 「削除対象のページを出力PDFから完全に削除」 (Physically remove dropped pages from the output PDF) in the sidebar (CLI: <code>--prune-dropped-pages</code>). When off, dropped pages disappear from the output page list but their data remains inside the PDF file.</p>
         </div>
 <div id="answer-sheet">
 
@@ -272,14 +275,24 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 <div id="top-bottom-split">
 
           <h3>Top/Bottom Split (top-bound booklets and tall 2-up pages)</h3>
-          <p>Top-bound booklets and tall sheets that carry two pages stacked vertically can be split along a horizontal gutter. Only large tall pages, pages with a half-size sibling in the same file, and pages at least 1.85 times taller than wide are checked automatically; ordinary single pages such as A4 or B5 portrait are never split.</p>
+          <p>Top-bound booklets and tall sheets that carry two pages stacked vertically can be split along a horizontal gutter (CLI: <code>--split-axis auto</code>). Only large tall pages, pages with a half-size sibling in the same file, and pages at least 1.85 times taller than wide are checked automatically; ordinary single pages such as A4 or B5 portrait are never split.</p>
           <p>The preview shows a red horizontal dashed line with tick marks on both edges, a mask over the side that will be removed, and badges such as "出力 1・上", "出力 2・下", "出力・下" and "削除・上".</p>
-          <p>To override a single page, pick the axis with the 「左右 | 上下」 toggle in the verdict bar; the 6-way control then offers top/bottom split, top only and bottom only. In the sidebar's advanced settings, change 「分割方向」 (auto / left-right only / top-bottom) and 「上下分割の出力順」 (top to bottom / bottom to top). Top only and bottom only just rewrite the <code>CropBox</code>, so turn on the sidebar option that removes the image data of the dropped side if you need it gone from the file.</p>
+          <p>To override a single page, pick the axis with the 「左右 | 上下」 toggle in the verdict bar; the 6-way control then offers top/bottom split, top only and bottom only. In the sidebar's advanced settings, change 「分割方向」 (Split direction: auto / left-right only / top-bottom) and 「上下分割の出力順」 (Vertical output order: top to bottom / bottom to top); the CLI equivalents are <code>--split-axis</code>, <code>--vertical-order</code>, <code>--split-tb-pages</code>, <code>--top-pages</code>, and <code>--bottom-pages</code>. Top only and bottom only just rewrite the <code>CropBox</code>, so turn on 「片面出力（左/右/上/下のみ）で外した側の画像データを除去」 (Remove hidden-side image data for one-sided left/right/top/bottom output; CLI: <code>--redact-hidden</code>) if you need the hidden side gone from the file.</p>
         </div>
 </section>
 <section id="scan-cleanup" class="guide-section">
 <h2>4. Scan cleanup (lossless cleanup and background whitening)</h2>
-          <p>The sidebar's <strong>スキャン清書</strong> (Scan cleanup) section lets you enable <strong>黒枠・傾き・余白を整える（無劣化）</strong> (fix black borders, skew, and margins losslessly) and <strong>背景を白地化する</strong> (whiten the background to reduce vignetting, spine shadows, gray paper, and bleed-through) independently. Under <strong>清書詳細設定</strong> (Detailed cleanup settings) you can adjust auto orientation (90°/270°), adaptive gutter detection, margin mode (keep-size / trim / a4 / b5), output color mode (auto / gray / mono), isolated-dust removal (--despeckle), whitening strength (0.0 to 1.0), text darkening (--darken-ink) with its strength (--ink-strength 0.0 to 1.0), fuzzy text readability enhancement (--enhance-text) with its strength (--enhance-strength 0.0 to 1.0), and resolution (72 to 600 DPI). Turning on text darkening lowers only the luminance of faint scanned text while preserving the hue of colored text. Turning on fuzzy text enhancement clarifies blurred thin strokes, ruby, and edges without creating white halos above the paper background. When a feature is off, its strength slider is disabled, and changing detailed cleanup settings shows the 「変更あり」 (Modified) badge. When background whitening, text darkening, or fuzzy text enhancement is enabled, <strong>写真・図を保護する</strong> (Protect photos &amp; figures, ON by default) becomes interactive to preserve tones and colors in photos, halftones, pale-gray diagrams, and high-luminance color graphics while enhancing text (note that <code>mono</code> mode applies final 1-bit binarization, so <code>auto</code> / <code>gray</code> is recommended for photo-bearing pages). With the default keep-size mode, single-page keeps such as answer sheets preserve their original page size; only pages split from spreads are aligned to the median size.</p>
+          <p>The sidebar's <strong>スキャン清書</strong> (Scan cleanup) section lets you enable <strong>黒枠・傾き・余白を整える（無劣化）</strong> (fix black borders, skew, and margins losslessly; CLI: <code>--clean</code>) and <strong>背景を白地化する</strong> (whiten the background to reduce vignetting, spine shadows, gray paper, and bleed-through; CLI: <code>--whiten</code>) independently. Under <strong>清書詳細設定</strong> (Detailed cleanup settings) you can adjust auto orientation (90°/270°, <code>--auto-rotate</code>), adaptive gutter refinement (<code>--adaptive-gutter</code>), margin mode (keep-size / trim / a4 / b5, <code>--margin-mode</code>), output color mode (auto / gray / mono, <code>--clean-mode</code>), isolated-dust removal (<code>--despeckle</code>), whitening strength (0.0 to 1.0, <code>--whiten-strength</code>), text darkening (<code>--darken-ink</code>) with its strength (<code>--ink-strength</code> 0.0 to 1.0), fuzzy text readability enhancement (<code>--enhance-text</code>) with its strength (<code>--enhance-strength</code> 0.0 to 1.0), photo protection, and resolution (72 to 600 DPI, default 300, <code>--clean-dpi</code>). Turning on text darkening lowers only the luminance of faint scanned text while preserving the hue of colored text. Turning on fuzzy text enhancement clarifies blurred thin strokes, ruby, and edges without creating white halos above the paper background. When a feature is off, its strength slider is disabled, and changing detailed cleanup settings shows the 「変更あり」 (Modified) badge. When background whitening, text darkening, or fuzzy text enhancement is enabled, <strong>写真・図を保護する</strong> (Protect photos &amp; figures, ON by default; disable with <code>--no-protect-figures</code>) becomes interactive to preserve tones and colors in photos, halftones, pale-gray diagrams, and high-luminance color graphics while enhancing text (note that <code>mono</code> mode applies final 1-bit binarization, so <code>auto</code> / <code>gray</code> is recommended for photo-bearing pages). <code>--despeckle</code> removes only completely isolated black specks up to 3×3 px at 300 DPI while protecting punctuation, dakuten, and ruby. <code>mono</code> outputs Sauvola local adaptive binarization as CCITT Group 4. With the default keep-size mode, single-page keeps such as answer sheets preserve their original page size; only pages split from spreads are aligned to the median size.</p>
+          <figure class="guide-shot">
+            <img
+              src="../assets/shot-cleanup.png"
+              alt="Scan cleanup detailed settings beside an After preview showing two page cards"
+              loading="lazy"
+              width="2360"
+              height="1560"
+            />
+            <figcaption>Detailed cleanup settings with whitening, text darkening, text enhancement, and photo/figure protection enabled, beside a two-card After preview.</figcaption>
+          </figure>
           <div id="clean-preview">
             <h3>Before / After preview and per-page adjustments</h3>
             <p>Use the <strong>Before / After</strong> toggle above the preview to compare the original input page with the cleaned output pages. Split spreads (left/right or top/bottom) also show both output pages simultaneously in After view using the same spatial layout as Before (right-to-left spreads place the first output page on the right; top/bottom splits stack vertically). Single-side outputs and kept single pages show the remaining card, while dropped pages fall back to Before view. Clicking either card moves the blue selection outline immediately without re-rendering so you can rotate the page by 90°, drag the four edges of its content box (<code>content_box</code> in normalized top-left coordinates, minimum size 0.05), disable lossless cleanup for that page, or override its whitening mode (default / auto / gray / mono / off); panning takes priority while the hand tool or Space is active. The "Output page" selector stays synchronized with card selection and uses directional labels such as <code>出力 4・左</code> / <code>出力 5・右</code>. Each change maps one-to-one to the CLI flags <code>--rotate-pages</code>, <code>--content-box</code>, <code>--no-clean-pages</code>, and <code>--clean-mode-pages</code>. The After preview also follows the text darkening and fuzzy text enhancement toggles, their strength sliders, and the "Protect photos &amp; figures" toggle, and running the split uses the same protection, strength, and enhancement in the output PDF.</p>
@@ -339,7 +352,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 
           <h3 id="ocr-layer">Transparent-text Japanese OCR (offline)</h3>
           <p>Turn on 「透明テキストOCRを埋め込む（日本語・オフライン）」 to append an invisible Japanese text layer (with <code>ToUnicode</code> CMap) to each exported page without re-encoding scan images. It supports all four page rotations, vertical and horizontal layouts, tiny ruby (furigana) filtering, and simplified-to-Japanese kanji normalization.</p>
-          <p>Turn on 「OCR結果をMarkdown / HTMLでも保存（出力先フォルダ）」 to also save supplementary <code>&lt;input-stem&gt;.md</code> and <code>&lt;input-stem&gt;.html</code> files in the output folder (or beside the input when no output folder is chosen). Lines below 0.85 confidence, table grids, and math are omitted with a warning; ruby, colors, and figures are never fabricated and the original PDF remains authoritative. The CLI offers the same output with <code>--ocr --ocr-sidecar &lt;DIR&gt;</code>.</p>
+          <p>Turn on 「OCR結果をMarkdown / HTMLでも保存（出力先フォルダ）」 to also save supplementary <code>&lt;input-stem&gt;.md</code> and <code>&lt;input-stem&gt;.html</code> files in the output folder (or beside the input when no output folder is chosen). It preserves headings, paragraphs/line breaks, reading order, and the vertical writing direction, and omits lines below 0.85 confidence, short numeric cell tables of at least 3×3, and ASCII math/bracket/backslash lines (except high-confidence pure numeric equations) with a warning. Ruby, colors, and figures are never fabricated, and the original PDF remains authoritative. The CLI offers the same output with <code>--ocr --ocr-sidecar &lt;DIR&gt;</code>; it writes nothing on <code>--dry-run</code>, rejects an existing sidecar without <code>--force</code>, and leaves the input PDF, OCR JSON, and transparent text unchanged.</p>
 
           <div class="spec-table-wrap">
             <table class="spec-table">

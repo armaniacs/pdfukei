@@ -106,7 +106,11 @@ function findChromiumBinary() {
   ];
   for (const dir of pwCacheDirs) {
     if (!fs.existsSync(dir)) continue;
-    for (const entry of fs.readdirSync(dir)) {
+    for (const entry of fs.readdirSync(dir).sort((a, b) => {
+      const rank = (name) =>
+        name.startsWith("chromium_headless_shell-") ? 0 : name.startsWith("chromium-") ? 1 : 2;
+      return rank(a) - rank(b) || b.localeCompare(a);
+    })) {
       if (entry.startsWith("chromium_headless_shell-")) {
         candidates.push(
           path.join(dir, entry, "chrome-headless-shell-mac-arm64", "chrome-headless-shell"),
@@ -359,6 +363,30 @@ function buildTauriStubScript({ version, measurementMarkdown }) {
   }
 
   let cachedPreview = null;
+  let cachedHalfPages = null;
+
+  async function makeSyntheticHalfPageDataUrl(side) {
+    const full = makeSyntheticSpreadDataUrl();
+    const img = new Image();
+    img.src = full;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = 800;
+    canvas.height = 1128;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, side === "right" ? 800 : 0, 0, 800, 1128, 0, 0, 800, 1128);
+    return canvas.toDataURL("image/png");
+  }
+
+  async function ensureHalfPages() {
+    if (!cachedHalfPages) {
+      cachedHalfPages = {
+        left: await makeSyntheticHalfPageDataUrl("left"),
+        right: await makeSyntheticHalfPageDataUrl("right"),
+      };
+    }
+    return cachedHalfPages;
+  }
 
   const syntheticInspection = {
     fileName: "kokugo-2026.pdf",
@@ -399,7 +427,39 @@ function buildTauriStubScript({ version, measurementMarkdown }) {
             return syntheticInspection;
           case "render_page_preview":
             if (!cachedPreview) cachedPreview = makeSyntheticSpreadDataUrl();
-            return { dataUrl: cachedPreview };
+            return {
+              pageNumber: args?.pageNumber ?? 1,
+              width: 1600,
+              height: 1128,
+              pageWidthPt: 1032,
+              pageHeightPt: 728,
+              dataUrl: cachedPreview,
+            };
+          case "render_cleaned_pages_preview": {
+            const pages = await ensureHalfPages();
+            const requested = Array.isArray(args?.outputPageNumbers) && args.outputPageNumbers.length > 0
+              ? args.outputPageNumbers
+              : [1, 2];
+            return requested.map((pageNumber) => ({
+              pageNumber,
+              width: 800,
+              height: 1128,
+              pageWidthPt: 515,
+              pageHeightPt: 728,
+              dataUrl: pageNumber % 2 === 1 ? pages.right : pages.left,
+            }));
+          }
+          case "render_cleaned_page_preview": {
+            const pages = await ensureHalfPages();
+            return {
+              pageNumber: args?.outputPageNumber ?? 1,
+              width: 800,
+              height: 1128,
+              pageWidthPt: 515,
+              pageHeightPt: 728,
+              dataUrl: (args?.outputPageNumber ?? 1) % 2 === 1 ? pages.right : pages.left,
+            };
+          }
           case "suggest_metadata":
             return {
               suggestedFilename: "2026年度_模擬入学試験_国語_問題用紙",
@@ -460,6 +520,16 @@ async function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+async function waitForPageReady(cdp, sessionId, timeoutMs = 15000) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    const readyState = await evalJs(cdp, sessionId, "document.readyState");
+    if (readyState === "complete") return;
+    await sleep(100);
+  }
+  throw new Error("Timed out waiting for document.readyState === complete");
+}
+
 async function main() {
   const version = readCrateVersion();
   const measurementMarkdown = loadMeasurementMarkdown(version);
@@ -510,9 +580,9 @@ async function main() {
       sessionId
     );
 
-    const loadPromise = cdp.waitForEvent("Page.loadEventFired", sessionId);
-    await cdp.send("Page.navigate", { url }, sessionId);
-    await loadPromise;
+    const nav = await cdp.send("Page.navigate", { url }, sessionId);
+    if (nav?.errorText) throw new Error(`Navigation failed: ${nav.errorText}`);
+    await waitForPageReady(cdp, sessionId);
     await sleep(400);
 
     // Clear saved AI settings so ocr.engineChosen is absent, then reload cleanly.
@@ -521,9 +591,8 @@ async function main() {
       sessionId,
       `localStorage.removeItem("pdfukei.ai.settings.v1"); true;`
     );
-    const reloadPromise = cdp.waitForEvent("Page.loadEventFired", sessionId);
     await cdp.send("Page.reload", {}, sessionId);
-    await reloadPromise;
+    await waitForPageReady(cdp, sessionId);
     await sleep(500);
 
     // Add synthetic PDF via the normal Add Files button flow.
@@ -645,6 +714,43 @@ async function main() {
     await sleep(250);
     await capturePng(cdp, sessionId, path.join(OUT_DIR, "shot-ocr-report.png"));
     console.log("Captured docs/assets/shot-ocr-report.png");
+
+    // 4) Scan cleanup: enable cleanup options, open detailed settings, and capture
+    // the sidebar next to the two-card After preview.
+    await evalJs(
+      cdp,
+      sessionId,
+      `(async () => {
+        const report = document.getElementById("report-dialog");
+        if (report && report.open) report.close();
+        const adv = document.getElementById("clean-advanced-options");
+        if (adv) adv.open = true;
+        for (const id of [
+          "opt-clean-enabled",
+          "opt-clean-whiten",
+          "opt-clean-darken-ink",
+          "opt-clean-enhance-text",
+        ]) {
+          const box = document.getElementById(id);
+          if (box && !box.checked) box.click();
+          await new Promise(r => setTimeout(r, 80));
+        }
+        for (let i = 0; i < 80; i++) {
+          const cards = document.querySelectorAll(".preview-page-card");
+          const after = document.querySelector('input[name="preview-mode"][value="after"]');
+          if (cards.length >= 2 && after && after.checked) break;
+          await new Promise(r => setTimeout(r, 50));
+        }
+        const sidebar = document.querySelector(".sidebar");
+        const section = document.getElementById("scan-cleanup-section");
+        if (sidebar && section) {
+          sidebar.scrollTop = Math.max(0, section.offsetTop - 12);
+        }
+      })()`
+    );
+    await sleep(300);
+    await capturePng(cdp, sessionId, path.join(OUT_DIR, "shot-cleanup.png"));
+    console.log("Captured docs/assets/shot-cleanup.png");
   } finally {
     if (cdp) cdp.close();
     if (browserProc && !browserProc.killed) browserProc.kill("SIGTERM");

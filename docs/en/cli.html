@@ -25,6 +25,7 @@
 <a href="index.html">Overview</a>
 <a href="guide.html">User Guide</a>
 <a href="cli.html" aria-current="page">CLI</a>
+<a href="updates.html">Updates</a>
 <a href="ocr-performance.html">OCR Performance</a>
 <a href="https://github.com/armaniacs/pdfukei">GitHub</a>
 <a href="../cli.html" lang="ja" hreflang="ja">日本語</a>
@@ -49,7 +50,7 @@
 </ul></aside>
 <article class="guide-article">
 <h1>Command-line tool</h1>
-<p class="guide-lead">The same detection and splitting engine for terminals and scripts.</p>
+<p class="guide-lead">The same detection, splitting, and scan cleanup engine for terminals and scripts. Options added since v0.9.7 are explained on the <a href="updates.html">Updates</a> page.</p>
 <section id="install" class="guide-section">
 <h2>Install</h2>
 <h3>crates.io (Rust 1.85+)</h3>
@@ -84,7 +85,19 @@ pdfukei --keep-pages 1,9 --drop-blank exam.pdf
 pdfukei --drop-pages 1,10 input.pdf -o output.pdf
 
 # Physically remove dropped pages from the output PDF
-pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf</code></pre>
+pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf
+
+# Scan cleanup (lossless cleanup, whitening, ink darkening, text enhancement)
+pdfukei --clean --whiten --darken-ink --enhance-text scan.pdf -o scan_clean.pdf
+
+# Top-bottom split (top to bottom order)
+pdfukei --split-tb-pages 2,5 --vertical-order ttb booklet.pdf -o booklet_single.pdf
+
+# Dewarping, OCR, and structured Markdown / HTML sidecars in one run
+pdfukei --dewarp --ocr --ocr-sidecar sidecars scan.pdf -o scan_ocr.pdf
+
+# Keep only the top half and remove the hidden bottom image data from the PDF
+pdfukei --top-pages 2,5 --redact-hidden booklet.pdf -o booklet_top.pdf</code></pre>
 </section>
 <section id="options" class="guide-section">
 <h2>Options</h2>
