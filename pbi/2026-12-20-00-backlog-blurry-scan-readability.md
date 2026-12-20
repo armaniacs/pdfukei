@@ -70,3 +70,9 @@
 - `src/clean/mod.rs`: 既定 `--clean-dpi` は `300.0`、`CleanOptions::fingerprint()` は全フィールド網羅 destructuring。
 - `src/clean/enhance.rs`: `MAX_RENDER_LONG_SIDE_PX = 4200.0`。`protection` 生成条件は現行 `clean.protect_figures && (clean.whiten || clean.darken_ink)`（PBI-15 で `|| (clean.enhance_text && clean.enhance_strength > 0.0)` の追加が必要）。
 - `gui/dist/clean_controls.js`: `isFigureProtectionControlEnabled(clean)` は現行 `Boolean(clean?.whiten || clean?.darkenInk)`（PBI-15 で拡張が必要）。
+
+## PBI-17 結果と後続（2026-12-20）
+
+- [PBI-17 結果メモ](2026-12-20-17-ocr-document-readability-spike-results.md): **(a) 構造化 Markdown / HTML sidecar は go**、**(b) PBI-13 / PR #117 の可視再描画は no-go（未マージ維持）**、**(c) MRC は no-go / 保留**。
+- 後続実装 PBI: [2026-12-20-20-feat-ocr-structured-sidecar.md](2026-12-20-20-feat-ocr-structured-sidecar.md)（Core + CLI の垂直スライス、`--ocr-sidecar <DIR>`）。
+- PBI-17 は評価スパイクのため製品コード（`src/`・`gui/`・`Cargo.toml`・`tests/`）は未変更。外部の過去問 PDF・抽出画像は不使用。
