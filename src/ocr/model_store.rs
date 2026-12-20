@@ -865,9 +865,7 @@ pub(crate) fn download_and_verify_atomic(
     max_bytes: u64,
     on_progress: Option<&dyn Fn(u64, Option<u64>)>,
 ) -> Result<()> {
-    let mut created_part: Option<PathBuf> = None;
-
-    let result: Result<()> = (|| {
+    (|| {
         let mut resp = agent.get(url).call().map_err(|e| {
             PdfukeiError::OcrModel(format!("Failed to download OCR model from '{url}': {e}"))
         })?;
@@ -881,14 +879,14 @@ pub(crate) fn download_and_verify_atomic(
             )));
         }
 
-        let (part_path, mut file) = crate::safe_fs::create_unique_temp_file(target_path, "part")
-            .map_err(|e| {
+        let (staged, mut file) =
+            crate::safe_fs::StagedFile::create(target_path, "part").map_err(|e| {
                 PdfukeiError::OcrModel(format!(
                     "Failed to create temporary download file for '{}': {e}",
                     target_path.display()
                 ))
             })?;
-        created_part = Some(part_path.clone());
+        let part_path = staged.temp_path().to_path_buf();
 
         let mut hasher = Sha256::new();
         let mut reader = resp.body_mut().as_reader();
@@ -952,21 +950,14 @@ pub(crate) fn download_and_verify_atomic(
             )));
         }
 
-        std::fs::rename(&part_path, target_path).map_err(|e| {
+        staged.commit().map_err(|e| {
             PdfukeiError::OcrModel(format!(
                 "Failed to finalize model file '{}': {e}",
                 target_path.display()
             ))
         })?;
         Ok(())
-    })();
-
-    if result.is_err()
-        && let Some(part_path) = created_part
-    {
-        let _ = std::fs::remove_file(&part_path);
-    }
-    result
+    })()
 }
 
 /// Compute lowercase hex SHA-256 digest of a file on disk.

@@ -18,13 +18,13 @@ use crate::cli::{ensure_writable_output, resolve_renamed_output};
 use crate::metadata::embed_ai_metadata;
 use crate::ocr::measurement::OcrMeasurement;
 use crate::ocr::sidecar::{
-    SidecarPaths, StagedSidecar, backup_existing_output, discard_output_backup, format_ocr_sidecar,
-    restore_output_backup, validate_sidecar_output,
+    SidecarPaths, StagedSidecar, format_ocr_sidecar, validate_sidecar_output,
 };
 use crate::ocr::{
     OcrBackend, OcrDocumentResult, OcrOptions, extract_ocr_on_split_document_with_progress,
 };
 use crate::pdf_text::{TextEmbedMode, embed_transparent_text_layer, extract_document_text};
+use crate::safe_fs::OutputBackup;
 use crate::splitter::{
     OutputPageLayout, SplitOptions, SplitReport, save_split_document, split_pdf_bytes,
 };
@@ -231,23 +231,32 @@ pub fn commit_document_with_sidecar(
         }
         (None, _) => None,
     };
-    let backup = if sidecar.is_some() {
-        backup_existing_output(output)?
+    let mut backup = if sidecar.is_some() {
+        Some(
+            OutputBackup::capture(output)
+                .map_err(|source| PdfukeiError::Sidecar(source.to_string()))?,
+        )
     } else {
         None
     };
     if let Err(err) = commit_document(input, output, doc, report, ocr_result, metadata, text_mode) {
-        restore_output_backup(output, backup);
+        if let Some(backup) = backup.take() {
+            backup.restore();
+        }
         return Err(err);
     }
     let Some((paths, staged)) = sidecar else {
         return Ok(None);
     };
     if let Err(err) = staged.commit(force) {
-        restore_output_backup(output, backup);
+        if let Some(backup) = backup.take() {
+            backup.restore();
+        }
         return Err(err);
     }
-    discard_output_backup(backup);
+    if let Some(backup) = backup {
+        backup.discard();
+    }
     Ok(Some(paths))
 }
 

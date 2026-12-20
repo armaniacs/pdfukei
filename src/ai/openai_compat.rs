@@ -656,34 +656,17 @@ impl AiCommLogger {
     /// Atomically rewrite the single-file log (compaction helper).
     fn write_single_file(&self, path: &Path, lines: &[String]) -> Result<()> {
         use std::io::Write;
-        let (tmp, mut file) = crate::safe_fs::create_unique_temp_file(path, "tmp-pdfukei")
-            .map_err(|source| {
-                PdfukeiError::AiMetadata(format!(
-                    "cannot write log file {}: {source}",
-                    path.display()
-                ))
-            })?;
         let mut payload = lines.join("\n");
         payload.push('\n');
-        let write_result = file
-            .write_all(payload.as_bytes())
-            .and_then(|()| file.flush());
-        drop(file);
-        if let Err(source) = write_result {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(PdfukeiError::AiMetadata(format!(
+        crate::safe_fs::write_atomic(path, "tmp-pdfukei", |file| {
+            file.write_all(payload.as_bytes())
+        })
+        .map_err(|source| {
+            PdfukeiError::AiMetadata(format!(
                 "cannot write log file {}: {source}",
                 path.display()
-            )));
-        }
-        if let Err(source) = std::fs::rename(&tmp, path) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(PdfukeiError::AiMetadata(format!(
-                "cannot write log file {}: {source}",
-                path.display()
-            )));
-        }
-        Ok(())
+            ))
+        })
     }
 
     /// Rewrite the single-file log keeping only in-retention records.

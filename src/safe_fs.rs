@@ -101,6 +101,178 @@ pub(crate) fn create_unique_temp_file(target: &Path, label: &str) -> io::Result<
     create_unique_temp_file_with(|| unique_temp_path(target, label))
 }
 
+/// A hidden temporary sibling of `target` that is atomically renamed on
+/// [`StagedFile::commit`] and removed automatically if dropped uncommitted.
+#[derive(Debug)]
+pub(crate) struct StagedFile {
+    target: PathBuf,
+    temp: PathBuf,
+    committed: bool,
+}
+
+impl StagedFile {
+    /// Create a staged sibling using a custom candidate-path generator.
+    pub(crate) fn create_with<F>(target: &Path, next_path: F) -> io::Result<(Self, File)>
+    where
+        F: FnMut() -> PathBuf,
+    {
+        let (temp, file) = create_unique_temp_file_with(next_path)?;
+        Ok((
+            Self {
+                target: target.to_path_buf(),
+                temp,
+                committed: false,
+            },
+            file,
+        ))
+    }
+
+    /// Create a staged hidden sibling named with `label`.
+    pub(crate) fn create(target: &Path, label: &str) -> io::Result<(Self, File)> {
+        Self::create_with(target, || unique_temp_path(target, label))
+    }
+
+    /// Path of the staged temporary file.
+    pub(crate) fn temp_path(&self) -> &Path {
+        &self.temp
+    }
+
+    /// Write all bytes and flush a staged file handle.
+    pub(crate) fn write_all_and_flush(file: &mut File, bytes: &[u8]) -> io::Result<()> {
+        use std::io::Write;
+        file.write_all(bytes)?;
+        file.flush()
+    }
+
+    /// Atomically publish the staged file onto its target path.
+    pub(crate) fn commit(mut self) -> io::Result<()> {
+        std::fs::rename(&self.temp, &self.target)?;
+        self.committed = true;
+        Ok(())
+    }
+}
+
+impl Drop for StagedFile {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _ = std::fs::remove_file(&self.temp);
+        }
+    }
+}
+
+/// Atomically write `target` through a staged sibling created with `next_path`.
+///
+/// The write closure runs on the staged file; the file is flushed and renamed
+/// onto `target` only after the closure succeeds. On any failure the staged
+/// temporary file is removed and any existing `target` is left untouched.
+pub(crate) fn write_atomic_with<F, W>(target: &Path, next_path: F, write: W) -> io::Result<()>
+where
+    F: FnMut() -> PathBuf,
+    W: FnOnce(&mut File) -> io::Result<()>,
+{
+    let (staged, mut file) = StagedFile::create_with(target, next_path)?;
+    let result = write(&mut file).and_then(|()| std::io::Write::flush(&mut file));
+    drop(file);
+    result?;
+    staged.commit()
+}
+
+/// Atomically write `target` through a unique hidden sibling labelled with `label`.
+pub(crate) fn write_atomic<W>(target: &Path, label: &str, write: W) -> io::Result<()>
+where
+    W: FnOnce(&mut File) -> io::Result<()>,
+{
+    write_atomic_with(target, || unique_temp_path(target, label), write)
+}
+
+/// Movable backup of an existing output file for multi-file transactions.
+///
+/// Capturing renames an existing regular file to a hidden sibling so a failed
+/// commit can restore it. [`OutputBackup::discard`] deletes the backup after
+/// success; dropping an active backup restores it automatically.
+#[derive(Debug)]
+pub(crate) struct OutputBackup {
+    target: PathBuf,
+    backup: Option<PathBuf>,
+    active: bool,
+}
+
+impl OutputBackup {
+    /// Capture `target` if it exists; directories are rejected.
+    ///
+    /// Errors carry the caller-facing backup message so domain wrappers can
+    /// preserve their existing error classification and wording.
+    pub(crate) fn capture(target: &Path) -> io::Result<Self> {
+        if !target.exists() {
+            return Ok(Self {
+                target: target.to_path_buf(),
+                backup: None,
+                active: true,
+            });
+        }
+        if target.is_dir() {
+            return Err(io::Error::other(format!(
+                "output path '{}' is a directory",
+                target.display()
+            )));
+        }
+        let (backup_path, file) = create_unique_temp_file(target, "backup").map_err(|source| {
+            io::Error::other(format!(
+                "failed to reserve backup for '{}': {source}",
+                target.display()
+            ))
+        })?;
+        drop(file);
+        if let Err(source) = std::fs::remove_file(&backup_path) {
+            return Err(io::Error::other(format!(
+                "failed to prepare backup for '{}': {source}",
+                target.display()
+            )));
+        }
+        if let Err(source) = std::fs::rename(target, &backup_path) {
+            let _ = std::fs::remove_file(&backup_path);
+            return Err(io::Error::other(format!(
+                "failed to stage backup for '{}': {source}",
+                target.display()
+            )));
+        }
+        Ok(Self {
+            target: target.to_path_buf(),
+            backup: Some(backup_path),
+            active: true,
+        })
+    }
+
+    /// Restore the captured target (removing any partial new file first).
+    pub(crate) fn restore(mut self) {
+        self.restore_inner();
+        self.active = false;
+    }
+
+    /// Delete the backup after a successful transaction.
+    pub(crate) fn discard(mut self) {
+        if let Some(backup) = self.backup.take() {
+            let _ = std::fs::remove_file(backup);
+        }
+        self.active = false;
+    }
+
+    fn restore_inner(&mut self) {
+        let _ = std::fs::remove_file(&self.target);
+        if let Some(backup) = self.backup.take() {
+            let _ = std::fs::rename(backup, &self.target);
+        }
+    }
+}
+
+impl Drop for OutputBackup {
+    fn drop(&mut self) {
+        if self.active {
+            self.restore_inner();
+        }
+    }
+}
+
 /// Recursively create `path`, giving newly created directories mode `0o700` on
 /// Unix (existing directories are left untouched).
 pub(crate) fn create_private_dir_all(path: &Path) -> io::Result<()> {
@@ -223,5 +395,172 @@ mod tests {
             std::fs::metadata(&nested).unwrap().permissions().mode() & 0o777,
             0o700
         );
+    }
+
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn write_atomic_commits_and_removes_staged_temp() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("out.txt");
+        write_atomic(&target, "tmp-test", |file| {
+            use std::io::Write as _;
+            file.write_all(b"new content")
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new content");
+        assert_eq!(names_in(dir.path()), vec!["out.txt"]);
+    }
+
+    #[test]
+    fn write_atomic_failure_preserves_existing_and_cleans_temp() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("out.txt");
+        std::fs::write(&target, b"keep me").unwrap();
+        let err = write_atomic(&target, "tmp-test", |file| {
+            use std::io::Write as _;
+            file.write_all(b"partial")?;
+            Err(io::Error::other("injected write failure"))
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("injected write failure"));
+        assert_eq!(std::fs::read(&target).unwrap(), b"keep me");
+        assert_eq!(names_in(dir.path()), vec!["out.txt"]);
+
+        let missing = dir.path().join("missing.txt");
+        let _ = write_atomic(&missing, "tmp-test", |_| Err(io::Error::other("boom")));
+        assert!(!missing.exists());
+        assert_eq!(names_in(dir.path()), vec!["out.txt"]);
+    }
+
+    #[test]
+    fn write_atomic_rename_failure_cleans_temp_and_keeps_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("is-a-dir");
+        std::fs::create_dir(&target).unwrap();
+        assert!(
+            write_atomic(&target, "tmp-test", |file| {
+                use std::io::Write as _;
+                file.write_all(b"data")
+            })
+            .is_err()
+        );
+        assert!(target.is_dir());
+        assert_eq!(names_in(dir.path()), vec!["is-a-dir"]);
+    }
+
+    #[test]
+    fn write_atomic_with_uses_custom_candidate_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("custom.txt");
+        let mut calls = 0usize;
+        write_atomic_with(
+            &target,
+            || {
+                calls += 1;
+                dir.path().join(format!(".custom-{calls}"))
+            },
+            |file| StagedFile::write_all_and_flush(file, b"payload"),
+        )
+        .unwrap();
+        assert_eq!(calls, 1);
+        assert_eq!(std::fs::read(&target).unwrap(), b"payload");
+        assert_eq!(names_in(dir.path()), vec!["custom.txt"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_atomic_creates_private_output_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("private.txt");
+        write_atomic(&target, "tmp-test", |file| {
+            StagedFile::write_all_and_flush(file, b"secret")
+        })
+        .unwrap();
+        assert_eq!(
+            std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    #[test]
+    fn output_backup_restores_and_discards_existing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("out.pdf");
+        std::fs::write(&target, b"old").unwrap();
+        let backup = OutputBackup::capture(&target).unwrap();
+        assert!(!target.exists());
+        std::fs::write(&target, b"new").unwrap();
+        backup.restore();
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        assert_eq!(names_in(dir.path()), vec!["out.pdf"]);
+
+        let backup = OutputBackup::capture(&target).unwrap();
+        std::fs::write(&target, b"newer").unwrap();
+        backup.discard();
+        assert_eq!(std::fs::read(&target).unwrap(), b"newer");
+        assert_eq!(names_in(dir.path()), vec!["out.pdf"]);
+    }
+
+    #[test]
+    fn output_backup_handles_missing_targets_and_auto_restores_on_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("fresh.pdf");
+        let backup = OutputBackup::capture(&target).unwrap();
+        std::fs::write(&target, b"partial").unwrap();
+        backup.restore();
+        assert!(!target.exists());
+        assert!(names_in(dir.path()).is_empty());
+
+        let backup = OutputBackup::capture(&target).unwrap();
+        std::fs::write(&target, b"partial").unwrap();
+        drop(backup);
+        assert!(!target.exists(), "dropping an active backup must roll back");
+
+        let backup = OutputBackup::capture(&target).unwrap();
+        std::fs::write(&target, b"final").unwrap();
+        backup.discard();
+        assert_eq!(std::fs::read(&target).unwrap(), b"final");
+    }
+
+    #[test]
+    fn output_backup_rejects_directory_without_modifying_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("is-a-dir");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("keep.txt"), b"keep").unwrap();
+        let err = OutputBackup::capture(&target).unwrap_err();
+        assert!(err.to_string().contains("is a directory"));
+        assert_eq!(std::fs::read(target.join("keep.txt")).unwrap(), b"keep");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_backup_restores_symlink_without_touching_target() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim.txt");
+        std::fs::write(&victim, b"untouched").unwrap();
+        let link = dir.path().join("out.pdf");
+        symlink(&victim, &link).unwrap();
+        let backup = OutputBackup::capture(&link).unwrap();
+        assert!(!link.exists());
+        std::fs::write(&link, b"new").unwrap();
+        backup.restore();
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
     }
 }
