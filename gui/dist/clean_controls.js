@@ -15,13 +15,14 @@
 // [0, 1] (matching core `NormalizedRect` / `DewarpMesh`).
 
 import { sanitizeDewarpMesh, toBackendMesh, toCliMeshSpec } from "./dewarp_mesh.js";
+import { cleanOptionsToCliArgs, isCleanOptionControlEnabled } from "./settings.js";
+
+export { cleanOptionsToCliArgs };
 
 export const MIN_CONTENT_BOX_SIZE = 0.05;
 export const DEFAULT_CONTENT_BOX = Object.freeze({ x0: 0, y0: 0, x1: 1, y1: 1 });
 export const CLEAN_MODE_VALUES = Object.freeze(["auto", "gray", "mono", "off"]);
 export const DEWARP_MODE_VALUES = Object.freeze(["auto", "off"]);
-const VALID_MARGIN_MODES = new Set(["keep-size", "trim", "a4", "b5"]);
-const VALID_CLEAN_MODES = new Set(["auto", "gray", "mono"]);
 const VALID_DEWARP_MODES = new Set(DEWARP_MODE_VALUES);
 
 function isPlainObject(value) {
@@ -454,56 +455,7 @@ export function inputPageToOutputPage(inspection, inputPageNumber) {
 
 /** Whether the figure/photo protection toggle is interactive (`whiten || darkenInk || enhanceText with strength > 0`). */
 export function isFigureProtectionControlEnabled(clean) {
-  return Boolean(
-    clean?.whiten ||
-      clean?.darkenInk ||
-      (clean?.enhanceText && clean?.enhanceStrength > 0)
-  );
-}
-
-/** Map clean setting values to the equivalent non-default CLI flags. */
-export function cleanOptionsToCliArgs(clean) {
-  const c = isPlainObject(clean) ? clean : {};
-  const args = [];
-  if (c.enabled) args.push("--clean");
-  if (c.autoRotate) args.push("--auto-rotate");
-  if (c.adaptiveGutter) args.push("--adaptive-gutter");
-  if (VALID_MARGIN_MODES.has(c.marginMode) && c.marginMode !== "keep-size") {
-    args.push("--margin-mode", c.marginMode);
-  }
-  if (c.whiten) args.push("--whiten");
-  if (typeof c.whitenStrength === "number" && Number.isFinite(c.whitenStrength) && c.whitenStrength !== 0.5) {
-    args.push("--whiten-strength", String(c.whitenStrength));
-  }
-  if (c.darkenInk) args.push("--darken-ink");
-  if (typeof c.inkStrength === "number" && Number.isFinite(c.inkStrength) && c.inkStrength !== 0.5) {
-    args.push("--ink-strength", String(c.inkStrength));
-  }
-  if (c.enhanceText) args.push("--enhance-text");
-  if (
-    typeof c.enhanceStrength === "number" &&
-    Number.isFinite(c.enhanceStrength) &&
-    c.enhanceStrength !== 0.5
-  ) {
-    args.push("--enhance-strength", String(c.enhanceStrength));
-  }
-  if (c.protectFigures === false) args.push("--no-protect-figures");
-  if (c.despeckle) args.push("--despeckle");
-  if (VALID_CLEAN_MODES.has(c.cleanMode) && c.cleanMode !== "auto") {
-    args.push("--clean-mode", c.cleanMode);
-  }
-  if (typeof c.cleanDpi === "number" && Number.isFinite(c.cleanDpi) && c.cleanDpi !== 300) {
-    args.push("--clean-dpi", String(c.cleanDpi));
-  }
-  if (c.dewarp) args.push("--dewarp");
-  if (
-    typeof c.dewarpDepth === "number" &&
-    Number.isFinite(c.dewarpDepth) &&
-    c.dewarpDepth !== 2.0
-  ) {
-    args.push("--dewarp-depth", String(c.dewarpDepth));
-  }
-  return args;
+  return isCleanOptionControlEnabled("protectFigures", clean);
 }
 
 function formatBox(rect) {

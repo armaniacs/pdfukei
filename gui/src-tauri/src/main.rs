@@ -144,135 +144,99 @@ struct GuiCleanPageOverride {
 }
 
 impl GuiCleanPageOverride {
-    fn to_core(&self, page: usize) -> Result<PageCleanOverride, String> {
+    /// Parse optional enum strings with the legacy trimmed/empty semantics.
+    fn parse_optional_enum<T: FromStr<Err = PdfukeiError>>(
+        raw: Option<&str>,
+    ) -> Result<Option<T>, String> {
+        match raw.map(str::trim) {
+            Some(s) if !s.is_empty() => Ok(Some(T::from_str(s).map_err(format_gui_error)?)),
+            _ => Ok(None),
+        }
+    }
+
+    fn apply_to(&self, page: usize, target: &mut PageCleanOverride) -> Result<(), String> {
         if page == 0 {
             return Err(format_gui_error(PdfukeiError::ZeroPageNumber {
                 flag: "clean_page_overrides",
             }));
         }
-        let content_box = match self.content_box {
-            Some([x0, y0, x1, y1]) => {
-                let rect = NormalizedRect { x0, y0, x1, y1 };
-                rect.validate().map_err(format_gui_error)?;
-                Some(rect)
-            }
-            None => None,
-        };
-        let mode = match self.mode.as_deref().map(str::trim) {
-            Some(s) if !s.is_empty() => {
-                Some(PageCleanModeOverride::from_str(s).map_err(format_gui_error)?)
-            }
-            _ => None,
-        };
-        let dewarp_mode = match self.dewarp_mode.as_deref().map(str::trim) {
-            Some(s) if !s.is_empty() => {
-                Some(PageDewarpOverride::from_str(s).map_err(format_gui_error)?)
-            }
-            _ => None,
-        };
-        let dewarp_mesh = match &self.dewarp_mesh {
-            Some(mesh) => Some(mesh.to_core()?),
-            None => None,
-        };
-        Ok(PageCleanOverride {
-            content_box,
-            no_clean: self.no_clean,
-            mode,
-            dewarp_mesh,
-            dewarp_mode,
-        })
+        if let Some([x0, y0, x1, y1]) = self.content_box {
+            let rect = NormalizedRect { x0, y0, x1, y1 };
+            rect.validate().map_err(format_gui_error)?;
+            target.content_box = Some(rect);
+        }
+        if self.no_clean {
+            target.no_clean = true;
+        }
+        if let Some(mode) =
+            Self::parse_optional_enum::<PageCleanModeOverride>(self.mode.as_deref())?
+        {
+            target.mode = Some(mode);
+        }
+        if let Some(dewarp_mode) =
+            Self::parse_optional_enum::<PageDewarpOverride>(self.dewarp_mode.as_deref())?
+        {
+            target.dewarp_mode = Some(dewarp_mode);
+        }
+        if let Some(mesh) = &self.dewarp_mesh {
+            target.dewarp_mesh = Some(mesh.to_core()?);
+        }
+        Ok(())
+    }
+
+    fn to_core(&self, page: usize) -> Result<PageCleanOverride, String> {
+        let mut target = PageCleanOverride::default();
+        self.apply_to(page, &mut target)?;
+        Ok(target)
     }
 }
 
 /// Scan-cleanup settings sent from the GUI (CLI `--clean` family parity).
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 struct GuiCleanOptions {
-    #[serde(default)]
     enabled: bool,
-    #[serde(default)]
     auto_rotate: bool,
-    #[serde(default)]
     adaptive_gutter: bool,
-    #[serde(default = "default_margin_mode")]
     margin_mode: String,
-    #[serde(default)]
     whiten: bool,
-    #[serde(default = "default_whiten_strength")]
     whiten_strength: f64,
-    #[serde(default)]
     darken_ink: bool,
-    #[serde(default = "default_ink_strength")]
     ink_strength: f64,
-    #[serde(default)]
     enhance_text: bool,
-    #[serde(default = "default_enhance_strength")]
     enhance_strength: f64,
-    #[serde(default = "default_true")]
     protect_figures: bool,
-    #[serde(default)]
     despeckle: bool,
-    #[serde(default = "default_clean_mode")]
     clean_mode: String,
-    #[serde(default = "default_clean_dpi")]
     clean_dpi: f32,
-    #[serde(default)]
     dewarp: bool,
-    #[serde(default = "default_dewarp_depth")]
     dewarp_depth: f64,
-    #[serde(default)]
     rotate_pages: BTreeMap<usize, i64>,
-    #[serde(default)]
     page_overrides: BTreeMap<usize, GuiCleanPageOverride>,
-}
-
-fn default_true() -> bool {
-    true
-}
-
-fn default_margin_mode() -> String {
-    "keep-size".to_string()
-}
-
-fn default_whiten_strength() -> f64 {
-    0.5
-}
-
-fn default_ink_strength() -> f64 {
-    pdfukei::clean::DEFAULT_INK_STRENGTH
-}
-
-fn default_enhance_strength() -> f64 {
-    pdfukei::clean::DEFAULT_ENHANCE_STRENGTH
-}
-
-fn default_clean_mode() -> String {
-    "auto".to_string()
-}
-
-fn default_clean_dpi() -> f32 {
-    300.0
 }
 
 impl Default for GuiCleanOptions {
     fn default() -> Self {
+        // Derive every default from the core `CleanOptions::default()` so the
+        // Tauri DTO cannot drift from CLI/library defaults.
+        let core = CleanOptions::default();
         Self {
             enabled: false,
-            auto_rotate: false,
-            adaptive_gutter: false,
-            margin_mode: default_margin_mode(),
-            whiten: false,
-            whiten_strength: default_whiten_strength(),
-            darken_ink: false,
-            ink_strength: default_ink_strength(),
-            enhance_text: false,
-            enhance_strength: default_enhance_strength(),
-            protect_figures: true,
-            despeckle: false,
-            clean_mode: default_clean_mode(),
-            clean_dpi: default_clean_dpi(),
-            dewarp: false,
-            dewarp_depth: default_dewarp_depth(),
+            auto_rotate: core.auto_rotate,
+            adaptive_gutter: core.adaptive_gutter,
+            margin_mode: core.margin_mode.as_str().to_string(),
+            whiten: core.whiten,
+            whiten_strength: core.whiten_strength,
+            darken_ink: core.darken_ink,
+            ink_strength: core.ink_strength,
+            enhance_text: core.enhance_text,
+            enhance_strength: core.enhance_strength,
+            protect_figures: core.protect_figures,
+            despeckle: core.despeckle,
+            clean_mode: core.mode.as_str().to_string(),
+            clean_dpi: core.dpi,
+            dewarp: core.dewarp,
+            dewarp_depth: core.dewarp_depth,
             rotate_pages: BTreeMap::new(),
             page_overrides: BTreeMap::new(),
         }
@@ -356,28 +320,15 @@ struct GuiCleanFileOverrides {
 
 impl GuiCleanFileOverrides {
     fn apply_to(&self, clean: &mut CleanOptions) -> Result<(), String> {
-        clean
+        let mut candidate = clean.clone();
+        candidate
             .rotate_pages
             .extend(parse_gui_rotate_pages(&self.rotate_pages)?);
-        for (page, core) in parse_gui_page_overrides(&self.page_overrides)? {
-            let entry = clean.page_overrides.entry(page).or_default();
-            if core.content_box.is_some() {
-                entry.content_box = core.content_box;
-            }
-            if core.no_clean {
-                entry.no_clean = true;
-            }
-            if core.mode.is_some() {
-                entry.mode = core.mode;
-            }
-            if core.dewarp_mode.is_some() {
-                entry.dewarp_mode = core.dewarp_mode;
-            }
-            if core.dewarp_mesh.is_some() {
-                entry.dewarp_mesh = core.dewarp_mesh;
-            }
+        for (&page, ov) in &self.page_overrides {
+            ov.apply_to(page, candidate.page_overrides.entry(page).or_default())?;
         }
-        clean.validate().map_err(format_gui_error)?;
+        candidate.validate().map_err(format_gui_error)?;
+        *clean = candidate;
         Ok(())
     }
 }
@@ -3588,6 +3539,21 @@ mod tests {
         let mesh = ov.dewarp_mesh.as_ref().expect("manual mesh");
         assert_eq!(mesh.top_pts.len(), 2);
         assert!((mesh.depth_perception - 2.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn gui_clean_options_default_matches_core_and_empty_json() {
+        let defaults = GuiCleanOptions::default();
+        assert_eq!(
+            defaults.to_core().expect("default GUI options are valid"),
+            CleanOptions::default()
+        );
+        let empty: GuiCleanOptions =
+            serde_json::from_value(serde_json::json!({})).expect("empty JSON uses GUI defaults");
+        assert_eq!(empty.to_core().unwrap(), CleanOptions::default());
+        assert_eq!(empty.margin_mode, MarginMode::default().as_str());
+        assert_eq!(empty.clean_mode, CleanMode::default().as_str());
+        assert!(empty.protect_figures);
     }
 
     #[test]

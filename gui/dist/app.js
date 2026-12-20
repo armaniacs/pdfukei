@@ -3,8 +3,10 @@
 import {
   DEFAULT_CLEAN_OPTIONS,
   DEFAULT_OPTIONS,
+  applyCleanOptionsToDom as applyCleanOptionsToDomFromSchema,
+  isCleanOptionsModified,
   loadSettings,
-  sanitizeCleanOptions,
+  readCleanOptionsFromDom as readCleanOptionsFromDomFromSchema,
   saveSettings,
 } from "./settings.js";
 import {
@@ -15,7 +17,6 @@ import {
   getPageDewarpMesh,
   getPageDewarpMode,
   getPageRotation,
-  isFigureProtectionControlEnabled,
   isNoCleanPage,
   normalizeSelectedOutputPage,
   outputPagesForInputPage,
@@ -445,95 +446,16 @@ function ensureAfterPreviewForCleanEdit() {
 }
 
 function applyCleanOptionsToDom() {
-  const c = state.options.clean ?? DEFAULT_CLEAN_OPTIONS;
-  if (el.optCleanEnabled) el.optCleanEnabled.checked = c.enabled === true;
-  if (el.optCleanWhiten) el.optCleanWhiten.checked = c.whiten === true;
-  if (el.optCleanAutoRotate) el.optCleanAutoRotate.checked = c.autoRotate === true;
-  if (el.optCleanAdaptiveGutter) el.optCleanAdaptiveGutter.checked = c.adaptiveGutter === true;
-  if (el.optCleanMarginMode) el.optCleanMarginMode.value = c.marginMode;
-  if (el.optCleanMode) el.optCleanMode.value = c.cleanMode;
-  if (el.optCleanDespeckle) el.optCleanDespeckle.checked = c.despeckle === true;
-  if (el.optCleanWhitenStrength) el.optCleanWhitenStrength.value = String(c.whitenStrength);
-  if (el.valCleanWhitenStrength) {
-    el.valCleanWhitenStrength.textContent = Number(c.whitenStrength).toFixed(2);
-  }
-  if (el.optCleanDarkenInk) el.optCleanDarkenInk.checked = c.darkenInk === true;
-  const inkEnabled = c.darkenInk === true;
-  if (el.optCleanInkStrength) {
-    el.optCleanInkStrength.value = String(c.inkStrength);
-    el.optCleanInkStrength.disabled = !inkEnabled;
-  }
-  if (el.inkStrengthRow) el.inkStrengthRow.classList.toggle("disabled", !inkEnabled);
-  if (el.valCleanInkStrength) {
-    el.valCleanInkStrength.textContent = Number(c.inkStrength).toFixed(2);
-  }
-  if (el.optCleanEnhanceText) el.optCleanEnhanceText.checked = c.enhanceText === true;
-  const enhanceEnabled = c.enhanceText === true;
-  if (el.optCleanEnhanceStrength) {
-    el.optCleanEnhanceStrength.value = String(c.enhanceStrength);
-    el.optCleanEnhanceStrength.disabled = !enhanceEnabled;
-  }
-  if (el.enhanceStrengthRow) el.enhanceStrengthRow.classList.toggle("disabled", !enhanceEnabled);
-  if (el.valCleanEnhanceStrength) {
-    el.valCleanEnhanceStrength.textContent = Number(c.enhanceStrength).toFixed(2);
-  }
-  const protectActive = isFigureProtectionControlEnabled(c);
-  if (el.optCleanProtectFigures) {
-    el.optCleanProtectFigures.checked = c.protectFigures !== false;
-    el.optCleanProtectFigures.disabled = !protectActive;
-  }
-  if (el.protectFiguresRow) {
-    el.protectFiguresRow.classList.toggle("disabled", !protectActive);
-  }
-  if (el.optCleanDpi) el.optCleanDpi.value = String(c.cleanDpi);
-  if (el.optCleanDewarp) el.optCleanDewarp.checked = c.dewarp === true;
-  if (el.optCleanDewarpDepth) el.optCleanDewarpDepth.value = String(c.dewarpDepth);
-  if (el.valCleanDewarpDepth) {
-    el.valCleanDewarpDepth.textContent = Number(c.dewarpDepth).toFixed(1);
-  }
+  applyCleanOptionsToDomFromSchema(state.options.clean ?? DEFAULT_CLEAN_OPTIONS);
   if (el.cleanAdvancedOptionsBadge) {
-    const modified =
-      c.enabled !== DEFAULT_CLEAN_OPTIONS.enabled ||
-      c.autoRotate !== DEFAULT_CLEAN_OPTIONS.autoRotate ||
-      c.adaptiveGutter !== DEFAULT_CLEAN_OPTIONS.adaptiveGutter ||
-      c.marginMode !== DEFAULT_CLEAN_OPTIONS.marginMode ||
-      c.whiten !== DEFAULT_CLEAN_OPTIONS.whiten ||
-      Math.abs(c.whitenStrength - DEFAULT_CLEAN_OPTIONS.whitenStrength) > 1e-6 ||
-      c.darkenInk !== DEFAULT_CLEAN_OPTIONS.darkenInk ||
-      Math.abs(c.inkStrength - DEFAULT_CLEAN_OPTIONS.inkStrength) > 1e-6 ||
-      c.enhanceText !== DEFAULT_CLEAN_OPTIONS.enhanceText ||
-      Math.abs(c.enhanceStrength - DEFAULT_CLEAN_OPTIONS.enhanceStrength) > 1e-6 ||
-      c.protectFigures !== DEFAULT_CLEAN_OPTIONS.protectFigures ||
-      c.despeckle !== DEFAULT_CLEAN_OPTIONS.despeckle ||
-      c.cleanMode !== DEFAULT_CLEAN_OPTIONS.cleanMode ||
-      Math.abs(c.cleanDpi - DEFAULT_CLEAN_OPTIONS.cleanDpi) > 1e-6 ||
-      c.dewarp !== DEFAULT_CLEAN_OPTIONS.dewarp ||
-      Math.abs(c.dewarpDepth - DEFAULT_CLEAN_OPTIONS.dewarpDepth) > 1e-6;
-    el.cleanAdvancedOptionsBadge.hidden = !modified;
+    el.cleanAdvancedOptionsBadge.hidden = !isCleanOptionsModified(
+      state.options.clean ?? DEFAULT_CLEAN_OPTIONS
+    );
   }
 }
 
 function readCleanOptionsFromDom() {
-  return sanitizeCleanOptions({
-    enabled: el.optCleanEnabled?.checked === true,
-    autoRotate: el.optCleanAutoRotate?.checked === true,
-    adaptiveGutter: el.optCleanAdaptiveGutter?.checked === true,
-    marginMode: el.optCleanMarginMode?.value || DEFAULT_CLEAN_OPTIONS.marginMode,
-    whiten: el.optCleanWhiten?.checked === true,
-    whitenStrength: Number(el.optCleanWhitenStrength?.value),
-    darkenInk: el.optCleanDarkenInk?.checked === true,
-    inkStrength: Number(el.optCleanInkStrength?.value),
-    enhanceText: el.optCleanEnhanceText?.checked === true,
-    enhanceStrength: Number(el.optCleanEnhanceStrength?.value),
-    protectFigures: el.optCleanProtectFigures
-      ? el.optCleanProtectFigures.checked === true
-      : DEFAULT_CLEAN_OPTIONS.protectFigures,
-    despeckle: el.optCleanDespeckle?.checked === true,
-    cleanMode: el.optCleanMode?.value || DEFAULT_CLEAN_OPTIONS.cleanMode,
-    cleanDpi: Number(el.optCleanDpi?.value),
-    dewarp: el.optCleanDewarp?.checked === true,
-    dewarpDepth: Number(el.optCleanDewarpDepth?.value),
-  });
+  return readCleanOptionsFromDomFromSchema();
 }
 
 function applyOptionsToDom() {

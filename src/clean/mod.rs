@@ -45,6 +45,18 @@ pub enum MarginMode {
     B5,
 }
 
+impl MarginMode {
+    /// Canonical CLI/JSON string code for this margin mode.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::KeepSize => "keep-size",
+            Self::Trim => "trim",
+            Self::A4 => "a4",
+            Self::B5 => "b5",
+        }
+    }
+}
+
 impl FromStr for MarginMode {
     type Err = PdfukeiError;
 
@@ -72,6 +84,17 @@ pub enum CleanMode {
     Mono,
 }
 
+impl CleanMode {
+    /// Canonical CLI/JSON string code for this clean mode.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Gray => "gray",
+            Self::Mono => "mono",
+        }
+    }
+}
+
 impl FromStr for CleanMode {
     type Err = PdfukeiError;
 
@@ -95,6 +118,18 @@ pub enum PageCleanModeOverride {
     Off,
 }
 
+impl PageCleanModeOverride {
+    /// Canonical CLI/JSON string code for this page mode override.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Gray => "gray",
+            Self::Mono => "mono",
+            Self::Off => "off",
+        }
+    }
+}
+
 impl FromStr for PageCleanModeOverride {
     type Err = PdfukeiError;
 
@@ -115,6 +150,16 @@ impl FromStr for PageCleanModeOverride {
 pub enum PageDewarpOverride {
     Auto,
     Off,
+}
+
+impl PageDewarpOverride {
+    /// Canonical CLI/JSON string code for this page dewarp override.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Off => "off",
+        }
+    }
 }
 
 impl FromStr for PageDewarpOverride {
@@ -390,36 +435,19 @@ impl CleanOptions {
 }
 
 fn margin_mode_fingerprint_code(mode: MarginMode) -> &'static str {
-    match mode {
-        MarginMode::KeepSize => "keep-size",
-        MarginMode::Trim => "trim",
-        MarginMode::A4 => "a4",
-        MarginMode::B5 => "b5",
-    }
+    mode.as_str()
 }
 
 fn clean_mode_fingerprint_code(mode: CleanMode) -> &'static str {
-    match mode {
-        CleanMode::Auto => "auto",
-        CleanMode::Gray => "gray",
-        CleanMode::Mono => "mono",
-    }
+    mode.as_str()
 }
 
 fn page_mode_fingerprint_code(mode: PageCleanModeOverride) -> &'static str {
-    match mode {
-        PageCleanModeOverride::Auto => "auto",
-        PageCleanModeOverride::Gray => "gray",
-        PageCleanModeOverride::Mono => "mono",
-        PageCleanModeOverride::Off => "off",
-    }
+    mode.as_str()
 }
 
 fn page_dewarp_mode_fingerprint_code(mode: PageDewarpOverride) -> &'static str {
-    match mode {
-        PageDewarpOverride::Auto => "auto",
-        PageDewarpOverride::Off => "off",
-    }
+    mode.as_str()
 }
 
 impl CleanOptions {

@@ -6,7 +6,7 @@ pdfukei のメンテナとして、清書オプションの既定値・範囲検
 ## 優先度
 - 順位: 大局的コードレビュー・保守性改善ラウンド 2 番目（今後の清書機能追加コストを直接下げる）
 - RICE スコア: 4.53（Reach=8 / Impact=2.0 / Confidence=0.85 / Effort=3.0）
-- 根拠: `CleanOptions` の各フィールドが複数層に手書き列挙され、既存のテストも層ごとに分散している。宣言的スキーマと共通変換に寄せると、清書オプション追加時の編集箇所とドリフトを大きく減らせる。台帳は [2026-12-21-00-backlog-holistic-maintainability.md](2026-12-21-00-backlog-holistic-maintainability.md)。
+- 根拠: `CleanOptions` の各フィールドが複数層に手書き列挙され、既存のテストも層ごとに分散している。宣言的スキーマと共通変換に寄せると、清書オプション追加時の編集箇所とドリフトを大きく減らせる。台帳は [2026-12-21-00-backlog-holistic-maintainability.md](../2026-12-21-00-backlog-holistic-maintainability.md)。
 
 ## ビジネス価値
 - 新しい清書オプションを追加するとき、既定値・サニタイズ・DOM・変更あり判定・CLI 引数・Rust 変換が同じ定義から一貫して生成される
@@ -113,8 +113,15 @@ cargo run -- --help | grep -E "whiten|darken|enhance|dewarp|clean|dpi"
 - DOM id とイベント配線を変えない。ゼロビルド制約（ES Modules のみ）を維持する
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 清書オプションのフィールド列挙が JS の単一定義と Rust の境界変換に集約され、複製が残っていない
-- [ ] 設定 JSON の後方互換、CLI 引数、DOM 反映/読取、modified 判定、Rust 変換のパリティテストが通る
-- [ ] コードレビュー・リファクタリング完了（グリーン後）
-- [ ] `RUSTC_WRAPPER="" make ci` と `make e2e-app` が全緑である
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 清書オプションのフィールド列挙が JS の単一定義と Rust の境界変換に集約され、複製が残っていない
+- [x] 設定 JSON の後方互換、CLI 引数、DOM 反映/読取、modified 判定、Rust 変換のパリティテストが通る
+- [x] コードレビュー・リファクタリング完了（グリーン後）
+- [x] `RUSTC_WRAPPER="" make ci` と `make e2e-app` が全緑である（674 tests passed / GUI E2E passed）
+
+## 実装結果（2026-12-21）
+- `gui/dist/settings.js` に `CLEAN_OPTION_FIELDS`（名前・種別・既定値・範囲・enum・DOM id・出力 id・行 id・有効条件・CLI フラグ）を単一定義し、`DEFAULT_CLEAN_OPTIONS`・`sanitizeCleanOptions`・`applyCleanOptionsToDom`・`readCleanOptionsFromDom`・`isCleanOptionsModified`・`cleanOptionsToCliArgs` を走査ベースへ置換した。
+- `gui/dist/clean_controls.js` は `cleanOptionsToCliArgs` を再エクスポートし、`isFigureProtectionControlEnabled` をスキーマの有効条件参照に変更した。`gui/dist/app.js` はスキーマ関数を呼ぶだけにした。
+- `gui/src-tauri/src/main.rs` の `GuiCleanOptions` は `#[serde(default)]` + コア `CleanOptions::default()` 由来の `Default` に整理し、個別の `default_*` 関数を削除した。`GuiCleanPageOverride::apply_to` に変換・検証を集約し、`GuiCleanFileOverrides::apply_to` は候補コピー上で適用・検証してから差し替える形にした。
+- `src/clean/mod.rs` の enum に `as_str` を追加し、指紋コードと GUI 既定値文字列の重複を削除した。
+- Node テストにスキーマ・DOM 反映/読取・modified 境界・CLI 引数網羅テストを追加し、Rust テストに GUI 既定値とコア既定値・空 JSON の一致テストを追加した。

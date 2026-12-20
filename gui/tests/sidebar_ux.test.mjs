@@ -4,6 +4,12 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  CLEAN_OPTION_FIELDS,
+  DEFAULT_CLEAN_OPTIONS,
+  isCleanOptionsModified,
+} from "../dist/settings.js";
+
 // Contract test:
 // 1. Top-left brand header links to the pinned GitHub Pages homepage via `open_homepage`.
 // 2. Fine-tuning sliders (ratio / overlap / gutter threshold) live inside a collapsed-by-default
@@ -96,9 +102,11 @@ test("clean advanced settings include enhance text checkbox, slider, and wiring"
     appJs,
     /el\.optCleanEnhanceStrength\?\.addEventListener\("input",[\s\S]*?ensureAfterPreviewForCleanEdit\(\)[\s\S]*?scheduleReinspect\(\)/
   );
-  assert.match(
-    appJs,
-    /c\.enhanceText !== DEFAULT_CLEAN_OPTIONS\.enhanceText/
+  const enhanceField = CLEAN_OPTION_FIELDS.find((field) => field.key === "enhanceText");
+  assert.equal(enhanceField?.domId, "opt-clean-enhance-text");
+  assert.equal(
+    isCleanOptionsModified({ ...DEFAULT_CLEAN_OPTIONS, enhanceText: true }),
+    true
   );
 });
 
