@@ -18,6 +18,7 @@ const tauriDir = join(
 );
 const html = readFileSync(join(distDir, "index.html"), "utf8");
 const appJs = readFileSync(join(distDir, "app.js"), "utf8");
+const batchJs = readFileSync(join(distDir, "batch_controller.js"), "utf8");
 const settingsJs = readFileSync(join(distDir, "settings.js"), "utf8");
 const backendRs = readFileSync(join(tauriDir, "main.rs"), "utf8");
 
@@ -29,7 +30,8 @@ test("overwrite checkbox exists with Japanese label", () => {
 test("app.js binds the checkbox and forwards force to process_batch", () => {
   assert.match(appJs, /optOverwrite: document\.getElementById\("opt-overwrite"\)/);
   assert.match(appJs, /state\.allowOverwrite = el\.optOverwrite\.checked/);
-  assert.match(appJs, /invoke\("process_batch", \{[\s\S]*?force: state\.allowOverwrite/);
+  assert.match(batchJs, /force: state\.allowOverwrite === true/);
+  assert.match(batchJs, /invoke\("process_batch", payload\)/);
 });
 
 test("overwrite switch defaults to refuse and resets with options", () => {

@@ -1,0 +1,82 @@
+//! GUI OCR extraction helpers and model-download progress formatting.
+//!
+//! These helpers are independent of Tauri: callers inject model/page progress
+//! sinks and the shared OCR measurement slot.
+
+use lopdf::Document;
+use pdfukei::ocr::measurement::OcrMeasurement;
+use pdfukei::ocr::{
+    ModelDownloadProgress, OcrDocumentResult, OcrOptions, build_backend_with_progress,
+};
+use pdfukei::pipeline::extract_ocr_after_split;
+use pdfukei::splitter::OutputPageLayout;
+
+use super::format_gui_error;
+
+/// Denominator of the `page_done`/`page_total` pair that encodes model download progress.
+pub(crate) const MODEL_PROGRESS_UNITS: usize = 1000;
+
+/// Overall model download fraction over all pinned files, as `0..=MODEL_PROGRESS_UNITS`.
+pub(crate) fn model_download_units(p: &ModelDownloadProgress) -> usize {
+    let within_file = match p.bytes_total {
+        Some(total) if total > 0 => (p.bytes_done as f64 / total as f64).clamp(0.0, 1.0),
+        _ => 0.0,
+    };
+    let fraction = if p.file_count == 0 {
+        0.0
+    } else {
+        ((p.file_index as f64 + within_file) / p.file_count as f64).clamp(0.0, 1.0)
+    };
+    (fraction * MODEL_PROGRESS_UNITS as f64).round() as usize
+}
+
+pub(crate) fn format_model_download_message(
+    idx: usize,
+    total_files: usize,
+    p: &ModelDownloadProgress,
+) -> String {
+    const MIB: f64 = 1024.0 * 1024.0;
+    let mut detail = format!("{}/{}ファイル", p.file_index + 1, p.file_count);
+    if let Some(total) = p.bytes_total {
+        detail.push_str(&format!(
+            "・{:.1}/{:.1} MB",
+            p.bytes_done as f64 / MIB,
+            total as f64 / MIB
+        ));
+    }
+    if total_files > 1 {
+        format!(
+            "OCRモデルを取得中 ({}/{total_files}件・{detail}): {}",
+            idx + 1,
+            p.file_name
+        )
+    } else {
+        format!("OCRモデルを取得中 ({detail}): {}", p.file_name)
+    }
+}
+
+/// Build the OCR backend with model-download progress and extract OCR text.
+///
+/// Shared by batch processing and metadata-suggestion preview. Preview callers
+/// pass a local measurement slot so suggestion preview never affects the
+/// latest-batch OCR measurement report.
+pub(crate) fn extract_with_progress(
+    doc: &mut Document,
+    output_layout: &[OutputPageLayout],
+    ocr_options: &OcrOptions,
+    on_model: &dyn Fn(&ModelDownloadProgress),
+    on_page: &dyn Fn(usize, usize),
+    ocr_measurement: &mut Option<OcrMeasurement>,
+) -> Result<OcrDocumentResult, String> {
+    let mut backend =
+        build_backend_with_progress(ocr_options, Some(on_model)).map_err(format_gui_error)?;
+    extract_ocr_after_split(
+        doc,
+        output_layout,
+        ocr_options,
+        &mut *backend,
+        Some(on_page),
+        ocr_measurement,
+    )
+    .map_err(|e| format!("{:#}", format_gui_error(e)))
+}
