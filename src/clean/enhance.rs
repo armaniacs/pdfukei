@@ -24,13 +24,14 @@ use super::encode::{
     EncodedPageImage, dict_image_dimension, encode_ccitt_g4, encode_jpeg_gray, encode_jpeg_rgb,
     replace_page_with_image,
 };
+use super::geometry_plan::{Layer1Mode, plan_layer1, should_apply_skew};
 use super::plan::decide_page_for_doc;
 use super::protect::{
     FigureProtectionEstimator, FigureProtectionMap, SignalFigureProtectionEstimator,
 };
 use super::{
     CleanMode, CleanOptions, CleanPageDto, CleanReport, CleanSkipReason, CleanSummaryDto,
-    ColorClass, MarginMode, PageCleanModeOverride,
+    ColorClass, PageCleanModeOverride,
 };
 
 /// Maximum rendered long side for Layer 2 rasterization (memory bound).
@@ -1522,7 +1523,7 @@ fn apply_post_dewarp_layer1_rgb(
     let mut skew_deg = 0.0;
     if clean.deskew {
         skew_deg = super::deskew::detect_skew_deg(&ana_gray, ana_w, ana_h);
-        if skew_deg.abs() >= super::compose::SKEW_APPLY_MIN_ABS_DEG {
+        if should_apply_skew(skew_deg) {
             *rgb = rotate_rgb_upright(rgb, w_us, h_us, skew_deg);
             ana_gray = super::deskew::rotate_gray_upright(&ana_gray, ana_w, ana_h, skew_deg);
         }
@@ -1537,93 +1538,105 @@ fn apply_post_dewarp_layer1_rgb(
     } else if clean.crop_border {
         super::border::detect_content_box(&ana_gray, ana_w, ana_h, ana_eff_dpi)
     } else {
-        super::NormalizedRect {
-            x0: 0.0,
-            y0: 0.0,
-            x1: 1.0,
-            y1: 1.0,
-        }
+        super::geometry_plan::FULL_CONTENT_BOX
     };
 
-    let px0 = (content_box.x0 * w_us as f64)
-        .floor()
-        .clamp(0.0, (w_us - 1) as f64) as usize;
-    let px1 = (content_box.x1 * w_us as f64)
-        .ceil()
-        .clamp((px0 + 1) as f64, w_us as f64) as usize;
-    let py0 = (content_box.y0 * h_us as f64)
-        .floor()
-        .clamp(0.0, (h_us - 1) as f64) as usize;
-    let py1 = (content_box.y1 * h_us as f64)
-        .ceil()
-        .clamp((py0 + 1) as f64, h_us as f64) as usize;
-    let crop_pw = px1 - px0;
-    let crop_ph = py1 - py0;
-    let cw = ((content_box.x1 - content_box.x0) * *disp_w).max(1.0);
-    let ch = ((content_box.y1 - content_box.y0) * *disp_h).max(1.0);
+    let original_disp_w = *disp_w;
+    let original_disp_h = *disp_h;
+    let geom = plan_layer1(
+        original_disp_w,
+        original_disp_h,
+        skew_deg,
+        content_box,
+        clean,
+        is_single_kept,
+        unified_canvas.unwrap_or((original_disp_w, original_disp_h)),
+    );
 
-    if clean.margin_mode == MarginMode::Trim {
-        *rgb = crop_rgb_region(rgb, w_us, px0, py0, crop_pw, crop_ph);
-        *width = crop_pw as u32;
-        *height = crop_ph as u32;
-        *disp_w = cw;
-        *disp_h = ch;
-    } else if clean.unify_margins {
-        let (tw, th) = if is_single_kept && clean.margin_mode == MarginMode::KeepSize {
-            (*disp_w, *disp_h)
-        } else {
-            unified_canvas.unwrap_or((*disp_w, *disp_h))
-        };
-        let px_per_pt = (h_us as f64) / (*disp_h).max(1e-6);
-        let mut cw_f = (tw * px_per_pt).max(1.0);
-        let mut ch_f = (th * px_per_pt).max(1.0);
-        let long_side = cw_f.max(ch_f);
-        if long_side > MAX_RENDER_LONG_SIDE_PX {
-            let s = MAX_RENDER_LONG_SIDE_PX / long_side;
-            cw_f *= s;
-            ch_f *= s;
-        }
-        let canvas_w = cw_f.round().clamp(1.0, MAX_RENDER_LONG_SIDE_PX) as usize;
-        let canvas_h = ch_f.round().clamp(1.0, MAX_RENDER_LONG_SIDE_PX) as usize;
-        let scale = if cw > tw || ch > th {
-            (tw / cw).min(th / ch)
-        } else {
-            1.0
-        };
-        let drawn_w = ((cw * scale) / tw.max(1e-6) * canvas_w as f64)
-            .round()
-            .clamp(1.0, canvas_w as f64) as usize;
-        let drawn_h = ((ch * scale) / th.max(1e-6) * canvas_h as f64)
-            .round()
-            .clamp(1.0, canvas_h as f64) as usize;
+    // Pixel bounds/rounding are the raster adapter's responsibility; the
+    // placement mode, target canvas, scale, and clip decisions come from the
+    // shared point-space Layer1Plan.
+    let pixel_bounds = |box_rect: super::NormalizedRect| -> (usize, usize, usize, usize) {
+        let px0 = (box_rect.x0 * w_us as f64)
+            .floor()
+            .clamp(0.0, (w_us - 1) as f64) as usize;
+        let px1 = (box_rect.x1 * w_us as f64)
+            .ceil()
+            .clamp((px0 + 1) as f64, w_us as f64) as usize;
+        let py0 = (box_rect.y0 * h_us as f64)
+            .floor()
+            .clamp(0.0, (h_us - 1) as f64) as usize;
+        let py1 = (box_rect.y1 * h_us as f64)
+            .ceil()
+            .clamp((py0 + 1) as f64, h_us as f64) as usize;
+        (px0, py0, px1, py1)
+    };
 
-        let cropped = crop_rgb_region(rgb, w_us, px0, py0, crop_pw, crop_ph);
-        let scaled = resize_rgb_bilinear(&cropped, crop_pw, crop_ph, drawn_w, drawn_h);
-        let mut canvas = vec![255u8; canvas_w * canvas_h * 3];
-        let ox = (canvas_w - drawn_w) / 2;
-        let oy = (canvas_h - drawn_h) / 2;
-        for row in 0..drawn_h {
-            let src_start = row * drawn_w * 3;
-            let dst_start = ((oy + row) * canvas_w + ox) * 3;
-            canvas[dst_start..dst_start + drawn_w * 3]
-                .copy_from_slice(&scaled[src_start..src_start + drawn_w * 3]);
+    match geom.mode {
+        Layer1Mode::Trim => {
+            let (px0, py0, px1, py1) = pixel_bounds(geom.content_box);
+            let crop_pw = px1 - px0;
+            let crop_ph = py1 - py0;
+            *rgb = crop_rgb_region(rgb, w_us, px0, py0, crop_pw, crop_ph);
+            *width = crop_pw as u32;
+            *height = crop_ph as u32;
+            *disp_w = geom.out_w;
+            *disp_h = geom.out_h;
         }
-        *rgb = canvas;
-        *width = canvas_w as u32;
-        *height = canvas_h as u32;
-        *disp_w = tw;
-        *disp_h = th;
-    } else if clean.crop_border || manual_box.is_some() {
-        mask_rgb_outside_box_white(rgb, w_us, h_us, px0, py0, px1, py1);
+        Layer1Mode::Unified => {
+            let (px0, py0, px1, py1) = pixel_bounds(geom.content_box);
+            let crop_pw = px1 - px0;
+            let crop_ph = py1 - py0;
+            let px_per_pt = (h_us as f64) / original_disp_h.max(1e-6);
+            let mut cw_f = (geom.out_w * px_per_pt).max(1.0);
+            let mut ch_f = (geom.out_h * px_per_pt).max(1.0);
+            let long_side = cw_f.max(ch_f);
+            if long_side > MAX_RENDER_LONG_SIDE_PX {
+                let s = MAX_RENDER_LONG_SIDE_PX / long_side;
+                cw_f *= s;
+                ch_f *= s;
+            }
+            let canvas_w = cw_f.round().clamp(1.0, MAX_RENDER_LONG_SIDE_PX) as usize;
+            let canvas_h = ch_f.round().clamp(1.0, MAX_RENDER_LONG_SIDE_PX) as usize;
+            let drawn_w = ((geom.clip_w) / geom.out_w.max(1e-6) * canvas_w as f64)
+                .round()
+                .clamp(1.0, canvas_w as f64) as usize;
+            let drawn_h = ((geom.clip_h) / geom.out_h.max(1e-6) * canvas_h as f64)
+                .round()
+                .clamp(1.0, canvas_h as f64) as usize;
+
+            let cropped = crop_rgb_region(rgb, w_us, px0, py0, crop_pw, crop_ph);
+            let scaled = resize_rgb_bilinear(&cropped, crop_pw, crop_ph, drawn_w, drawn_h);
+            let mut canvas = vec![255u8; canvas_w * canvas_h * 3];
+            let ox = (canvas_w - drawn_w) / 2;
+            let oy = (canvas_h - drawn_h) / 2;
+            for row in 0..drawn_h {
+                let src_start = row * drawn_w * 3;
+                let dst_start = ((oy + row) * canvas_w + ox) * 3;
+                canvas[dst_start..dst_start + drawn_w * 3]
+                    .copy_from_slice(&scaled[src_start..src_start + drawn_w * 3]);
+            }
+            *rgb = canvas;
+            *width = canvas_w as u32;
+            *height = canvas_h as u32;
+            *disp_w = geom.out_w;
+            *disp_h = geom.out_h;
+        }
+        Layer1Mode::ClipOnly => {
+            if geom.clip_content {
+                let (px0, py0, px1, py1) = pixel_bounds(geom.content_box);
+                mask_rgb_outside_box_white(rgb, w_us, h_us, px0, py0, px1, py1);
+            }
+        }
     }
 
     (
-        (skew_deg * 100.0).round() / 100.0,
+        (geom.skew_deg * 100.0).round() / 100.0,
         Some([
-            content_box.x0,
-            content_box.y0,
-            content_box.x1,
-            content_box.y1,
+            geom.content_box.x0,
+            geom.content_box.y0,
+            geom.content_box.x1,
+            geom.content_box.y1,
         ]),
     )
 }

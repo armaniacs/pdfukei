@@ -18,13 +18,13 @@
 | 1 | [2026-12-21-01-refactor-unify-page-cleanup-decisions.md](archive/2026-12-21-01-refactor-unify-page-cleanup-decisions.md) | ページ単位の適用・スキップ判定の重複 | 3 | 9 | 2.0 | 0.90 | 3.0 | **5.40** | なし |
 | 2 | [2026-12-21-02-refactor-unify-clean-options-schema.md](archive/2026-12-21-02-refactor-unify-clean-options-schema.md) | 清書オプションの多層スキーマ重複 | 3 | 8 | 2.0 | 0.85 | 3.0 | **4.53** | なし |
 | 3 | [2026-12-21-03-refactor-atomic-file-transaction.md](archive/2026-12-21-03-refactor-atomic-file-transaction.md) | 原子的保存・バックアップの分散 | 2 | 6 | 2.0 | 0.75 | 2.0 | **4.50** | なし |
-| 4 | [2026-12-21-04-refactor-unify-layer1-geometry-plan.md](2026-12-21-04-refactor-unify-layer1-geometry-plan.md) | Layer 1 幾何のベクター／ラスター二重実装 | 5 | 8 | 2.0 | 0.70 | 4.0 | **2.80** | 01 推奨（競合回避） |
+| 4 | [2026-12-21-04-refactor-unify-layer1-geometry-plan.md](archive/2026-12-21-04-refactor-unify-layer1-geometry-plan.md) | Layer 1 幾何のベクター／ラスター二重実装 | 5 | 8 | 2.0 | 0.70 | 4.0 | **2.80** | 01 推奨（競合回避） |
 | 5 | [2026-12-21-05-refactor-preview-workflow-modules.md](2026-12-21-05-refactor-preview-workflow-modules.md) | GUI プレビュー実行のモノリス化 | 5 | 6 | 2.0 | 0.65 | 4.0 | **1.95** | 01 推奨（判定計画を共有） |
 | 6 | [2026-12-21-06-refactor-batch-and-suggest-workflow-modules.md](2026-12-21-06-refactor-batch-and-suggest-workflow-modules.md) | GUI バッチ・OCR/AI 提案のモノリス化 | 5 | 6 | 2.0 | 0.65 | 4.0 | **1.95** | 02・05 推奨（共有境界と `main.rs` 分割） |
 
 ## 実行順
 
-**01（DONE・2026-12-21） → 02（DONE・2026-12-21） → 03（DONE・2026-12-21） → 04 → 05 → 06**
+**01（DONE・2026-12-21） → 02（DONE・2026-12-21） → 03（DONE・2026-12-21） → 04（DONE・2026-12-21） → 05 → 06**
 
 - 01 は全清書・redaction 経路の共通土台のため最初に実施する。
 - 02 と 03 は 01 と独立して並行可能だが、ファイル競合を避けるため順にマージする。
