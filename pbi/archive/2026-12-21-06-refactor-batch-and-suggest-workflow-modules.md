@@ -6,7 +6,7 @@ pdfukei の GUI メンテナとして、バッチ処理・OCR 抽出・AI 提案
 ## 優先度
 - 順位: 大局的コードレビュー・保守性改善ラウンド 6 番目（PBI-02・05 後）
 - RICE スコア: 1.95（Reach=6 / Impact=2.0 / Confidence=0.65 / Effort=4.0）
-- 根拠: GUI のバッチ処理は上書きガード・キャッシュ復元・OCR 計測・AI リネーム・sidecar 公開が同じ関数に集中し、変更時の回帰リスクが高い。バックエンドとフロントのワークフローを分離すると、Tauri ランタイムなしのテストと変更影響の局所化ができる。台帳は [2026-12-21-00-backlog-holistic-maintainability.md](2026-12-21-00-backlog-holistic-maintainability.md)。
+- 根拠: GUI のバッチ処理は上書きガード・キャッシュ復元・OCR 計測・AI リネーム・sidecar 公開が同じ関数に集中し、変更時の回帰リスクが高い。バックエンドとフロントのワークフローを分離すると、Tauri ランタイムなしのテストと変更影響の局所化ができる。台帳は [2026-12-21-00-backlog-holistic-maintainability.md](../2026-12-21-00-backlog-holistic-maintainability.md)。
 
 ## ビジネス価値
 - バッチ処理の保存前検証・キャッシュ復元・進捗通知・エラー日本語化が、Tauri ランタイムなしの単体/統合テストで固定できる
@@ -116,9 +116,22 @@ grep -RIn "readFileSync" gui/tests/*.mjs | head -40
 - **ゼロビルド**: ES Modules のまま分割し、バンドラや npm 依存を追加しない
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] バッチ・OCR/AI の Tauri バックエンド処理が独立モジュール化され、`AppHandle` なしで直接テストできる
-- [ ] フロントのバッチ・OCR/AI 制御が import 可能なモジュール化され、挙動テストがパスする
-- [ ] 既存の保存順序・キャッシュ復元・上書き保護・計測分離・日本語エラー・進捗表示が回帰テストで固定されている
-- [ ] コードレビュー・リファクタリング完了（グリーン後）
-- [ ] `RUSTC_WRAPPER="" make ci` と `make e2e-app` が全緑である
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] バッチ・OCR/AI の Tauri バックエンド処理が独立モジュール化され、`AppHandle` なしで直接テストできる
+- [x] フロントのバッチ・OCR/AI 制御が import 可能なモジュール化され、挙動テストがパスする
+- [x] 既存の保存順序・キャッシュ復元・上書き保護・計測分離・日本語エラー・進捗表示が回帰テストで固定されている
+- [x] コードレビュー・リファクタリング完了（グリーン後）
+- [x] `RUSTC_WRAPPER="" make ci` と `make e2e-app` が全緑である（700 tests passed / JS 157 tests / GUI E2E passed）
+
+## 実装結果（2026-12-21）
+- バックエンドを `gui/src-tauri/src/batch.rs`・`ocr.rs`・`ai.rs` に分離した。
+  - `batch.rs`: `process_batch_impl`・`process_single_file`・`ProgressEmitter`・進捗イベント構造体・`compute_progress_percent`・`validate_batch_inputs`・`gui_sidecar_output_dir`・`pre_cache_ensure_writable`・`resolve_text_mode`・`resolve_batch_name`・最新バッチ計測の状態管理を移動。
+  - `ocr.rs`: モデルダウンロード進捗の換算/文言と、OCR バックエンド構築＋抽出を共有する `extract_with_progress` を追加し、`process_single_file` と `suggest_metadata_impl` の重複を解消。
+  - `ai.rs`: OpenAI リクエスト構築（ネットワークイベントはコールバック注入）と `suggest_metadata_impl`（提案進捗はコールバック注入、プレビュー専用の OCR 計測スロットを使用）を移動。
+  - `main.rs` の `process_batch` / `suggest_metadata` はコールバックと `spawn_blocking` を組む薄いラッパーにした。API 契約・イベント名・エラー日本語化を維持するため、`GuiSplitOptions` 等の既存 DTO から `lopdf::Document` を参照する `ocr.rs` 用に既存の `lopdf` を GUI の通常依存へ移した。
+- フロントを `gui/dist/batch_controller.js`・`ocr_ai_controller.js` に分離した。
+  - `batch_controller.js`: `buildBatchPayload`、進捗パーセント計算、進捗ティッカー/UI 更新（`createProgressController`）、`runBatchSplit` の順序・結果反映・ログ・エラー処理。
+  - `ocr_ai_controller.js`: OCR/AI 設定の DOM 読み書き・可視性・エンジン選択/再調整、AI 提案プレビュー、提案カード、通信ログと通信/提案進捗イベント、計測レポート取得。`app.js` は薄いラッパーと DOM/イベント配線に整理した。
+- 単体・統合テスト:
+  - Node に `batch_controller.test.mjs`（ペイロード変換・進捗計算/ティッカー・バッチ成功/失敗・busy 解除）と `ocr_ai_controller.test.mjs`（DOM 同期・エンジン調整・提案プレビュー成功/失敗・通信ログ/ネットワーク/提案進捗・計測レポート）を追加し、既存のソース文字列テストを抽出先モジュール参照へ更新。
+  - Rust に `AppHandle` なしで動く `process_batch_impl` の進捗・保存・計測リセットテストと、提案プレビューが最新バッチ計測を汚さないテストを追加。

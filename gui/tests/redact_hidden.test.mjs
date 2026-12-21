@@ -10,6 +10,7 @@ const distDir = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
 const tauriDir = join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri", "src");
 const html = readFileSync(join(distDir, "index.html"), "utf8");
 const appJs = readFileSync(join(distDir, "app.js"), "utf8");
+const batchJs = readFileSync(join(distDir, "batch_controller.js"), "utf8");
 const settingsJs = readFileSync(join(distDir, "settings.js"), "utf8");
 const backendRs = readFileSync(join(tauriDir, "main.rs"), "utf8");
 
@@ -29,7 +30,8 @@ test("app.js binds redact-hidden and persists it with split options", () => {
     appJs,
     /el\.optRedactHidden\.addEventListener\("change", \(\) => \{[\s\S]*?state\.options\.redactHidden = el\.optRedactHidden\.checked;[\s\S]*?persistSettings\(\);/
   );
-  assert.match(appJs, /invoke\("process_batch", \{[\s\S]*?options: state\.options/);
+  assert.match(batchJs, /options: state\.options,/);
+  assert.match(batchJs, /invoke\("process_batch", payload\)/);
 });
 
 test("Tauri backend accepts redact_hidden and forwards it to core options", () => {

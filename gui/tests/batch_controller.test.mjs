@@ -1,0 +1,256 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  buildBatchPayload,
+  computeProgressPercent,
+  createBatchController,
+  createProgressController,
+} from "../dist/batch_controller.js";
+import { DEFAULT_AI_METADATA_SETTINGS } from "../dist/ai_metadata.js";
+import {
+  createCleanState,
+  setCleanModePage,
+  setPageRotation,
+} from "../dist/clean_controls.js";
+import { DEFAULT_OPTIONS } from "../dist/settings.js";
+
+function makeState(overrides = {}) {
+  return {
+    queue: [],
+    options: structuredClone(DEFAULT_OPTIONS),
+    outputDir: "/tmp/out",
+    allowOverwrite: false,
+    busy: false,
+    cleanControls: createCleanState(),
+    aiSettings: structuredClone(DEFAULT_AI_METADATA_SETTINGS),
+    renameDecisions: {},
+    textDecisions: {},
+    ...overrides,
+  };
+}
+
+test("buildBatchPayload forwards force, OCR/AI options, and per-file overrides", () => {
+  const path = "/tmp/scan.pdf";
+  let clean = createCleanState();
+  clean = setPageRotation(clean, path, 1, 90);
+  clean = setCleanModePage(clean, path, 2, "mono");
+  const aiSettings = structuredClone(DEFAULT_AI_METADATA_SETTINGS);
+  aiSettings.ocr.enabled = true;
+  aiSettings.ocr.sidecar = true;
+  aiSettings.ocr.forceOcr = true;
+  aiSettings.ai.suggest = true;
+  aiSettings.ai.provider = "openai-compat";
+  aiSettings.ai.baseUrl = "https://example.invalid/v1";
+  aiSettings.ai.model = "test-model";
+  aiSettings.ai.applyRename = true;
+  const state = makeState({
+    queue: [{ path, overrides: { 1: "left" } }],
+    allowOverwrite: true,
+    cleanControls: clean,
+    aiSettings,
+    renameDecisions: { [path]: { mode: "approved", name: "renamed" } },
+    textDecisions: { [path]: "keep" },
+  });
+
+  const payload = buildBatchPayload(state, { sessionKey: "sk-session" });
+  assert.deepEqual(payload.files, [path]);
+  assert.equal(payload.outputDir, "/tmp/out");
+  assert.equal(payload.options, state.options);
+  assert.deepEqual(payload.fileOverrides, { [path]: { 1: "left" } });
+  assert.deepEqual(payload.cleanFileOverrides[path].rotatePages, { 1: 90 });
+  assert.equal(payload.force, true);
+  assert.equal(payload.ocr.enabled, undefined);
+  assert.equal(payload.ocr.sidecar, true);
+  assert.equal(payload.ocr.forceOcr, true);
+  assert.equal(payload.ai.provider, "openai-compat");
+  assert.equal(payload.ai.aiKeySession, "sk-session");
+  assert.deepEqual(payload.ai.renameOverrides, { [path]: "renamed" });
+  assert.deepEqual(payload.forceOcrOverrides, { [path]: false });
+
+  const fresh = makeState({
+    queue: [{ path, overrides: {} }],
+    allowOverwrite: false,
+    aiSettings: structuredClone(DEFAULT_AI_METADATA_SETTINGS),
+  });
+  const defaults = buildBatchPayload(fresh);
+  assert.equal(defaults.force, false);
+  assert.equal(defaults.ocr, null);
+  assert.equal(defaults.ai, null);
+  assert.deepEqual(defaults.cleanFileOverrides, {});
+});
+
+test("progress percent falls back to file/stage position when percent is absent", () => {
+  assert.equal(computeProgressPercent(null), 0);
+  assert.equal(computeProgressPercent({ percent: 42.6, totalFiles: 2 }), 43);
+  assert.equal(computeProgressPercent({ percent: 150, totalFiles: 2 }), 100);
+  assert.equal(computeProgressPercent({ stage: "processing", fileIndex: 2, totalFiles: 4 }), 25);
+  assert.equal(computeProgressPercent({ stage: "done", fileIndex: 2, totalFiles: 4 }), 50);
+  assert.equal(computeProgressPercent({ stage: "done", fileIndex: 1, totalFiles: 0 }), 0);
+});
+
+test("progress controller manages ticker transitions and UI updates with injected timers", () => {
+  const calls = [];
+  const ui = {
+    setVisible: (v) => calls.push(["visible", v]),
+    setBar: (v) => calls.push(["bar", v]),
+    setPercent: (v) => calls.push(["percent", v]),
+    setLabel: (v) => calls.push(["label", v]),
+  };
+  let now = 0;
+  const intervals = [];
+  const controller = createProgressController({
+    ui,
+    now: () => now,
+    setIntervalFn: (fn, ms) => {
+      intervals.push({ fn, ms, cancelled: false });
+      return intervals.length;
+    },
+    clearIntervalFn: (id) => {
+      intervals[id - 1].cancelled = true;
+    },
+    formatElapsed: (base, elapsed) => `${base} [${elapsed}s]`,
+  });
+
+  controller.begin();
+  assert.deepEqual(calls.slice(-4), [
+    ["visible", true],
+    ["bar", 0],
+    ["percent", "0%"],
+    ["label", "処理を開始しています…"],
+  ]);
+
+  controller.update({ stage: "ocr", message: "OCR中", percent: 30, fileIndex: 1, totalFiles: 2 });
+  assert.equal(controller.isTicking(), false);
+  assert.deepEqual(calls.slice(-4), [
+    ["visible", true],
+    ["bar", 30],
+    ["percent", "30%"],
+    ["label", "OCR中"],
+  ]);
+
+  controller.update({ stage: "ai", message: "AI提案", percent: 60 });
+  assert.equal(controller.isTicking(), true);
+  assert.equal(intervals.length, 1);
+  assert.equal(intervals[0].ms, 1000);
+  now = 3200;
+  intervals[0].fn();
+  assert.equal(calls[calls.length - 1][1], "AI提案 [3s]");
+  controller.update({ stage: "save", message: "保存", percent: 80 });
+  assert.equal(intervals[0].cancelled, true);
+  assert.equal(intervals.length, 2);
+
+  controller.finish({ succeeded: 2, failed: 1 });
+  assert.equal(controller.isTicking(), false);
+  assert.equal(intervals[1].cancelled, true);
+  assert.equal(calls[calls.length - 1][1], "完了: 成功 2 / 失敗 1");
+  controller.error();
+  assert.equal(calls[calls.length - 1][1], "エラーが発生しました");
+});
+
+test("batch controller preserves result ordering, queue status updates, and error handling", async () => {
+  const state = makeState();
+  const path = "/tmp/a.pdf";
+  state.queue = [
+    { path, name: "a.pdf", overrides: {}, status: "queued" },
+    { path: "/tmp/b.pdf", name: "b.pdf", overrides: {}, status: "queued" },
+  ];
+  const progressEvents = [];
+  const progress = {
+    begin: () => progressEvents.push("begin"),
+    finish: (res) => progressEvents.push(["finish", res.succeeded, res.failed]),
+    error: () => progressEvents.push("error"),
+    stopTicker: () => progressEvents.push("stop"),
+  };
+  const logs = [];
+  let renders = 0;
+  let beforeRuns = 0;
+  let invokeCount = 0;
+  const invoke = async (cmd, payload) => {
+    invokeCount += 1;
+    assert.equal(cmd, "process_batch");
+    assert.deepEqual(payload.files, [path, "/tmp/b.pdf"]);
+    return {
+      totalFiles: 2,
+      succeeded: 1,
+      failed: 1,
+      results: [
+        {
+          inputPath: path,
+          outputPath: "/tmp/out/a_single.pdf",
+          fileName: "a.pdf",
+          ok: true,
+          error: null,
+          inputPages: 2,
+          outputPages: 3,
+          splitCount: 1,
+          logs: ["SPLIT P.1", "keep P.2"],
+        },
+        {
+          inputPath: "/tmp/b.pdf",
+          outputPath: null,
+          fileName: "b.pdf",
+          ok: false,
+          error: "入力ファイルを読み込めませんでした",
+          logs: [],
+        },
+      ],
+    };
+  };
+  const controller = createBatchController({
+    state,
+    invoke,
+    appendLog: (text, kind) => logs.push({ text, kind }),
+    renderQueue: () => {
+      renders += 1;
+    },
+    progress,
+    sessionKey: () => "sk-test",
+    beforeRun: () => {
+      beforeRuns += 1;
+    },
+  });
+
+  await controller.runBatchSplit();
+  assert.equal(invokeCount, 1);
+  assert.equal(beforeRuns, 1);
+  assert.equal(state.busy, false);
+  assert.equal(state.queue[0].status, "done");
+  assert.equal(state.queue[0].outputPath, "/tmp/out/a_single.pdf");
+  assert.equal(state.queue[1].status, "error");
+  assert.equal(state.queue[1].error, "入力ファイルを読み込めませんでした");
+  assert.equal(renders, 2);
+  assert.ok(progressEvents.includes("begin"));
+  assert.deepEqual(progressEvents.at(-2), ["finish", 1, 1]);
+  assert.equal(progressEvents.at(-1), "stop");
+  assert.ok(logs.some((l) => l.text.includes("=== 一括分割開始 (2 ファイル) ===")));
+  assert.ok(logs.some((l) => l.text.includes("[完了] a.pdf") && l.kind === "heading"));
+  assert.ok(logs.some((l) => l.text.includes("SPLIT P.1") && l.kind === "split"));
+  assert.ok(logs.some((l) => l.text.includes("keep P.2") && l.kind === "keep"));
+  assert.ok(logs.some((l) => l.text.includes("[失敗] b.pdf") && l.kind === "error"));
+});
+
+test("batch controller reports backend failures and always clears busy state", async () => {
+  const state = makeState();
+  state.queue = [{ path: "/tmp/a.pdf", name: "a.pdf", overrides: {}, status: "queued" }];
+  const events = [];
+  const logs = [];
+  const controller = createBatchController({
+    state,
+    invoke: async () => {
+      throw new Error("boom");
+    },
+    appendLog: (text, kind) => logs.push({ text, kind }),
+    renderQueue: () => {},
+    progress: {
+      begin: () => events.push("begin"),
+      finish: () => events.push("finish"),
+      error: () => events.push("error"),
+      stopTicker: () => events.push("stop"),
+    },
+  });
+  await controller.runBatchSplit();
+  assert.equal(state.busy, false);
+  assert.ok(events.includes("error"));
+  assert.ok(logs.some((l) => l.text === "実行エラー: Error: boom" && l.kind === "error"));
+});

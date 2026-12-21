@@ -13,6 +13,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 anyhow = "1"
 base64 = "0.23"
+lopdf = "0.48"
 pdfukei = { path = "../.." }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -21,5 +22,4 @@ tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 
 [dev-dependencies]
-lopdf = "0.48"
 tempfile = "3"

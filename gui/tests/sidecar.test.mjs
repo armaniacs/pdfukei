@@ -17,6 +17,8 @@ const distDir = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
 const tauriDir = join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri", "src");
 const html = readFileSync(join(distDir, "index.html"), "utf8");
 const appJs = readFileSync(join(distDir, "app.js"), "utf8");
+const aiControllerJs = readFileSync(join(distDir, "ocr_ai_controller.js"), "utf8");
+const batchRs = readFileSync(join(tauriDir, "batch.rs"), "utf8");
 const backendRs = readFileSync(join(tauriDir, "main.rs"), "utf8");
 
 test("OCR sidecar checkbox exists with Japanese label and defaults off", () => {
@@ -30,10 +32,10 @@ test("OCR sidecar checkbox exists with Japanese label and defaults off", () => {
 test("app.js binds the sidecar checkbox and persists it with OCR settings", () => {
   assert.match(appJs, /optOcrSidecar: document\.getElementById\("opt-ocr-sidecar"\)/);
   assert.match(appJs, /ocrSidecarRow: document\.getElementById\("ocr-sidecar-row"\)/);
-  assert.match(appJs, /el\.optOcrSidecar\.checked = ocr\.sidecar === true/);
-  assert.match(appJs, /sidecar: el\.optOcrSidecar\?\.checked === true/);
+  assert.match(aiControllerJs, /el\.optOcrSidecar\.checked = ocr\.sidecar === true/);
+  assert.match(aiControllerJs, /sidecar: el\.optOcrSidecar\?\.checked === true/);
   assert.match(appJs, /el\.optOcrSidecar\?\.addEventListener\("change", \(\) => \{[\s\S]*?readAiSettingsFromDom\(\);[\s\S]*?persistAiSettings\(\);/);
-  assert.match(appJs, /el\.ocrSidecarRow\.hidden = !ocrOn/);
+  assert.match(aiControllerJs, /el\.ocrSidecarRow\.hidden = !ocrOn/);
 });
 
 test("sanitize keeps only boolean sidecar values", () => {
@@ -52,7 +54,7 @@ test("buildBatchOcrParams forwards sidecar only when OCR is enabled", () => {
 
 test("backend accepts sidecar on OCR options and shares core commit path", () => {
   assert.match(backendRs, /struct GuiOcrOptions \{[\s\S]*?sidecar: bool,/);
-  assert.match(backendRs, /commit_document_with_sidecar\(/);
-  assert.match(backendRs, /gui_sidecar_output_dir\(/);
-  assert.match(backendRs, /validate_sidecar_output\(/);
+  assert.match(batchRs, /commit_document_with_sidecar\(/);
+  assert.match(batchRs, /gui_sidecar_output_dir\(/);
+  assert.match(batchRs, /validate_sidecar_output\(/);
 });

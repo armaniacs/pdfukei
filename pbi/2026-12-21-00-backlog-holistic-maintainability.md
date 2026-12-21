@@ -20,11 +20,11 @@
 | 3 | [2026-12-21-03-refactor-atomic-file-transaction.md](archive/2026-12-21-03-refactor-atomic-file-transaction.md) | 原子的保存・バックアップの分散 | 2 | 6 | 2.0 | 0.75 | 2.0 | **4.50** | なし |
 | 4 | [2026-12-21-04-refactor-unify-layer1-geometry-plan.md](archive/2026-12-21-04-refactor-unify-layer1-geometry-plan.md) | Layer 1 幾何のベクター／ラスター二重実装 | 5 | 8 | 2.0 | 0.70 | 4.0 | **2.80** | 01 推奨（競合回避） |
 | 5 | [2026-12-21-05-refactor-preview-workflow-modules.md](archive/2026-12-21-05-refactor-preview-workflow-modules.md) | GUI プレビュー実行のモノリス化 | 5 | 6 | 2.0 | 0.65 | 4.0 | **1.95** | 01 推奨（判定計画を共有） |
-| 6 | [2026-12-21-06-refactor-batch-and-suggest-workflow-modules.md](2026-12-21-06-refactor-batch-and-suggest-workflow-modules.md) | GUI バッチ・OCR/AI 提案のモノリス化 | 5 | 6 | 2.0 | 0.65 | 4.0 | **1.95** | 02・05 推奨（共有境界と `main.rs` 分割） |
+| 6 | [2026-12-21-06-refactor-batch-and-suggest-workflow-modules.md](archive/2026-12-21-06-refactor-batch-and-suggest-workflow-modules.md) | GUI バッチ・OCR/AI 提案のモノリス化 | 5 | 6 | 2.0 | 0.65 | 4.0 | **1.95** | 02・05 推奨（共有境界と `main.rs` 分割） |
 
 ## 実行順
 
-**01（DONE・2026-12-21） → 02（DONE・2026-12-21） → 03（DONE・2026-12-21） → 04（DONE・2026-12-21） → 05（DONE・2026-12-21） → 06**
+**01（DONE・2026-12-21） → 02（DONE・2026-12-21） → 03（DONE・2026-12-21） → 04（DONE・2026-12-21） → 05（DONE・2026-12-21） → 06（DONE・2026-12-21） — 全 6 件完了（アーカイブ済み）**
 
 - 01 は全清書・redaction 経路の共通土台のため最初に実施する。
 - 02 と 03 は 01 と独立して並行可能だが、ファイル競合を避けるため順にマージする。
