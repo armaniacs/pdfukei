@@ -8,6 +8,7 @@ const distDir = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
 const html = readFileSync(join(distDir, "index.html"), "utf8");
 const css = readFileSync(join(distDir, "styles.css"), "utf8");
 const appJs = readFileSync(join(distDir, "app.js"), "utf8");
+const controllerJs = readFileSync(join(distDir, "preview_controller.js"), "utf8");
 
 test("preview zoom bar is a floating toolbar inside the preview stage", () => {
   const stage = html.match(/<div class="preview-stage" id="preview-stage">([\s\S]*?)<\/div>\s*<\/section>/);
@@ -37,7 +38,7 @@ test("preview image fills the explicitly sized page box without distortion", () 
   assert.match(css, /user-select:\s*none/);
 });
 
-test("app.js wires pure zoom layout, high-res bucket caching, wheel and hand pan", () => {
+test("app.js wires pure zoom layout, wheel and hand pan; controller owns high-res caching", () => {
   const importMatch = appJs.match(/from "\.\/preview_view\.js"/);
   assert.ok(importMatch, "app.js must import preview_view.js");
   for (const fn of [
@@ -57,7 +58,11 @@ test("app.js wires pure zoom layout, high-res bucket caching, wheel and hand pan
   assert.match(appJs, /pageWidthPt/);
   assert.match(appJs, /pageHeightPt/);
   assert.match(appJs, /ResizeObserver|window\.addEventListener\("resize"/);
-  assert.match(appJs, /setTimeout\([\s\S]*?,\s*180\)/);
+  assert.match(appJs, /from "\.\/preview_controller\.js"/);
+  assert.match(controllerJs, /previewResolutionBucket\(/);
+  assert.match(controllerJs, /\}\s*,\s*180\)/);
+  assert.match(controllerJs, /render_page_preview/);
+  assert.match(controllerJs, /render_cleaned_pages_preview/);
   assert.match(appJs, /event\.shiftKey/);
   assert.match(appJs, /passive:\s*false/);
   assert.match(appJs, /event\.key === " "|e\.key === " "/);

@@ -12,10 +12,9 @@ import { fileURLToPath } from "node:url";
 
 const distDir = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
 const appJs = readFileSync(join(distDir, "app.js"), "utf8");
-const backendRs = readFileSync(
-  join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri", "src", "main.rs"),
-  "utf8"
-);
+const tauriSrcDir = join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri", "src");
+const backendRs = readFileSync(join(tauriSrcDir, "main.rs"), "utf8");
+const previewRs = readFileSync(join(tauriSrcDir, "preview.rs"), "utf8");
 
 test("app.js debounces speculative scheduling by 300ms", () => {
   assert.match(appJs, /function scheduleSpeculativeJob\(\)/);
@@ -46,7 +45,8 @@ test("backend wires Tauri state, join on run, cache-backed After preview, and ca
   assert.match(backendRs, /fn cancel_speculative_job\(/);
   assert.match(backendRs, /fn cancel_speculative_job_all\(/);
   assert.match(backendRs, /speculative\.take_or_join\(&key\)/);
-  assert.match(backendRs, /manager\.render_cached_preview\(/);
+  assert.match(previewRs, /manager\.render_cached_preview\(/);
+  assert.match(backendRs, /preview::render_cleaned_pages_preview_impl\(/);
   for (const command of [
     "schedule_speculative_job,",
     "get_speculative_status,",

@@ -6,7 +6,7 @@ pdfukei の GUI メンテナとして、Before/After プレビューの取得・
 ## 優先度
 - 順位: 大局的コードレビュー・保守性改善ラウンド 5 番目（PBI-01 後、GUI バックエンドのモジュール分割土台）
 - RICE スコア: 1.95（Reach=6 / Impact=2.0 / Confidence=0.65 / Effort=4.0）
-- 根拠: プレビューは Before/After の分岐、複数ページカード、高解像度、キャッシュ、競合制御が同じ巨大モジュールに集中している。ワークフロー単位で切り出せば、レンダリングやキャッシュの回帰を直接テストできる。台帳は [2026-12-21-00-backlog-holistic-maintainability.md](2026-12-21-00-backlog-holistic-maintainability.md)。
+- 根拠: プレビューは Before/After の分岐、複数ページカード、高解像度、キャッシュ、競合制御が同じ巨大モジュールに集中している。ワークフロー単位で切り出せば、レンダリングやキャッシュの回帰を直接テストできる。台帳は [2026-12-21-00-backlog-holistic-maintainability.md](../2026-12-21-00-backlog-holistic-maintainability.md)。
 
 ## ビジネス価値
 - プレビューのキャッシュキー・古い応答破棄・高解像度差し替え・エラーフォールバックを、DOM や Tauri ランタイムなしで直接テストできる
@@ -115,9 +115,15 @@ grep -RIn "readFileSync.*app.js\|readFileSync.*main.rs" gui/tests/
 - **投機キャッシュ**: `render_cleaned_pages_preview_impl` のキャッシュ参照・途中合流・エラー時の扱いを変えない
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] Tauri のプレビュー処理が `main.rs` から分離され、ランタイムなしでテストできる
-- [ ] フロントのプレビュー制御が import 可能なモジュールに抽出され、古い応答破棄・高解像度・キャッシュの挙動テストがパスする
-- [ ] ソース文字列依存のプレビュー配線テストが必要最小限の DOM/CSS 契約テストへ整理されている
-- [ ] コードレビュー・リファクタリング完了（グリーン後）
-- [ ] `RUSTC_WRAPPER="" make ci` と `make e2e-app` が全緑である
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] Tauri のプレビュー処理が `main.rs` から分離され、ランタイムなしでテストできる
+- [x] フロントのプレビュー制御が import 可能なモジュールに抽出され、古い応答破棄・高解像度・キャッシュの挙動テストがパスする
+- [x] ソース文字列依存のプレビュー配線テストが必要最小限の DOM/CSS 契約テストへ整理されている
+- [x] コードレビュー・リファクタリング完了（グリーン後）
+- [x] `RUSTC_WRAPPER="" make ci` と `make e2e-app` が全緑である（698 tests passed / JS 148 tests / GUI E2E passed）
+
+## 実装結果（2026-12-21）
+- `gui/src-tauri/src/preview.rs` を新設し、`PreviewResponse`・`preview_response_from_rendered`・`render_page_preview_impl`・`render_cleaned_pages_preview_impl`・`render_cleaned_page_preview_impl` を移動した。Tauri コマンドは `main.rs` の薄い `spawn_blocking` ラッパーだけにし、コマンド名・引数・DTO の camelCase・投機キャッシュ参照・エラー文言を維持した。
+- `gui/dist/preview_controller.js` を新設し、Before/After の取得・キャッシュキー（ページ別クリーン署名含む）・リクエスト世代管理・180ms 高解像度デバウンス・キャッシュ再利用・失敗時フォールバックを DOM 非依存のコントローラへ抽出した。`app.js` はコントローラ初期化と DOM 描画コールバック（`showPreviewResponse` / `showAfterSpreadResponse` / 高解像度適用）へ委譲する。
+- `gui/tests/preview_controller.test.mjs` に 9 件の挙動テスト（キャッシュヒット/ミス、古い応答破棄、After のページ別キャッシュ・部分ミス、キャッシュキー、180ms デバウンスと高解像度キャッシュ、取得失敗）を追加し、`preview_zoom_dom` / `after_spread_preview` / `speculative` のソース文字列検査を抽出先モジュール参照へ更新した。
+- Rust テストに Tauri ランタイムなしの `render_page_preview_impl` / `render_cleaned_page_preview_impl` のページ検証・エラー伝播テストを追加した。

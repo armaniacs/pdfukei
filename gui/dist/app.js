@@ -95,6 +95,7 @@ import {
   shiftWheelHorizontalDelta,
   stepPreviewZoom,
 } from "./preview_view.js";
+import { createPreviewController } from "./preview_controller.js";
 
 const tauri = window.__TAURI__;
 const invoke = tauri?.core?.invoke;
@@ -349,11 +350,48 @@ const staticOcrModelOptions = Array.from(el.optOcrModel?.options ?? [], (o) => [
 
 let reinspectTimer = null;
 let speculativeTimer = null;
-let previewHighResTimer = null;
 let previewStageObserver = null;
 let previewPanState = null;
 let previewPanMoved = false;
-let previewRequestSeq = 0;
+
+const previewController = createPreviewController({
+  state,
+  invoke,
+  callbacks: {
+    onPreviewRequestStarted: () => {
+      if (el.previewEmpty) el.previewEmpty.hidden = true;
+    },
+    onBeforeRender: (res, item, pageInfo) => {
+      showPreviewResponse(res, item, pageInfo, { resetScroll: true });
+      finishPreviewPan();
+    },
+    onAfterRender: (responses, slotSpec, item, pageInfo) => {
+      showAfterSpreadResponse(responses, slotSpec, item, pageInfo, { resetScroll: true });
+      finishPreviewPan();
+    },
+    onLoading: () => {
+      attachCleanOverlaysToTarget(el.previewCanvasWrap);
+      el.previewCanvasWrap.hidden = true;
+      el.previewLoading.hidden = false;
+      updateCleanBoxOverlay(null, null);
+      updatePreviewZoomControls();
+    },
+    onLoadingError: () => {
+      el.previewLoading.hidden = true;
+      el.previewEmpty.hidden = false;
+      updateCleanBoxOverlay(null, null);
+      updatePreviewZoomControls();
+    },
+    onLog: (message, level) => appendLog(message, level),
+    onHighResBefore: (res, baseKey, bucket) => {
+      applyHighResPreview(res, baseKey, bucket);
+    },
+    onHighResAfter: (responses, baseKey, bucket) => {
+      applyAfterHighResResponses(responses, baseKey, bucket);
+    },
+    isPreviewVisible: () => Boolean(el.previewCanvasWrap && !el.previewCanvasWrap.hidden),
+  },
+});
 
 function cancelSpeculativeJob(path = state.selectedPath) {
   if (!invoke || !path) return;
@@ -672,9 +710,7 @@ function removeFile(path) {
   cancelSpeculativeJob(path);
   state.queue = state.queue.filter((item) => item.path !== path);
   state.cleanControls = removeFileCleanState(state.cleanControls, path);
-  for (const key of [...state.previewCache.keys()]) {
-    if (key.startsWith(`${path}::`)) state.previewCache.delete(key);
-  }
+  previewController.removePathFromCache(path);
   for (const key of Object.keys(state.selectedOutputPages)) {
     if (key.startsWith(`${path}::`)) delete state.selectedOutputPages[key];
   }
@@ -695,12 +731,7 @@ function removeFile(path) {
 }
 
 function clearPreview() {
-  ++previewRequestSeq;
-  clearPreviewHighResTimer();
-  state.previewBaseKey = null;
-  state.previewContext = null;
-  state.previewAfterState = null;
-  state.previewPageSize = { widthPt: 0, heightPt: 0, hasPhysicalSize: false };
+  previewController.resetPreviewState();
   finishPreviewPan();
   attachCleanOverlaysToTarget(el.previewCanvasWrap);
   if (el.afterSpreadWrap) {
@@ -809,9 +840,7 @@ function updatePreviewControls() {
     el.verdictBanner.hidden = true;
     el.previewCanvasWrap.hidden = true;
     el.previewEmpty.hidden = false;
-    clearPreviewHighResTimer();
-    state.previewBaseKey = null;
-    state.previewContext = null;
+    previewController.cancelPendingPreview();
     finishPreviewPan();
     updatePreviewZoomControls();
     updateTextBadge(null, 0);
@@ -1284,14 +1313,7 @@ function updateCleanPageControls(item, pageInfo) {
 }
 
 function cleanPreviewSignatureForPage(item, outputPageNumber) {
-  const payload = toCleanBackendPayload(state.cleanControls, item.path);
-  return JSON.stringify({
-    options: state.options,
-    overrides: item.overrides,
-    rotatePages: payload.rotatePages,
-    pageOverride: payload.pageOverrides[String(outputPageNumber)] ?? null,
-    outputPageNumber,
-  });
+  return previewController.cleanPreviewSignature(item, outputPageNumber);
 }
 
 function cleanPreviewSignature(item, outputPageNumber) {
@@ -1299,17 +1321,10 @@ function cleanPreviewSignature(item, outputPageNumber) {
 }
 
 function afterSlotBaseKey(item, inputPageNumber, outputPageNumber) {
-  return `${item.path}::${inputPageNumber}::after::${outputPageNumber}::${cleanPreviewSignatureForPage(item, outputPageNumber)}`;
+  return previewController.afterSlotBaseKey(item, inputPageNumber, outputPageNumber);
 }
 
 const PREVIEW_FIT_PADDING = 24;
-
-function clearPreviewHighResTimer() {
-  if (previewHighResTimer !== null) {
-    clearTimeout(previewHighResTimer);
-    previewHighResTimer = null;
-  }
-}
 
 function updatePreviewZoomControls() {
   const z = state.previewZoom;
@@ -1336,7 +1351,7 @@ function applyPreviewZoomState(nextState) {
   state.previewZoom = { ...state.previewZoom, ...nextState };
   applyPreviewLayout({ preserveCenter: true });
   updatePreviewZoomControls();
-  schedulePreviewHighRes();
+  previewController.schedulePreviewHighRes();
 }
 
 function handlePreviewStageResize() {
@@ -1648,259 +1663,8 @@ function applyAfterHighResResponses(responses, baseKey, bucket) {
   return changed;
 }
 
-function schedulePreviewHighRes() {
-  clearPreviewHighResTimer();
-  if (!invoke || !state.previewBaseKey || el.previewCanvasWrap.hidden) return;
-  const z = state.previewZoom;
-  if (z.mode !== "manual") return;
-  const baseKey = state.previewBaseKey;
-  const ctx = state.previewContext;
-  if (!ctx) return;
-
-  if (ctx.effectiveMode === "after" && state.previewAfterState) {
-    const dpr = window.devicePixelRatio || 1;
-    const bucketGroups = new Map();
-    for (const slot of state.previewAfterState.slots) {
-      const needed = previewResolutionBucket({
-        pageWidthPt: slot.pageSize.widthPt,
-        zoomPercent: z.percent,
-        mode: z.mode,
-        devicePixelRatio: dpr,
-      });
-      if (needed <= slot.bucket) continue;
-      if (!bucketGroups.has(needed)) bucketGroups.set(needed, []);
-      bucketGroups.get(needed).push(slot);
-    }
-    if (bucketGroups.size === 0) return;
-
-    previewHighResTimer = setTimeout(async () => {
-      previewHighResTimer = null;
-      if (!invoke || state.previewBaseKey !== baseKey || el.previewCanvasWrap.hidden) return;
-      for (const [needed, slots] of bucketGroups.entries()) {
-        const ready = [];
-        const missing = [];
-        for (const slot of slots) {
-          const bucketKey = `${slot.baseKey}::w${needed}`;
-          if (state.previewCache.has(bucketKey)) {
-            ready.push(state.previewCache.get(bucketKey));
-          } else {
-            missing.push(slot);
-          }
-        }
-        if (ready.length > 0) applyAfterHighResResponses(ready, baseKey, needed);
-        if (missing.length === 0) continue;
-        try {
-          const fetched = await invoke("render_cleaned_pages_preview", {
-            path: ctx.path,
-            outputPageNumbers: missing.map((s) => s.outputPageNumber),
-            options: ctx.options,
-            pageOverrides: ctx.pageOverrides,
-            cleanOverrides: ctx.cleanOverrides,
-            maxWidth: needed,
-          });
-          missing.forEach((slot, idx) => {
-            if (fetched[idx]) state.previewCache.set(`${slot.baseKey}::w${needed}`, fetched[idx]);
-          });
-          applyAfterHighResResponses(fetched, baseKey, needed);
-        } catch (err) {
-          appendLog(`[プレビュー高解像度化失敗] ${ctx.path}: ${err}`, "error");
-        }
-      }
-    }, 180);
-    return;
-  }
-
-  const needed = previewResolutionBucket({
-    pageWidthPt: state.previewPageSize.widthPt,
-    zoomPercent: z.percent,
-    mode: z.mode,
-    devicePixelRatio: window.devicePixelRatio || 1,
-  });
-  if (needed <= state.previewRenderBucket) return;
-
-  previewHighResTimer = setTimeout(async () => {
-    previewHighResTimer = null;
-    if (!invoke || state.previewBaseKey !== baseKey || el.previewCanvasWrap.hidden) return;
-    const bucketKey = `${baseKey}::w${needed}`;
-    if (state.previewCache.has(bucketKey)) {
-      applyHighResPreview(state.previewCache.get(bucketKey), baseKey, needed);
-      return;
-    }
-    try {
-      const res = await invoke("render_page_preview", {
-        path: ctx.path,
-        pageNumber: ctx.pageNumber,
-        maxWidth: needed,
-      });
-      state.previewCache.set(bucketKey, res);
-      applyHighResPreview(res, baseKey, needed);
-    } catch (err) {
-      appendLog(`[プレビュー高解像度化失敗] ${ctx.path}: ${err}`, "error");
-    }
-  }, 180);
-}
-
 async function loadCurrentPagePreview() {
-  const item = state.queue.find((q) => q.path === state.selectedPath);
-  if (!item || !item.inspection || !invoke) return;
-
-  const filtered = getFilteredPages(item.inspection, state.filter);
-  const pageInfo = filtered.find((p) => p.pageNumber === state.currentPage);
-  if (!pageInfo) return;
-
-  const requestSeq = ++previewRequestSeq;
-  clearPreviewHighResTimer();
-  const outputPages = outputPagesForInputPage(item.inspection, pageInfo.pageNumber);
-  const slotSpec = afterPreviewSlots(pageInfo, outputPages, state.options, {
-    effectiveRtl: getEffectiveRtl(item, state.options.directionMode),
-  });
-  const modeAtRequest = state.previewMode;
-  const effectiveMode =
-    modeAtRequest === "after" && slotSpec.slots.length > 0 ? "after" : "before";
-  const initialBucket = DEFAULT_PREVIEW_RENDER_WIDTH;
-  const requestContext = {
-    path: item.path,
-    pageNumber: pageInfo.pageNumber,
-    effectiveMode,
-    options: structuredClone(state.options),
-    pageOverrides: { ...item.overrides },
-    cleanOverrides: toCleanBackendPayload(state.cleanControls, item.path),
-  };
-  el.previewEmpty.hidden = true;
-
-  if (effectiveMode === "after") {
-    const slotKeys = slotSpec.slots.map((slot) =>
-      afterSlotBaseKey(item, pageInfo.pageNumber, slot.outputPageNumber)
-    );
-    const baseKey = `${item.path}::${pageInfo.pageNumber}::after::${slotSpec.layout}::${slotKeys.join("|")}`;
-    requestContext.baseKey = baseKey;
-    const responses = new Array(slotSpec.slots.length);
-    const missing = [];
-    slotSpec.slots.forEach((slot, idx) => {
-      const ck = `${slotKeys[idx]}::w${initialBucket}`;
-      if (state.previewCache.has(ck)) {
-        responses[idx] = state.previewCache.get(ck);
-      } else {
-        missing.push({ idx, slot, cacheKey: ck });
-      }
-    });
-
-    if (missing.length === 0) {
-      state.previewBaseKey = baseKey;
-      state.previewContext = requestContext;
-      state.previewRenderBucket = initialBucket;
-      showAfterSpreadResponse(responses, slotSpec, item, pageInfo, { resetScroll: true });
-      finishPreviewPan();
-      schedulePreviewHighRes();
-      return;
-    }
-
-    state.previewBaseKey = null;
-    state.previewContext = null;
-    state.previewAfterState = null;
-    attachCleanOverlaysToTarget(el.previewCanvasWrap);
-    el.previewCanvasWrap.hidden = true;
-    el.previewLoading.hidden = false;
-    updateCleanBoxOverlay(null, null);
-    updatePreviewZoomControls();
-
-    const requestedPath = item.path;
-    const requestedPage = pageInfo.pageNumber;
-    try {
-      const fetched = await invoke("render_cleaned_pages_preview", {
-        path: requestContext.path,
-        outputPageNumbers: missing.map((m) => m.slot.outputPageNumber),
-        options: requestContext.options,
-        pageOverrides: requestContext.pageOverrides,
-        cleanOverrides: requestContext.cleanOverrides,
-        maxWidth: initialBucket,
-      });
-      missing.forEach((m, i) => {
-        if (fetched[i]) {
-          state.previewCache.set(m.cacheKey, fetched[i]);
-          responses[m.idx] = fetched[i];
-        }
-      });
-      if (
-        requestSeq === previewRequestSeq &&
-        state.selectedPath === requestedPath &&
-        state.currentPage === requestedPage &&
-        state.previewMode === modeAtRequest
-      ) {
-        state.previewBaseKey = baseKey;
-        state.previewContext = requestContext;
-        state.previewRenderBucket = initialBucket;
-        showAfterSpreadResponse(responses, slotSpec, item, pageInfo, { resetScroll: true });
-        finishPreviewPan();
-        schedulePreviewHighRes();
-      }
-    } catch (err) {
-      if (requestSeq === previewRequestSeq && state.selectedPath === requestedPath) {
-        el.previewLoading.hidden = true;
-        el.previewEmpty.hidden = false;
-        updateCleanBoxOverlay(null, null);
-        updatePreviewZoomControls();
-      }
-      appendLog(`[プレビュー失敗] ${item.name} P.${requestedPage}: ${err}`, "error");
-    }
-    return;
-  }
-
-  const baseKey = `${item.path}::${pageInfo.pageNumber}::before`;
-  const cacheKey = `${baseKey}::w${initialBucket}`;
-  requestContext.baseKey = baseKey;
-
-  if (state.previewCache.has(cacheKey)) {
-    state.previewBaseKey = baseKey;
-    state.previewContext = requestContext;
-    state.previewRenderBucket = initialBucket;
-    showPreviewResponse(state.previewCache.get(cacheKey), item, pageInfo, { resetScroll: true });
-    finishPreviewPan();
-    schedulePreviewHighRes();
-    return;
-  }
-
-  state.previewBaseKey = null;
-  state.previewContext = null;
-  state.previewAfterState = null;
-  attachCleanOverlaysToTarget(el.previewCanvasWrap);
-  el.previewCanvasWrap.hidden = true;
-  el.previewLoading.hidden = false;
-  updateCleanBoxOverlay(null, null);
-  updatePreviewZoomControls();
-
-  const requestedPath = item.path;
-  const requestedPage = pageInfo.pageNumber;
-
-  try {
-    const res = await invoke("render_page_preview", {
-      path: requestContext.path,
-      pageNumber: requestContext.pageNumber,
-      maxWidth: initialBucket,
-    });
-    state.previewCache.set(cacheKey, res);
-    if (
-      requestSeq === previewRequestSeq &&
-      state.selectedPath === requestedPath &&
-      state.currentPage === requestedPage &&
-      state.previewMode === modeAtRequest
-    ) {
-      state.previewBaseKey = baseKey;
-      state.previewContext = requestContext;
-      state.previewRenderBucket = initialBucket;
-      showPreviewResponse(res, item, pageInfo, { resetScroll: true });
-      finishPreviewPan();
-      schedulePreviewHighRes();
-    }
-  } catch (err) {
-    if (requestSeq === previewRequestSeq && state.selectedPath === requestedPath) {
-      el.previewLoading.hidden = true;
-      el.previewEmpty.hidden = false;
-      updateCleanBoxOverlay(null, null);
-      updatePreviewZoomControls();
-    }
-    appendLog(`[プレビュー失敗] ${item.name} P.${requestedPage}: ${err}`, "error");
-  }
+  await previewController.loadCurrentPagePreview();
 }
 
 function scheduleReinspect() {
@@ -2299,7 +2063,7 @@ function wireEvents() {
     cancelAllSpeculativeJobs();
     state.queue = [];
     state.selectedPath = null;
-    state.previewCache.clear();
+    previewController.clearCache();
     state.cleanControls = createCleanState();
     state.dewarpEstimates.clear();
     renderQueue();

@@ -6,8 +6,6 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use pdfukei::PdfukeiError;
 use pdfukei::ai::openai_compat::{
     AiCommLogger, AiNetworkEvent, CommLogTarget, NetworkReporter, default_comm_log_dir,
@@ -33,7 +31,6 @@ use pdfukei::pipeline::{
 };
 use pdfukei::preview::{
     InspectResponseDto, estimate_cleaned_page_dewarp, inspect_pdf_file_with_text_layer,
-    render_page_preview_png,
 };
 use pdfukei::speculative::{
     ScheduleOutcome, SpeculativeKey, SpeculativeManager, SpeculativeResult, SpeculativeStatus,
@@ -43,6 +40,8 @@ use pdfukei::splitter::{SplitOptions, split_pdf_bytes};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_opener::OpenerExt;
+
+mod preview;
 
 /// Fixed destination for issue reports. The frontend cannot override this:
 /// `open_issue_report` only accepts a body and always uses this base URL.
@@ -718,17 +717,6 @@ impl GuiSplitOptions {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct PreviewResponse {
-    page_number: usize,
-    width: u32,
-    height: u32,
-    page_width_pt: f64,
-    page_height_pt: f64,
-    data_url: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 struct ProgressEvent {
     file_index: usize,
     total_files: usize,
@@ -897,21 +885,10 @@ async fn render_page_preview(
     path: String,
     page_number: usize,
     max_width: Option<f32>,
-) -> Result<PreviewResponse, String> {
+) -> Result<preview::PreviewResponse, String> {
     let target_w = max_width.unwrap_or(960.0);
     tauri::async_runtime::spawn_blocking(move || {
-        let p = PathBuf::from(&path);
-        let rendered =
-            render_page_preview_png(&p, page_number, target_w).map_err(|e| format!("{e:#}"))?;
-        let b64 = BASE64.encode(&rendered.png_bytes);
-        Ok(PreviewResponse {
-            page_number,
-            width: rendered.width,
-            height: rendered.height,
-            page_width_pt: rendered.width_pt,
-            page_height_pt: rendered.height_pt,
-            data_url: format!("data:image/png;base64,{b64}"),
-        })
+        preview::render_page_preview_impl(Path::new(&path), page_number, target_w)
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))?
@@ -1049,67 +1026,6 @@ fn cancel_speculative_job_all(speculative: State<'_, SpeculativeState>) {
     speculative.manager.cancel_all_and_clear();
 }
 
-fn render_cleaned_pages_preview_impl(
-    manager: &SpeculativeManager,
-    path: &Path,
-    output_page_numbers: &[usize],
-    options: GuiSplitOptions,
-    page_overrides: Option<BTreeMap<usize, String>>,
-    clean_overrides: Option<GuiCleanFileOverrides>,
-    max_width: f32,
-) -> Result<Vec<PreviewResponse>, String> {
-    if output_page_numbers.is_empty() {
-        return Ok(Vec::new());
-    }
-    let overrides = parse_page_overrides(page_overrides)?;
-    let mut core_opts = options.to_core(overrides)?;
-    if let Some(clean_overrides) = clean_overrides {
-        clean_overrides.apply_to(&mut core_opts.clean)?;
-    }
-    let key = SpeculativeKey::new(path, &core_opts, None).ok();
-    let mut slots: Vec<Option<PreviewResponse>> = vec![None; output_page_numbers.len()];
-    let mut missing: Vec<(usize, usize)> = Vec::new();
-    for (pos, &output_page_number) in output_page_numbers.iter().enumerate() {
-        if let Some(ref k) = key
-            && let Some(cached) = manager.render_cached_preview(k, output_page_number, max_width)
-        {
-            let rendered = cached.map_err(|e| format!("{:#}", format_gui_error(e)))?;
-            slots[pos] = Some(preview_response_from_rendered(output_page_number, rendered));
-        } else {
-            missing.push((pos, output_page_number));
-        }
-    }
-    if !missing.is_empty() {
-        let missing_nums: Vec<usize> = missing.iter().map(|&(_, num)| num).collect();
-        let rendered_list = pdfukei::preview::render_cleaned_pages_preview_png(
-            path,
-            &missing_nums,
-            &core_opts,
-            max_width,
-        )
-        .map_err(|e| format!("{:#}", format_gui_error(e)))?;
-        for ((pos, output_page_number), rendered) in missing.into_iter().zip(rendered_list) {
-            slots[pos] = Some(preview_response_from_rendered(output_page_number, rendered));
-        }
-    }
-    Ok(slots.into_iter().flatten().collect())
-}
-
-fn preview_response_from_rendered(
-    output_page_number: usize,
-    rendered: pdfukei::preview::RenderedPreview,
-) -> PreviewResponse {
-    let b64 = BASE64.encode(&rendered.png_bytes);
-    PreviewResponse {
-        page_number: output_page_number,
-        width: rendered.width,
-        height: rendered.height,
-        page_width_pt: rendered.width_pt,
-        page_height_pt: rendered.height_pt,
-        data_url: format!("data:image/png;base64,{b64}"),
-    }
-}
-
 #[tauri::command]
 async fn render_cleaned_page_preview(
     speculative: State<'_, SpeculativeState>,
@@ -1119,23 +1035,19 @@ async fn render_cleaned_page_preview(
     page_overrides: Option<BTreeMap<usize, String>>,
     clean_overrides: Option<GuiCleanFileOverrides>,
     max_width: Option<f32>,
-) -> Result<PreviewResponse, String> {
+) -> Result<preview::PreviewResponse, String> {
     let target_w = max_width.unwrap_or(960.0);
     let manager = Arc::clone(&speculative.manager);
     tauri::async_runtime::spawn_blocking(move || {
-        let p = PathBuf::from(&path);
-        let mut responses = render_cleaned_pages_preview_impl(
+        preview::render_cleaned_page_preview_impl(
             &manager,
-            &p,
-            &[output_page_number],
+            Path::new(&path),
+            output_page_number,
             options,
             page_overrides,
             clean_overrides,
             target_w,
-        )?;
-        responses
-            .pop()
-            .ok_or_else(|| "Preview rendering returned no page".to_string())
+        )
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))?
@@ -1150,14 +1062,13 @@ async fn render_cleaned_pages_preview(
     page_overrides: Option<BTreeMap<usize, String>>,
     clean_overrides: Option<GuiCleanFileOverrides>,
     max_width: Option<f32>,
-) -> Result<Vec<PreviewResponse>, String> {
+) -> Result<Vec<preview::PreviewResponse>, String> {
     let target_w = max_width.unwrap_or(960.0);
     let manager = Arc::clone(&speculative.manager);
     tauri::async_runtime::spawn_blocking(move || {
-        let p = PathBuf::from(&path);
-        render_cleaned_pages_preview_impl(
+        preview::render_cleaned_pages_preview_impl(
             &manager,
-            &p,
+            Path::new(&path),
             &output_page_numbers,
             options,
             page_overrides,
@@ -3451,7 +3362,7 @@ mod tests {
 
     #[test]
     fn preview_response_serializes_page_dimensions_in_camel_case() {
-        let response = PreviewResponse {
+        let response = preview::PreviewResponse {
             page_number: 1,
             width: 960,
             height: 1280,
@@ -4039,7 +3950,7 @@ mod tests {
         };
 
         assert!(
-            render_cleaned_pages_preview_impl(
+            preview::render_cleaned_pages_preview_impl(
                 &manager,
                 &input,
                 &[],
@@ -4052,7 +3963,7 @@ mod tests {
             .is_empty()
         );
 
-        let forward = render_cleaned_pages_preview_impl(
+        let forward = preview::render_cleaned_pages_preview_impl(
             &manager,
             &input,
             &[1, 2],
@@ -4068,7 +3979,7 @@ mod tests {
         assert!(forward[0].data_url.starts_with("data:image/png;base64,"));
         assert!(forward[1].data_url.starts_with("data:image/png;base64,"));
 
-        let reverse = render_cleaned_pages_preview_impl(
+        let reverse = preview::render_cleaned_pages_preview_impl(
             &manager,
             &input,
             &[2, 1],
@@ -4098,7 +4009,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(ready, "speculative cache must become ready");
-        let cached_rev = render_cleaned_pages_preview_impl(
+        let cached_rev = preview::render_cleaned_pages_preview_impl(
             &manager,
             &input,
             &[2, 1],
@@ -4112,6 +4023,70 @@ mod tests {
         assert_eq!(cached_rev[1].page_number, 1);
         assert!(cached_rev[0].data_url.starts_with("data:image/png;base64,"));
         assert!(cached_rev[1].data_url.starts_with("data:image/png;base64,"));
+    }
+
+    #[test]
+    fn preview_services_validate_pages_and_propagate_errors_without_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("synthetic.pdf");
+        write_inspect_parity_pdf(&input, false);
+        let before = preview::render_page_preview_impl(&input, 1, 480.0).unwrap();
+        assert!(before.data_url.starts_with("data:image/png;base64,"));
+        assert!(before.page_width_pt > 0.0 && before.page_height_pt > 0.0);
+        let expected_zero = pdfukei::preview::render_page_preview_png(&input, 0, 480.0)
+            .map_err(|e| format!("{e:#}"))
+            .unwrap_err();
+        assert_eq!(
+            preview::render_page_preview_impl(&input, 0, 480.0).unwrap_err(),
+            expected_zero
+        );
+
+        let manager = SpeculativeManager::new();
+        let options = default_gui_options();
+        assert!(
+            preview::render_cleaned_pages_preview_impl(
+                &manager,
+                &input,
+                &[],
+                options.clone(),
+                None,
+                None,
+                320.0
+            )
+            .unwrap()
+            .is_empty()
+        );
+        let core_opts = options.to_core(BTreeMap::new()).unwrap();
+        let expected_single_zero = format!(
+            "{:#}",
+            format_gui_error(PdfukeiError::ZeroPageNumber {
+                flag: "output_page_number"
+            })
+        );
+        assert_eq!(
+            preview::render_cleaned_page_preview_impl(
+                &manager,
+                &input,
+                0,
+                options.clone(),
+                None,
+                None,
+                320.0
+            )
+            .unwrap_err(),
+            expected_single_zero
+        );
+        let expected_clean_99 =
+            pdfukei::preview::render_cleaned_pages_preview_png(&input, &[99], &core_opts, 320.0)
+                .map_err(|e| format!("{:#}", format_gui_error(e)))
+                .unwrap_err();
+        assert_eq!(
+            preview::render_cleaned_page_preview_impl(
+                &manager, &input, 99, options, None, None, 320.0
+            )
+            .unwrap_err(),
+            expected_clean_99
+        );
     }
 
     #[test]
