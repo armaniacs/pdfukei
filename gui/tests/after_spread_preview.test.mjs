@@ -9,6 +9,7 @@ const tauriDir = join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri"
 const html = readFileSync(join(distDir, "index.html"), "utf8");
 const css = readFileSync(join(distDir, "styles.css"), "utf8");
 const appJs = readFileSync(join(distDir, "app.js"), "utf8");
+const controllerJs = readFileSync(join(distDir, "preview_controller.js"), "utf8");
 const backendRs = readFileSync(join(tauriDir, "main.rs"), "utf8");
 
 test("After spread container and card styles exist without breaking zoom DOM contract", () => {
@@ -31,11 +32,20 @@ test("app.js wires multi-card After preview, overlay reparenting, pan guard, and
     "activeCleanBoxTargetImg",
     "cleanPreviewSignatureForPage",
     "showAfterSpreadResponse",
-    "render_cleaned_pages_preview",
   ]) {
     assert.ok(appJs.includes(symbol), `app.js must reference ${symbol}`);
   }
-  assert.match(appJs, /pageOverride:\s*payload\.pageOverrides\[String\(outputPageNumber\)\]\s*\?\?\s*null/);
+  for (const symbol of [
+    "render_cleaned_pages_preview",
+    "afterSlotBaseKeyForState",
+    "cleanPreviewSignatureForState",
+  ]) {
+    assert.ok(controllerJs.includes(symbol), `preview_controller.js must reference ${symbol}`);
+  }
+  assert.match(
+    controllerJs,
+    /pageOverride:\s*payload\.pageOverrides\[String\(outputPageNumber\)\]\s*\?\?\s*null/
+  );
   assert.match(
     appJs,
     /el\.afterSpreadWrap\?\.addEventListener\("click",[\s\S]*?previewPanMoved[\s\S]*?handTool === true \|\| state\.previewZoom\.spaceHeld === true/
