@@ -29,6 +29,7 @@ use super::plan::decide_page_for_doc;
 use super::protect::{
     FigureProtectionEstimator, FigureProtectionMap, SignalFigureProtectionEstimator,
 };
+use super::restore::DocRestorationAdapter;
 use super::{
     CleanMode, CleanOptions, CleanPageDto, CleanReport, CleanSkipReason, CleanSummaryDto,
     ColorClass, PageCleanModeOverride,
@@ -296,6 +297,12 @@ fn apply_layer2_pages(
 
     let reachable_before = crate::redact::reachable_objects(doc);
 
+    let restorer = DocRestorationAdapter::prepare(
+        clean.restore_mode,
+        clean.restore_region,
+        clean.restore_model_dir.as_deref(),
+    )?;
+
     let mut pdf_bytes = Vec::new();
     doc.save_to(&mut pdf_bytes).map_err(|e| {
         PdfukeiError::VisualRender(format!(
@@ -409,6 +416,13 @@ fn apply_layer2_pages(
             } else {
                 (0.0, None)
             };
+
+        if let Some(adapter) = &restorer {
+            let (new_rgb, new_w, new_h) = adapter.restore_rgb(&rgb, width, height)?;
+            rgb = new_rgb;
+            width = new_w;
+            height = new_h;
+        }
 
         let enhancement_active = clean.enhance_text && clean.enhance_strength > 0.0;
         let protection: Option<FigureProtectionMap> =

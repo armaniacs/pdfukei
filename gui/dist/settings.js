@@ -58,6 +58,24 @@ export const CLEAN_OPTION_FIELDS = Object.freeze([
     rowId: "enhance-strength-row",
     enabledWhen: (c) => c.enhanceText === true,
   }),
+  cleanEnumField(
+    "restoreMode",
+    "off",
+    ["off", "1x", "2x", "classical-1x", "classical-2x"],
+    "opt-clean-restore-text",
+    { cliFlag: "--restore-text" }
+  ),
+  cleanEnumField(
+    "restoreRegion",
+    "text-first",
+    ["text-first", "full-page"],
+    "opt-clean-restore-region",
+    {
+      cliFlag: "--restore-region",
+      rowId: "restore-region-row",
+      enabledWhen: (c) => c.restoreMode !== "off",
+    }
+  ),
   cleanBooleanField("protectFigures", true, "opt-clean-protect-figures", {
     cliFalseFlag: "--no-protect-figures",
     checkedUnlessFalse: true,

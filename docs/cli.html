@@ -294,6 +294,21 @@ pdfukei --top-pages 2,5 --redact-hidden booklet.pdf -o booklet_top.pdf</code></p
 <td>文字明瞭化の強さ（0.0..=1.0。0.0 は恒等、<code>--enhance-text</code> 未指定時は出力不変）</td>
 </tr>
 <tr>
+<td><code>--restore-text &lt;MODE&gt;</code></td>
+<td><code>off</code></td>
+<td>オプトインの Layer 2 文書復元（<code>doc-restoration</code> クレート利用。<code>off</code> / <code>1x</code> / <code>2x</code> / <code>classical-1x</code> / <code>classical-2x</code>。未指定時はバイト一致、<code>2x</code> は物理 <code>MediaBox</code> を維持して画素数を縦横 2 倍化）</td>
+</tr>
+<tr>
+<td><code>--restore-region &lt;REGION&gt;</code></td>
+<td><code>text-first</code></td>
+<td><code>--restore-text</code> の適用領域（<code>text-first</code>: 文字優先・図版/網掛け保護、<code>full-page</code>: 全頁一様）</td>
+</tr>
+<tr>
+<td><code>--restore-model-dir &lt;DIR&gt;</code></td>
+<td>なし</td>
+<td>公式 <code>doc-restoration</code> v0.1.0 ONNX モデルの明示ディレクトリ（<code>PDFUKEI_RESTORE_MODEL_DIR</code> を上書き、SHA-256 検証付き）</td>
+</tr>
+<tr>
 <td><code>--no-protect-figures</code></td>
 <td><code>false</code></td>
 <td>Layer 2（<code>--whiten</code> / <code>--darken-ink</code> / <code>--enhance-text</code>）の既定の写真・図版自動保護を無効化する（<code>--clean-mode mono</code> は最終 1-bit 符号化で階調が失われるため、写真混在ページは <code>auto</code> / <code>gray</code> 推奨）</td>

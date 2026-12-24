@@ -259,6 +259,18 @@ pub struct Cli {
     )]
     pub enhance_strength: f64,
 
+    /// Opt-in Layer 2 document restoration via `doc-restoration` (`off`, `1x`, `2x`, `classical-1x`, `classical-2x`)
+    #[arg(long, default_value = "off", value_name = "MODE")]
+    pub restore_text: String,
+
+    /// Region policy for `--restore-text` (`text-first` protects photos/halftones; `full-page` restores uniformly)
+    #[arg(long, default_value = "text-first", value_name = "REGION")]
+    pub restore_region: String,
+
+    /// Explicit directory holding official `doc-restoration` v0.1.0 ONNX files (overrides `PDFUKEI_RESTORE_MODEL_DIR`)
+    #[arg(long, value_name = "DIR")]
+    pub restore_model_dir: Option<PathBuf>,
+
     /// Disable automatic photo/figure protection during Layer 2 whitening, ink darkening, and text enhancement (`--enhance-text`)
     #[arg(long)]
     pub no_protect_figures: bool,
@@ -629,6 +641,9 @@ impl Cli {
         opts.clean.ink_strength = self.ink_strength;
         opts.clean.enhance_text = self.enhance_text;
         opts.clean.enhance_strength = self.enhance_strength;
+        opts.clean.restore_mode = self.restore_text.trim().parse()?;
+        opts.clean.restore_region = self.restore_region.trim().parse()?;
+        opts.clean.restore_model_dir = self.restore_model_dir.clone();
         opts.clean.protect_figures = !self.no_protect_figures;
         opts.clean.mode = self.clean_mode.into();
         opts.clean.dpi = self.clean_dpi;

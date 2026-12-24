@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **独立クレート `doc-restoration = "=0.1.1"` 統合（PBI-26、`--restore-text` / `--restore-region` / `--restore-model-dir`・GUI）**: 純 Rust 既定 feature のまま `src/clean/restoration_model_store.rs`（固定 GitHub Release `v0.1.0` URL・SHA-256 検証・4 階層解決・オフラインエラー・`ModelManifest::official()` パリティ検査）と薄いアダプタ `src/clean/restore.rs` を追加し、Layer 2 の前段で 1x/2x ONNX・古典復元を実行できるようにした。`2x` 時は元の物理 `MediaBox`（pt）を維持して画素数を縦横 2 倍化する。未指定時（`off`）は既存出力とバイト一致、モデル欠落・破損時はページ変更前にエラー停止し出力ファイルを残さない。GUI（`GuiCleanOptions` / 詳細設定）にも既定 OFF・後方互換の復元モード／領域選択と日本語エラーを追加。
+
 ## [0.9.10] - 2026-12-21
 
 ### Fixed

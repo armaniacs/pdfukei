@@ -10,6 +10,10 @@ pub(crate) mod geometry_plan;
 pub(crate) mod orientation;
 pub(crate) mod plan;
 pub mod protect;
+pub mod restoration_model_store;
+pub mod restore;
+
+pub use restore::{DocRestorationAdapter, RestoreMode, RestoreRegion};
 
 pub use border::detect_content_box;
 pub use deskew::detect_skew_deg;
@@ -22,6 +26,7 @@ pub use protect::{
 };
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::str::FromStr;
 
 use sha2::{Digest, Sha256};
@@ -237,6 +242,9 @@ pub struct CleanOptions {
     pub ink_strength: f64,
     pub enhance_text: bool,
     pub enhance_strength: f64,
+    pub restore_mode: RestoreMode,
+    pub restore_region: RestoreRegion,
+    pub restore_model_dir: Option<PathBuf>,
     pub protect_figures: bool,
     pub despeckle: bool,
     pub mode: CleanMode,
@@ -264,6 +272,9 @@ impl Default for CleanOptions {
             ink_strength: DEFAULT_INK_STRENGTH,
             enhance_text: false,
             enhance_strength: DEFAULT_ENHANCE_STRENGTH,
+            restore_mode: RestoreMode::default(),
+            restore_region: RestoreRegion::default(),
+            restore_model_dir: None,
             protect_figures: true,
             despeckle: false,
             mode: CleanMode::default(),
@@ -369,6 +380,7 @@ impl CleanOptions {
         self.whiten
             || self.darken_ink
             || (self.enhance_text && self.enhance_strength > 0.0)
+            || self.restore_mode.is_enabled()
             || self.despeckle
             || ov.is_some_and(|o| {
                 matches!(
@@ -411,6 +423,7 @@ impl CleanOptions {
         self.whiten
             || self.darken_ink
             || (self.enhance_text && self.enhance_strength > 0.0)
+            || self.restore_mode.is_enabled()
             || self.despeckle
             || self.is_dewarp_enabled()
             || self.page_overrides.values().any(|o| {
@@ -469,6 +482,9 @@ impl CleanOptions {
             ink_strength,
             enhance_text,
             enhance_strength,
+            restore_mode,
+            restore_region,
+            restore_model_dir,
             protect_figures,
             despeckle,
             mode,
@@ -497,6 +513,15 @@ impl CleanOptions {
         digest_f64(h, *whiten_strength);
         digest_f64(h, *ink_strength);
         digest_f64(h, *enhance_strength);
+        digest_str(h, restore_mode.as_str());
+        digest_str(h, restore_region.as_str());
+        match restore_model_dir {
+            Some(dir) => {
+                h.update([1]);
+                digest_str(h, &dir.to_string_lossy());
+            }
+            None => h.update([0]),
+        }
         digest_str(h, clean_mode_fingerprint_code(*mode));
         digest_f64(h, f64::from(*dpi));
         digest_f64(h, *dewarp_depth);

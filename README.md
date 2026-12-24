@@ -118,6 +118,9 @@ pdfukei [OPTIONS] <INPUT>...
 | `--ink-strength <FLOAT>` | `0.5` | `--darken-ink` の補正の強さ（範囲 `0.0..=1.0`、`0.0` は恒等、大きいほど薄い文字を黒へ寄せる） |
 | `--enhance-text` | `false` | オプトインの Layer 2 文字明瞭化（軽いぼやけ・薄い印字・低コントラスト向け。推定紙地背景で照明正規化した輝度へ多スケール非対称 USM を適用し、紙地超えの白ハローを出さずに細線・ルビの芯とエッジを改善。色相を保持し、保護マップ・彩度ゲートを共有。単独指定時は Step 2 分割結果へ適用） |
 | `--enhance-strength <FLOAT>` | `0.5` | `--enhance-text` の強さ（範囲 `0.0..=1.0`、`0.0` は恒等、`--enhance-text` 未指定時は出力不変） |
+| `--restore-text <MODE>` | `off` | オプトインの Layer 2 文書復元（`doc-restoration` クレート利用。`off` / `1x` / `2x` / `classical-1x` / `classical-2x`。未指定時は既存出力とバイト一致、`2x` は物理 `MediaBox` を維持して画素数を縦横 2 倍化） |
+| `--restore-region <REGION>` | `text-first` | `--restore-text` の適用領域（`text-first`: 文字優先・写真/濃網掛け保護 / `full-page`: 全頁一様） |
+| `--restore-model-dir <DIR>` | なし | `--restore-text 1x` / `2x` で使う公式 `doc-restoration` v0.1.0 ONNX モデルの明示ディレクトリ（`PDFUKEI_RESTORE_MODEL_DIR` を上書き、SHA-256 検証付き・欠落/破損時は出力を残さずエラー） |
 | `--no-protect-figures` | `false` | Layer 2（`--whiten` / `--darken-ink` / `--enhance-text`）の既定の写真・図版自動保護を無効化する（`--clean-mode mono` は最終 1-bit 二値化で階調が失われるため、写真混在ページは `auto` / `gray` 推奨） |
 | `--clean-mode <MODE>` | `auto` | Layer 2 出力モード（`auto`: 無彩色ページはグレースケール JPEG・カラー要素を含むページは RGB JPEG / `gray`: 全ページをグレースケール JPEG / `mono`: Sauvola 局所適応二値化＋CCITT Group 4 1bit） |
 | `--clean-dpi <DPI>` | `300` | Layer 2 ラスタライズ上限 DPI（正の有限値、範囲 `72..=600`、長辺上限 4200px で過剰拡大を抑制） |

@@ -205,4 +205,22 @@ pub enum PdfukeiError {
     /// Background speculative execution failed outside a specific processing stage.
     #[error("Speculative execution failed: {0}")]
     Speculative(String),
+
+    /// Unrecognized `--restore-text` mode string.
+    #[error(
+        "Invalid --restore-text mode '{0}' (expected off, 1x, 2x, classical-1x, or classical-2x)"
+    )]
+    InvalidRestoreMode(String),
+
+    /// Unrecognized `--restore-region` value string.
+    #[error("Invalid --restore-region '{0}' (expected text-first or full-page)")]
+    InvalidRestoreRegion(String),
+
+    /// Restoration model resolution, validation, or SHA-256 verification failed.
+    #[error("Restoration model error: {0}")]
+    RestoreModel(String),
+
+    /// On-device restoration inference failed.
+    #[error("Restoration inference failed: {0}")]
+    RestoreInference(String),
 }

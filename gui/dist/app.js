@@ -243,6 +243,9 @@ const el = {
   optCleanEnhanceStrength: document.getElementById("opt-clean-enhance-strength"),
   valCleanEnhanceStrength: document.getElementById("val-clean-enhance-strength"),
   enhanceStrengthRow: document.getElementById("enhance-strength-row"),
+  optCleanRestoreText: document.getElementById("opt-clean-restore-text"),
+  optCleanRestoreRegion: document.getElementById("opt-clean-restore-region"),
+  restoreRegionRow: document.getElementById("restore-region-row"),
   optCleanProtectFigures: document.getElementById("opt-clean-protect-figures"),
   protectFiguresRow: document.getElementById("protect-figures-row"),
   cleanAdvancedOptionsBadge: document.getElementById("clean-advanced-options-badge"),
@@ -1830,6 +1833,8 @@ function wireEvents() {
     el.optCleanDespeckle,
     el.optCleanDarkenInk,
     el.optCleanEnhanceText,
+    el.optCleanRestoreText,
+    el.optCleanRestoreRegion,
     el.optCleanProtectFigures,
     el.optCleanDewarp,
   ]) {

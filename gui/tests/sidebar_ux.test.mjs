@@ -110,6 +110,31 @@ test("clean advanced settings include enhance text checkbox, slider, and wiring"
   );
 });
 
+test("clean advanced settings include doc-restoration mode and region controls", () => {
+  const cleanMatch = html.match(
+    /<details id="clean-advanced-options" class="advanced-options">([\s\S]*?)<\/details>/
+  );
+  assert.ok(cleanMatch, "missing clean advanced settings details");
+  const inner = cleanMatch[1];
+  assert.match(inner, /id="opt-clean-restore-text"/);
+  assert.match(inner, /id="opt-clean-restore-region"/);
+  assert.match(inner, /id="restore-region-row"/);
+  assert.match(
+    appJs,
+    /optCleanRestoreText:\s*document\.getElementById\("opt-clean-restore-text"\)/
+  );
+  assert.match(
+    appJs,
+    /optCleanRestoreRegion:\s*document\.getElementById\("opt-clean-restore-region"\)/
+  );
+  const modeField = CLEAN_OPTION_FIELDS.find((field) => field.key === "restoreMode");
+  assert.equal(modeField?.default, "off");
+  assert.equal(
+    isCleanOptionsModified({ ...DEFAULT_CLEAN_OPTIONS, restoreMode: "2x" }),
+    true
+  );
+});
+
 test("styles.css defines styles for brand-link and advanced-options", () => {
   assert.match(css, /\.brand-link \{/);
   assert.match(css, /\.advanced-options \{/);

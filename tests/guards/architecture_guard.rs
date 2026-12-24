@@ -1120,3 +1120,27 @@ fn auto_dewarp_preserves_flat_page_image_xobject_sha256() {
     let img_out = out_doc.get_object(img_out_id).unwrap().as_stream().unwrap();
     assert_eq!(Sha256::digest(&img_out.content).to_vec(), expected_sha);
 }
+
+#[test]
+fn doc_restoration_is_exact_pinned_and_lockfile_has_no_native_runtime() {
+    let cargo_toml = std::fs::read_to_string(manifest_dir().join("Cargo.toml")).unwrap();
+    assert!(
+        cargo_toml.contains(r#"doc-restoration = "=0.1.1""#),
+        "doc-restoration must stay exact-pinned with default pure-Rust features"
+    );
+    assert!(
+        native_runtime_violations(&cargo_toml).is_empty(),
+        "Cargo.toml must not introduce non-optional/default native inference runtimes"
+    );
+    let cargo_lock = std::fs::read_to_string(manifest_dir().join("Cargo.lock")).unwrap();
+    for forbidden in [
+        "name = \"ort\"",
+        "name = \"ort-sys\"",
+        "name = \"onnxruntime\"",
+    ] {
+        assert!(
+            !cargo_lock.contains(forbidden),
+            "Cargo.lock must not contain native runtime crate {forbidden}"
+        );
+    }
+}

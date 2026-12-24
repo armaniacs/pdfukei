@@ -264,6 +264,23 @@
                 </div>
                 <input type="range" id="opt-clean-enhance-strength" min="0" max="1" step="0.05" value="0.5" disabled />
               </div>
+              <div class="field-row">
+                <label for="opt-clean-restore-text">文書復元（doc-restoration）</label>
+                <select id="opt-clean-restore-text" class="select-input">
+                  <option value="off">off（使用しない）</option>
+                  <option value="1x">1x（ONNX・等倍復元）</option>
+                  <option value="2x">2x（ONNX・2倍超解像）</option>
+                  <option value="classical-1x">classical-1x（古典・等倍）</option>
+                  <option value="classical-2x">classical-2x（古典・2倍）</option>
+                </select>
+              </div>
+              <div class="field-row" id="restore-region-row">
+                <label for="opt-clean-restore-region">復元の適用領域</label>
+                <select id="opt-clean-restore-region" class="select-input" disabled>
+                  <option value="text-first">text-first（文字優先・図版保護）</option>
+                  <option value="full-page">full-page（全頁一様）</option>
+                </select>
+              </div>
               <label class="checkbox-row" id="protect-figures-row" for="opt-clean-protect-figures">
                 <input type="checkbox" id="opt-clean-protect-figures" checked />
                 <span>写真・図を保護する（白地化・文字濃化・明瞭化時に写真や淡灰図を保護）</span>

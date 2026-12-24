@@ -190,6 +190,9 @@ struct GuiCleanOptions {
     ink_strength: f64,
     enhance_text: bool,
     enhance_strength: f64,
+    restore_mode: String,
+    restore_region: String,
+    restore_model_dir: Option<String>,
     protect_figures: bool,
     despeckle: bool,
     clean_mode: String,
@@ -216,6 +219,9 @@ impl Default for GuiCleanOptions {
             ink_strength: core.ink_strength,
             enhance_text: core.enhance_text,
             enhance_strength: core.enhance_strength,
+            restore_mode: core.restore_mode.as_str().to_string(),
+            restore_region: core.restore_region.as_str().to_string(),
+            restore_model_dir: None,
             protect_figures: core.protect_figures,
             despeckle: core.despeckle,
             clean_mode: core.mode.as_str().to_string(),
@@ -263,6 +269,16 @@ impl GuiCleanOptions {
         let margin_mode =
             MarginMode::from_str(self.margin_mode.trim()).map_err(format_gui_error)?;
         let mode = CleanMode::from_str(self.clean_mode.trim()).map_err(format_gui_error)?;
+        let restore_mode = pdfukei::clean::RestoreMode::from_str(self.restore_mode.trim())
+            .map_err(format_gui_error)?;
+        let restore_region = pdfukei::clean::RestoreRegion::from_str(self.restore_region.trim())
+            .map_err(format_gui_error)?;
+        let restore_model_dir = self
+            .restore_model_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from);
         let rotate_pages = parse_gui_rotate_pages(&self.rotate_pages)?;
         let page_overrides = parse_gui_page_overrides(&self.page_overrides)?;
         let clean = CleanOptions {
@@ -279,6 +295,9 @@ impl GuiCleanOptions {
             ink_strength: self.ink_strength,
             enhance_text: self.enhance_text,
             enhance_strength: self.enhance_strength,
+            restore_mode,
+            restore_region,
+            restore_model_dir,
             protect_figures: self.protect_figures,
             despeckle: self.despeckle,
             mode,
@@ -622,6 +641,25 @@ fn format_gui_error(err: PdfukeiError) -> String {
         }
         PdfukeiError::Speculative(msg) => {
             format!("バックグラウンド処理に失敗しました: {msg}")
+        }
+        PdfukeiError::InvalidRestoreMode(raw) => {
+            format!(
+                "不正な文書復元モードです: {raw}（off / 1x / 2x / classical-1x / classical-2x を指定してください）"
+            )
+        }
+        PdfukeiError::InvalidRestoreRegion(raw) => {
+            format!(
+                "不正な文書復元領域の指定です: {raw}（text-first / full-page を指定してください）"
+            )
+        }
+        PdfukeiError::RestoreModel(msg) => {
+            format!(
+                "文書復元モデルの準備に失敗しました: {}",
+                msg.replace("--restore-model-dir", "復元モデルフォルダーの指定")
+            )
+        }
+        PdfukeiError::RestoreInference(msg) => {
+            format!("文書復元処理に失敗しました: {msg}")
         }
     }
 }
