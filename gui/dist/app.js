@@ -251,6 +251,7 @@ const el = {
   optCleanSuperRes: document.getElementById("opt-clean-super-res"),
   optCleanDewarpDepth: document.getElementById("opt-clean-dewarp-depth"),
   valCleanDewarpDepth: document.getElementById("val-clean-dewarp-depth"),
+  optCleanSpeculativeBackground: document.getElementById("opt-clean-speculative-background"),
 
   cleanPageControls: document.getElementById("clean-page-controls"),
   btnCleanRotateLeft: document.getElementById("btn-clean-rotate-left"),
@@ -438,8 +439,14 @@ function cancelAllSpeculativeJobs() {
 function scheduleSpeculativeJob() {
   if (!invoke) return;
   clearTimeout(speculativeTimer);
+  if (state.options.clean?.speculativeBackground === false) {
+    cancelSpeculativeJob();
+    return;
+  }
   speculativeTimer = setTimeout(() => {
+    speculativeTimer = null;
     if (state.busy) return;
+    if (state.options.clean?.speculativeBackground === false) return;
     const item = state.queue.find((q) => q.path === state.selectedPath);
     if (!item?.inspection) return;
     invoke("schedule_speculative_job", {
@@ -454,7 +461,7 @@ function scheduleSpeculativeJob() {
         renameOverrides: {},
       }),
     }).catch(() => {});
-  }, 300);
+  }, 10000);
 }
 
 function appendLog(text, kind = "keep") {
@@ -1701,6 +1708,7 @@ async function loadCurrentPagePreview() {
 
 function scheduleReinspect() {
   clearTimeout(reinspectTimer);
+  clearTimeout(speculativeTimer);
   cancelSpeculativeJob();
   reinspectTimer = setTimeout(async () => {
     const item = state.queue.find((q) => q.path === state.selectedPath);
@@ -1837,6 +1845,18 @@ function wireEvents() {
   ]) {
     input?.addEventListener("change", onCleanOptionChange);
   }
+
+  el.optCleanSpeculativeBackground?.addEventListener("change", () => {
+    state.options.clean = readCleanOptionsFromDom();
+    applyCleanOptionsToDom();
+    persistSettings();
+    if (state.options.clean.speculativeBackground === false) {
+      clearTimeout(speculativeTimer);
+      cancelAllSpeculativeJobs();
+    } else {
+      scheduleSpeculativeJob();
+    }
+  });
 
   el.optCleanWhitenStrength?.addEventListener("input", () => {
     state.options.clean = readCleanOptionsFromDom();

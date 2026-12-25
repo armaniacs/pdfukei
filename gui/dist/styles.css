@@ -410,6 +410,13 @@ body {
   gap: 12px;
 }
 
+.option-note {
+  margin: -4px 0 8px;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
 .direction-row {
   display: flex;
   flex-direction: column;

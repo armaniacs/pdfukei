@@ -191,6 +191,7 @@ struct GuiCleanOptions {
     enhance_text: bool,
     enhance_strength: f64,
     super_res: bool,
+    super_res_model_dir: Option<PathBuf>,
     protect_figures: bool,
     despeckle: bool,
     clean_mode: String,
@@ -218,6 +219,7 @@ impl Default for GuiCleanOptions {
             enhance_text: core.enhance_text,
             enhance_strength: core.enhance_strength,
             super_res: core.super_res,
+            super_res_model_dir: core.super_res_model_dir.clone(),
             protect_figures: core.protect_figures,
             despeckle: core.despeckle,
             clean_mode: core.mode.as_str().to_string(),
@@ -288,7 +290,7 @@ impl GuiCleanOptions {
             dewarp: self.dewarp,
             dewarp_depth: self.dewarp_depth,
             super_res: self.super_res,
-            super_res_model_dir: None,
+            super_res_model_dir: self.super_res_model_dir.clone(),
             rotate_pages,
             page_overrides,
         };
@@ -797,7 +799,12 @@ fn schedule_speculative_impl(
     }
     let (core_opts, local_ocr) =
         build_speculative_inputs(options, page_overrides, clean_overrides, ocr)?;
-    if core_opts.clean.super_res {
+    if core_opts.clean.super_res
+        && !pdfukei::clean::super_res::is_local_super_res_backend_available(
+            core_opts.clean.super_res_model_dir.as_deref(),
+        )
+    {
+        // Keep speculative work strictly local: never download the super-resolution model here.
         return Ok("skipped".to_string());
     }
     let path_buf = PathBuf::from(&path);
@@ -3501,7 +3508,7 @@ mod tests {
     }
 
     #[test]
-    fn schedule_speculative_skips_when_super_res_enabled() {
+    fn schedule_speculative_skips_when_super_res_model_is_not_local() {
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("sr.pdf");
         write_inspect_parity_pdf(&input, false);
@@ -3510,6 +3517,7 @@ mod tests {
         let options = GuiSplitOptions {
             clean: GuiCleanOptions {
                 super_res: true,
+                super_res_model_dir: Some(dir.path().join("missing-super-res-model")),
                 ..GuiCleanOptions::default()
             },
             ..default_gui_options()

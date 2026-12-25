@@ -204,6 +204,9 @@
             <input type="checkbox" id="opt-clean-super-res" />
             <span>超解像で文字をくっきりさせる（2x・背景白化）</span>
           </label>
+          <p class="option-note" id="clean-super-res-note">
+            超解像処理は時間がかかります（ページ数・解像度・端末性能により完了まで時間がかかります）。
+          </p>
 
           <details id="clean-advanced-options" class="advanced-options">
             <summary class="advanced-options-summary">
@@ -284,6 +287,10 @@
                 </div>
                 <input type="range" id="opt-clean-dewarp-depth" min="0.5" max="5" step="0.1" value="2" />
               </div>
+              <label class="checkbox-row" for="opt-clean-speculative-background">
+                <input type="checkbox" id="opt-clean-speculative-background" checked />
+                <span>画像処理を投機的にバックグラウンドで実行する（設定操作の停止から約10秒後）</span>
+              </label>
             </div>
           </details>
         </section>

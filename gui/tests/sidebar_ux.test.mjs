@@ -131,6 +131,30 @@ test("scan cleanup top-level exposes super-resolution toggle outside 詳細設�
   );
 });
 
+test("scan cleanup advertises super-resolution duration and speculative background toggle", () => {
+  assert.match(
+    html,
+    /id="clean-super-res-note"[\s\S]*?超解像処理は時間がかかります/
+  );
+  const cleanMatch = html.match(
+    /<details id="clean-advanced-options" class="advanced-options">([\s\S]*?)<\/details>/
+  );
+  assert.ok(cleanMatch, "missing clean advanced settings details");
+  assert.match(cleanMatch[1], /id="opt-clean-speculative-background"/);
+  assert.match(
+    appJs,
+    /optCleanSpeculativeBackground:\s*document\.getElementById\("opt-clean-speculative-background"\)/
+  );
+  const field = CLEAN_OPTION_FIELDS.find((f) => f.key === "speculativeBackground");
+  assert.equal(field?.domId, "opt-clean-speculative-background");
+  assert.equal(field?.default, true);
+  assert.equal(field?.cliFlag, undefined);
+  assert.equal(
+    isCleanOptionsModified({ ...DEFAULT_CLEAN_OPTIONS, speculativeBackground: false }),
+    true
+  );
+});
+
 test("styles.css defines styles for brand-link and advanced-options", () => {
   assert.match(css, /\.brand-link \{/);
   assert.match(css, /\.advanced-options \{/);

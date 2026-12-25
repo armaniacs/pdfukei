@@ -153,13 +153,11 @@ fn map_load_or_infer_err(err: RestorationError) -> PdfukeiError {
 
 static CACHED_BACKEND: Mutex<Option<(PathBuf, Arc<DocRestorationBackend>)>> = Mutex::new(None);
 
-/// Resolve the official 2x model directory and return a process-cached warmed-up backend.
-pub fn resolve_cached_backend(
-    explicit_dir: Option<&Path>,
+fn resolve_cached_backend_in_ctx(
+    ctx: &SuperResStoreContext,
     progress: Option<ModelProgressFn<'_>>,
 ) -> Result<Arc<DocRestorationBackend>> {
-    let ctx = SuperResStoreContext::from_process_env(explicit_dir.map(Path::to_path_buf));
-    let resolved = resolve_super_res_model_dir_with_progress(&ctx, progress)?;
+    let resolved = resolve_super_res_model_dir_with_progress(ctx, progress)?;
     let key = std::fs::canonicalize(&resolved.dir).unwrap_or(resolved.dir.clone());
     let mut slot = CACHED_BACKEND.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((cached_key, cached)) = slot.as_ref()
@@ -170,6 +168,30 @@ pub fn resolve_cached_backend(
     let backend = Arc::new(DocRestorationBackend::load_from_dir(&resolved.dir)?);
     *slot = Some((key, Arc::clone(&backend)));
     Ok(backend)
+}
+
+/// Resolve the official 2x model directory and return a process-cached warmed-up backend.
+pub fn resolve_cached_backend(
+    explicit_dir: Option<&Path>,
+    progress: Option<ModelProgressFn<'_>>,
+) -> Result<Arc<DocRestorationBackend>> {
+    let ctx = SuperResStoreContext::from_process_env(explicit_dir.map(Path::to_path_buf));
+    resolve_cached_backend_in_ctx(&ctx, progress)
+}
+
+/// Resolve a process-cached backend from local files only; never downloads a model.
+pub fn resolve_local_cached_backend(
+    explicit_dir: Option<&Path>,
+) -> Result<Arc<DocRestorationBackend>> {
+    let mut ctx = SuperResStoreContext::from_process_env(explicit_dir.map(Path::to_path_buf));
+    ctx.allow_download = false;
+    resolve_cached_backend_in_ctx(&ctx, None)
+}
+
+/// Whether a process-cached backend can be resolved without downloading a model.
+pub fn is_local_super_res_backend_available(explicit_dir: Option<&Path>) -> bool {
+    let ctx = SuperResStoreContext::from_process_env(explicit_dir.map(Path::to_path_buf));
+    crate::clean::super_res_model_store::is_super_res_model_available_locally(&ctx)
 }
 
 #[cfg(test)]

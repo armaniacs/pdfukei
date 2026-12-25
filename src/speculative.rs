@@ -738,23 +738,50 @@ pub fn ocr_model_ready_locally(options: &OcrOptions) -> bool {
 
 /// Run the local-only speculative stage (split + cleanup + local OCR when the
 /// model already exists). Never writes files and never performs network I/O.
+///
+/// Super-resolution is included only when a local backend (explicit/bundled/cache)
+/// can be resolved without downloading; missing local models return an error.
 pub fn run_local_speculative_stage(
     raw_bytes: Vec<u8>,
     options: &SplitOptions,
     ocr_options: Option<&OcrOptions>,
     cancel: &AtomicBool,
 ) -> Result<SpeculativeResult> {
+    run_local_speculative_stage_with_backend(raw_bytes, options, ocr_options, None, cancel)
+}
+
+/// [`run_local_speculative_stage`] with an injected super-resolution backend
+/// (primarily for deterministic tests).
+pub fn run_local_speculative_stage_with_backend(
+    raw_bytes: Vec<u8>,
+    options: &SplitOptions,
+    ocr_options: Option<&OcrOptions>,
+    super_res_backend: Option<&dyn crate::clean::super_res::SuperResBackend>,
+    cancel: &AtomicBool,
+) -> Result<SpeculativeResult> {
     if cancel.load(Ordering::Relaxed) {
         return Err(PdfukeiError::CleanCancelled);
     }
-    if options.clean.super_res {
-        return Err(PdfukeiError::Speculative(
-            "Super-resolution jobs are excluded from background speculative execution".to_string(),
-        ));
-    }
+    let owned_super_res = if options.clean.super_res && super_res_backend.is_none() {
+        Some(crate::clean::super_res::resolve_local_cached_backend(
+            options.clean.super_res_model_dir.as_deref(),
+        )?)
+    } else {
+        None
+    };
+    let active_super_res = super_res_backend.or_else(|| {
+        owned_super_res
+            .as_deref()
+            .map(|b| b as &dyn crate::clean::super_res::SuperResBackend)
+    });
     let input_bytes = raw_bytes.len();
-    let (mut document, report) =
-        crate::splitter::split_pdf_bytes_with_cancel(raw_bytes, options, Some(cancel))?;
+    let (mut document, report) = crate::splitter::split_pdf_bytes_with_cancel_and_super_res(
+        raw_bytes,
+        options,
+        Some(cancel),
+        active_super_res,
+        None,
+    )?;
     let mut ocr = None;
     if let Some(ocr_opts) = ocr_options {
         if cancel.load(Ordering::Relaxed) {
@@ -815,12 +842,15 @@ mod tests {
     }
 
     #[test]
-    fn run_local_speculative_stage_skips_super_res() {
+    fn run_local_speculative_stage_rejects_missing_local_super_res_model() {
         let mut opts = SplitOptions::default();
         opts.clean.super_res = true;
+        opts.clean.super_res_model_dir = Some(PathBuf::from(
+            "/nonexistent/pdfukei-speculative-super-res-model",
+        ));
         let err = run_local_speculative_stage(Vec::new(), &opts, None, &AtomicBool::new(false))
             .unwrap_err();
-        assert!(matches!(err, PdfukeiError::Speculative(_)), "{err:?}");
+        assert!(matches!(err, PdfukeiError::SuperResModel(_)), "{err:?}");
     }
 
     #[test]

@@ -79,6 +79,8 @@ export const CLEAN_OPTION_FIELDS = Object.freeze([
     outputId: "val-clean-dewarp-depth",
     outputDecimals: 1,
   }),
+  // GUI-only preference: no CLI flag; controls background speculative image processing.
+  cleanBooleanField("speculativeBackground", true, "opt-clean-speculative-background"),
 ]);
 
 const CLEAN_OPTION_FIELD_BY_KEY = new Map(CLEAN_OPTION_FIELDS.map((field) => [field.key, field]));

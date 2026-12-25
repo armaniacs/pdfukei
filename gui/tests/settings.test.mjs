@@ -67,6 +67,7 @@ test("roundtrips custom options and outputDir", () => {
         cleanDpi: 200,
         dewarp: true,
         dewarpDepth: 3.5,
+        speculativeBackground: true,
       },
     },
     outputDir: "/Users/example/output",
@@ -206,6 +207,9 @@ test("sanitizes clean options: clamps ranges and validates enums and booleans", 
   assert.equal(sanitizeCleanOptions({ dewarpDepth: 0.1 }).dewarpDepth, 0.5);
   assert.equal(sanitizeCleanOptions({ dewarpDepth: 9 }).dewarpDepth, 5);
   assert.equal(sanitizeCleanOptions({ dewarpDepth: Number.NaN }).dewarpDepth, 2);
+  assert.equal(sanitizeCleanOptions({}).speculativeBackground, true);
+  assert.equal(sanitizeCleanOptions({ speculativeBackground: false }).speculativeBackground, false);
+  assert.equal(sanitizeCleanOptions({ speculativeBackground: "no" }).speculativeBackground, true);
 });
 
 test("migrates legacy clean JSON without dewarp fields to safe defaults", () => {
@@ -257,6 +261,7 @@ test("roundtrips clean settings through save and load", () => {
         cleanDpi: 150,
         dewarp: true,
         dewarpDepth: 1.5,
+        speculativeBackground: true,
       },
     },
     outputDir: "/tmp/clean",
@@ -365,6 +370,7 @@ test("migrates legacy clean JSON without enhanceText and enhanceStrength to safe
   assert.equal(restored.options.clean.enhanceText, false);
   assert.equal(restored.options.clean.enhanceStrength, 0.5);
   assert.equal(restored.options.clean.superRes, false);
+  assert.equal(restored.options.clean.speculativeBackground, true);
   assert.equal(restored.options.clean.protectFigures, true);
   assert.equal(sanitizeCleanOptions({ superRes: true }).superRes, true);
   assert.equal(sanitizeCleanOptions({ superRes: "yes" }).superRes, false);

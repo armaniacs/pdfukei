@@ -20,7 +20,7 @@ use crate::PdfukeiError;
 use crate::Result;
 use crate::ocr::model_store::{
     ENV_OCR_OFFLINE, ModelAsset, ModelProgressFn, PinnedStoreContext, PinnedStoreDomain,
-    PinnedStoreSpec, ResolvedPinnedModel, resolve_pinned_store,
+    PinnedStoreSpec, ResolvedPinnedModel, is_pinned_store_available_locally, resolve_pinned_store,
 };
 #[cfg(test)]
 use crate::ocr::model_store::{
@@ -121,6 +121,11 @@ pub fn resolve_super_res_model_dir_with_progress(
     progress: Option<ModelProgressFn<'_>>,
 ) -> Result<ResolvedSuperResModel> {
     resolve_pinned_store(&ctx.0, SUPER_RES_STORE_SPEC, progress)
+}
+
+/// Whether the super-resolution model already exists locally (no download).
+pub fn is_super_res_model_available_locally(ctx: &SuperResStoreContext) -> bool {
+    is_pinned_store_available_locally(&ctx.0, SUPER_RES_STORE_SPEC)
 }
 
 #[cfg(test)]
@@ -332,6 +337,18 @@ mod tests {
                 target.display()
             )
         );
+    }
+
+    #[test]
+    fn local_availability_uses_explicit_layout_without_download() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut c = ctx(tmp.path());
+        assert!(!is_super_res_model_available_locally(&c));
+
+        let explicit = tmp.path().join("explicit");
+        populate(&explicit, b"local");
+        c.explicit_dir = Some(explicit);
+        assert!(is_super_res_model_available_locally(&c));
     }
 
     #[test]

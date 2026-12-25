@@ -5,9 +5,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Contract test for PBI-07 GUI speculative execution wiring:
-// - 300ms debounce before invoking schedule_speculative_job
+// - 10s debounce before invoking schedule_speculative_job when enabled
+// - 清書詳細設定 toggle controls speculative background processing
 // - cancel_speculative_job on content-setting/page-override changes and file removal
-// - cancel_speculative_job_all on queue clear and window close
+// - cancel_speculative_job_all on queue clear, option disable, and window close
 // - output-dir/overwrite changes never cancel/trigger speculative work
 
 const distDir = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
@@ -17,15 +18,28 @@ const backendRs = readFileSync(join(tauriSrcDir, "main.rs"), "utf8");
 const previewRs = readFileSync(join(tauriSrcDir, "preview.rs"), "utf8");
 const batchRs = readFileSync(join(tauriSrcDir, "batch.rs"), "utf8");
 
-test("app.js debounces speculative scheduling by 300ms", () => {
+test("app.js debounces speculative scheduling by 10s and honors the option", () => {
   assert.match(appJs, /function scheduleSpeculativeJob\(\)/);
   const fnMatch = appJs.match(/function scheduleSpeculativeJob\(\)[\s\S]*?\n}/);
   assert.ok(fnMatch, "scheduleSpeculativeJob function must exist");
   assert.match(fnMatch[0], /setTimeout\(/);
-  assert.match(fnMatch[0], /\},\s*300\);/);
+  assert.match(fnMatch[0], /speculativeBackground === false/);
+  assert.match(fnMatch[0], /\},\s*10000\);/);
   assert.match(fnMatch[0], /invoke\("schedule_speculative_job"/);
   assert.match(fnMatch[0], /cleanOverrides:/);
   assert.match(fnMatch[0], /ocr: buildBatchOcrParams/);
+  assert.match(
+    appJs,
+    /optCleanSpeculativeBackground:\s*document\.getElementById\("opt-clean-speculative-background"\)/
+  );
+  assert.match(
+    appJs,
+    /el\.optCleanSpeculativeBackground\?\.addEventListener\("change",[\s\S]*?cancelAllSpeculativeJobs\(\)/
+  );
+  assert.match(
+    appJs,
+    /function scheduleReinspect\(\) \{[\s\S]*?clearTimeout\(speculativeTimer\)[\s\S]*?cancelSpeculativeJob\(\)/
+  );
 });
 
 test("app.js cancels speculative jobs on changes, removal, clear, and window close", () => {

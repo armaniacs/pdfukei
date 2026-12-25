@@ -8,12 +8,14 @@ use std::time::Duration;
 
 use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, Stream, dictionary};
+use pdfukei::clean::super_res::SuperResBackend;
 use pdfukei::clean::{CleanMode, CleanOptions, DewarpMesh, NormalizedRect, PageCleanOverride};
 use pdfukei::ocr::OcrOptions;
 use pdfukei::speculative::{
     SPECULATIVE_MAX_BYTES, ScheduleOutcome, SpeculativeCache, SpeculativeKey, SpeculativeManager,
     SpeculativeResult, SpeculativeStatus, compute_options_digest, empty_split_report,
-    ocr_model_ready_locally, run_local_speculative_stage, speculative_thread_count,
+    ocr_model_ready_locally, run_local_speculative_stage, run_local_speculative_stage_with_backend,
+    speculative_thread_count,
 };
 use pdfukei::splitter::{SplitOptions, split_pdf_bytes_with_cancel};
 
@@ -784,6 +786,90 @@ fn local_speculative_stage_never_writes_to_output_dir_and_skips_missing_models()
     assert_eq!(
         entries_before, entries_after,
         "no side-effect files allowed"
+    );
+}
+
+#[test]
+fn local_speculative_stage_with_injected_super_res_backend_uses_local_only() {
+    struct MockSuperRes {
+        calls: AtomicUsize,
+    }
+
+    impl SuperResBackend for MockSuperRes {
+        fn upscale_2x_rgb(
+            &self,
+            rgb: &[u8],
+            width: usize,
+            height: usize,
+            _protect_figures: bool,
+        ) -> pdfukei::Result<(Vec<u8>, usize, usize)> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            let out_w = width * 2;
+            let out_h = height * 2;
+            let mut out = vec![0u8; out_w * out_h * 3];
+            for y in 0..height {
+                for x in 0..width {
+                    let src = (y * width + x) * 3;
+                    let px = &rgb[src..src + 3];
+                    for dy in 0..2 {
+                        for dx in 0..2 {
+                            let dst = ((y * 2 + dy) * out_w + (x * 2 + dx)) * 3;
+                            out[dst..dst + 3].copy_from_slice(px);
+                        }
+                    }
+                }
+            }
+            Ok((out, out_w, out_h))
+        }
+    }
+
+    let mut opts = SplitOptions {
+        no_visual: true,
+        clean: CleanOptions {
+            super_res: true,
+            dpi: 72.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mock = MockSuperRes {
+        calls: AtomicUsize::new(0),
+    };
+    let result = run_local_speculative_stage_with_backend(
+        tiny_pdf_bytes(),
+        &opts,
+        None,
+        Some(&mock),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    assert_eq!(mock.calls.load(Ordering::Relaxed), 2);
+    assert_eq!(result.report.output_pages, 2);
+    assert!(
+        result
+            .report
+            .clean
+            .as_ref()
+            .expect("clean report")
+            .summary
+            .pages
+            .iter()
+            .all(|page| page.output_page_number <= 2)
+    );
+
+    // A local-only resolution with an explicit missing model never falls back to network.
+    opts.clean.super_res_model_dir = Some(PathBuf::from("/nonexistent/spec-sr-model"));
+    let err = run_local_speculative_stage_with_backend(
+        tiny_pdf_bytes(),
+        &opts,
+        None,
+        None,
+        &AtomicBool::new(false),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, pdfukei::PdfukeiError::SuperResModel(_)),
+        "{err:?}"
     );
 }
 
