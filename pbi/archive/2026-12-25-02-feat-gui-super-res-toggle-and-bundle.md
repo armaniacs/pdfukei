@@ -2,7 +2,7 @@
 
 > ステータス: **DONE（2026-12-25・`pdfukei` 0.10.0 向け Slice 2 / 2 完了・アーカイブ済み・依存: [Slice 1](2026-12-25-01-feat-doc-restoration-super-res-core-and-cli.md) DONE）**
 > 設計書: [2026-12-25-doc-restoration-super-res-design.md](../../docs/superpowers/specs/2026-12-25-doc-restoration-super-res-design.md)
-> 親構想 PBI: [2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md](../2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md)
+> 親構想 PBI: [2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md](2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md)
 
 ## ユーザーストーリー
 `pdfukei` デスクトップ GUI の利用者として、「スキャン清書」パネルの ON/OFF トグルひとつで 2x 超解像＋背景白化を切り替え、処理前に表示ページで仕上がりをプレビューし、追加ダウンロード待ちなしですぐに変換を実行したい、なぜなら CLI やモデル配置を意識せずに、低解像度・ぼやけたスキャンの文字をくっきり読みやすくしたいから

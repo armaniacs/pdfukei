@@ -2,7 +2,7 @@
 
 > ステータス: **DONE（2026-12-25・`pdfukei` 0.10.0 向け Slice 1 / 2 完了・アーカイブ済み）**
 > 設計書: [2026-12-25-doc-restoration-super-res-design.md](../../docs/superpowers/specs/2026-12-25-doc-restoration-super-res-design.md)
-> 親構想 PBI: [2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md](../2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md)
+> 親構想 PBI: [2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md](2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md)
 
 ## ユーザーストーリー
 低解像度・ぼやけたスキャン PDF を扱う `pdfukei` の CLI 利用者として、`--super-res` オプションひとつで文字優先の 2x 超解像と図版保護つき紙地白化を適用した PDF を得たい、なぜなら既存の古典的処理だけでは改善しきれない低解像度スキャンの文字視認性を、物理ページサイズを壊さず・既定の無劣化出力に影響を与えずに向上させたいから

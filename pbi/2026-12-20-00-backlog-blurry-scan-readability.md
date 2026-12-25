@@ -49,7 +49,7 @@
 - **完了済み**: PR #116（PBI-11）は main にマージ済み（`e690312`）。PBI-19、PBI-18、PBI-15（`f567015`）、PBI-17、PBI-16（no-go）、PBI-20（`49dcad0`、PR #118）を実施・検証し、本体 PBI を `pbi/archive/` へアーカイブした。
 - **PBI-14（比較スライダー）**: 実装は `pdfukei` 0.10.0 以降へ延期。設計・PBI は main に取り込み済み（[PBI-14](2026-12-20-14-feat-preview-compare-slider.md)）。
 - **PBI-13 / PR #117**: PBI-17 で no-go 判定済み。2026-12-20 に PR #117 をクローズ（未マージ）し、リモートブランチを削除。検討メモは [2026-12-19-12-scan-enhancement-advice-review.md](2026-12-19-12-scan-enhancement-advice-review.md) として main に保存。closed PR #117（commit `add776c`）は参照可能。
-- **研究開発**: PBI-16 の no-go を受け、学習ベース復元は独立リポジトリ [armaniacs/doc-restoration-rs](https://github.com/armaniacs/doc-restoration-rs)（PBI-21〜25・27〜33）へ移管済み。`pdfukei` 側の統合 [PBI-26](2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md) は `pdfukei` 0.10.0 以降で実施する（0.9.9 では未導入）。
+- **研究開発**: PBI-16 の no-go を受け、学習ベース復元は独立リポジトリ [armaniacs/doc-restoration-rs](https://github.com/armaniacs/doc-restoration-rs)（PBI-21〜25・27〜33）へ移管済み。`pdfukei` 側の統合 [PBI-26](archive/2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md) は `pdfukei` 0.10.0 以降で実施する（0.9.9 では未導入）。
 
 ## 依存マップとファイル所有権
 
@@ -86,7 +86,7 @@
 - Real-ESRGAN・SwinIR は DIV2K の学術研究目的限定など学習データ権利が不通過、DocDiff は学習データの商用/再配布ライセンス未明示、DE-GAN は重みが学術研究専用のため失格。NAFNet は学習データ（SIDD MIT / GoPro・REDS CC BY 4.0）は明確だが、上流事前学習重みのライセンスが未明示（公式 issue #194 未回答）でライセンスゲート不通過。
 - 参考として公開変換 NAFNet width32 ONNX をリポジトリ外で `tract-onnx 0.23.11` + `--release` 実測: 約 0.30 秒/256×256 タイル、A4 150 DPI 換算で概算 10.5 秒/頁（単一ストリーム、重なり・前後処理別）となり、2〜3 秒/頁の速度ゲートも超過した。
 - Phase 1 通過候補が 0 件のため Phase 2 精度評価は N/A（未実施）。製品コード・CLI/GUI・モデル追加なし。再開条件は結果メモ参照。
-- PBI-16 の no-go を受け、独立 Rust ライブラリ公開と `pdfukei` 統合を主成果とする研究開発ラウンドを新設し、研究開発計画・PBI-21〜25・任意 PBI-27・研究ラウンド台帳を独立リポジトリ [armaniacs/doc-restoration-rs](https://github.com/armaniacs/doc-restoration-rs) へ移動（[研究計画](https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md) / [PBI 台帳](https://github.com/armaniacs/doc-restoration-rs/blob/main/pbi/README.md)）。`pdfukei` 側には製品統合 [PBI-26](2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md) のみを残し、公開クレートを exact pin で利用する。**`pdfukei` での利用は 0.10.0 以降**（0.9.9 では未導入）。学会発表・論文は任意。
+- PBI-16 の no-go を受け、独立 Rust ライブラリ公開と `pdfukei` 統合を主成果とする研究開発ラウンドを新設し、研究開発計画・PBI-21〜25・任意 PBI-27・研究ラウンド台帳を独立リポジトリ [armaniacs/doc-restoration-rs](https://github.com/armaniacs/doc-restoration-rs) へ移動（[研究計画](https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md) / [PBI 台帳](https://github.com/armaniacs/doc-restoration-rs/blob/main/pbi/README.md)）。`pdfukei` 側には製品統合 [PBI-26](archive/2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md) のみを残し、公開クレートを exact pin で利用する。**`pdfukei` での利用は 0.10.0 以降**（0.9.9 では未導入）。学会発表・論文は任意。
 
 ## ラウンド完了記録（2026-12-20）
 

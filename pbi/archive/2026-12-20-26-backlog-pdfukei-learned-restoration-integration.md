@@ -40,24 +40,24 @@ Scenario: モデル欠落・破損・SHA-256 不一致・不正オプション�
 ```
 
 ## 受け入れ基準
-- [ ] **独立クレート依存（推論を再実装しない）**:
+- [x] **独立クレート依存（推論を再実装しない）**:
   - `pdfukei` の `Cargo.toml` に PBI-25 で公開されたクレートを **exact pin** で追加する（`orono-tiny = "=0.2.6"` と同様。例: `doc-restoration = "=x.y.z"`）。既定 feature のみを有効にし、`ort` 等のネイティブランタイム feature を有効化しない
   - モデル推論・前後処理・モデルマニフェスト検証のロジックを `pdfukei` 内に複製せず、公開クレート API を呼ぶ薄いコアアダプタのみを追加する
   - `tests/guards/architecture_guard.rs` の純 Rust・ネイティブランタイム禁止ガードを維持し、`doc-restoration` の既定 feature が純 Rust であること、`Cargo.lock` に禁止ランタイムが混入しないことをテストする
   - `orono-tiny` 等の既存依存・exact pin 方針・モデルマニフェスト検査（`tests/guards/model_manifest_parity.rs` 等）と整合させる
-- [ ] **共有コア・CLI 統合**:
+- [x] **共有コア・CLI 統合**:
   - 学習復元を実行する opt-in の CLI オプションを追加する（名称は実装前に決定し、既存 `--enhance-text` との併用順/排他・モデル指定・モデルディレクトリ指定をヘルプと README に明記する）。未指定時は既存の出力 PDF と完全に同一（バイト一致）である
   - 既存の出力先ガード（入力と同一禁止、既存出力は `--force` なし拒否）、原子保存、`--dry-run`（書き出しなし）、`--ocr` / `--ocr-sidecar` / `--enhance-text` / 分割・清書との相互作用を既存契約に沿って設計・テストする
   - 共有コア（`src/pipeline.rs` 等）に薄いアダプタを置き、CLI と GUI が同じ処理・モデル検証・エラー変換を共有する（`I5`）
-- [ ] **モデルストア・オフライン・ライセンス**:
+- [x] **モデルストア・オフライン・ライセンス**:
   - `orono_model_store.rs` の既存パターンに合わせ、固定 URL・SHA-256 マニフェスト・OS キャッシュ・明示ローカルディレクトリ・オフライン時の明示エラー・原子的ダウンロード（opt-in の取得経路がある場合）を実装する。既定で暗黙の外部送信をしない
   - モデル資産のライセンス・出所（PBI-21〜24 合成データ学習の自前モデル）・SHA-256・対応クレートバージョンを定数/マニフェストに記録し、クレートとモデルのバージョン不整合を明確にエラーにする
   - GUI でモデルを同梱/ステージングする必要がある場合は、既存 OCR モデル同様に固定 SHA-256 検証付きのビルド/ステージ手順とパッケージテストを整備し、CLI 単体パッケージへ大容量モデルを混入させない
-- [ ] **GUI 統合**:
+- [x] **GUI 統合**:
   - `GuiOcrOptions` 等の既存設定パターンに倣い、学習復元を opt-in で有効化する設定・後方互換デフォルト OFF・設定保存/サニタイズ・バッチ実行引数・進捗/エラー表示を追加する（`gui/src-tauri/src/main.rs`, `gui/dist/{ai_metadata.js,app.js,index.html}` 等）
   - モデル準備・処理中・完了/失敗の既存進捗イベント・ログに統合し、モデル欠落/破損/SHA-256 不一致/未対応入力で日本語エラーを表示し、出力を途中で残さない
   - 既存の GUI 契約テスト（JS `node --test`・Rust GUI 単体テスト）を追加・維持する
-- [ ] **ドキュメント・互換性・検証**:
+- [x] **ドキュメント・互換性・検証**:
   - `README.md` オプション表（`tests/guards/cli_help_parity.rs` と同期）、`docs/cli.html` / `docs/en/cli.html`（`tests/guards/docs_site.rs` と同期）、必要に応じ `docs/guide.html` / `docs/en/guide.html`（日英 `id` 一致）、`CHANGELOG.md` を更新する
   - 未指定時の既存出力 PDF バイト一致、既存 OCR JSON キー・透明テキスト・分割無劣化・清書・sidecar の回帰テストを維持する
   - 新機能の E2E（合成 PDF、固定モデル/テスト用マニフェスト、モデル欠落/破損/不正パス、`--force` 上書き方針、`--dry-run`）、統合テスト、単体テストを追加する。重量級の実モデル E2E は opt-in 環境変数等で分離し、通常 CI はオフライン・高速に保つ
@@ -137,9 +137,9 @@ grep -n "GuiOcrOptions\|opt-ocr\|DEFAULT_OCR_SETTINGS\|buildBatchOcrParams" gui/
 - **重量級テストを通常 CI に混入**: 実モデル E2E は opt-in・固定マニフェスト・環境変数で分離し、通常 CI の速度とオフライン性を維持する。
 
 ## Definition of Done
-- [ ] `pdfukei` は PBI-25 の公開済み `doc-restoration` クレートを exact pin・既定 feature のみで依存し、推論ロジックを複製せず共有コアアダプタ経由で CLI/GUI から opt-in 利用できる
-- [ ] モデルストア（固定 URL/SHA-256/オフラインキャッシュ/明示ディレクトリ/バージョン整合）と、モデル欠落/破損/SHA-256 不一致/不正オプション時の原子的エラー・`--force` 方針・`--dry-run` が実装・テストされている
-- [ ] 未指定時の出力 PDF バイト一致・既存 `--enhance-text`/OCR/分割/清書/sidecar 契約不変・純 Rust/ネイティブランタイム禁止ガードがテストで固定されている
-- [ ] GUI の設定（既定 OFF・後方互換）・バッチ引数・進捗/エラー・モデルステージング（必要時）が実装され、JS/Rust 契約テストと `make e2e-app` が通る
-- [ ] README（オプション表）・`docs/cli.html` / `docs/en/cli.html`・必要に応じ日英 guide・`CHANGELOG.md` が同期され、`RUSTC_WRAPPER="" make ci` が全緑である
-- [ ] 結果メモを `pbi/` に記録し、研究ラウンド台帳・メイン台帳を更新している（任意発信 PBI-27 は必要に応じ状態のみ記録）
+- [x] `pdfukei` は PBI-25 の公開済み `doc-restoration` クレートを exact pin・既定 feature のみで依存し、推論ロジックを複製せず共有コアアダプタ経由で CLI/GUI から opt-in 利用できる
+- [x] モデルストア（固定 URL/SHA-256/オフラインキャッシュ/明示ディレクトリ/バージョン整合）と、モデル欠落/破損/SHA-256 不一致/不正オプション時の原子的エラー・`--force` 方針・`--dry-run` が実装・テストされている
+- [x] 未指定時の出力 PDF バイト一致・既存 `--enhance-text`/OCR/分割/清書/sidecar 契約不変・純 Rust/ネイティブランタイム禁止ガードがテストで固定されている
+- [x] GUI の設定（既定 OFF・後方互換）・バッチ引数・進捗/エラー・モデルステージング（必要時）が実装され、JS/Rust 契約テストと `make e2e-app` が通る
+- [x] README（オプション表）・`docs/cli.html` / `docs/en/cli.html`・必要に応じ日英 guide・`CHANGELOG.md` が同期され、`RUSTC_WRAPPER="" make ci` が全緑である
+- [x] 結果メモを `pbi/` に記録し、研究ラウンド台帳・メイン台帳を更新している（任意発信 PBI-27 は必要に応じ状態のみ記録）
