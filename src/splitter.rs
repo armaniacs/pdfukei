@@ -528,6 +528,17 @@ pub fn split_pdf_bytes_with_cancel(
     options: &SplitOptions,
     cancel: Option<&AtomicBool>,
 ) -> Result<(Document, SplitReport)> {
+    split_pdf_bytes_with_cancel_and_super_res(raw_bytes, options, cancel, None, None)
+}
+
+/// [`split_pdf_bytes_with_cancel`] accepting a pre-resolved super-resolution backend and page progress callback.
+pub fn split_pdf_bytes_with_cancel_and_super_res(
+    raw_bytes: Vec<u8>,
+    options: &SplitOptions,
+    cancel: Option<&AtomicBool>,
+    super_res_backend: Option<&dyn crate::clean::super_res::SuperResBackend>,
+    super_res_progress: Option<&dyn Fn(usize, usize)>,
+) -> Result<(Document, SplitReport)> {
     check_split_cancel(cancel)?;
     let LoadedAnalysis {
         mut doc,
@@ -681,13 +692,15 @@ pub fn split_pdf_bytes_with_cancel(
     };
     check_split_cancel(cancel)?;
     let layer2 = if options.clean.is_layer2_enabled() {
-        Some(crate::clean::enhance::apply_layer2_whiten(
+        Some(crate::clean::enhance::apply_layer2_whiten_with_super_res(
             &mut doc,
             &mut output_layout,
             &options.clean,
             &single_kept_flags,
             &resolved_dewarp,
             cancel,
+            super_res_backend,
+            super_res_progress,
         )?)
     } else {
         None

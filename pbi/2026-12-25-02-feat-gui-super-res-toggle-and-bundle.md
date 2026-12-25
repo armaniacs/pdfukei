@@ -1,6 +1,6 @@
 # PBI: GUI 超解像 ON/OFF トグル・After プレビュー・進捗表示・567 KB モデル同梱
 
-> ステータス: **READY（`pdfukei` 0.10.0 以降・Slice 2 / 2・依存: [Slice 1](2026-12-25-01-feat-doc-restoration-super-res-core-and-cli.md)）**
+> ステータス: **READY（`pdfukei` 0.10.0 以降・Slice 2 / 2・依存: [Slice 1](archive/2026-12-25-01-feat-doc-restoration-super-res-core-and-cli.md) DONE）**
 > 設計書: [2026-12-25-doc-restoration-super-res-design.md](../docs/superpowers/specs/2026-12-25-doc-restoration-super-res-design.md)
 > 親構想 PBI: [2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md](2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md)
 
@@ -100,7 +100,7 @@ Scenario: モデル欠落・破損・推論失敗時は日本語エラーが表�
 3 SP（要チームでの見積もり）
 
 ## 技術的考慮事項
-- **依存関係**: Slice 1（[2026-12-25-01-feat-doc-restoration-super-res-core-and-cli.md](2026-12-25-01-feat-doc-restoration-super-res-core-and-cli.md)）で導入する `CleanOptions::super_res`、`super_res_model_store`、`PdfukeiError::{SuperResModel, SuperResInference}` に依存。
+- **依存関係**: Slice 1（[2026-12-25-01-feat-doc-restoration-super-res-core-and-cli.md](archive/2026-12-25-01-feat-doc-restoration-super-res-core-and-cli.md)）で導入する `CleanOptions::super_res`、`super_res_model_store`、`PdfukeiError::{SuperResModel, SuperResInference}` に依存。
 - **テスタビリティ**: Tauri `AppHandle` 非依存の `batch.rs` / `preview.rs` / `settings.js` / `scripts/tests/` で全契約を単体・統合テスト可能。
 - **非機能要件**:
   - ゼロビルド GUI（`I4`）を維持し、`package.json`・バンドラを `gui/` に持ち込まない。

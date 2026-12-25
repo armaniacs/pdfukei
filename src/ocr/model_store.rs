@@ -263,29 +263,42 @@ impl ModelStoreContext {
 
 /// Candidate bundled `ocr-models` directories relative to the running executable.
 pub fn default_bundled_candidate_dirs() -> Vec<PathBuf> {
+    default_bundled_candidate_dirs_in("ocr-models")
+}
+
+/// Candidate bundled `<root_subdir>` directories relative to the running executable.
+pub(crate) fn default_bundled_candidate_dirs_in(root_subdir: &str) -> Vec<PathBuf> {
     let Ok(exe) = std::env::current_exe() else {
         return Vec::new();
     };
-    bundled_candidate_dirs_for_exe(&exe)
+    bundled_candidate_dirs_for_exe_in(&exe, root_subdir)
 }
 
 /// Pure helper computing bundled `ocr-models` candidate directories for a given executable path.
 pub fn bundled_candidate_dirs_for_exe(exe_path: &Path) -> Vec<PathBuf> {
+    bundled_candidate_dirs_for_exe_in(exe_path, "ocr-models")
+}
+
+/// Pure helper computing bundled `<root_subdir>` candidate directories for a given executable path.
+pub(crate) fn bundled_candidate_dirs_for_exe_in(
+    exe_path: &Path,
+    root_subdir: &str,
+) -> Vec<PathBuf> {
     let Some(exe_dir) = exe_path.parent() else {
         return Vec::new();
     };
     let mut dirs = vec![
-        exe_dir.join("ocr-models"),
-        exe_dir.join("resources").join("ocr-models"),
+        exe_dir.join(root_subdir),
+        exe_dir.join("resources").join(root_subdir),
     ];
-    // macOS `.app/Contents/MacOS/<bin>` -> `.app/Contents/Resources/ocr-models`
+    // macOS `.app/Contents/MacOS/<bin>` -> `.app/Contents/Resources/<root_subdir>`
     if let Some(contents_dir) = exe_dir.parent() {
-        dirs.push(contents_dir.join("Resources").join("ocr-models"));
+        dirs.push(contents_dir.join("Resources").join(root_subdir));
         dirs.push(
             contents_dir
                 .join("Resources")
                 .join("resources")
-                .join("ocr-models"),
+                .join(root_subdir),
         );
     }
     dirs
@@ -293,10 +306,15 @@ pub fn bundled_candidate_dirs_for_exe(exe_path: &Path) -> Vec<PathBuf> {
 
 /// Default OS user cache directory for `pdfukei` OCR models.
 pub fn default_os_cache_dir() -> Option<PathBuf> {
+    default_os_cache_dir_in("ocr-models")
+}
+
+/// Default OS user cache directory under `pdfukei/<root_subdir>`.
+pub(crate) fn default_os_cache_dir_in(root_subdir: &str) -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
         if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
-            return Some(PathBuf::from(xdg).join("pdfukei").join("ocr-models"));
+            return Some(PathBuf::from(xdg).join("pdfukei").join(root_subdir));
         }
         std::env::var_os("HOME")
             .filter(|v| !v.is_empty())
@@ -305,13 +323,13 @@ pub fn default_os_cache_dir() -> Option<PathBuf> {
                     .join("Library")
                     .join("Caches")
                     .join("pdfukei")
-                    .join("ocr-models")
+                    .join(root_subdir)
             })
     }
     #[cfg(target_os = "windows")]
     {
         if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
-            return Some(PathBuf::from(local).join("pdfukei").join("ocr-models"));
+            return Some(PathBuf::from(local).join("pdfukei").join(root_subdir));
         }
         std::env::var_os("USERPROFILE")
             .filter(|v| !v.is_empty())
@@ -320,13 +338,13 @@ pub fn default_os_cache_dir() -> Option<PathBuf> {
                     .join("AppData")
                     .join("Local")
                     .join("pdfukei")
-                    .join("ocr-models")
+                    .join(root_subdir)
             })
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
-            return Some(PathBuf::from(xdg).join("pdfukei").join("ocr-models"));
+            return Some(PathBuf::from(xdg).join("pdfukei").join(root_subdir));
         }
         std::env::var_os("HOME")
             .filter(|v| !v.is_empty())
@@ -334,7 +352,7 @@ pub fn default_os_cache_dir() -> Option<PathBuf> {
                 PathBuf::from(home)
                     .join(".cache")
                     .join("pdfukei")
-                    .join("ocr-models")
+                    .join(root_subdir)
             })
     }
 }
@@ -438,33 +456,58 @@ pub(crate) fn resolve_tiered_source<T>(
     env_dir: Option<&Path>,
     bundled_dirs: &[PathBuf],
     cache_dir: Option<&Path>,
+    resolve_explicit: impl FnMut(&Path, &str) -> Result<T>,
+    resolve_bundled: impl FnMut(&Path) -> Option<T>,
+    resolve_cache: impl FnOnce(&Path) -> Result<T>,
+) -> Result<(T, OcrModelSource)> {
+    resolve_tiered_source_labeled(
+        explicit_dir,
+        env_dir,
+        bundled_dirs,
+        cache_dir,
+        "--ocr-model-dir",
+        ENV_OCR_MODEL_DIR,
+        resolve_explicit,
+        resolve_bundled,
+        resolve_cache,
+        || {
+            PdfukeiError::OcrModel(
+                "Could not determine OS cache directory; specify --ocr-model-dir explicitly"
+                    .to_string(),
+            )
+        },
+    )
+}
+
+/// Parameterized variant of [`resolve_tiered_source`] allowing custom flag/env labels and error type.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_tiered_source_labeled<T>(
+    explicit_dir: Option<&Path>,
+    env_dir: Option<&Path>,
+    bundled_dirs: &[PathBuf],
+    cache_dir: Option<&Path>,
+    explicit_label: &str,
+    env_label: &str,
     mut resolve_explicit: impl FnMut(&Path, &str) -> Result<T>,
     mut resolve_bundled: impl FnMut(&Path) -> Option<T>,
     resolve_cache: impl FnOnce(&Path) -> Result<T>,
+    missing_cache_err: impl FnOnce() -> PdfukeiError,
 ) -> Result<(T, OcrModelSource)> {
     if let Some(dir) = explicit_dir {
         return Ok((
-            resolve_explicit(dir, "--ocr-model-dir")?,
+            resolve_explicit(dir, explicit_label)?,
             OcrModelSource::ExplicitDir,
         ));
     }
     if let Some(dir) = env_dir {
-        return Ok((
-            resolve_explicit(dir, ENV_OCR_MODEL_DIR)?,
-            OcrModelSource::EnvDir,
-        ));
+        return Ok((resolve_explicit(dir, env_label)?, OcrModelSource::EnvDir));
     }
     for bundled_root in bundled_dirs {
         if let Some(value) = resolve_bundled(bundled_root) {
             return Ok((value, OcrModelSource::Bundled));
         }
     }
-    let cache_root = cache_dir.ok_or_else(|| {
-        PdfukeiError::OcrModel(
-            "Could not determine OS cache directory; specify --ocr-model-dir explicitly"
-                .to_string(),
-        )
-    })?;
+    let cache_root = cache_dir.ok_or_else(missing_cache_err)?;
     Ok((resolve_cache(cache_root)?, OcrModelSource::Cache))
 }
 

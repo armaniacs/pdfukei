@@ -1120,3 +1120,34 @@ fn auto_dewarp_preserves_flat_page_image_xobject_sha256() {
     let img_out = out_doc.get_object(img_out_id).unwrap().as_stream().unwrap();
     assert_eq!(Sha256::digest(&img_out.content).to_vec(), expected_sha);
 }
+
+/// Guard: `doc-restoration` must stay exact-pinned without `download` or native runtime deps.
+#[test]
+fn doc_restoration_is_exact_pinned_without_download_or_native_features() {
+    let cargo_toml =
+        std::fs::read_to_string(manifest_dir().join("Cargo.toml")).expect("read Cargo.toml");
+    assert!(
+        cargo_toml.contains("doc-restoration = \"=0.2.0\""),
+        "Cargo.toml must exact-pin doc-restoration = \"=0.2.0\" with default features only"
+    );
+    let lock_text =
+        std::fs::read_to_string(manifest_dir().join("Cargo.lock")).expect("read Cargo.lock");
+    for block in lock_text.split("[[package]]").skip(1) {
+        let name = block
+            .lines()
+            .find_map(|l| l.strip_prefix("name = \""))
+            .and_then(|r| r.strip_suffix('"'))
+            .unwrap_or("");
+        if name == "doc-restoration" {
+            for line in block.lines() {
+                let dep = line.trim().trim_start_matches('"');
+                for forbidden in ["ureq", "ort", "ort-sys", "onnxruntime"] {
+                    assert!(
+                        !dep.starts_with(forbidden),
+                        "doc-restoration must not depend on `{forbidden}` (found `{line}`)"
+                    );
+                }
+            }
+        }
+    }
+}

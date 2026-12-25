@@ -285,6 +285,8 @@ impl GuiCleanOptions {
             dpi: self.clean_dpi,
             dewarp: self.dewarp,
             dewarp_depth: self.dewarp_depth,
+            super_res: false,
+            super_res_model_dir: None,
             rotate_pages,
             page_overrides,
         };
@@ -577,6 +579,13 @@ fn format_gui_error(err: PdfukeiError) -> String {
         ),
         PdfukeiError::OcrInference(msg) => {
             format!("OCR処理に失敗しました: {msg}")
+        }
+        PdfukeiError::SuperResModel(msg) => format!(
+            "超解像モデルの準備に失敗しました: {}",
+            msg.replace("--super-res-model-dir", "モデルフォルダーの指定")
+        ),
+        PdfukeiError::SuperResInference(msg) => {
+            format!("超解像処理に失敗しました: {msg}")
         }
         PdfukeiError::TransparentText(msg) => {
             format!("透明テキストの埋め込みに失敗しました: {msg}")
@@ -2056,6 +2065,14 @@ mod tests {
                 "OCRモデルの準備",
             ),
             (PdfukeiError::OcrInference("boom".to_string()), "OCR処理"),
+            (
+                PdfukeiError::SuperResModel("missing --super-res-model-dir test".to_string()),
+                "超解像モデルの準備",
+            ),
+            (
+                PdfukeiError::SuperResInference("boom".to_string()),
+                "超解像処理",
+            ),
             (PdfukeiError::AiMetadata("boom".to_string()), "AIメタデータ"),
             (
                 PdfukeiError::TransparentText("boom".to_string()),

@@ -25,9 +25,7 @@ use crate::ocr::{
 };
 use crate::pdf_text::{TextEmbedMode, embed_transparent_text_layer, extract_document_text};
 use crate::safe_fs::OutputBackup;
-use crate::splitter::{
-    OutputPageLayout, SplitOptions, SplitReport, save_split_document, split_pdf_bytes,
-};
+use crate::splitter::{OutputPageLayout, SplitOptions, SplitReport, save_split_document};
 
 /// Run OCR on an already-split document, accumulating elapsed time into the
 /// caller-owned measurement slot. Returns the extraction result.
@@ -103,12 +101,42 @@ pub fn split_pdf_file_with_ocr<B: OcrBackend + ?Sized>(
     ocr_progress: Option<&dyn Fn(usize, usize)>,
     ocr_measurement: &mut Option<OcrMeasurement>,
 ) -> Result<PreparedSplitDocument> {
+    split_pdf_file_with_ocr_and_super_res(
+        input,
+        options,
+        ocr_options,
+        ocr_backend,
+        ocr_progress,
+        ocr_measurement,
+        None,
+        None,
+    )
+}
+
+/// [`split_pdf_file_with_ocr`] accepting a pre-resolved super-resolution backend and page progress callback.
+#[allow(clippy::too_many_arguments)]
+pub fn split_pdf_file_with_ocr_and_super_res<B: OcrBackend + ?Sized>(
+    input: &Path,
+    options: &SplitOptions,
+    ocr_options: Option<&OcrOptions>,
+    ocr_backend: Option<&mut B>,
+    ocr_progress: Option<&dyn Fn(usize, usize)>,
+    ocr_measurement: &mut Option<OcrMeasurement>,
+    super_res_backend: Option<&dyn crate::clean::super_res::SuperResBackend>,
+    super_res_progress: Option<&dyn Fn(usize, usize)>,
+) -> Result<PreparedSplitDocument> {
     options.validate()?;
     let raw_bytes = std::fs::read(input).map_err(|source| PdfukeiError::Io {
         path: input.to_path_buf(),
         source,
     })?;
-    let (mut doc, report) = split_pdf_bytes(raw_bytes, options)?;
+    let (mut doc, report) = crate::splitter::split_pdf_bytes_with_cancel_and_super_res(
+        raw_bytes,
+        options,
+        None,
+        super_res_backend,
+        super_res_progress,
+    )?;
     let ocr = match (ocr_backend, ocr_options) {
         (Some(backend), Some(ocr_options)) => Some(extract_ocr_after_split(
             &mut doc,

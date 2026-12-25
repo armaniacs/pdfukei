@@ -6,6 +6,7 @@ use clap::Parser;
 use pdfukei::ai::openai_compat::{AiNetworkEvent, NetworkReporter};
 use pdfukei::ai::{AiProvider, MetadataSuggestion, OpenAiCompatRequest, SuggestionRequest};
 use pdfukei::clean::CleanReport;
+use pdfukei::clean::super_res::{DocRestorationBackend, SuperResBackend, resolve_cached_backend};
 use pdfukei::cli::{
     AiRequest, Cli, OutputFormat, ensure_writable_output, file_name_of, resolve_batch_output_path,
 };
@@ -16,10 +17,10 @@ use pdfukei::ocr::{
 use pdfukei::pdf_text::{TextEmbedMode, TextLayerPage, extract_document_text, page_text_presence};
 use pdfukei::pipeline::{
     commit_document_with_sidecar, metadata_pages, resolve_output_path, resolve_rename_decision,
-    split_pdf_file_with_ocr, suggest_metadata_for_pages,
+    split_pdf_file_with_ocr_and_super_res, suggest_metadata_for_pages,
 };
 use pdfukei::preview::inspect_pdf_file;
-use pdfukei::splitter::{SplitOptions, SplitReport, split_pdf_bytes};
+use pdfukei::splitter::{SplitOptions, SplitReport, split_pdf_bytes_with_cancel_and_super_res};
 
 /// Reusable OCR backend borrowed across pages and batch files.
 type OcrBackendSlot<'a> = Option<&'a mut (dyn OcrBackend + 'static)>;
@@ -35,6 +36,10 @@ fn download_progress_step(p: &ModelDownloadProgress) -> u64 {
 }
 
 fn format_download_progress(p: &ModelDownloadProgress) -> String {
+    format_named_download_progress("OCR model", p)
+}
+
+fn format_named_download_progress(label: &str, p: &ModelDownloadProgress) -> String {
     let amount = match p.bytes_total {
         Some(total) => format!(
             "{:.1}/{:.1} MB",
@@ -44,11 +49,29 @@ fn format_download_progress(p: &ModelDownloadProgress) -> String {
         None => format!("{:.1} MB", p.bytes_done as f64 / MIB),
     };
     format!(
-        "Downloading OCR model: {} ({}/{}) {amount}",
+        "Downloading {label}: {} ({}/{}) {amount}",
         p.file_name,
         p.file_index + 1,
         p.file_count
     )
+}
+
+/// Build the super-resolution backend (fail-fast), printing download progress to stderr.
+fn resolve_super_res_reporting_downloads(
+    explicit_dir: Option<&Path>,
+) -> Result<std::sync::Arc<DocRestorationBackend>> {
+    let last_printed = std::cell::Cell::new(None::<(usize, u64)>);
+    let report = |p: &ModelDownloadProgress| {
+        let key = (p.file_index, download_progress_step(p));
+        if last_printed.get() != Some(key) {
+            last_printed.set(Some(key));
+            eprintln!(
+                "{}",
+                format_named_download_progress("super-resolution model", p)
+            );
+        }
+    };
+    Ok(resolve_cached_backend(explicit_dir, Some(&report))?)
 }
 
 /// Build the OCR backend, printing model download progress to stderr (stdout carries the results).
@@ -81,6 +104,17 @@ fn main() -> Result<()> {
     }
     cli.validate_ocr_sidecar_outputs()?;
 
+    let super_res_backend = if options.clean.super_res {
+        Some(resolve_super_res_reporting_downloads(
+            options.clean.super_res_model_dir.as_deref(),
+        )?)
+    } else {
+        None
+    };
+    let super_res_ref: Option<&dyn SuperResBackend> = super_res_backend
+        .as_deref()
+        .map(|b| b as &dyn SuperResBackend);
+
     let mut ocr_backend = if cli.ocr {
         Some(build_backend_reporting_downloads(&ocr_options)?)
     } else {
@@ -94,6 +128,7 @@ fn main() -> Result<()> {
             &options,
             &ocr_options,
             ocr_backend.as_deref_mut(),
+            super_res_ref,
             &mut ocr_measurement,
         )
     } else {
@@ -102,6 +137,7 @@ fn main() -> Result<()> {
             &options,
             &ocr_options,
             ocr_backend.as_deref_mut(),
+            super_res_ref,
             &mut ocr_measurement,
         )
     };
@@ -127,6 +163,7 @@ fn run_single(
     options: &SplitOptions,
     ocr_options: &OcrOptions,
     ocr_backend: OcrBackendSlot<'_>,
+    super_res_backend: Option<&dyn SuperResBackend>,
     ocr_measurement: &mut Option<OcrMeasurement>,
 ) -> Result<()> {
     let input = cli.single_input()?;
@@ -141,14 +178,21 @@ fn run_single(
             ocr_options,
             ai_request,
             &mut ocr_backend,
+            super_res_backend,
             ocr_measurement,
         )?;
         print_inspection(&dry_run_outcome, cli.format, cli.quiet);
         return Ok(());
     }
 
-    let (mut doc, report, ocr_result) =
-        split_and_extract_ocr(input, options, ocr_options, ocr_backend, ocr_measurement)?;
+    let (mut doc, report, ocr_result) = split_and_extract_ocr(
+        input,
+        options,
+        ocr_options,
+        ocr_backend,
+        super_res_backend,
+        ocr_measurement,
+    )?;
     let mut used_names = std::collections::HashSet::new();
     let base_output = cli.resolved_output_path()?;
     let (metadata, output_path) = resolve_real_output(
@@ -322,6 +366,7 @@ struct BatchDryRunOutcome {
 }
 
 /// Shared dry-run inspection path for single and batch runs.
+#[allow(clippy::too_many_arguments)]
 fn inspect_dry_run(
     cli: &Cli,
     input: &Path,
@@ -329,6 +374,7 @@ fn inspect_dry_run(
     ocr_options: &OcrOptions,
     ai_request: Option<AiRequest>,
     ocr_backend: &mut OcrBackendSlot<'_>,
+    super_res_backend: Option<&dyn SuperResBackend>,
     ocr_measurement: &mut Option<OcrMeasurement>,
 ) -> Result<BatchDryRunOutcome> {
     let inspection = inspect_pdf_file(input, options)?;
@@ -338,13 +384,15 @@ fn inspect_dry_run(
             options,
             ocr_options,
             ocr_backend.as_deref_mut(),
+            super_res_backend,
             ocr_measurement,
         )?;
         let text_layer = page_text_presence(&split_doc, &report.output_layout).ok();
         (Some(split_doc), ocr_res, text_layer, report.clean)
     } else {
         // Presence display & Layer 1 dry-run clean analysis split in-memory once.
-        let (text_layer, clean) = best_effort_text_layer_and_clean(input, options);
+        let (text_layer, clean) =
+            best_effort_text_layer_and_clean(input, options, super_res_backend);
         (None, None, text_layer, clean)
     };
     let metadata = match (ai_request, ocr_res.as_ref()) {
@@ -380,6 +428,7 @@ fn run_batch(
     options: &SplitOptions,
     ocr_options: &OcrOptions,
     mut ocr_backend: OcrBackendSlot<'_>,
+    super_res_backend: Option<&dyn SuperResBackend>,
     ocr_measurement: &mut Option<OcrMeasurement>,
 ) -> Result<()> {
     if let Some(dup) = cli.find_duplicate_input() {
@@ -401,6 +450,7 @@ fn run_batch(
                 ocr_options,
                 ai_request,
                 &mut ocr_backend,
+                super_res_backend,
                 ocr_measurement,
             );
 
@@ -457,6 +507,7 @@ fn run_batch(
                 options,
                 ocr_options,
                 ocr_backend.as_deref_mut(),
+                super_res_backend,
                 ocr_measurement,
             )?;
             let (metadata, output_path) = resolve_real_output(
@@ -584,15 +635,18 @@ fn split_and_extract_ocr(
     options: &SplitOptions,
     ocr_options: &OcrOptions,
     ocr_backend: OcrBackendSlot<'_>,
+    super_res_backend: Option<&dyn SuperResBackend>,
     ocr_measurement: &mut Option<OcrMeasurement>,
 ) -> Result<(lopdf::Document, SplitReport, Option<OcrDocumentResult>)> {
-    let prepared = split_pdf_file_with_ocr(
+    let prepared = split_pdf_file_with_ocr_and_super_res(
         input,
         options,
         Some(ocr_options),
         ocr_backend,
         None,
         ocr_measurement,
+        super_res_backend,
+        None,
     )?;
     Ok((prepared.doc, prepared.report, prepared.ocr))
 }
@@ -633,6 +687,7 @@ fn embed_and_save(
 fn best_effort_text_layer_and_clean(
     input: &Path,
     options: &SplitOptions,
+    super_res_backend: Option<&dyn SuperResBackend>,
 ) -> (Option<Vec<TextLayerPage>>, Option<CleanReport>) {
     let Some(raw) = std::fs::read(input)
         .map_err(|source| pdfukei::PdfukeiError::Io {
@@ -643,7 +698,9 @@ fn best_effort_text_layer_and_clean(
     else {
         return (None, None);
     };
-    let Ok((doc, report)) = split_pdf_bytes(raw, options) else {
+    let Ok((doc, report)) =
+        split_pdf_bytes_with_cancel_and_super_res(raw, options, None, super_res_backend, None)
+    else {
         return (None, None);
     };
     let text_layer = page_text_presence(&doc, &report.output_layout).ok();

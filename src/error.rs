@@ -202,6 +202,14 @@ pub enum PdfukeiError {
     #[error("Failed to encode cleaned page image: {0}")]
     CleanEncode(String),
 
+    /// Super-resolution model resolution, validation, or SHA-256 verification failed.
+    #[error("Super-resolution model error: {0}")]
+    SuperResModel(String),
+
+    /// Super-resolution initialization, inference, or output validation failed.
+    #[error("Super-resolution inference failed: {0}")]
+    SuperResInference(String),
+
     /// Background speculative execution failed outside a specific processing stage.
     #[error("Speculative execution failed: {0}")]
     Speculative(String),

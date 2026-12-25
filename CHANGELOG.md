@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **2x 超解像＋紙地白化コア・モデルストア・CLI (`--super-res` / `--super-res-model-dir`)**: 独立公開クレート `doc-restoration = "=0.2.0"`（exact pin・既定純 Rust `tract` feature のみ、`MIT OR Apache-2.0`）を導入し、公式 2x 文字優先モデル `text-first-2x-t128-v0.1.0` と既定 `BackgroundPolicy::WhitenPaper` による Layer 2 単一パス統合を追加。4 層モデル解決（明示パス → `PDFUKEI_SUPER_RES_MODEL_DIR` → 同梱 `restoration-models/doc-restoration` → OS キャッシュ自動取得・SHA-256 検証、`PDFUKEI_SUPER_RES_OFFLINE=1` でオフライン強制）、入力 DPI 予算（`--clean-dpi` の 1/2・`native_dpi * 1.15` 上限・長辺 2100px 上限で物理 `MediaBox` pt 維持）、`--whiten` 併用時の二重白化回避、`--no-protect-figures` 連動（`TextPrioritized` / `FullPage`）、処理前（`--dry-run` 含む）fail-fast 検証、未指定時出力バイト一致を実装。`CleanSummaryDto` / `CleanPageDto` の既存 JSON スキーマは不変
+
 ## [0.9.10] - 2026-12-21
 
 ### Fixed

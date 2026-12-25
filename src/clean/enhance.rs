@@ -36,6 +36,10 @@ use super::{
 
 /// Maximum rendered long side for Layer 2 rasterization (memory bound).
 const MAX_RENDER_LONG_SIDE_PX: f64 = 4200.0;
+/// Maximum input long side fed to 2x super-resolution so 2x output stays within `MAX_RENDER_LONG_SIDE_PX`.
+const MAX_SUPER_RES_INPUT_LONG_SIDE_PX: f64 = MAX_RENDER_LONG_SIDE_PX / 2.0;
+/// Lower bound for 2x super-resolution input DPI (prevents pathological sub-36 DPI inputs).
+const MIN_SUPER_RES_INPUT_DPI: f64 = 36.0;
 /// Maximum long side for post-dewarp Layer 1 analysis grayscale downscaling.
 const MAX_ANALYSIS_DIM_PX: f64 = 2048.0;
 /// Estimated native DPI below which upscaling is allowed (and above which it is capped).
@@ -99,14 +103,18 @@ pub(crate) struct InkContrastOutcome {
     pub applied: bool,
 }
 
-/// Apply opt-in Layer 2 background whitening/despeckle/dewarp across output pages.
-pub(crate) fn apply_layer2_whiten(
+/// Apply opt-in Layer 2 background whitening/despeckle/dewarp/super-resolution across output pages,
+/// accepting a pre-resolved super-resolution backend and page progress callback.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_layer2_whiten_with_super_res(
     doc: &mut Document,
     output_layout: &mut [OutputPageLayout],
     clean: &CleanOptions,
     single_kept: &[bool],
     resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
     cancel: Option<&AtomicBool>,
+    super_res_backend: Option<&dyn super::super_res::SuperResBackend>,
+    on_page: Option<&dyn Fn(usize, usize)>,
 ) -> Result<CleanReport> {
     let indices: Vec<usize> = (0..output_layout.len()).collect();
     apply_layer2_pages(
@@ -117,6 +125,8 @@ pub(crate) fn apply_layer2_whiten(
         single_kept,
         resolved_dewarp,
         cancel,
+        super_res_backend,
+        on_page,
     )
 }
 
@@ -148,6 +158,8 @@ pub(crate) fn apply_layer2_preview_pages(
         clean,
         single_kept,
         resolved_dewarp,
+        None,
+        None,
         None,
     )?;
     Ok(())
@@ -218,6 +230,7 @@ fn push_pass_through_layer2_dto(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_layer2_pages(
     doc: &mut Document,
     output_layout: &mut [OutputPageLayout],
@@ -226,6 +239,8 @@ fn apply_layer2_pages(
     single_kept: &[bool],
     resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
     cancel: Option<&AtomicBool>,
+    super_res_backend: Option<&dyn super::super_res::SuperResBackend>,
+    on_page: Option<&dyn Fn(usize, usize)>,
 ) -> Result<CleanReport> {
     check_layer2_cancel(cancel)?;
     let ordered_page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
@@ -246,6 +261,7 @@ fn apply_layer2_pages(
 
     let mut skip_reasons = Vec::with_capacity(indices.len());
     let mut any_raster = false;
+    let mut total_raster_pages = 0usize;
     for &idx in indices {
         check_layer2_cancel(cancel)?;
         let out_num = output_layout[idx].output_page_number;
@@ -255,6 +271,7 @@ fn apply_layer2_pages(
             resolved.is_some_and(|d| d.status == DewarpStatus::Applied && d.mesh.is_some());
         if skip.is_none() && (dewarp_applied || clean.page_needs_layer2_without_dewarp(out_num)) {
             any_raster = true;
+            total_raster_pages += 1;
         }
         skip_reasons.push(skip);
     }
@@ -281,6 +298,24 @@ fn apply_layer2_pages(
             warnings,
         });
     }
+
+    let owned_super_res = if clean.super_res && super_res_backend.is_none() {
+        Some(super::super_res::resolve_cached_backend(
+            clean.super_res_model_dir.as_deref(),
+            None,
+        )?)
+    } else {
+        None
+    };
+    let active_super_res: Option<&dyn super::super_res::SuperResBackend> = if clean.super_res {
+        super_res_backend.or_else(|| {
+            owned_super_res
+                .as_deref()
+                .map(|b| b as &dyn super::super_res::SuperResBackend)
+        })
+    } else {
+        None
+    };
 
     let unified_canvas = if clean.is_layer1_enabled() && clean.unify_margins {
         Some(unified_target_size_for_layout(
@@ -313,6 +348,7 @@ fn apply_layer2_pages(
     let interpreter = InterpreterSettings::default();
     let render_settings = RenderSettings::default();
     let mut any_replaced = false;
+    let mut processed_raster_pages = 0usize;
 
     for (&idx, &skip) in indices.iter().zip(skip_reasons.iter()) {
         check_layer2_cancel(cancel)?;
@@ -335,8 +371,17 @@ fn apply_layer2_pages(
         let (mut disp_w, mut disp_h) = layout.crop_box.display_size(layout.rotation);
         let max_side_pt = disp_w.max(disp_h);
         let native_dpi = estimate_native_dpi(doc, page_id, max_side_pt);
-        let target_dpi = effective_target_dpi(f64::from(clean.dpi), native_dpi, max_side_pt);
-        let scale = render_scale(target_dpi, max_side_pt);
+        let max_in_long_side = if clean.super_res {
+            MAX_SUPER_RES_INPUT_LONG_SIDE_PX
+        } else {
+            MAX_RENDER_LONG_SIDE_PX
+        };
+        let target_dpi = if clean.super_res {
+            effective_super_res_input_dpi(f64::from(clean.dpi), native_dpi, max_side_pt)
+        } else {
+            effective_target_dpi(f64::from(clean.dpi), native_dpi, max_side_pt)
+        };
+        let scale = render_scale_with_max_long_side(target_dpi, max_side_pt, max_in_long_side);
 
         let page = pages.get(idx).ok_or(PdfukeiError::PageOutOfRange {
             page: idx + 1,
@@ -370,13 +415,13 @@ fn apply_layer2_pages(
             let mut dw_f = (f64::from(height) * model.out_aspect_wh).max(1.0);
             let mut dh_f = f64::from(height).max(1.0);
             let long_side = dw_f.max(dh_f);
-            if long_side > MAX_RENDER_LONG_SIDE_PX {
-                let cap_scale = MAX_RENDER_LONG_SIDE_PX / long_side;
+            if long_side > max_in_long_side {
+                let cap_scale = max_in_long_side / long_side;
                 dw_f *= cap_scale;
                 dh_f *= cap_scale;
             }
-            let dw = dw_f.round().clamp(1.0, MAX_RENDER_LONG_SIDE_PX) as u32;
-            let dh = dh_f.round().clamp(1.0, MAX_RENDER_LONG_SIDE_PX) as u32;
+            let dw = dw_f.round().clamp(1.0, max_in_long_side) as u32;
+            let dh = dh_f.round().clamp(1.0, max_in_long_side) as u32;
             rgb = dewarp_rgb_catmull_rom(
                 &rgb,
                 width as usize,
@@ -410,18 +455,56 @@ fn apply_layer2_pages(
                 (0.0, None)
             };
 
+        if let Some(backend) = active_super_res {
+            check_layer2_cancel(cancel)?;
+            let in_w = width as usize;
+            let in_h = height as usize;
+            let (out_rgb, out_w, out_h) =
+                backend.upscale_2x_rgb(&rgb, in_w, in_h, clean.protect_figures)?;
+            super::super_res::validate_upscaled_dimensions(in_w, in_h, out_w, out_h)?;
+            let expected_bytes = out_w
+                .checked_mul(out_h)
+                .and_then(|px| px.checked_mul(3))
+                .ok_or_else(|| {
+                    PdfukeiError::SuperResInference(format!(
+                        "Super-resolution output dimensions overflow: {out_w}x{out_h}"
+                    ))
+                })?;
+            if out_rgb.len() != expected_bytes {
+                return Err(PdfukeiError::SuperResInference(format!(
+                    "Super-resolution RGB buffer mismatch for {out_w}x{out_h} (got {} bytes, expected {expected_bytes})",
+                    out_rgb.len()
+                )));
+            }
+            width = u32::try_from(out_w).map_err(|_| {
+                PdfukeiError::SuperResInference(format!("Output width exceeds u32: {out_w}"))
+            })?;
+            height = u32::try_from(out_h).map_err(|_| {
+                PdfukeiError::SuperResInference(format!("Output height exceeds u32: {out_h}"))
+            })?;
+            rgb = out_rgb;
+        }
+        let effective_dpi = if clean.super_res {
+            target_dpi * 2.0
+        } else {
+            target_dpi
+        };
+        // `doc-restoration 0.2.0` defaults to `BackgroundPolicy::WhitenPaper`; skip `whiten_rgb_*`
+        // when super-resolution is active to prevent double whitening.
+        let effective_whiten = clean.whiten && !clean.super_res;
         let enhancement_active = clean.enhance_text && clean.enhance_strength > 0.0;
-        let protection: Option<FigureProtectionMap> =
-            if clean.protect_figures && (clean.whiten || clean.darken_ink || enhancement_active) {
-                Some(SignalFigureProtectionEstimator.estimate(
-                    &rgb,
-                    width as usize,
-                    height as usize,
-                    target_dpi,
-                ))
-            } else {
-                None
-            };
+        let protection: Option<FigureProtectionMap> = if clean.protect_figures
+            && (effective_whiten || clean.darken_ink || enhancement_active)
+        {
+            Some(SignalFigureProtectionEstimator.estimate(
+                &rgb,
+                width as usize,
+                height as usize,
+                effective_dpi,
+            ))
+        } else {
+            None
+        };
         let protect = protection.as_ref();
         let ink_outcome = if clean.darken_ink {
             if enhancement_active {
@@ -432,13 +515,13 @@ fn apply_layer2_pages(
                     &mut rgb,
                     width as usize,
                     height as usize,
-                    clean.whiten,
+                    effective_whiten,
                     clean.whiten_strength,
                     clean.ink_strength,
                     protect,
                     true,
                 ))
-            } else if clean.whiten {
+            } else if effective_whiten {
                 Some(if let Some(map) = protect {
                     whiten_and_darken_ink_rgb_in_place_with_protection(
                         &mut rgb,
@@ -474,7 +557,7 @@ fn apply_layer2_pages(
                 ))
             }
         } else {
-            if clean.whiten {
+            if effective_whiten {
                 if let Some(map) = protect {
                     whiten_rgb_in_place_with_protection(
                         &mut rgb,
@@ -515,7 +598,7 @@ fn apply_layer2_pages(
             }
         }
         if clean.despeckle {
-            despeckle_rgb_in_place(&mut rgb, width as usize, height as usize, target_dpi);
+            despeckle_rgb_in_place(&mut rgb, width as usize, height as usize, effective_dpi);
         }
 
         let color_class = classify_color(&rgb);
@@ -533,7 +616,7 @@ fn apply_layer2_pages(
                 CleanMode::Gray,
             ),
             CleanMode::Mono => {
-                let dark = sauvola_dark_mask(&rgb, width as usize, height as usize, target_dpi);
+                let dark = sauvola_dark_mask(&rgb, width as usize, height as usize, effective_dpi);
                 (encode_ccitt_g4(&dark, width, height)?, CleanMode::Mono)
             }
         };
@@ -543,6 +626,10 @@ fn apply_layer2_pages(
         layout.crop_box = PdfRect::new(0.0, 0.0, disp_w, disp_h);
         layout.rotation = Rotation::Deg0;
         any_replaced = true;
+        processed_raster_pages += 1;
+        if let Some(cb) = on_page {
+            cb(processed_raster_pages, total_raster_pages);
+        }
 
         dto_pages.push(CleanPageDto {
             output_page_number: out_num,
@@ -609,16 +696,46 @@ pub(crate) fn effective_target_dpi(
     target.max(18.0)
 }
 
+/// Compute the input render DPI for 2x super-resolution: targets half of the
+/// requested output DPI, avoids upscaling above `native_dpi * 1.15` (floored at
+/// `36.0` DPI), and caps the rendered long side to `MAX_SUPER_RES_INPUT_LONG_SIDE_PX`
+/// (`2100px`) so the 2x output stays within `4200px`.
+pub(crate) fn effective_super_res_input_dpi(
+    requested_output_dpi: f64,
+    native_dpi: Option<f64>,
+    max_side_pt: f64,
+) -> f64 {
+    let requested_in = requested_output_dpi / 2.0;
+    let mut target = match native_dpi {
+        Some(native) if native > 0.0 => requested_in.min(native * 1.15),
+        _ => requested_in,
+    };
+    target = target.max(MIN_SUPER_RES_INPUT_DPI);
+    if max_side_pt > 0.0 {
+        target = target.min(MAX_SUPER_RES_INPUT_LONG_SIDE_PX / max_side_pt * 72.0);
+    }
+    target.max(18.0)
+}
+
 /// Convert a target DPI into a hayro render scale, bounded by the `--clean-dpi`
-/// contract maximum (600 DPI) and, more importantly, by the long-side pixel cap.
+/// contract maximum (600 DPI) and, more importantly, by `max_long_side_px`.
 /// A small minimum scale (1px) is preserved for pathological MediaBox values.
-fn render_scale(target_dpi: f64, max_side_pt: f64) -> f32 {
+fn render_scale_with_max_long_side(
+    target_dpi: f64,
+    max_side_pt: f64,
+    max_long_side_px: f64,
+) -> f32 {
     let base = (target_dpi / 72.0).clamp(0.25, MAX_CLEAN_DPI / 72.0);
     if !max_side_pt.is_finite() || max_side_pt <= 0.0 {
         return base as f32;
     }
-    let cap = (MAX_RENDER_LONG_SIDE_PX / max_side_pt).max(1.0 / max_side_pt);
+    let cap = (max_long_side_px / max_side_pt).max(1.0 / max_side_pt);
     base.min(cap) as f32
+}
+
+#[cfg(test)]
+fn render_scale(target_dpi: f64, max_side_pt: f64) -> f32 {
+    render_scale_with_max_long_side(target_dpi, max_side_pt, MAX_RENDER_LONG_SIDE_PX)
 }
 
 fn estimate_native_dpi(doc: &Document, page_id: ObjectId, max_side_pt: f64) -> Option<f64> {
@@ -3236,5 +3353,25 @@ mod tests {
             hue_diff(hue_deg(240.0, 150.0, 60.0), hue_deg(r, g, b)) <= 5.0,
             "colored mark hue drifted: ({r},{g},{b})"
         );
+    }
+
+    #[test]
+    fn super_res_input_dpi_budget_halves_output_and_caps_long_side() {
+        // Default 300 DPI output on A4 portrait (842 pt): targets 150 DPI input (~1754 px).
+        let a4_dpi = effective_super_res_input_dpi(300.0, None, 842.0);
+        assert!((a4_dpi - 150.0).abs() < 1e-9, "got {a4_dpi}");
+
+        // Low native DPI clamps upward scaling to native * 1.15 (floored at 36 DPI).
+        let native_100 = effective_super_res_input_dpi(300.0, Some(100.0), 842.0);
+        assert!((native_100 - 115.0).abs() < 1e-9, "got {native_100}");
+        let native_20 = effective_super_res_input_dpi(300.0, Some(20.0), 842.0);
+        assert!((native_20 - 36.0).abs() < 1e-9, "got {native_20}");
+
+        // Huge page caps input long side at 2100 px (so 2x output stays <= 4200 px).
+        let huge = effective_super_res_input_dpi(600.0, None, 2000.0);
+        let expected_cap = MAX_SUPER_RES_INPUT_LONG_SIDE_PX / 2000.0 * 72.0;
+        assert!((huge - expected_cap).abs() < 1e-9, "got {huge}");
+        let scale = render_scale_with_max_long_side(huge, 2000.0, MAX_SUPER_RES_INPUT_LONG_SIDE_PX);
+        assert!((f64::from(scale) * 2000.0) <= MAX_SUPER_RES_INPUT_LONG_SIDE_PX + 1e-3);
     }
 }

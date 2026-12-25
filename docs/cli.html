@@ -294,9 +294,19 @@ pdfukei --top-pages 2,5 --redact-hidden booklet.pdf -o booklet_top.pdf</code></p
 <td>文字明瞭化の強さ（0.0..=1.0。0.0 は恒等、<code>--enhance-text</code> 未指定時は出力不変）</td>
 </tr>
 <tr>
+<td><code>--super-res</code></td>
+<td><code>false</code></td>
+<td>オプトインの Layer 2 2x 超解像＋印刷向け紙地白化（純 Rust <code>doc-restoration</code> <code>text-first-2x-t128-v0.1.0</code>、<code>MIT OR Apache-2.0</code>。物理ページ寸法を維持し、入力目標 <code>--clean-dpi</code>/2・長辺上限 2100px。<code>--whiten</code> 併用時は二重白化を回避）</td>
+</tr>
+<tr>
+<td><code>--super-res-model-dir &lt;DIR&gt;</code></td>
+<td>-</td>
+<td><code>doc-restoration-2x-textfirst-t128-v0.1.0.onnx</code> 入りディレクトリを明示指定（直接または <code>doc-restoration/</code> 配下。<code>PDFUKEI_SUPER_RES_MODEL_DIR</code>・同梱・キャッシュより優先し、不備時はフォールバックせず即エラー）</td>
+</tr>
+<tr>
 <td><code>--no-protect-figures</code></td>
 <td><code>false</code></td>
-<td>Layer 2（<code>--whiten</code> / <code>--darken-ink</code> / <code>--enhance-text</code>）の既定の写真・図版自動保護を無効化する（<code>--clean-mode mono</code> は最終 1-bit 符号化で階調が失われるため、写真混在ページは <code>auto</code> / <code>gray</code> 推奨）</td>
+<td>Layer 2（<code>--whiten</code> / <code>--darken-ink</code> / <code>--enhance-text</code> / <code>--super-res</code>）の既定の写真・図版自動保護を無効化する（<code>--super-res</code> 時は <code>FullPage</code> 適用、<code>--clean-mode mono</code> は最終 1-bit 符号化で階調が失われるため、写真混在ページは <code>auto</code> / <code>gray</code> 推奨）</td>
 </tr>
 <tr>
 <td><code>--clean-mode &lt;MODE&gt;</code></td>
