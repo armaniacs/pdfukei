@@ -16,7 +16,7 @@ use serde::Serialize;
 use super::ocr::{MODEL_PROGRESS_UNITS, format_model_download_message, model_download_units};
 use super::{
     GuiSplitOptions, GuiSuggestOptions, file_name_of, format_gui_error, parse_gui_ai_provider,
-    parse_page_overrides,
+    resolve_gui_split_options,
 };
 
 /// Live AI-network indicator event (`pdfukei://ai-network-status`).
@@ -110,11 +110,8 @@ pub(crate) fn suggest_metadata_impl(
     page_overrides: Option<BTreeMap<usize, String>>,
     suggest: &GuiSuggestOptions,
 ) -> Result<MetadataSuggestion, String> {
-    let overrides = parse_page_overrides(page_overrides)?;
-    let mut core_opts = options.to_core(overrides)?;
-    if let Some(ref ocr_opts_gui) = suggest.ocr {
-        core_opts.no_split = ocr_opts_gui.no_split;
-    }
+    let no_split_from_ocr = suggest.ocr.as_ref().map(|o| o.no_split);
+    let core_opts = resolve_gui_split_options(&options, page_overrides, None, no_split_from_ocr)?;
     let input_path = PathBuf::from(path);
     let file_name = file_name_of(&input_path);
     progress(

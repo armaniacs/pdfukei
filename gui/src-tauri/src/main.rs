@@ -664,6 +664,27 @@ fn parse_page_overrides(
     Ok(out)
 }
 
+/// Resolve GUI request DTOs into core split options through one shared path.
+///
+/// Validation order is part of the GUI contract: page overrides -> split options -> clean overrides.
+/// `no_split_from_ocr` mirrors the OCR pane's split toggle when OCR settings are present.
+pub(crate) fn resolve_gui_split_options(
+    options: &GuiSplitOptions,
+    page_overrides: Option<BTreeMap<usize, String>>,
+    clean_overrides: Option<&GuiCleanFileOverrides>,
+    no_split_from_ocr: Option<bool>,
+) -> Result<SplitOptions, String> {
+    let overrides = parse_page_overrides(page_overrides)?;
+    let mut core_opts = options.to_core(overrides)?;
+    if let Some(clean_overrides) = clean_overrides {
+        clean_overrides.apply_to(&mut core_opts.clean)?;
+    }
+    if let Some(no_split) = no_split_from_ocr {
+        core_opts.no_split = no_split;
+    }
+    Ok(core_opts)
+}
+
 impl GuiSplitOptions {
     fn to_core(
         &self,
@@ -714,11 +735,8 @@ async fn inspect_pdf_file(
     page_overrides: Option<BTreeMap<usize, String>>,
     clean_overrides: Option<GuiCleanFileOverrides>,
 ) -> Result<InspectResponseDto, String> {
-    let overrides = parse_page_overrides(page_overrides)?;
-    let mut core_opts = options.to_core(overrides)?;
-    if let Some(clean_overrides) = clean_overrides {
-        clean_overrides.apply_to(&mut core_opts.clean)?;
-    }
+    let core_opts =
+        resolve_gui_split_options(&options, page_overrides, clean_overrides.as_ref(), None)?;
     tauri::async_runtime::spawn_blocking(move || inspect_pdf_impl(path, &core_opts))
         .await
         .map_err(|e| format!("Task join error: {e}"))?
@@ -749,17 +767,15 @@ fn build_speculative_inputs(
     clean_overrides: Option<GuiCleanFileOverrides>,
     ocr: Option<GuiOcrOptions>,
 ) -> Result<(SplitOptions, Option<OcrOptions>), String> {
-    let overrides = parse_page_overrides(page_overrides)?;
-    let mut core_opts = options.to_core(overrides)?;
-    if let Some(clean_overrides) = clean_overrides {
-        clean_overrides.apply_to(&mut core_opts.clean)?;
-    }
+    let no_split_from_ocr = ocr.as_ref().map(|o| o.no_split);
+    let core_opts = resolve_gui_split_options(
+        &options,
+        page_overrides,
+        clean_overrides.as_ref(),
+        no_split_from_ocr,
+    )?;
     let local_ocr = match ocr {
-        Some(gui_ocr) => {
-            let core = gui_ocr.to_core()?;
-            core_opts.no_split = gui_ocr.no_split;
-            Some(core)
-        }
+        Some(gui_ocr) => Some(gui_ocr.to_core()?),
         None => None,
     };
     Ok((core_opts, local_ocr))
@@ -972,11 +988,8 @@ fn estimate_dewarp_mesh_impl(
     page_overrides: Option<BTreeMap<usize, String>>,
     clean_overrides: Option<GuiCleanFileOverrides>,
 ) -> Result<DewarpEstimateResponse, String> {
-    let overrides = parse_page_overrides(page_overrides)?;
-    let mut core_opts = options.to_core(overrides)?;
-    if let Some(clean_overrides) = clean_overrides {
-        clean_overrides.apply_to(&mut core_opts.clean)?;
-    }
+    let core_opts =
+        resolve_gui_split_options(&options, page_overrides, clean_overrides.as_ref(), None)?;
     let info = estimate_cleaned_page_dewarp(Path::new(&path), output_page_number, &core_opts)
         .map_err(|e| format!("{:#}", format_gui_error(e)))?;
     Ok(DewarpEstimateResponse {
@@ -2974,6 +2987,57 @@ mod tests {
         }))
         .unwrap();
         assert!(invalid.apply_to(&mut core).is_err());
+    }
+
+    #[test]
+    fn resolve_gui_split_options_applies_overrides_clean_and_ocr_no_split() {
+        let mut options = default_gui_options();
+        options.clean.whiten = true;
+        options.clean.clean_mode = "gray".to_string();
+        let page_overrides =
+            BTreeMap::from([(1usize, "split".to_string()), (2usize, "auto".to_string())]);
+        let clean_override: GuiCleanFileOverrides = serde_json::from_value(serde_json::json!({
+            "rotatePages": { "2": 90 },
+            "pageOverrides": { "3": { "noClean": true } }
+        }))
+        .unwrap();
+
+        let split = resolve_gui_split_options(
+            &options,
+            Some(page_overrides),
+            Some(&clean_override),
+            Some(true),
+        )
+        .unwrap();
+        assert!(split.no_split);
+        assert_eq!(
+            split.page_overrides.get(&1),
+            Some(&PageOverride::ForceSplit)
+        );
+        assert!(!split.page_overrides.contains_key(&2));
+        assert_eq!(split.clean.rotate_pages.get(&2), Some(&Rotation::Deg90));
+        assert!(
+            split
+                .clean
+                .page_overrides
+                .get(&3)
+                .is_some_and(|ov| ov.no_clean)
+        );
+        assert!(split.clean.whiten);
+        assert_eq!(split.clean.mode, CleanMode::Gray);
+
+        // Validation order is page overrides -> split options -> clean overrides.
+        let bad_page_overrides = BTreeMap::from([(1usize, "garbage".to_string())]);
+        let bad_clean_override: GuiCleanFileOverrides =
+            serde_json::from_value(serde_json::json!({ "rotatePages": { "1": 30 } })).unwrap();
+        let err = resolve_gui_split_options(
+            &options,
+            Some(bad_page_overrides),
+            Some(&bad_clean_override),
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("不正なページ上書き指定"), "{err}");
     }
 
     #[test]

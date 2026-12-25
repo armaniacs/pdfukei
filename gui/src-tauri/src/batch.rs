@@ -30,7 +30,7 @@ use super::ai;
 use super::ocr::{MODEL_PROGRESS_UNITS, format_model_download_message, model_download_units};
 use super::{
     GuiAiOptions, GuiCleanFileOverrides, GuiOcrOptions, GuiSplitOptions, format_gui_error,
-    parse_gui_ai_provider, parse_page_overrides,
+    parse_gui_ai_provider, resolve_gui_split_options,
 };
 
 /// Measurement of the latest batch run only. Suggestion previews never touch it.
@@ -307,7 +307,7 @@ pub(crate) fn process_batch_impl(
     force_ocr_overrides: Option<BTreeMap<String, bool>>,
 ) -> Result<BatchResponse, String> {
     // Validate base options upfront.
-    let _ = options.to_core(BTreeMap::new())?;
+    let _ = resolve_gui_split_options(&options, None, None, None)?;
     if let Some(ref ocr_opts) = ocr {
         let _ = ocr_opts.to_core()?;
     }
@@ -333,24 +333,12 @@ pub(crate) fn process_batch_impl(
         let input_path = PathBuf::from(&file_str);
         let file_name = file_name_of(&input_path);
 
-        let per_file_ov = match parse_page_overrides(all_overrides.get(&file_str).cloned()) {
-            Ok(ov) => ov,
-            Err(err_msg) => {
-                failed += 1;
-                progress.emit_progress(
-                    idx,
-                    total_files,
-                    &file_str,
-                    &file_name,
-                    "error",
-                    format!("失敗: {file_name}: {err_msg}"),
-                );
-                results.push(FileProcessResult::failed(file_str, file_name, err_msg));
-                continue;
-            }
-        };
-
-        let mut core_opts = match options.to_core(per_file_ov) {
+        let core_opts = match resolve_gui_split_options(
+            &options,
+            all_overrides.get(&file_str).cloned(),
+            all_clean_overrides.get(&file_str),
+            ocr.as_ref().map(|o| o.no_split),
+        ) {
             Ok(o) => o,
             Err(err_msg) => {
                 failed += 1;
@@ -366,21 +354,6 @@ pub(crate) fn process_batch_impl(
                 continue;
             }
         };
-        if let Some(clean_ov) = all_clean_overrides.get(&file_str)
-            && let Err(err_msg) = clean_ov.apply_to(&mut core_opts.clean)
-        {
-            failed += 1;
-            progress.emit_progress(
-                idx,
-                total_files,
-                &file_str,
-                &file_name,
-                "error",
-                format!("失敗: {file_name}: {err_msg}"),
-            );
-            results.push(FileProcessResult::failed(file_str, file_name, err_msg));
-            continue;
-        }
 
         match process_single_file(
             progress,

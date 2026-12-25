@@ -12,7 +12,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use pdfukei::speculative::{SpeculativeKey, SpeculativeManager};
 use serde::Serialize;
 
-use super::{GuiCleanFileOverrides, GuiSplitOptions, format_gui_error, parse_page_overrides};
+use super::{GuiCleanFileOverrides, GuiSplitOptions, format_gui_error, resolve_gui_split_options};
 
 /// Serialized preview page returned to the frontend (`camelCase`).
 #[derive(Debug, Clone, Serialize)]
@@ -67,11 +67,8 @@ pub(crate) fn render_cleaned_pages_preview_impl(
     if output_page_numbers.is_empty() {
         return Ok(Vec::new());
     }
-    let overrides = parse_page_overrides(page_overrides)?;
-    let mut core_opts = options.to_core(overrides)?;
-    if let Some(clean_overrides) = clean_overrides {
-        clean_overrides.apply_to(&mut core_opts.clean)?;
-    }
+    let core_opts =
+        resolve_gui_split_options(&options, page_overrides, clean_overrides.as_ref(), None)?;
     let key = SpeculativeKey::new(path, &core_opts, None).ok();
     let mut slots: Vec<Option<PreviewResponse>> = vec![None; output_page_numbers.len()];
     let mut missing: Vec<(usize, usize)> = Vec::new();
