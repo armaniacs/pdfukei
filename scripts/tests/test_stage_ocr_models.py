@@ -99,6 +99,36 @@ class StageOcrModelsTest(unittest.TestCase):
         source = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("ocr-models-orono-tiny.json", source)
 
+    def test_custom_root_subdir_stages_restoration_model(self):
+        payload = b"restoration-onnx"
+        name = "doc-restoration-2x-textfirst-t128-v0.1.0.onnx"
+        (self.serve_dir / name).write_bytes(payload)
+        spec = {
+            "base_url": f"http://127.0.0.1:{self.server.server_address[1]}",
+            "root_subdir": "restoration-models",
+            "target_subdir": "doc-restoration",
+            "assets": [
+                {"file_name": name, "sha256_hex": hashlib.sha256(payload).hexdigest()}
+            ],
+        }
+        self.manifest.write_text(json.dumps(spec), encoding="utf-8")
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        staged = self.dest / "restoration-models" / "doc-restoration" / name
+        self.assertEqual(staged.read_bytes(), payload)
+
+    def test_restoration_manifest_schema(self):
+        path = REPO_ROOT / "scripts" / "restoration-models-doc-restoration.json"
+        spec = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(spec["root_subdir"], "restoration-models")
+        self.assertEqual(spec["target_subdir"], "doc-restoration")
+        self.assertEqual(len(spec["assets"]), 1)
+        self.assertEqual(
+            spec["assets"][0]["file_name"],
+            "doc-restoration-2x-textfirst-t128-v0.1.0.onnx",
+        )
+        self.assertEqual(len(spec["assets"][0]["sha256_hex"]), 64)
+
 
 if __name__ == "__main__":
     unittest.main()

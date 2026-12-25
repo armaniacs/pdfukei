@@ -747,6 +747,11 @@ pub fn run_local_speculative_stage(
     if cancel.load(Ordering::Relaxed) {
         return Err(PdfukeiError::CleanCancelled);
     }
+    if options.clean.super_res {
+        return Err(PdfukeiError::Speculative(
+            "Super-resolution jobs are excluded from background speculative execution".to_string(),
+        ));
+    }
     let input_bytes = raw_bytes.len();
     let (mut document, report) =
         crate::splitter::split_pdf_bytes_with_cancel(raw_bytes, options, Some(cancel))?;
@@ -807,6 +812,15 @@ mod tests {
         let est = estimate_result_bytes(1024 * 1024, &Document::new(), &report, None);
         assert!(est < SPECULATIVE_MAX_BYTES);
         assert!(est < 70 * 4 * 1024 * 1024);
+    }
+
+    #[test]
+    fn run_local_speculative_stage_skips_super_res() {
+        let mut opts = SplitOptions::default();
+        opts.clean.super_res = true;
+        let err = run_local_speculative_stage(Vec::new(), &opts, None, &AtomicBool::new(false))
+            .unwrap_err();
+        assert!(matches!(err, PdfukeiError::Speculative(_)), "{err:?}");
     }
 
     #[test]

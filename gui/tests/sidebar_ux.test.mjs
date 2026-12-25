@@ -110,6 +110,27 @@ test("clean advanced settings include enhance text checkbox, slider, and wiring"
   );
 });
 
+test("scan cleanup top-level exposes super-resolution toggle outside 詳細設定", () => {
+  const sectionMatch = html.match(
+    /<section class="sidebar-section options-section" id="scan-cleanup-section">([\s\S]*?)<details id="clean-advanced-options"/
+  );
+  assert.ok(sectionMatch, "missing top-level #scan-cleanup-section before #clean-advanced-options");
+  assert.match(sectionMatch[1], /id="opt-clean-super-res"/);
+  assert.doesNotMatch(sectionMatch[1], /id="opt-clean-super-res"[^>]*checked/);
+  assert.match(
+    appJs,
+    /optCleanSuperRes:\s*document\.getElementById\("opt-clean-super-res"\)/
+  );
+  assert.match(appJs, /el\.optCleanSuperRes,/);
+  const srField = CLEAN_OPTION_FIELDS.find((field) => field.key === "superRes");
+  assert.equal(srField?.domId, "opt-clean-super-res");
+  assert.equal(srField?.default, false);
+  assert.equal(
+    isCleanOptionsModified({ ...DEFAULT_CLEAN_OPTIONS, superRes: true }),
+    true
+  );
+});
+
 test("styles.css defines styles for brand-link and advanced-options", () => {
   assert.match(css, /\.brand-link \{/);
   assert.match(css, /\.advanced-options \{/);

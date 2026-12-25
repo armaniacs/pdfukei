@@ -351,6 +351,8 @@ test("figure protection control enablement and CLI arg mapping", () => {
     false
   );
   assert.equal(isFigureProtectionControlEnabled({ enhanceText: false, enhanceStrength: 0.5 }), false);
+  assert.equal(isFigureProtectionControlEnabled({ superRes: true }), true);
+  assert.deepEqual(cleanOptionsToCliArgs({ superRes: true }), ["--super-res"]);
   assert.deepEqual(cleanOptionsToCliArgs({ darkenInk: true }), ["--darken-ink"]);
   assert.deepEqual(cleanOptionsToCliArgs({ darkenInk: true, protectFigures: true }), [
     "--darken-ink",

@@ -57,6 +57,14 @@ for model_file in \
 done
 echo "    Bundled orono-tiny model present."
 
+echo "==> [GUI E2E 4.6/4] Verifying bundled doc-restoration 2x model..."
+SR_MODEL="restoration-models/doc-restoration/doc-restoration-2x-textfirst-t128-v0.1.0.onnx"
+if [[ ! -s "$APP_BUNDLE/Contents/Resources/$SR_MODEL" ]]; then
+  echo "FAIL: missing bundled super-resolution model file: $SR_MODEL" >&2
+  exit 1
+fi
+echo "    Bundled doc-restoration 2x model present."
+
 if [[ ! -s "$ICON_FILE" ]]; then
   echo "FAIL: icon.icns missing: $ICON_FILE" >&2
   exit 1

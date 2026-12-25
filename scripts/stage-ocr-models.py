@@ -75,10 +75,11 @@ def main(argv):
     with open(manifest, "r", encoding="utf-8") as handle:
         spec = json.load(handle)
     base_url = spec["base_url"].rstrip("/")
+    root_subdir = spec.get("root_subdir", "ocr-models")
     staged = 0
     for asset in spec["assets"]:
         url = f"{base_url}/{asset['file_name']}"
-        target_dir = os.path.join(dest, "ocr-models", spec["target_subdir"])
+        target_dir = os.path.join(dest, root_subdir, spec["target_subdir"])
         target_path = os.path.join(target_dir, asset["file_name"])
         os.makedirs(target_dir, exist_ok=True)
         if os.path.isfile(target_path):

@@ -102,3 +102,8 @@ echo "    Run with: open \"$APP_BUNDLE\""
 echo "==> Staging bundled orono-tiny model (SHA-256 verified)..."
 python3 "$ROOT_DIR/scripts/stage-ocr-models.py" "$APP_BUNDLE/Contents/Resources"
 echo "==> Model staging complete: $APP_BUNDLE/Contents/Resources/ocr-models"
+
+echo "==> Staging bundled doc-restoration 2x model (SHA-256 verified)..."
+python3 "$ROOT_DIR/scripts/stage-ocr-models.py" "$APP_BUNDLE/Contents/Resources" \
+  --manifest "$ROOT_DIR/scripts/restoration-models-doc-restoration.json"
+echo "==> Restoration model staging complete: $APP_BUNDLE/Contents/Resources/restoration-models"

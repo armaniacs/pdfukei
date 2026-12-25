@@ -190,6 +190,7 @@ struct GuiCleanOptions {
     ink_strength: f64,
     enhance_text: bool,
     enhance_strength: f64,
+    super_res: bool,
     protect_figures: bool,
     despeckle: bool,
     clean_mode: String,
@@ -216,6 +217,7 @@ impl Default for GuiCleanOptions {
             ink_strength: core.ink_strength,
             enhance_text: core.enhance_text,
             enhance_strength: core.enhance_strength,
+            super_res: core.super_res,
             protect_figures: core.protect_figures,
             despeckle: core.despeckle,
             clean_mode: core.mode.as_str().to_string(),
@@ -285,7 +287,7 @@ impl GuiCleanOptions {
             dpi: self.clean_dpi,
             dewarp: self.dewarp,
             dewarp_depth: self.dewarp_depth,
-            super_res: false,
+            super_res: self.super_res,
             super_res_model_dir: None,
             rotate_pages,
             page_overrides,
@@ -779,6 +781,9 @@ fn schedule_speculative_impl(
     }
     let (core_opts, local_ocr) =
         build_speculative_inputs(options, page_overrides, clean_overrides, ocr)?;
+    if core_opts.clean.super_res {
+        return Ok("skipped".to_string());
+    }
     let path_buf = PathBuf::from(&path);
     let key =
         SpeculativeKey::new(&path_buf, &core_opts, local_ocr.as_ref()).map_err(format_gui_error)?;
@@ -3417,5 +3422,121 @@ mod tests {
             Ok((_stream, peer)) => panic!("unexpected connection from speculative job: {peer}"),
             Err(other) => panic!("unexpected listener error: {other}"),
         }
+    }
+
+    #[test]
+    fn gui_clean_options_super_res_deserializes_defaults_and_overrides() {
+        let legacy: GuiCleanOptions = serde_json::from_str("{}").expect("legacy JSON");
+        assert!(!legacy.super_res);
+        assert!(!legacy.to_core().unwrap().super_res);
+
+        let enabled: GuiCleanOptions =
+            serde_json::from_str(r#"{"superRes": true}"#).expect("superRes JSON");
+        assert!(enabled.super_res);
+        assert!(enabled.to_core().unwrap().super_res);
+    }
+
+    #[test]
+    fn schedule_speculative_skips_when_super_res_enabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("sr.pdf");
+        write_inspect_parity_pdf(&input, false);
+        let manager = SpeculativeManager::new();
+        let path_str = input.to_string_lossy().to_string();
+        let options = GuiSplitOptions {
+            clean: GuiCleanOptions {
+                super_res: true,
+                ..GuiCleanOptions::default()
+            },
+            ..default_gui_options()
+        };
+        let status = schedule_speculative_impl(
+            &manager,
+            path_str.clone(),
+            options.clone(),
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(status, "skipped");
+        assert_eq!(
+            speculative_status_impl(&manager, path_str, options, None, None, None).unwrap(),
+            "missing"
+        );
+    }
+
+    #[test]
+    fn batch_progress_and_super_res_download_message() {
+        assert_eq!(
+            batch::compute_progress_percent(0, 1, "processing", None, None),
+            0
+        );
+        assert_eq!(
+            batch::compute_progress_percent(0, 1, "processing", Some(1), Some(2)),
+            50
+        );
+        assert_eq!(
+            batch::compute_progress_percent(0, 1, "processing", Some(2), Some(2)),
+            99
+        );
+        let msg = batch::format_super_res_download_message(
+            0,
+            1,
+            &pdfukei::ocr::ModelDownloadProgress {
+                file_name: "doc-restoration-2x-textfirst-t128-v0.1.0.onnx".to_string(),
+                file_index: 0,
+                file_count: 1,
+                bytes_done: 567_351,
+                bytes_total: Some(567_351),
+            },
+        );
+        assert!(msg.starts_with("超解像モデルを取得中"), "{msg}");
+        assert!(
+            msg.contains("doc-restoration-2x-textfirst-t128-v0.1.0.onnx"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn batch_super_res_missing_model_returns_japanese_error_and_leaves_no_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("sr.pdf");
+        let out_dir = dir.path().join("out");
+        let missing_model = dir.path().join("missing-sr-model");
+        std::fs::create_dir_all(&out_dir).unwrap();
+        write_inspect_parity_pdf(&input, false);
+        let manager = SpeculativeManager::new();
+        let events = std::cell::RefCell::new(Vec::<batch::ProgressEvent>::new());
+        let emit = |ev| events.borrow_mut().push(ev);
+        let emitter = batch::ProgressEmitter::new(&emit);
+        let mut core_opts = default_gui_options().to_core(BTreeMap::new()).unwrap();
+        core_opts.clean.super_res = true;
+        core_opts.clean.super_res_model_dir = Some(missing_model);
+        let mut used_names = std::collections::HashSet::new();
+        let mut measurement = None;
+        let err = batch::process_single_file(
+            &emitter,
+            None,
+            &manager,
+            &input,
+            &input.to_string_lossy(),
+            "sr.pdf",
+            core_opts,
+            Some(&out_dir),
+            0,
+            1,
+            None,
+            None,
+            false,
+            None,
+            &mut used_names,
+            &mut measurement,
+        )
+        .err()
+        .expect("missing model dir must fail");
+        assert!(err.contains("超解像モデル"), "{err}");
+        assert!(std::fs::read_dir(&out_dir).unwrap().next().is_none());
     }
 }

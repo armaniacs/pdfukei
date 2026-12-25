@@ -60,6 +60,7 @@ test("roundtrips custom options and outputDir", () => {
         inkStrength: 0.75,
         enhanceText: true,
         enhanceStrength: 0.65,
+        superRes: true,
         protectFigures: false,
         despeckle: true,
         cleanMode: "mono",
@@ -249,6 +250,7 @@ test("roundtrips clean settings through save and load", () => {
         inkStrength: 0.35,
         enhanceText: true,
         enhanceStrength: 0.55,
+        superRes: true,
         protectFigures: false,
         despeckle: true,
         cleanMode: "gray",
@@ -362,7 +364,10 @@ test("migrates legacy clean JSON without enhanceText and enhanceStrength to safe
   const restored = loadSettings(storage);
   assert.equal(restored.options.clean.enhanceText, false);
   assert.equal(restored.options.clean.enhanceStrength, 0.5);
+  assert.equal(restored.options.clean.superRes, false);
   assert.equal(restored.options.clean.protectFigures, true);
+  assert.equal(sanitizeCleanOptions({ superRes: true }).superRes, true);
+  assert.equal(sanitizeCleanOptions({ superRes: "yes" }).superRes, false);
 });
 
 test("sanitizeCleanOptions covers exactly the DEFAULT_CLEAN_OPTIONS schema keys", () => {
@@ -469,6 +474,7 @@ test("applyCleanOptionsToDom and readCleanOptionsFromDom derive from the schema"
     inkStrength: 0.35,
     enhanceText: true,
     enhanceStrength: 0.6,
+    superRes: true,
     protectFigures: false,
     despeckle: true,
     cleanMode: "mono",
@@ -503,6 +509,7 @@ test("isCleanOptionsModified compares numeric fields with 1e-6 tolerance", () =>
   assert.equal(isCleanOptionsModified({ ...DEFAULT_CLEAN_OPTIONS, cleanDpi: 300.001 }), true);
   assert.equal(isCleanOptionsModified({ ...DEFAULT_CLEAN_OPTIONS, cleanMode: "mono" }), true);
   assert.equal(isCleanOptionsModified({ ...DEFAULT_CLEAN_OPTIONS, protectFigures: false }), true);
+  assert.equal(isCleanOptionsModified({ ...DEFAULT_CLEAN_OPTIONS, superRes: true }), true);
   assert.equal(isCleanOptionsModified({ ...DEFAULT_CLEAN_OPTIONS, enabled: true }), true);
 });
 

@@ -1,0 +1,13 @@
+{
+  "_comment": "doc-restoration 2x super-resolution bundle manifest for GUI packages. Pinned values mirror src/clean/super_res_model_store.rs and doc_restoration::ModelManifest::official(); tests/guards/model_manifest_parity.rs fails on drift.",
+  "base_url": "https://github.com/armaniacs/doc-restoration-rs/releases/download/v0.1.0",
+  "revision": "v0.1.0",
+  "root_subdir": "restoration-models",
+  "target_subdir": "doc-restoration",
+  "assets": [
+    {
+      "file_name": "doc-restoration-2x-textfirst-t128-v0.1.0.onnx",
+      "sha256_hex": "65cd0e2a8b2a9dcf2b853e21c089ce4304ea7fd6e5568fe0fd7cbb9a043401f3"
+    }
+  ]
+}
