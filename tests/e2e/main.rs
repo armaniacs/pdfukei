@@ -10,4 +10,5 @@ mod e2e_cli;
 mod e2e_ocr;
 mod e2e_ocr_engine;
 mod e2e_orono_tiny;
+mod e2e_super_res;
 mod e2e_transparent_text;

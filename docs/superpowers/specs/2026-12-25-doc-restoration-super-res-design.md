@@ -4,7 +4,7 @@
 ステータス: **設計承認済み・実装 PBI 分割済み（`pdfukei` 0.10.0 以降）**
 親構想 PBI: [2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md](../../../pbi/2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md)
 実装 PBI（垂直スライス）:
-- Slice 1（Core + モデルストア + CLI）: [2026-12-25-01-feat-doc-restoration-super-res-core-and-cli.md](../../../pbi/2026-12-25-01-feat-doc-restoration-super-res-core-and-cli.md)
+- Slice 1（Core + モデルストア + CLI）: [2026-12-25-01-feat-doc-restoration-super-res-core-and-cli.md](../../../pbi/archive/2026-12-25-01-feat-doc-restoration-super-res-core-and-cli.md)（DONE）
 - Slice 2（GUI + After プレビュー + 同梱）: [2026-12-25-02-feat-gui-super-res-toggle-and-bundle.md](../../../pbi/2026-12-25-02-feat-gui-super-res-toggle-and-bundle.md)
 
 ---
@@ -184,7 +184,7 @@ hayro レンダリング（1/2 DPI・長辺 <= 2100px）
 
 | 順番 | PBI | 見積 | 主な価値と検証 |
 | --- | --- | ---: | --- |
-| 01 | [2026-12-25-01-feat-doc-restoration-super-res-core-and-cli.md](../../../pbi/2026-12-25-01-feat-doc-restoration-super-res-core-and-cli.md) | 5 SP | `doc-restoration = "=0.2.0"` 依存、4 層モデルストア、薄いアダプタ、Layer 2 単一パス統合、CLI `--super-res` / `--super-res-model-dir`、ガード・CLI ドキュメント同期、`RUSTC_WRAPPER="" make ci` |
+| 01 | [2026-12-25-01-feat-doc-restoration-super-res-core-and-cli.md](../../../pbi/archive/2026-12-25-01-feat-doc-restoration-super-res-core-and-cli.md) | 5 SP | `doc-restoration = "=0.2.0"` 依存、4 層モデルストア、薄いアダプタ、Layer 2 単一パス統合、CLI `--super-res` / `--super-res-model-dir`、ガード・CLI ドキュメント同期、`RUSTC_WRAPPER="" make ci`（DONE） |
 | 02 | [2026-12-25-02-feat-gui-super-res-toggle-and-bundle.md](../../../pbi/2026-12-25-02-feat-gui-super-res-toggle-and-bundle.md) | 3 SP | GUI トップレベル `opt-clean-super-res` トグル、After プレビュー表示ページ反映、投機実行スキップ、進捗/日本語エラー、567 KB モデル同梱、日英ガイド・`CHANGELOG.md`、`RUSTC_WRAPPER="" make ci` + `make e2e-app` |
 
 既存 [PBI-26](../../../pbi/2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md) は `doc-restoration` 公開前の構想・受け入れ基準の記録として保持し、実装はこの 2 本の垂直 PBI で進める。

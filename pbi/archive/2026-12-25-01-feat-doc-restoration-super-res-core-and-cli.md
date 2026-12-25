@@ -1,8 +1,8 @@
 # PBI: `doc-restoration` 0.2.0 による 2x 超解像＋紙地白化 コア・モデルストア・CLI（`--super-res`）
 
-> ステータス: **READY（`pdfukei` 0.10.0 以降・Slice 1 / 2）**
-> 設計書: [2026-12-25-doc-restoration-super-res-design.md](../docs/superpowers/specs/2026-12-25-doc-restoration-super-res-design.md)
-> 親構想 PBI: [2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md](2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md)
+> ステータス: **DONE（2026-12-25・`pdfukei` 0.10.0 向け Slice 1 / 2 完了・アーカイブ済み）**
+> 設計書: [2026-12-25-doc-restoration-super-res-design.md](../../docs/superpowers/specs/2026-12-25-doc-restoration-super-res-design.md)
+> 親構想 PBI: [2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md](../2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md)
 
 ## ユーザーストーリー
 低解像度・ぼやけたスキャン PDF を扱う `pdfukei` の CLI 利用者として、`--super-res` オプションひとつで文字優先の 2x 超解像と図版保護つき紙地白化を適用した PDF を得たい、なぜなら既存の古典的処理だけでは改善しきれない低解像度スキャンの文字視認性を、物理ページサイズを壊さず・既定の無劣化出力に影響を与えずに向上させたいから
@@ -45,24 +45,24 @@ Scenario: モデル欠落・破損・SHA-256 不一致・オフライン時は�
 ```
 
 ## 受け入れ基準
-- [ ] **依存関係・純 Rust ガード**:
+- [x] **依存関係・純 Rust ガード**:
   - `Cargo.toml` に `doc-restoration = "=0.2.0"`（exact pin・既定 feature のみ・`download` 未使用）と `[profile.dev.package.doc-restoration] opt-level = 2` を追加する
   - `Cargo.lock` に `ort` / `ort-sys` / `onnxruntime` 等のネイティブランタイムが混入せず、`tests/guards/architecture_guard.rs` で exact pin・既定 feature のみ・許可ネットワークファイル `src/clean/super_res_model_store.rs` を強制する
-- [ ] **4 層モデルストア（`src/clean/super_res_model_store.rs`）**:
+- [x] **4 層モデルストア（`src/clean/super_res_model_store.rs`）**:
   - 公式 2x モデル `text-first-2x-t128-v0.1.0`（`doc-restoration-2x-textfirst-t128-v0.1.0.onnx` / `567351` B / SHA-256 `65cd0e2a8b2a9dcf2b853e21c089ce4304ea7fd6e5568fe0fd7cbb9a043401f3` / Release `v0.1.0` / `MIT OR Apache-2.0`）を定数定義し、`doc_restoration::ModelManifest::official()` と完全一致することをテストする
   - `src/ocr/model_store.rs` の共通ヘルパ（`resolve_tiered_source` / `ensure_cached_assets` / `ModelDownloadProgress`）を再利用し、`--super-res-model-dir`（strict）→ `PDFUKEI_SUPER_RES_MODEL_DIR`（strict）→ 同梱 `restoration-models/doc-restoration` → OS キャッシュ `restoration-models/doc-restoration`（初回取得＋SHA-256 検証＋`.part` 原子リネーム）の 4 層解決を実装する
   - `PDFUKEI_SUPER_RES_MODEL_BASE_URL` 差し替えおよび `PDFUKEI_SUPER_RES_OFFLINE=1` / `PDFUKEI_OCR_OFFLINE=1` のオフライン明示エラーを実装する
-- [ ] **薄いアダプタ・キャッシュ・エラー型（`src/clean/super_res.rs`・`src/error.rs`）**:
+- [x] **薄いアダプタ・キャッシュ・エラー型（`src/clean/super_res.rs`・`src/error.rs`）**:
   - `SuperResBackend` トレイトと本番実装 `DocRestorationBackend` を追加し、推論ロジック・前処理・マニフェスト検証を複製せず `ModelManifest::official()` → `entry.to_model_spec_in_dir(dir)` → `Restorer` + `warmup` → `restore_image` のみを呼ぶ
   - `RestoreRequest` は `ScaleMode::X2` + `BackgroundPolicy::WhitenPaper`、`protect_figures == true` で `RegionPolicy::TextPrioritized(TextRegionConfig::default())`、`false` で `RegionPolicy::FullPage` を渡す
   - 解決済みディレクトリをキーに `Arc<DocRestorationBackend>` をプロセス内キャッシュする
   - `PdfukeiError::SuperResModel(String)` と `PdfukeiError::SuperResInference(String)` を追加し、`gui/src-tauri/src/main.rs` の網羅 `match`（`format_gui_error`）に両バリアントの日本語メッセージを先行追加してワークスペースビルドを緑に保つ
-- [ ] **Layer 2 単一パス統合・解像度予算（`src/clean/mod.rs`・`src/clean/enhance.rs`・`src/splitter.rs`）**:
+- [x] **Layer 2 単一パス統合・解像度予算（`src/clean/mod.rs`・`src/clean/enhance.rs`・`src/splitter.rs`）**:
   - `CleanOptions` に `super_res: bool`（既定 `false`）と `super_res_model_dir: Option<PathBuf>`（既定 `None`）を追加し、`is_layer2_enabled()`・`page_needs_layer2_without_dewarp()`・網羅 `fingerprint()` を更新する
   - 2x 時の入力レンダリング目標を `clean.dpi / 2.0`（既定 `150.0` DPI、`native_dpi` 判明時は `requested_in_dpi.min(native_dpi * 1.15)`、下限 `36.0` DPI）、入力長辺上限を `2100.0 px`（dewarp 後も含む）とし、出力置換時は元ページの物理寸法（`MediaBox` pt）を維持する
   - 処理順 `hayro` → `[--dewarp + post-dewarp Layer 1]` → `--super-res` → `[--darken-ink（whiten_rgb_* スキップ）]` → `[--enhance-text]` → `[--despeckle]` → `--clean-mode` 単一エンコードを実装する
   - `split_pdf_bytes_with_cancel_and_super_res` / `apply_layer2_pages` へ `Option<&dyn SuperResBackend>` と進捗コールバックを注入可能にし、既存公開関数は互換ラッパとして維持する
-- [ ] **CLI 契約・ドキュメント同期**:
+- [x] **CLI 契約・ドキュメント同期**:
   - `src/cli.rs` に `--super-res` と `--super-res-model-dir <DIR>` を追加し、`--no-protect-figures` ヘルプに `--super-res` を追記する
   - `src/main.rs` で `--super-res` 指定時に PDF 処理前（`--dry-run` を含む）にモデル検証（fail-fast）を実行し、`--dry-run --format json` の既存 `CleanSummaryDto` / `CleanPageDto` スキーマは不変のまま書き出しなしで完了する
   - `README.md`（オプション表・ライセンス/モデル配布注記）・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` を更新し、`tests/guards/{cli_help_parity,docs_site}.rs` を通す
@@ -156,8 +156,8 @@ grep -rn "doc_restoration\|doc-restoration\|super_res\|super-res\|restoration-mo
 - **`docs_site.rs` の日英整合**: `docs/cli.html` と `docs/en/cli.html` の `id` とコマンドブロック、`options` テーブル内の全 `--long-flag` が完全一致しないとガードが落ちる。
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テスト（E2E/統合/単体）として実装されパスしている
-- [ ] `doc-restoration = "=0.2.0"` が exact pin・既定 feature のみで追加され、`Cargo.lock` にネイティブ推論ランタイムが含まれない
-- [ ] `--super-res` 未指定時の出力バイト一致と既存機能回帰が維持されている
-- [ ] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` が同期され、`tests/guards/` 全種がパスしている
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑で完了し、リファクタリング・コードレビューが完了している
+- [x] 全 BDD シナリオが自動テスト（E2E/統合/単体）として実装されパスしている（実 ONNX 推論テストは `PDFUKEI_REAL_SUPER_RES_MODEL_DIR` opt-in 分離。本環境での実モデル実行は未実施）
+- [x] `doc-restoration = "=0.2.0"` が exact pin・既定 feature のみで追加され、`Cargo.lock` にネイティブ推論ランタイムが含まれない
+- [x] `--super-res` 未指定時の出力バイト一致と既存機能回帰が維持されている
+- [x] `README.md`・`docs/cli.html`・`docs/en/cli.html`・`CHANGELOG.md` が同期され、`tests/guards/` 全種がパスしている
+- [x] `RUSTC_WRAPPER="" make ci` が全緑で完了し、リファクタリング・コードレビューが完了している

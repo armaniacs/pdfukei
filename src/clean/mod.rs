@@ -10,6 +10,8 @@ pub(crate) mod geometry_plan;
 pub(crate) mod orientation;
 pub(crate) mod plan;
 pub mod protect;
+pub mod super_res;
+pub mod super_res_model_store;
 
 pub use border::detect_content_box;
 pub use deskew::detect_skew_deg;
@@ -243,6 +245,8 @@ pub struct CleanOptions {
     pub dpi: f32,
     pub dewarp: bool,
     pub dewarp_depth: f64,
+    pub super_res: bool,
+    pub super_res_model_dir: Option<std::path::PathBuf>,
     /// 1-based input page -> additional clockwise `/Rotate` delta (multiple of 90°).
     pub rotate_pages: BTreeMap<usize, Rotation>,
     /// 1-based output page -> scan-cleanup override.
@@ -270,6 +274,8 @@ impl Default for CleanOptions {
             dpi: 300.0,
             dewarp: false,
             dewarp_depth: DEFAULT_DEWARP_DEPTH,
+            super_res: false,
+            super_res_model_dir: None,
             rotate_pages: BTreeMap::new(),
             page_overrides: BTreeMap::new(),
         }
@@ -370,6 +376,7 @@ impl CleanOptions {
             || self.darken_ink
             || (self.enhance_text && self.enhance_strength > 0.0)
             || self.despeckle
+            || self.super_res
             || ov.is_some_and(|o| {
                 matches!(
                     o.mode,
@@ -412,6 +419,7 @@ impl CleanOptions {
             || self.darken_ink
             || (self.enhance_text && self.enhance_strength > 0.0)
             || self.despeckle
+            || self.super_res
             || self.is_dewarp_enabled()
             || self.page_overrides.values().any(|o| {
                 matches!(
@@ -475,6 +483,8 @@ impl CleanOptions {
             dpi,
             dewarp,
             dewarp_depth,
+            super_res,
+            super_res_model_dir: _,
             rotate_pages,
             page_overrides,
         } = self;
@@ -490,6 +500,7 @@ impl CleanOptions {
             *protect_figures,
             *despeckle,
             *dewarp,
+            *super_res,
         ] {
             digest_bool(h, flag);
         }
@@ -1427,5 +1438,40 @@ mod tests {
         );
         assert_eq!(opts.effective_dewarp_mode(3), DewarpMode::Off);
         assert_eq!(opts.effective_dewarp_mode(4), DewarpMode::Off);
+    }
+
+    #[test]
+    fn super_res_predicates_and_fingerprint() {
+        let hash_of = |opts: &CleanOptions| -> Vec<u8> {
+            let mut h = Sha256::new();
+            opts.fingerprint(&mut h);
+            h.finalize().to_vec()
+        };
+        let base = CleanOptions::default();
+        assert!(!base.super_res);
+        assert!(base.super_res_model_dir.is_none());
+        assert!(!base.is_layer2_enabled());
+        assert!(!base.page_needs_layer2_without_dewarp(1));
+
+        let enabled = CleanOptions {
+            super_res: true,
+            ..Default::default()
+        };
+        assert!(enabled.is_layer2_enabled());
+        assert!(enabled.page_needs_layer2_without_dewarp(1));
+        assert!(enabled.page_guaranteed_layer2(1));
+        assert!(enabled.is_any_enabled());
+        assert_ne!(hash_of(&base), hash_of(&enabled));
+
+        let mut with_skip = enabled.clone();
+        with_skip.page_overrides.insert(
+            2,
+            PageCleanOverride {
+                no_clean: true,
+                ..Default::default()
+            },
+        );
+        assert!(with_skip.page_needs_layer2_without_dewarp(1));
+        assert!(!with_skip.page_needs_layer2_without_dewarp(2));
     }
 }

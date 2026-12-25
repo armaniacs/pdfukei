@@ -259,7 +259,15 @@ pub struct Cli {
     )]
     pub enhance_strength: f64,
 
-    /// Disable automatic photo/figure protection during Layer 2 whitening, ink darkening, and text enhancement (`--enhance-text`)
+    /// Opt-in Layer 2 2x neural super-resolution with printer-friendly paper whitening (doc-restoration text-first-2x-t128-v0.1.0; keeps physical page size; re-encodes pages)
+    #[arg(long)]
+    pub super_res: bool,
+
+    /// Explicit directory containing doc-restoration-2x-textfirst-t128-v0.1.0.onnx (overrides PDFUKEI_SUPER_RES_MODEL_DIR, bundled model, and cache)
+    #[arg(long, value_name = "DIR")]
+    pub super_res_model_dir: Option<PathBuf>,
+
+    /// Disable automatic photo/figure protection during Layer 2 whitening, ink darkening, text enhancement (`--enhance-text`), and super-resolution (`--super-res`)
     #[arg(long)]
     pub no_protect_figures: bool,
 
@@ -629,6 +637,8 @@ impl Cli {
         opts.clean.ink_strength = self.ink_strength;
         opts.clean.enhance_text = self.enhance_text;
         opts.clean.enhance_strength = self.enhance_strength;
+        opts.clean.super_res = self.super_res;
+        opts.clean.super_res_model_dir = self.super_res_model_dir.clone();
         opts.clean.protect_figures = !self.no_protect_figures;
         opts.clean.mode = self.clean_mode.into();
         opts.clean.dpi = self.clean_dpi;

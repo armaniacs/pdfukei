@@ -24,7 +24,7 @@
 - 非表示側の画像データ除去: `--redact-hidden` を付けると、`--left-pages` / `--right-pages`・`--top-pages` / `--bottom-pages` や白紙片面の自動削除で外した側の画像データを PDF から除去します。Flate 系（Gray/RGB/CMYK/Indexed/ICCBased、1/2/4/8/16 bit）・CCITT G4・JPEG baseline を可逆再符号化（JPEG の境界ブロックのみ非可逆再エンコード）し、ページの `/Thumb` と `/Metadata` も除去します。progressive JPEG / CMYK JPEG / JPEG 2000 / JBIG2 / CCITT G3、既存テキスト層（OCR 透明テキストを含む）、注釈など未対応の形式・配置・残留経路は理由つきのエラーで失敗します（黙って成功扱いにしません）。既定オフであり、未指定時は従来どおり CropBox のみを書き換えます。
 - 上下 2 分割と安全な自動検出: `--split-axis <auto|lr|tb>` で縦長ページの水平ノドを判定し、大判・同ファイル内の半分サイズ・高さ/幅 1.85 以上のページだけを上下分割します（通常の A4/B5 単ページは分割しません）。`--split-tb-pages` / `--top-pages` / `--bottom-pages` / `--vertical-order` で手動指定・片面保持・出力順を制御でき、`/Rotate` 0/90/180/270° に対応します。
 - 無劣化のスキャン清書（Layer 1）: `--clean`（`--deskew` + `--crop-border` + `--unify-margins` の短縮）、`--margin-mode`、`--content-box`、`--no-clean-pages`。元画像ストリームを再圧縮せず Form XObject・CTM・クリップパスで傾き・外周黒枠・余白を整えます。`--auto-rotate` / `--rotate-pages` / `--adaptive-gutter` でページの向きとノド位置も補正できます。
-- スキャン清書（Layer 2）: `--whiten` / `--whiten-strength` の背景白地化、`--darken-ink` / `--ink-strength` の文字濃度補正、`--enhance-text` / `--enhance-strength` の古典的文字明瞭化、`--clean-mode <auto|gray|mono>`（mono は Sauvola 二値化 + CCITT Group 4）、`--clean-dpi`（72..600、既定 300）、`--despeckle`、`--clean-mode-pages` のページ別上書き。白地化・文字濃化・明瞭化では写真・図版を既定で保護し、`--no-protect-figures` で無効化できます。
+- スキャン清書（Layer 2）: `--whiten` / `--whiten-strength` の背景白地化、`--darken-ink` / `--ink-strength` の文字濃度補正、`--enhance-text` / `--enhance-strength` の古典的文字明瞭化、`--super-res` / `--super-res-model-dir` の 2x 超解像＋紙地白化（`doc-restoration = "=0.2.0"`、`MIT OR Apache-2.0`、モデルは別配布・GUI のみ同梱・CLI 単体アーカイブと crates.io tarball には非同梱）、`--clean-mode <auto|gray|mono>`（mono は Sauvola 二値化 + CCITT Group 4）、`--clean-dpi`（72..600、既定 300）、`--despeckle`、`--clean-mode-pages` のページ別上書き。白地化・文字濃化・明瞭化・超解像では写真・図版を既定で保護し、`--no-protect-figures` で無効化できます。
 - 湾曲補正: `--dewarp` / `--dewarp-pages` の自動推定（平坦ページ・解答枠・白紙は無劣化保持）と、`--dewarp-mesh` / `--dewarp-depth` の手動円筒曲面メッシュ指定。
 - 構造化テキスト sidecar: `--ocr --ocr-sidecar <DIR>`、または GUI の「OCR結果をMarkdown / HTMLでも保存（出力先フォルダ）」で、既存 OCR 結果から `<入力名>.md` / `.html` を生成します。信頼度 0.85 未満・表グリッド・数式は省略して警告し、ルビ・色・図版は捏造せず原本 PDF を正本とする補助テキストです。
 
@@ -118,7 +118,9 @@ pdfukei [OPTIONS] <INPUT>...
 | `--ink-strength <FLOAT>` | `0.5` | `--darken-ink` の補正の強さ（範囲 `0.0..=1.0`、`0.0` は恒等、大きいほど薄い文字を黒へ寄せる） |
 | `--enhance-text` | `false` | オプトインの Layer 2 文字明瞭化（軽いぼやけ・薄い印字・低コントラスト向け。推定紙地背景で照明正規化した輝度へ多スケール非対称 USM を適用し、紙地超えの白ハローを出さずに細線・ルビの芯とエッジを改善。色相を保持し、保護マップ・彩度ゲートを共有。単独指定時は Step 2 分割結果へ適用） |
 | `--enhance-strength <FLOAT>` | `0.5` | `--enhance-text` の強さ（範囲 `0.0..=1.0`、`0.0` は恒等、`--enhance-text` 未指定時は出力不変） |
-| `--no-protect-figures` | `false` | Layer 2（`--whiten` / `--darken-ink` / `--enhance-text`）の既定の写真・図版自動保護を無効化する（`--clean-mode mono` は最終 1-bit 二値化で階調が失われるため、写真混在ページは `auto` / `gray` 推奨） |
+| `--super-res` | `false` | オプトインの Layer 2 2x 超解像＋印刷向け紙地白化（純 Rust `doc-restoration` `text-first-2x-t128-v0.1.0`、`MIT OR Apache-2.0`。物理ページ寸法を維持し、入力目標は `--clean-dpi` の 1/2・長辺上限 2100px で 2x 出力を 4200px 以内に収める。`--whiten` 併用時は二重白化を避け、再エンコードを実行） |
+| `--super-res-model-dir <DIR>` | (なし) | `doc-restoration-2x-textfirst-t128-v0.1.0.onnx` を配置したディレクトリを明示指定（直接または `doc-restoration/` 配下。`PDFUKEI_SUPER_RES_MODEL_DIR`・同梱・OS キャッシュより優先し、不備時はフォールバックせず即エラー。未指定時は初回のみ GitHub Release `v0.1.0` から取得して SHA-256 検証、`PDFUKEI_SUPER_RES_OFFLINE=1` でオフライン強制） |
+| `--no-protect-figures` | `false` | Layer 2（`--whiten` / `--darken-ink` / `--enhance-text` / `--super-res`）の既定の写真・図版自動保護を無効化する（`--super-res` 時は `FullPage` 適用、`--clean-mode mono` は最終 1-bit 二値化で階調が失われるため、写真混在ページは `auto` / `gray` 推奨） |
 | `--clean-mode <MODE>` | `auto` | Layer 2 出力モード（`auto`: 無彩色ページはグレースケール JPEG・カラー要素を含むページは RGB JPEG / `gray`: 全ページをグレースケール JPEG / `mono`: Sauvola 局所適応二値化＋CCITT Group 4 1bit） |
 | `--clean-dpi <DPI>` | `300` | Layer 2 ラスタライズ上限 DPI（正の有限値、範囲 `72..=600`、長辺上限 4200px で過剰拡大を抑制） |
 | `--despeckle` | `false` | 300 DPI 換算で外形 3×3 px 以下の完全孤立した黒点ゴミのみを除去する保守的デスペックル（句読点・濁点・ルビは近傍に字画があるため保護） |
