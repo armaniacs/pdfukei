@@ -23,7 +23,7 @@ use pdfukei::pipeline::{
     resolve_rename_decision, suggest_metadata_for_pages,
 };
 use pdfukei::speculative::{SpeculativeKey, SpeculativeManager, SpeculativeResult};
-use pdfukei::splitter::{SplitOptions, split_pdf_bytes};
+use pdfukei::splitter::{SplitOptions, split_pdf_bytes, split_pdf_bytes_with_cancel_and_super_res};
 use serde::Serialize;
 
 use super::ai;
@@ -82,7 +82,7 @@ pub(crate) fn compute_progress_percent(
     }
     let (in_file, cap): (f64, u8) = match stage {
         "done" | "error" => (1.0, 100),
-        "ocr" | "model" => {
+        "ocr" | "model" | "processing" => {
             let frac = match (page_done, page_total) {
                 (Some(done), Some(total)) if total > 0 => (done.min(total) as f64) / (total as f64),
                 _ => 0.0,
@@ -200,6 +200,15 @@ pub(crate) struct BatchResponse {
     pub(crate) results: Vec<FileProcessResult>,
 }
 
+pub(crate) fn format_super_res_download_message(
+    idx: usize,
+    total_files: usize,
+    p: &ModelDownloadProgress,
+) -> String {
+    format_model_download_message(idx, total_files, p)
+        .replace("OCRモデルを取得中", "超解像モデルを取得中")
+}
+
 /// Reject duplicate batch inputs with the same identity rule as the CLI
 /// (exact, relative/absolute, and symlink duplicates).
 pub(crate) fn validate_batch_inputs(files: &[String]) -> Result<(), String> {
@@ -266,14 +275,14 @@ pub(crate) fn resolve_batch_name(
     resolve_rename_decision(override_name, suggested, apply_rename)
 }
 
-struct FileSuccess {
+pub(crate) struct FileSuccess {
     output_path: String,
     report: pdfukei::splitter::SplitReport,
     metadata: Option<FileMetadata>,
     logs: Vec<String>,
 }
 
-struct FileMetadata {
+pub(crate) struct FileMetadata {
     suggestion: MetadataSuggestion,
     output_path: String,
     renamed: bool,
@@ -456,7 +465,7 @@ pub(crate) fn process_batch_impl(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn process_single_file(
+pub(crate) fn process_single_file(
     progress: &ProgressEmitter<'_>,
     network_sink: Option<&ai::NetworkSink>,
     speculative: &SpeculativeManager,
@@ -506,29 +515,80 @@ fn process_single_file(
     // same fingerprint; otherwise run the normal in-memory split.
     let mut precomputed_ocr = None;
     let mut consumed_cache: Option<(SpeculativeKey, usize)> = None;
-    let (mut doc, report) =
-        match SpeculativeKey::new(input_path, &core_opts, local_ocr_options.as_ref())
-            .ok()
-            .and_then(|key| speculative.take_or_join(&key).map(|res| (key, res)))
-        {
-            Some((key, Ok(result))) => {
-                let SpeculativeResult {
-                    document,
-                    report,
-                    ocr,
-                    approx_bytes,
-                } = result;
-                precomputed_ocr = ocr;
-                consumed_cache = Some((key, approx_bytes));
-                (document, report)
-            }
-            _ => {
-                let raw = std::fs::read(input_path)
-                    .map_err(|e| format!("入力ファイルを読み込めませんでした: {e}"))?;
+    let (mut doc, report) = match SpeculativeKey::new(
+        input_path,
+        &core_opts,
+        local_ocr_options.as_ref(),
+    )
+    .ok()
+    .and_then(|key| speculative.take_or_join(&key).map(|res| (key, res)))
+    {
+        Some((key, Ok(result))) => {
+            let SpeculativeResult {
+                document,
+                report,
+                ocr,
+                approx_bytes,
+            } = result;
+            precomputed_ocr = ocr;
+            consumed_cache = Some((key, approx_bytes));
+            (document, report)
+        }
+        _ => {
+            let raw = std::fs::read(input_path)
+                .map_err(|e| format!("入力ファイルを読み込めませんでした: {e}"))?;
+            if core_opts.clean.super_res {
+                let on_sr_model = |p: &ModelDownloadProgress| {
+                    progress.emit_with_pages(
+                        idx,
+                        total_files,
+                        Some(model_download_units(p)),
+                        Some(MODEL_PROGRESS_UNITS),
+                        file_str,
+                        file_name,
+                        "model",
+                        format_super_res_download_message(idx, total_files, p),
+                    );
+                };
+                let sr_backend = pdfukei::clean::super_res::resolve_cached_backend(
+                    core_opts.clean.super_res_model_dir.as_deref(),
+                    Some(&on_sr_model),
+                )
+                .map_err(|e| format!("{:#}", format_gui_error(e)))?;
+                let on_sr_page = |done: usize, total: usize| {
+                    let message = if total_files > 1 {
+                        format!(
+                            "超解像処理中 ({}/{total_files}件・{done}/{total}ページ): {file_name}",
+                            idx + 1
+                        )
+                    } else {
+                        format!("超解像処理中 ({done}/{total}ページ): {file_name}")
+                    };
+                    progress.emit_with_pages(
+                        idx,
+                        total_files,
+                        Some(done),
+                        Some(total),
+                        file_str,
+                        file_name,
+                        "processing",
+                        message,
+                    );
+                };
+                split_pdf_bytes_with_cancel_and_super_res(
+                    raw,
+                    &core_opts,
+                    None,
+                    Some(sr_backend.as_ref()),
+                    Some(&on_sr_page),
+                )
+                .map_err(|e| format!("{:#}", format_gui_error(e)))?
+            } else {
                 split_pdf_bytes(raw, &core_opts)
                     .map_err(|e| format!("{:#}", format_gui_error(e)))?
             }
-        };
+        }
+    };
 
     // OCR extraction + transparent-text embedding.
     let mut ocr_result = None;

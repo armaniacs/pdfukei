@@ -74,3 +74,74 @@ fn bundle_manifest_assets_match_core_assets() {
         );
     }
 }
+
+fn restoration_manifest() -> serde_json::Value {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("scripts")
+        .join("restoration-models-doc-restoration.json");
+    let text = std::fs::read_to_string(path).expect("read restoration bundle manifest");
+    serde_json::from_str(&text).expect("restoration bundle manifest is JSON")
+}
+
+#[test]
+fn restoration_bundle_manifest_matches_core_and_official_crate_manifest() {
+    use pdfukei::clean::super_res_model_store::{
+        DEFAULT_SUPER_RES_DOWNLOAD_BASE_URL, SUPER_RES_ASSETS, SUPER_RES_MODEL_ID,
+        SUPER_RES_RELEASE_TAG, SUPER_RES_ROOT_SUBDIR, SUPER_RES_SUBDIR,
+    };
+
+    let json = restoration_manifest();
+    assert_eq!(
+        json["base_url"].as_str(),
+        Some(DEFAULT_SUPER_RES_DOWNLOAD_BASE_URL),
+        "base_url drift between bundle manifest and super_res_model_store.rs"
+    );
+    assert_eq!(
+        json["revision"].as_str(),
+        Some(SUPER_RES_RELEASE_TAG),
+        "revision drift"
+    );
+    assert_eq!(
+        json["root_subdir"].as_str(),
+        Some(SUPER_RES_ROOT_SUBDIR),
+        "root_subdir must match core bundled search path"
+    );
+    assert_eq!(
+        json["target_subdir"].as_str(),
+        Some(SUPER_RES_SUBDIR),
+        "target_subdir must match core bundled search path"
+    );
+
+    let assets = json["assets"].as_array().expect("assets array");
+    assert_eq!(assets.len(), SUPER_RES_ASSETS.len());
+    assert_eq!(
+        assets[0]["file_name"].as_str(),
+        Some(SUPER_RES_ASSETS[0].file_name)
+    );
+    assert_eq!(
+        assets[0]["sha256_hex"].as_str(),
+        Some(SUPER_RES_ASSETS[0].sha256_hex)
+    );
+
+    let official = doc_restoration::ModelManifest::official().expect("official manifest");
+    let entry = official
+        .get(SUPER_RES_MODEL_ID)
+        .expect("official 2x t128 model entry");
+    assert_eq!(official.release_tag, SUPER_RES_RELEASE_TAG);
+    assert_eq!(
+        assets[0]["file_name"].as_str(),
+        Some(entry.filename.as_str())
+    );
+    assert_eq!(
+        assets[0]["sha256_hex"].as_str(),
+        Some(entry.sha256.as_str())
+    );
+    assert_eq!(
+        format!(
+            "{}/{}",
+            json["base_url"].as_str().unwrap(),
+            assets[0]["file_name"].as_str().unwrap()
+        ),
+        entry.url
+    );
+}

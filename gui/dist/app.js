@@ -248,6 +248,7 @@ const el = {
   cleanAdvancedOptionsBadge: document.getElementById("clean-advanced-options-badge"),
   optCleanDpi: document.getElementById("opt-clean-dpi"),
   optCleanDewarp: document.getElementById("opt-clean-dewarp"),
+  optCleanSuperRes: document.getElementById("opt-clean-super-res"),
   optCleanDewarpDepth: document.getElementById("opt-clean-dewarp-depth"),
   valCleanDewarpDepth: document.getElementById("val-clean-dewarp-depth"),
 
@@ -1832,6 +1833,7 @@ function wireEvents() {
     el.optCleanEnhanceText,
     el.optCleanProtectFigures,
     el.optCleanDewarp,
+    el.optCleanSuperRes,
   ]) {
     input?.addEventListener("change", onCleanOptionChange);
   }

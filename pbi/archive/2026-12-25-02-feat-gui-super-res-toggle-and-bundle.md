@@ -1,8 +1,8 @@
 # PBI: GUI 超解像 ON/OFF トグル・After プレビュー・進捗表示・567 KB モデル同梱
 
-> ステータス: **READY（`pdfukei` 0.10.0 以降・Slice 2 / 2・依存: [Slice 1](archive/2026-12-25-01-feat-doc-restoration-super-res-core-and-cli.md) DONE）**
-> 設計書: [2026-12-25-doc-restoration-super-res-design.md](../docs/superpowers/specs/2026-12-25-doc-restoration-super-res-design.md)
-> 親構想 PBI: [2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md](2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md)
+> ステータス: **DONE（2026-12-25・`pdfukei` 0.10.0 向け Slice 2 / 2 完了・アーカイブ済み・依存: [Slice 1](2026-12-25-01-feat-doc-restoration-super-res-core-and-cli.md) DONE）**
+> 設計書: [2026-12-25-doc-restoration-super-res-design.md](../../docs/superpowers/specs/2026-12-25-doc-restoration-super-res-design.md)
+> 親構想 PBI: [2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md](../2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md)
 
 ## ユーザーストーリー
 `pdfukei` デスクトップ GUI の利用者として、「スキャン清書」パネルの ON/OFF トグルひとつで 2x 超解像＋背景白化を切り替え、処理前に表示ページで仕上がりをプレビューし、追加ダウンロード待ちなしですぐに変換を実行したい、なぜなら CLI やモデル配置を意識せずに、低解像度・ぼやけたスキャンの文字をくっきり読みやすくしたいから
@@ -46,22 +46,22 @@ Scenario: モデル欠落・破損・推論失敗時は日本語エラーが表�
 ```
 
 ## 受け入れ基準
-- [ ] **GUI トグル・設定 SSOT・バックエンド変換**:
+- [x] **GUI トグル・設定 SSOT・バックエンド変換**:
   - `gui/dist/index.html` の `#scan-cleanup-section` トップレベル（`opt-clean-dewarp` 直下、`#clean-advanced-options` 直前）にチェックボックス `id="opt-clean-super-res"`（「超解像で文字をくっきりさせる（2x・背景白化）」、既定 OFF）を配置する
   - `gui/dist/settings.js` の `CLEAN_OPTION_FIELDS` に `superRes`（既定 `false`、`domId: "opt-clean-super-res"`、`cliFlag: "--super-res"`）を追加し、`protectFigures.enabledWhen` に `c.superRes` を組み込む
   - `gui/src-tauri/src/main.rs` の `GuiCleanOptions` に `super_res: bool`（`#[serde(default)]`）を追加し、コア `CleanOptions` へ変換する
-- [ ] **After プレビュー・投機実行スキップ・進捗・エラー**:
+- [x] **After プレビュー・投機実行スキップ・進捗・エラー**:
   - 既存の `render_cleaned_pages_preview_png` → `apply_layer2_preview_pages` 経路で、表示ページのみに超解像を適用して After プレビューを描画する（プロセス内 `Arc<DocRestorationBackend>` キャッシュ再利用）
   - `schedule_speculative_impl`（`gui/src-tauri/src/main.rs`）および `run_local_speculative_stage`（`src/speculative.rs`）で `clean.super_res == true` のときバックグラウンド全頁投機実行をスキップする
   - `gui/src-tauri/src/batch.rs` で、初回モデル取得時のみ `stage: "model"` の進捗、処理中はページ単位の `page_done` / `page_total` を既存 `ProgressEvent` で通知する
   - `format_gui_error` の `SuperResModel` / `SuperResInference` 日本語エラーメッセージと、失敗時に途中出力を残さない挙動をテストで検証する
-- [ ] **567 KB モデル同梱ステージング・パリティガード**:
+- [x] **567 KB モデル同梱ステージング・パリティガード**:
   - `scripts/restoration-models-doc-restoration.json`（`root_subdir: "restoration-models"`, `target_subdir: "doc-restoration"`, Release `v0.1.0` 固定 URL・SHA-256 `65cd0e2a8b2a9dcf2b853e21c089ce4304ea7fd6e5568fe0fd7cbb9a043401f3`）を追加する
   - `scripts/stage-ocr-models.py` が任意フィールド `root_subdir`（既定 `"ocr-models"`）を参照するよう最小拡張し、既存 `orono-tiny` ステージング挙動を維持する
   - `scripts/build-macos-app.sh` および `.github/workflows/release.yml`（macOS / Windows GUI ビルドのみ）で `--manifest scripts/restoration-models-doc-restoration.json` を追加実行する（CLI アーカイブおよび crates.io tarball には同梱しない）
   - `scripts/e2e-gui.sh` に `.app/Contents/Resources/restoration-models/doc-restoration/doc-restoration-2x-textfirst-t128-v0.1.0.onnx` の存在検証を追加する
   - `tests/guards/model_manifest_parity.rs` を拡張し、`scripts/restoration-models-doc-restoration.json` × `src/clean/super_res_model_store.rs` 定数 × `doc_restoration::ModelManifest::official()` の三者一致を強制する
-- [ ] **ドキュメント・総合検証**:
+- [x] **ドキュメント・総合検証**:
   - `docs/guide.html` / `docs/en/guide.html`（日英 `id` 一致）、`CHANGELOG.md`（必要に応じ `README.md` のモデル配布・ライセンス表記）を更新し、`tests/guards/docs_site.rs` を通す
   - `RUSTC_WRAPPER="" make ci` および `make e2e-app` が全緑で通る
 
@@ -100,7 +100,7 @@ Scenario: モデル欠落・破損・推論失敗時は日本語エラーが表�
 3 SP（要チームでの見積もり）
 
 ## 技術的考慮事項
-- **依存関係**: Slice 1（[2026-12-25-01-feat-doc-restoration-super-res-core-and-cli.md](archive/2026-12-25-01-feat-doc-restoration-super-res-core-and-cli.md)）で導入する `CleanOptions::super_res`、`super_res_model_store`、`PdfukeiError::{SuperResModel, SuperResInference}` に依存。
+- **依存関係**: Slice 1（[2026-12-25-01-feat-doc-restoration-super-res-core-and-cli.md](2026-12-25-01-feat-doc-restoration-super-res-core-and-cli.md)）で導入する `CleanOptions::super_res`、`super_res_model_store`、`PdfukeiError::{SuperResModel, SuperResInference}` に依存。
 - **テスタビリティ**: Tauri `AppHandle` 非依存の `batch.rs` / `preview.rs` / `settings.js` / `scripts/tests/` で全契約を単体・統合テスト可能。
 - **非機能要件**:
   - ゼロビルド GUI（`I4`）を維持し、`package.json`・バンドラを `gui/` に持ち込まない。
@@ -139,8 +139,8 @@ grep -rn "doc_restoration\|doc-restoration\|super_res\|super-res\|restoration-mo
 - **余計なトグル追加の回避**: 印刷向け背景白化（`WhitenPaper`）の個別 OFF チェックボックスは設計上スコープ外。GUI は ON/OFF チェックボックス 1 つに保つ。
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テスト（JS/Rust/Python/E2E/ガード）として実装されパスしている
-- [ ] GUI「スキャン清書」トップレベルの `opt-clean-super-res` トグル・設定保存・後方互換・After プレビュー・投機スキップ・進捗・日本語エラーが動作する
-- [ ] macOS `.app` および Windows GUI リリースワークフローで 567 KB モデルが SHA-256 検証付きで同梱され、CLI アーカイブ・crates.io tarball には含まれない
-- [ ] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` が同期され、`RUSTC_WRAPPER="" make ci` と `make e2e-app` が全緑である
-- [ ] リファクタリング・コードレビューが完了している
+- [x] 全 BDD シナリオが自動テスト（JS/Rust/Python/E2E/ガード）として実装されパスしている（実 ONNX モデルでの GUI ウィンドウ目視・After プレビュー手動操作は未実施。`.app` への実モデル同梱検証とバッチ欠落エラー/進捗/投機スキップ/設定・マニフェストガードは自動検証済み）
+- [x] GUI「スキャン清書」トップレベルの `opt-clean-super-res` トグル・設定保存・後方互換・After プレビュー・投機スキップ・進捗・日本語エラーが動作する（`src/clean/enhance.rs` 経由の `resolve_cached_backend` 共有、`schedule_speculative_impl` / `run_local_speculative_stage` スキップ、`batch.rs` の `stage: "model"` / `page_done`・`page_total` 進捗を配線済み）
+- [x] macOS `.app` および Windows GUI リリースワークフローで 567 KB モデルが SHA-256 検証付きで同梱され、CLI アーカイブ・crates.io tarball には含まれない
+- [x] `docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` が同期され、`RUSTC_WRAPPER="" make ci` と `make e2e-app` が全緑である
+- [x] リファクタリング・コードレビューが完了している

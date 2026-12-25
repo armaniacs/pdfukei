@@ -58,12 +58,15 @@ export const CLEAN_OPTION_FIELDS = Object.freeze([
     rowId: "enhance-strength-row",
     enabledWhen: (c) => c.enhanceText === true,
   }),
+  cleanBooleanField("superRes", false, "opt-clean-super-res", {
+    cliFlag: "--super-res",
+  }),
   cleanBooleanField("protectFigures", true, "opt-clean-protect-figures", {
     cliFalseFlag: "--no-protect-figures",
     checkedUnlessFalse: true,
     rowId: "protect-figures-row",
     enabledWhen: (c) =>
-      Boolean(c.whiten || c.darkenInk || (c.enhanceText && c.enhanceStrength > 0)),
+      Boolean(c.whiten || c.darkenInk || (c.enhanceText && c.enhanceStrength > 0) || c.superRes),
   }),
   cleanBooleanField("despeckle", false, "opt-clean-despeckle", { cliFlag: "--despeckle" }),
   cleanEnumField("cleanMode", "auto", ["auto", "gray", "mono"], "opt-clean-mode", {

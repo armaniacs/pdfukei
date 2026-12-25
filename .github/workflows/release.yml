@@ -76,6 +76,10 @@ jobs:
         shell: bash
         run: python scripts/stage-ocr-models.py staging-gui
 
+      - name: Stage bundled doc-restoration 2x model (SHA-256 verified)
+        shell: bash
+        run: python scripts/stage-ocr-models.py staging-gui --manifest scripts/restoration-models-doc-restoration.json
+
       - name: Package Windows GUI archive
         run: |
           Compress-Archive -Path staging-gui/* -DestinationPath release-assets/pdfukei-gui-windows-x86_64.zip -Force
