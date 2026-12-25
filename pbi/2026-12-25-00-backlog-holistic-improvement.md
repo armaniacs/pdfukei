@@ -44,7 +44,16 @@
 
 ## 実行順
 
-**03 → 04 → 05 → 06 → 07**
+**03（DONE） → 04（DONE） → 05（DONE） → 06（DONE） → 07（DONE）**
+
+## 実行結果
+
+- 03: DONE・アーカイブ済み。`PinnedStoreSpec` / `PinnedStoreContext` / `resolve_pinned_store` を `src/ocr/model_store.rs` に追加し、`orono_model_store` と `super_res_model_store` を共通仕様へ移行。文字列 `replace` 依存のエラー付け替えを廃止し、エラー文言・探索順・進捗・オフライン規則のパリティテストを追加した。
+- 04: DONE・アーカイブ済み。`apply_layer2_pages` からモデル解決を除去し、`prepare_layer2_pages` の後でラッパーが明示解決して注入する構造にした。プレビュー API へモックバックエンド注入経路と `pre_layer_split_options` 共通化を追加し、未キャッシュ時の既存挙動は維持した。
+- 05: DONE・アーカイブ済み。`blank_page_decision` と `analyze_spread_regions` を抽出し、白紙判定・LR/TB 見開き判定の重複を除去した。パリティテストを追加した。
+- 06: DONE・アーカイブ済み。`resolve_gui_split_options` を追加し、inspect / preview / dewarp / speculative / suggest / batch の変換を統一。バッチの失敗処理3重複を1経路に集約した。
+- 07: DONE・アーカイブ済み。`src/clean/enhance.rs` を `enhance/{mod,filters,raster,post_dewarp,tests}.rs` に分割し、`apply_layer2_pages` から dewarp・超解像・エンコードの段階を補助関数へ抽出した。
+- 最終検証: `RUSTC_WRAPPER="" make ci` green（737 tests passed / 0 failed、テストサマリ 30.854 秒）、`make e2e-app` green（macOS `.app` リリースビルド・Info.plist / 同梱 OCR・超解像モデル検証）。
 
 ## 積み残しセクション
 
