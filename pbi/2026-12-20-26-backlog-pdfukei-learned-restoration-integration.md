@@ -1,6 +1,6 @@
 # PBI: `pdfukei` の独立文書復元ライブラリ依存・統合（CLI/GUI・モデルストア）
 
-> ステータス: **READY（着手条件待ち）・実装は `pdfukei` 0.10.0 以降**（2026-12-20 オーナー決定。`doc-restoration-rs` PBI-25 の公開後、0.9.9 では未導入）
+> ステータス: **詳細設計・垂直 PBI 分割済み（`pdfukei` 0.10.0 以降）**（2026-12-25: `doc-restoration = "=0.2.0"` 公開を受け、[設計書](../docs/superpowers/specs/2026-12-25-doc-restoration-super-res-design.md) を確定し、[Slice 1: Core+CLI](2026-12-25-01-feat-doc-restoration-super-res-core-and-cli.md) と [Slice 2: GUI+同梱](2026-12-25-02-feat-gui-super-res-toggle-and-bundle.md) へ分割。以下は 2026-12-20 時点の親構想・履歴）
 
 ## ユーザーストーリー
 `pdfukei` の利用者・メンテナとして、独立公開された `doc-restoration` Rust クレートを `pdfukei` の opt-in 機能として利用し、CLI・GUI からぼやけた日本語スキャンを復元したい、なぜならモデル推論を `pdfukei` 内に複製せず、`orono-tiny` と同じ exact pin 依存・モデルストア・薄いアダプタ構成で、既定の無劣化出力と既存機能を壊さずに利用したいから
