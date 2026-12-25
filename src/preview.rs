@@ -327,12 +327,45 @@ pub fn render_cleaned_page_preview_png_bytes(
     Ok(rendered.remove(0))
 }
 
+/// Split-stage options carrying only pre-layer flags (orientation/gutter and splitter overrides).
+fn pre_layer_split_options(options: &SplitOptions) -> SplitOptions {
+    let mut base_opts = options.clone();
+    base_opts.clean = crate::clean::CleanOptions {
+        auto_rotate: options.clean.auto_rotate,
+        adaptive_gutter: options.clean.adaptive_gutter,
+        rotate_pages: options.clean.rotate_pages.clone(),
+        ..Default::default()
+    };
+    base_opts.redact_hidden = false;
+    base_opts
+}
+
 /// In-memory variant of [`render_cleaned_pages_preview_png`].
 pub fn render_cleaned_pages_preview_png_bytes(
     raw_bytes: Vec<u8>,
     output_page_numbers: &[usize],
     options: &SplitOptions,
     max_width: f32,
+) -> Result<Vec<RenderedPreview>> {
+    render_cleaned_pages_preview_png_bytes_with_backend(
+        raw_bytes,
+        output_page_numbers,
+        options,
+        max_width,
+        None,
+    )
+}
+
+/// Backend-injectable variant of [`render_cleaned_pages_preview_png_bytes`].
+///
+/// Accepts an already-resolved super-resolution backend so preview rendering can be
+/// driven offline/deterministically without model resolution or downloads.
+pub(crate) fn render_cleaned_pages_preview_png_bytes_with_backend(
+    raw_bytes: Vec<u8>,
+    output_page_numbers: &[usize],
+    options: &SplitOptions,
+    max_width: f32,
+    super_res_backend: Option<&dyn crate::clean::super_res::SuperResBackend>,
 ) -> Result<Vec<RenderedPreview>> {
     if output_page_numbers.is_empty() {
         return Ok(Vec::new());
@@ -345,14 +378,7 @@ pub fn render_cleaned_pages_preview_png_bytes(
     options.validate()?;
     // Run the split stage with only pre-layer options (orientation/gutter and
     // splitter overrides). Layer 1/2 are applied solely to the requested pages.
-    let mut base_opts = options.clone();
-    base_opts.clean = crate::clean::CleanOptions {
-        auto_rotate: options.clean.auto_rotate,
-        adaptive_gutter: options.clean.adaptive_gutter,
-        rotate_pages: options.clean.rotate_pages.clone(),
-        ..Default::default()
-    };
-    base_opts.redact_hidden = false;
+    let base_opts = pre_layer_split_options(options);
     let (mut doc, report) = crate::splitter::split_pdf_bytes(raw_bytes, &base_opts)?;
     let single_kept =
         crate::splitter::single_kept_flags_for_layout(&report.output_layout, &report.detections);
@@ -394,6 +420,7 @@ pub fn render_cleaned_pages_preview_png_bytes(
             &single_kept,
             &options.clean,
             &resolved_dewarp,
+            super_res_backend,
         )?;
     }
     let mut bytes = Vec::new();
@@ -447,14 +474,7 @@ pub fn estimate_cleaned_page_dewarp_bytes(
         });
     }
     options.validate()?;
-    let mut base_opts = options.clone();
-    base_opts.clean = crate::clean::CleanOptions {
-        auto_rotate: options.clean.auto_rotate,
-        adaptive_gutter: options.clean.adaptive_gutter,
-        rotate_pages: options.clean.rotate_pages.clone(),
-        ..Default::default()
-    };
-    base_opts.redact_hidden = false;
+    let base_opts = pre_layer_split_options(options);
     let (mut doc, report) = crate::splitter::split_pdf_bytes(raw_bytes, &base_opts)?;
     let layout = report.output_layout;
     let idx = output_page_number - 1;
@@ -1182,5 +1202,96 @@ mod tests {
                 flag: "page_number"
             })
         ));
+    }
+
+    struct MockSuperRes {
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl crate::clean::super_res::SuperResBackend for MockSuperRes {
+        fn upscale_2x_rgb(
+            &self,
+            rgb: &[u8],
+            width: usize,
+            height: usize,
+            _protect_figures: bool,
+        ) -> Result<(Vec<u8>, usize, usize)> {
+            self.calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let mut out = Vec::with_capacity(rgb.len() * 4);
+            for _ in 0..4 {
+                out.extend_from_slice(rgb);
+            }
+            Ok((out, width * 2, height * 2))
+        }
+    }
+
+    #[test]
+    fn cleaned_preview_with_injected_super_res_backend_does_not_resolve_model() {
+        let pdf = build_inspect_pdf(false);
+        let mut opts = SplitOptions {
+            no_visual: true,
+            ..SplitOptions::default()
+        };
+        opts.clean.super_res = true;
+        opts.clean.super_res_model_dir = Some(std::path::PathBuf::from(
+            "/nonexistent/pdfukei-super-res-preview-test",
+        ));
+        let mock = MockSuperRes {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        };
+
+        let rendered = render_cleaned_pages_preview_png_bytes_with_backend(
+            pdf,
+            &[1],
+            &opts,
+            320.0,
+            Some(&mock),
+        )
+        .expect("injected backend must avoid model resolution");
+        assert_eq!(mock.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(rendered.len(), 1);
+        assert!(rendered[0].width > 0 && rendered[0].height > 0);
+    }
+
+    #[test]
+    fn pre_layer_split_options_keep_only_pre_layer_flags() {
+        let mut opts = SplitOptions {
+            ratio: 1.3,
+            overlap: 0.01,
+            no_visual: true,
+            drop_blank_pages: true,
+            redact_hidden: true,
+            ..SplitOptions::default()
+        };
+        opts.clean.auto_rotate = true;
+        opts.clean.adaptive_gutter = true;
+        opts.clean
+            .rotate_pages
+            .insert(2, crate::geometry::Rotation::from_degrees(90));
+        opts.clean.deskew = true;
+        opts.clean.whiten = true;
+        opts.clean.super_res = true;
+        opts.clean.page_overrides.insert(
+            1,
+            crate::clean::PageCleanOverride {
+                no_clean: true,
+                ..Default::default()
+            },
+        );
+
+        let base = pre_layer_split_options(&opts);
+        assert_eq!(base.ratio, opts.ratio);
+        assert_eq!(base.overlap, opts.overlap);
+        assert_eq!(base.no_visual, opts.no_visual);
+        assert_eq!(base.drop_blank_pages, opts.drop_blank_pages);
+        assert!(!base.redact_hidden);
+        assert!(base.clean.auto_rotate);
+        assert!(base.clean.adaptive_gutter);
+        assert_eq!(base.clean.rotate_pages, opts.clean.rotate_pages);
+        assert!(!base.clean.deskew);
+        assert!(!base.clean.whiten);
+        assert!(!base.clean.super_res);
+        assert!(base.clean.page_overrides.is_empty());
     }
 }

@@ -117,7 +117,7 @@ pub(crate) fn apply_layer2_whiten_with_super_res(
     on_page: Option<&dyn Fn(usize, usize)>,
 ) -> Result<CleanReport> {
     let indices: Vec<usize> = (0..output_layout.len()).collect();
-    apply_layer2_pages(
+    run_layer2_pages(
         doc,
         output_layout,
         &indices,
@@ -132,6 +132,7 @@ pub(crate) fn apply_layer2_whiten_with_super_res(
 
 /// Apply Layer 2 processing to selected output pages for previews without
 /// encoding any other page in the document.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_layer2_preview_pages(
     doc: &mut Document,
     output_layout: &mut [OutputPageLayout],
@@ -139,6 +140,7 @@ pub(crate) fn apply_layer2_preview_pages(
     single_kept: &[bool],
     clean: &CleanOptions,
     resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
+    super_res_backend: Option<&dyn super::super_res::SuperResBackend>,
 ) -> Result<()> {
     if indices.is_empty() {
         return Ok(());
@@ -151,7 +153,7 @@ pub(crate) fn apply_layer2_preview_pages(
             });
         }
     }
-    apply_layer2_pages(
+    run_layer2_pages(
         doc,
         output_layout,
         indices,
@@ -159,10 +161,150 @@ pub(crate) fn apply_layer2_preview_pages(
         single_kept,
         resolved_dewarp,
         None,
-        None,
+        super_res_backend,
         None,
     )?;
     Ok(())
+}
+
+/// Pages that actually need rasterization after skip/pass-through planning.
+struct Layer2RasterPlan {
+    ordered_page_ids: Vec<ObjectId>,
+    skip_reasons: Vec<Option<CleanSkipReason>>,
+    total_raster_pages: usize,
+}
+
+enum Layer2Preparation {
+    /// Every requested page was skipped or passed through; no rasterization needed.
+    Complete(CleanReport),
+    Raster(Layer2RasterPlan),
+}
+
+fn prepare_layer2_pages(
+    doc: &Document,
+    output_layout: &[OutputPageLayout],
+    indices: &[usize],
+    clean: &CleanOptions,
+    single_kept: &[bool],
+    resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
+    cancel: Option<&AtomicBool>,
+) -> Result<Layer2Preparation> {
+    check_layer2_cancel(cancel)?;
+    let ordered_page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
+    if ordered_page_ids.len() != output_layout.len() {
+        return Err(PdfukeiError::PdfStructure(format!(
+            "Layer 2 page count mismatch (doc={}, layout={})",
+            ordered_page_ids.len(),
+            output_layout.len()
+        )));
+    }
+    if single_kept.len() != output_layout.len() {
+        return Err(PdfukeiError::PdfStructure(format!(
+            "Layer 2 single-page flag count mismatch (flags={}, layout={})",
+            single_kept.len(),
+            output_layout.len()
+        )));
+    }
+
+    let mut skip_reasons = Vec::with_capacity(indices.len());
+    let mut any_raster = false;
+    let mut total_raster_pages = 0usize;
+    for &idx in indices {
+        check_layer2_cancel(cancel)?;
+        let out_num = output_layout[idx].output_page_number;
+        let skip = decide_page_for_doc(doc, ordered_page_ids[idx], clean, out_num)?.layer2_skip;
+        let resolved = resolved_dewarp.get(&out_num);
+        let dewarp_applied =
+            resolved.is_some_and(|d| d.status == DewarpStatus::Applied && d.mesh.is_some());
+        if skip.is_none() && (dewarp_applied || clean.page_needs_layer2_without_dewarp(out_num)) {
+            any_raster = true;
+            total_raster_pages += 1;
+        }
+        skip_reasons.push(skip);
+    }
+
+    if !any_raster {
+        let mut dto_pages = Vec::with_capacity(indices.len());
+        let mut warnings = Vec::new();
+        for (&idx, &skip) in indices.iter().zip(skip_reasons.iter()) {
+            let layout = &output_layout[idx];
+            let out_num = layout.output_page_number;
+            let resolved = resolved_dewarp.get(&out_num);
+            if let Some(reason) = skip {
+                push_skipped_layer2_dto(&mut dto_pages, &mut warnings, layout, reason, resolved);
+            } else {
+                push_pass_through_layer2_dto(&mut dto_pages, layout, resolved);
+            }
+        }
+        return Ok(Layer2Preparation::Complete(CleanReport {
+            summary: CleanSummaryDto {
+                layer1_enabled: false,
+                layer2_enabled: true,
+                pages: dto_pages,
+            },
+            warnings,
+        }));
+    }
+
+    Ok(Layer2Preparation::Raster(Layer2RasterPlan {
+        ordered_page_ids,
+        skip_reasons,
+        total_raster_pages,
+    }))
+}
+
+/// Resolve a missing super-resolution backend only after planning proved that
+/// at least one page needs rasterization, then run the page loop.
+#[allow(clippy::too_many_arguments)]
+fn run_layer2_pages(
+    doc: &mut Document,
+    output_layout: &mut [OutputPageLayout],
+    indices: &[usize],
+    clean: &CleanOptions,
+    single_kept: &[bool],
+    resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
+    cancel: Option<&AtomicBool>,
+    super_res_backend: Option<&dyn super::super_res::SuperResBackend>,
+    on_page: Option<&dyn Fn(usize, usize)>,
+) -> Result<CleanReport> {
+    match prepare_layer2_pages(
+        doc,
+        output_layout,
+        indices,
+        clean,
+        single_kept,
+        resolved_dewarp,
+        cancel,
+    )? {
+        Layer2Preparation::Complete(report) => Ok(report),
+        Layer2Preparation::Raster(plan) => {
+            let owned_super_res = if clean.super_res && super_res_backend.is_none() {
+                Some(super::super_res::resolve_cached_backend(
+                    clean.super_res_model_dir.as_deref(),
+                    None,
+                )?)
+            } else {
+                None
+            };
+            let active_super_res = super_res_backend.or_else(|| {
+                owned_super_res
+                    .as_deref()
+                    .map(|b| b as &dyn super::super_res::SuperResBackend)
+            });
+            apply_layer2_pages(
+                doc,
+                output_layout,
+                indices,
+                plan,
+                clean,
+                single_kept,
+                resolved_dewarp,
+                cancel,
+                active_super_res,
+                on_page,
+            )
+        }
+    }
 }
 
 fn check_layer2_cancel(cancel: Option<&AtomicBool>) -> Result<()> {
@@ -235,6 +377,7 @@ fn apply_layer2_pages(
     doc: &mut Document,
     output_layout: &mut [OutputPageLayout],
     indices: &[usize],
+    plan: Layer2RasterPlan,
     clean: &CleanOptions,
     single_kept: &[bool],
     resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
@@ -242,81 +385,13 @@ fn apply_layer2_pages(
     super_res_backend: Option<&dyn super::super_res::SuperResBackend>,
     on_page: Option<&dyn Fn(usize, usize)>,
 ) -> Result<CleanReport> {
-    check_layer2_cancel(cancel)?;
-    let ordered_page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
-    if ordered_page_ids.len() != output_layout.len() {
-        return Err(PdfukeiError::PdfStructure(format!(
-            "Layer 2 page count mismatch (doc={}, layout={})",
-            ordered_page_ids.len(),
-            output_layout.len()
-        )));
-    }
-    if single_kept.len() != output_layout.len() {
-        return Err(PdfukeiError::PdfStructure(format!(
-            "Layer 2 single-page flag count mismatch (flags={}, layout={})",
-            single_kept.len(),
-            output_layout.len()
-        )));
-    }
-
-    let mut skip_reasons = Vec::with_capacity(indices.len());
-    let mut any_raster = false;
-    let mut total_raster_pages = 0usize;
-    for &idx in indices {
-        check_layer2_cancel(cancel)?;
-        let out_num = output_layout[idx].output_page_number;
-        let skip = decide_page_for_doc(doc, ordered_page_ids[idx], clean, out_num)?.layer2_skip;
-        let resolved = resolved_dewarp.get(&out_num);
-        let dewarp_applied =
-            resolved.is_some_and(|d| d.status == DewarpStatus::Applied && d.mesh.is_some());
-        if skip.is_none() && (dewarp_applied || clean.page_needs_layer2_without_dewarp(out_num)) {
-            any_raster = true;
-            total_raster_pages += 1;
-        }
-        skip_reasons.push(skip);
-    }
-
+    let Layer2RasterPlan {
+        ordered_page_ids,
+        skip_reasons,
+        total_raster_pages,
+    } = plan;
     let mut dto_pages = Vec::with_capacity(indices.len());
     let mut warnings = Vec::new();
-    if !any_raster {
-        for (&idx, &skip) in indices.iter().zip(skip_reasons.iter()) {
-            let layout = &output_layout[idx];
-            let out_num = layout.output_page_number;
-            let resolved = resolved_dewarp.get(&out_num);
-            if let Some(reason) = skip {
-                push_skipped_layer2_dto(&mut dto_pages, &mut warnings, layout, reason, resolved);
-            } else {
-                push_pass_through_layer2_dto(&mut dto_pages, layout, resolved);
-            }
-        }
-        return Ok(CleanReport {
-            summary: CleanSummaryDto {
-                layer1_enabled: false,
-                layer2_enabled: true,
-                pages: dto_pages,
-            },
-            warnings,
-        });
-    }
-
-    let owned_super_res = if clean.super_res && super_res_backend.is_none() {
-        Some(super::super_res::resolve_cached_backend(
-            clean.super_res_model_dir.as_deref(),
-            None,
-        )?)
-    } else {
-        None
-    };
-    let active_super_res: Option<&dyn super::super_res::SuperResBackend> = if clean.super_res {
-        super_res_backend.or_else(|| {
-            owned_super_res
-                .as_deref()
-                .map(|b| b as &dyn super::super_res::SuperResBackend)
-        })
-    } else {
-        None
-    };
-
     let unified_canvas = if clean.is_layer1_enabled() && clean.unify_margins {
         Some(unified_target_size_for_layout(
             doc,
@@ -455,7 +530,9 @@ fn apply_layer2_pages(
                 (0.0, None)
             };
 
-        if let Some(backend) = active_super_res {
+        if clean.super_res
+            && let Some(backend) = super_res_backend
+        {
             check_layer2_cancel(cancel)?;
             let in_w = width as usize;
             let in_h = height as usize;
