@@ -8,20 +8,24 @@
 //!
 //! Network I/O, `.part` atomic staging, and SHA-256 verification reuse [`crate::ocr::model_store`].
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
+#[cfg(test)]
+use std::collections::BTreeMap;
+#[cfg(test)]
+use std::path::Path;
+
+#[cfg(test)]
+use crate::PdfukeiError;
+use crate::Result;
 use crate::ocr::model_store::{
-    ENV_OCR_OFFLINE, ModelAsset, ModelProgressFn, OcrModelSource, assets_present_in_dir,
-    default_bundled_candidate_dirs_in, default_os_cache_dir_in, ensure_cached_assets,
-    ensure_explicit_dir_root, resolve_tiered_source_labeled, validate_nonempty_files,
-    verify_optional_sha256_manifest,
+    ENV_OCR_OFFLINE, ModelAsset, ModelProgressFn, PinnedStoreContext, PinnedStoreDomain,
+    PinnedStoreSpec, ResolvedPinnedModel, resolve_pinned_store,
 };
 #[cfg(test)]
 use crate::ocr::model_store::{
-    ModelDownloadProgress, compute_file_sha256_hex, test_support::serve_files,
+    ModelDownloadProgress, OcrModelSource, compute_file_sha256_hex, test_support::serve_files,
 };
-use crate::{PdfukeiError, Result};
 
 /// Environment variable overriding `--super-res-model-dir` when the CLI flag is omitted.
 pub const ENV_SUPER_RES_MODEL_DIR: &str = "PDFUKEI_SUPER_RES_MODEL_DIR";
@@ -65,122 +69,46 @@ pub const SUPER_RES_ASSETS: [ModelAsset; 1] = [ModelAsset {
     sha256_hex: SUPER_RES_SHA256_HEX,
 }];
 
-fn env_is_truthy(name: &str) -> bool {
-    std::env::var(name)
-        .ok()
-        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-}
-
-fn map_store_error(err: PdfukeiError) -> PdfukeiError {
-    match err {
-        PdfukeiError::OcrModel(msg) => PdfukeiError::SuperResModel(
-            msg.replace(
-                "Cached OCR model file",
-                "Cached super-resolution model file",
-            )
-            .replace("--ocr-model-dir", "--super-res-model-dir"),
-        ),
-        other => other,
-    }
-}
+const SUPER_RES_STORE_SPEC: PinnedStoreSpec = PinnedStoreSpec {
+    domain: PinnedStoreDomain::SuperRes,
+    flag: "--super-res-model-dir",
+    env_dir: ENV_SUPER_RES_MODEL_DIR,
+    env_base_url: ENV_SUPER_RES_MODEL_BASE_URL,
+    offline_envs: &[ENV_SUPER_RES_OFFLINE, ENV_OCR_OFFLINE],
+    root_subdir: SUPER_RES_ROOT_SUBDIR,
+    subdir: SUPER_RES_SUBDIR,
+    assets: &SUPER_RES_ASSETS,
+    default_base_url: DEFAULT_SUPER_RES_DOWNLOAD_BASE_URL,
+    verify_manifest_in_layout_on_explicit: true,
+};
 
 /// Environment and filesystem inputs for super-resolution model resolution.
 #[derive(Debug, Clone)]
-pub struct SuperResStoreContext {
-    pub explicit_dir: Option<PathBuf>,
-    pub env_dir: Option<PathBuf>,
-    pub bundled_dirs: Vec<PathBuf>,
-    pub cache_dir: Option<PathBuf>,
-    pub download_base_url: String,
-    pub allow_download: bool,
-    /// Optional `file_name -> sha256_hex` override used only in hermetic tests.
-    pub expected_hashes_override: Option<BTreeMap<String, String>>,
+pub struct SuperResStoreContext(PinnedStoreContext);
+
+impl std::ops::Deref for SuperResStoreContext {
+    type Target = PinnedStoreContext;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for SuperResStoreContext {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
 }
 
 impl SuperResStoreContext {
     /// Construct the default resolution context from OS environment and executable path.
     pub fn from_process_env(explicit_dir: Option<PathBuf>) -> Self {
-        let env_dir = std::env::var_os(ENV_SUPER_RES_MODEL_DIR)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from);
-        let download_base_url = std::env::var(ENV_SUPER_RES_MODEL_BASE_URL)
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| DEFAULT_SUPER_RES_DOWNLOAD_BASE_URL.to_string());
-        let offline = env_is_truthy(ENV_SUPER_RES_OFFLINE) || env_is_truthy(ENV_OCR_OFFLINE);
-        Self {
-            explicit_dir,
-            env_dir,
-            bundled_dirs: default_bundled_candidate_dirs_in(SUPER_RES_ROOT_SUBDIR),
-            cache_dir: default_os_cache_dir_in(SUPER_RES_ROOT_SUBDIR),
-            download_base_url,
-            allow_download: !offline,
-            expected_hashes_override: None,
-        }
+        Self(SUPER_RES_STORE_SPEC.context_from_process_env(explicit_dir))
     }
 }
 
 /// Directory holding the super-resolution ONNX model and where it came from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedSuperResModel {
-    pub dir: PathBuf,
-    pub source: OcrModelSource,
-}
-
-fn has_all_assets(dir: &Path) -> bool {
-    assets_present_in_dir(dir, &SUPER_RES_ASSETS)
-}
-
-/// `root` itself, or `root/doc-restoration`, whichever holds the ONNX file.
-fn find_layout(root: &Path) -> Option<PathBuf> {
-    if has_all_assets(root) {
-        return Some(root.to_path_buf());
-    }
-    let sub = root.join(SUPER_RES_SUBDIR);
-    has_all_assets(&sub).then_some(sub)
-}
-
-fn validate_files(dir: &Path) -> Result<()> {
-    validate_nonempty_files(
-        dir,
-        SUPER_RES_ASSETS.iter().map(|asset| asset.file_name),
-        SUPER_RES_SUBDIR,
-    )
-    .map_err(map_store_error)
-}
-
-fn validate_explicit_or_env_dir(root: &Path, label: &str) -> Result<PathBuf> {
-    ensure_explicit_dir_root(root, label).map_err(map_store_error)?;
-    let dir = find_layout(root).ok_or_else(|| {
-        PdfukeiError::SuperResModel(format!(
-            "{label} '{}' does not contain '{SUPER_RES_FILE_NAME}', directly or under '{SUPER_RES_SUBDIR}/'",
-            root.display()
-        ))
-    })?;
-    validate_files(&dir)?;
-    verify_optional_sha256_manifest(&dir).map_err(map_store_error)?;
-    Ok(dir)
-}
-
-fn ensure_cached(
-    cache_root: &Path,
-    ctx: &SuperResStoreContext,
-    progress: Option<ModelProgressFn<'_>>,
-) -> Result<PathBuf> {
-    let dir = cache_root.join(SUPER_RES_SUBDIR);
-    ensure_cached_assets(
-        &dir,
-        &ctx.download_base_url,
-        &SUPER_RES_ASSETS,
-        ctx.allow_download,
-        ctx.expected_hashes_override.as_ref(),
-        progress,
-        |base_url, asset| format!("{base_url}/{}", asset.file_name),
-    )
-    .map_err(map_store_error)?;
-    validate_files(&dir)?;
-    Ok(dir)
-}
+pub type ResolvedSuperResModel = ResolvedPinnedModel;
 
 /// Resolve the directory containing [`SUPER_RES_FILE_NAME`].
 pub fn resolve_super_res_model_dir(ctx: &SuperResStoreContext) -> Result<ResolvedSuperResModel> {
@@ -192,28 +120,7 @@ pub fn resolve_super_res_model_dir_with_progress(
     ctx: &SuperResStoreContext,
     progress: Option<ModelProgressFn<'_>>,
 ) -> Result<ResolvedSuperResModel> {
-    let (dir, source) = resolve_tiered_source_labeled(
-        ctx.explicit_dir.as_deref(),
-        ctx.env_dir.as_deref(),
-        &ctx.bundled_dirs,
-        ctx.cache_dir.as_deref(),
-        "--super-res-model-dir",
-        ENV_SUPER_RES_MODEL_DIR,
-        validate_explicit_or_env_dir,
-        |root| {
-            let dir = find_layout(root)?;
-            (validate_files(&dir).is_ok() && verify_optional_sha256_manifest(&dir).is_ok())
-                .then_some(dir)
-        },
-        |cache_root| ensure_cached(cache_root, ctx, progress),
-        || {
-            PdfukeiError::SuperResModel(
-                "Could not determine OS cache directory; specify --super-res-model-dir explicitly"
-                    .to_string(),
-            )
-        },
-    )?;
-    Ok(ResolvedSuperResModel { dir, source })
+    resolve_pinned_store(&ctx.0, SUPER_RES_STORE_SPEC, progress)
 }
 
 #[cfg(test)]
@@ -238,7 +145,7 @@ mod tests {
     }
 
     fn ctx(tmp: &Path) -> SuperResStoreContext {
-        SuperResStoreContext {
+        SuperResStoreContext(PinnedStoreContext {
             explicit_dir: None,
             env_dir: None,
             bundled_dirs: Vec::new(),
@@ -246,7 +153,7 @@ mod tests {
             download_base_url: "http://127.0.0.1:9".to_string(),
             allow_download: false,
             expected_hashes_override: None,
-        }
+        })
     }
 
     #[test]
@@ -380,6 +287,51 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("offline mode is active"), "{msg}");
         assert!(msg.contains("super-resolution"), "{msg}");
+    }
+
+    #[test]
+    fn pinned_error_messages_keep_domain_and_wording() {
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = tmp.path().join("no_such_model");
+        let mut c = ctx(tmp.path());
+        c.explicit_dir = Some(missing.clone());
+        let err = resolve_super_res_model_dir(&c).unwrap_err();
+        assert!(matches!(err, PdfukeiError::SuperResModel(_)), "{err:?}");
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "Super-resolution model error: --super-res-model-dir directory '{}' does not exist",
+                missing.display()
+            )
+        );
+
+        let empty = tmp.path().join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        c.explicit_dir = Some(empty.clone());
+        let err = resolve_super_res_model_dir(&c).unwrap_err();
+        assert!(matches!(err, PdfukeiError::SuperResModel(_)), "{err:?}");
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "Super-resolution model error: --super-res-model-dir '{}' does not contain '{SUPER_RES_FILE_NAME}', directly or under '{SUPER_RES_SUBDIR}/'",
+                empty.display()
+            )
+        );
+
+        let err = resolve_super_res_model_dir(&ctx(tmp.path())).unwrap_err();
+        assert!(matches!(err, PdfukeiError::SuperResModel(_)), "{err:?}");
+        let target = tmp
+            .path()
+            .join("cache")
+            .join(SUPER_RES_SUBDIR)
+            .join(SUPER_RES_FILE_NAME);
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "Super-resolution model error: Cached super-resolution model file '{}' is missing or unverified and offline mode is active",
+                target.display()
+            )
+        );
     }
 
     #[test]

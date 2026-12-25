@@ -10,19 +10,24 @@
 //! subdirectory. Explicit, env and bundled directories are not hashed here: `orono_tiny::OronoOcr`
 //! verifies the pinned SHA-256 digests itself when it loads them.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[cfg(test)]
+use std::collections::BTreeMap;
+#[cfg(test)]
+use std::path::Path;
+
+#[cfg(test)]
+use crate::PdfukeiError;
+use crate::Result;
 use crate::ocr::model_store::{
-    ModelDownloadProgress, compute_file_sha256_hex, test_support::serve_files,
+    ENV_OCR_MODEL_DIR, ENV_OCR_OFFLINE, ModelProgressFn, PinnedStoreContext, PinnedStoreDomain,
+    PinnedStoreSpec, ResolvedPinnedModel, is_pinned_store_available_locally, resolve_pinned_store,
 };
+#[cfg(test)]
 use crate::ocr::model_store::{
-    ModelProgressFn, ModelStoreContext, OcrModelSource, assets_present_in_dir,
-    ensure_cached_assets, ensure_explicit_dir_root, resolve_tiered_source, validate_nonempty_files,
-    verify_optional_sha256_manifest,
+    ModelDownloadProgress, OcrModelSource, compute_file_sha256_hex, test_support::serve_files,
 };
-use crate::{PdfukeiError, Result};
 
 /// Environment variable overriding the Orono Tiny download base URL (mirrors and tests).
 pub const ENV_ORONO_MODEL_BASE_URL: &str = "PDFUKEI_ORONO_MODEL_BASE_URL";
@@ -63,120 +68,50 @@ pub const ORONO_ASSETS: [OronoAsset; 4] = [
     },
 ];
 
+const ORONO_STORE_SPEC: PinnedStoreSpec = PinnedStoreSpec {
+    domain: PinnedStoreDomain::Ocr,
+    flag: "--ocr-model-dir",
+    env_dir: ENV_OCR_MODEL_DIR,
+    env_base_url: ENV_ORONO_MODEL_BASE_URL,
+    offline_envs: &[ENV_OCR_OFFLINE],
+    root_subdir: "ocr-models",
+    subdir: ORONO_SUBDIR,
+    assets: &ORONO_ASSETS,
+    default_base_url: DEFAULT_ORONO_DOWNLOAD_BASE_URL,
+    verify_manifest_in_layout_on_explicit: false,
+};
+
 /// Environment and filesystem inputs for Orono Tiny model resolution.
 #[derive(Debug, Clone)]
-pub struct OronoStoreContext {
-    pub explicit_dir: Option<PathBuf>,
-    pub env_dir: Option<PathBuf>,
-    pub bundled_dirs: Vec<PathBuf>,
-    pub cache_dir: Option<PathBuf>,
-    pub download_base_url: String,
-    pub allow_download: bool,
-    /// Optional `file_name -> sha256_hex` override used only in hermetic tests.
-    pub expected_hashes_override: Option<BTreeMap<String, String>>,
+pub struct OronoStoreContext(PinnedStoreContext);
+
+impl std::ops::Deref for OronoStoreContext {
+    type Target = PinnedStoreContext;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for OronoStoreContext {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
 }
 
 impl OronoStoreContext {
-    /// Construct from the OS environment, sharing directory and offline handling with PP-OCRv6.
+    /// Construct the default resolution context from OS environment and executable path.
     pub fn from_process_env(explicit_dir: Option<PathBuf>) -> Self {
-        let common = ModelStoreContext::from_process_env(explicit_dir);
-        let download_base_url = std::env::var(ENV_ORONO_MODEL_BASE_URL)
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| DEFAULT_ORONO_DOWNLOAD_BASE_URL.to_string());
-        Self {
-            explicit_dir: common.explicit_dir,
-            env_dir: common.env_dir,
-            bundled_dirs: common.bundled_dirs,
-            cache_dir: common.cache_dir,
-            download_base_url,
-            allow_download: common.allow_download,
-            expected_hashes_override: None,
-        }
+        Self(ORONO_STORE_SPEC.context_from_process_env(explicit_dir))
     }
 }
 
 /// Directory holding the four model files and where it came from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedOronoModel {
-    pub dir: PathBuf,
-    pub source: OcrModelSource,
-}
-
-fn has_all_assets(dir: &Path) -> bool {
-    assets_present_in_dir(dir, &ORONO_ASSETS)
-}
-
-/// `root` itself, or `root/orono-tiny`, whichever holds the four files.
-fn find_layout(root: &Path) -> Option<PathBuf> {
-    if has_all_assets(root) {
-        return Some(root.to_path_buf());
-    }
-    let sub = root.join(ORONO_SUBDIR);
-    has_all_assets(&sub).then_some(sub)
-}
-
-fn validate_files(dir: &Path) -> Result<()> {
-    validate_nonempty_files(
-        dir,
-        ORONO_ASSETS.iter().map(|asset| asset.file_name),
-        "orono-tiny",
-    )
-}
+pub type ResolvedOronoModel = ResolvedPinnedModel;
 
 /// Whether the orono-tiny model is already present locally without downloading.
 pub(crate) fn is_orono_model_available_locally(ctx: &OronoStoreContext) -> bool {
-    let layout_ok = |root: &Path| find_layout(root).is_some();
-    if ctx.explicit_dir.is_some() {
-        return ctx.explicit_dir.as_deref().is_some_and(layout_ok);
-    }
-    if ctx.env_dir.as_deref().is_some_and(layout_ok) {
-        return true;
-    }
-    if ctx.bundled_dirs.iter().any(|d| layout_ok(d)) {
-        return true;
-    }
-    ctx.cache_dir
-        .as_deref()
-        .is_some_and(|root| has_all_assets(&root.join(ORONO_SUBDIR)))
-}
-
-fn validate_explicit_or_env_dir(root: &Path, label: &str) -> Result<PathBuf> {
-    ensure_explicit_dir_root(root, label)?;
-    let dir = find_layout(root).ok_or_else(|| {
-        let missing: Vec<&str> = ORONO_ASSETS
-            .iter()
-            .map(|a| a.file_name)
-            .filter(|name| !root.join(name).is_file())
-            .collect();
-        PdfukeiError::OcrModel(format!(
-            "{label} '{}' does not contain the orono-tiny model files (missing: {}), directly or under '{ORONO_SUBDIR}/'. For PP-OCRv6 models, pass --ocr-engine pp-ocrv6",
-            root.display(),
-            missing.join(", "),
-        ))
-    })?;
-    validate_files(&dir)?;
-    Ok(dir)
-}
-
-fn ensure_cached(
-    cache_root: &Path,
-    ctx: &OronoStoreContext,
-    progress: Option<ModelProgressFn<'_>>,
-) -> Result<PathBuf> {
-    let dir = cache_root.join(ORONO_SUBDIR);
-    ensure_cached_assets(
-        &dir,
-        &ctx.download_base_url,
-        &ORONO_ASSETS,
-        ctx.allow_download,
-        ctx.expected_hashes_override.as_ref(),
-        progress,
-        |base_url, asset| format!("{base_url}/{}", asset.file_name),
-    )?;
-
-    validate_files(&dir)?;
-    Ok(dir)
+    is_pinned_store_available_locally(&ctx.0, ORONO_STORE_SPEC)
 }
 
 /// Resolve the directory to pass to `OronoOcr::from_dir`.
@@ -189,20 +124,7 @@ pub fn resolve_orono_model_dir_with_progress(
     ctx: &OronoStoreContext,
     progress: Option<ModelProgressFn<'_>>,
 ) -> Result<ResolvedOronoModel> {
-    let (dir, source) = resolve_tiered_source(
-        ctx.explicit_dir.as_deref(),
-        ctx.env_dir.as_deref(),
-        &ctx.bundled_dirs,
-        ctx.cache_dir.as_deref(),
-        validate_explicit_or_env_dir,
-        |root| {
-            let dir = find_layout(root)?;
-            (validate_files(&dir).is_ok() && verify_optional_sha256_manifest(&dir).is_ok())
-                .then_some(dir)
-        },
-        |cache_root| ensure_cached(cache_root, ctx, progress),
-    )?;
-    Ok(ResolvedOronoModel { dir, source })
+    resolve_pinned_store(&ctx.0, ORONO_STORE_SPEC, progress)
 }
 
 #[cfg(test)]
@@ -227,7 +149,7 @@ mod tests {
     }
 
     fn ctx(tmp: &Path) -> OronoStoreContext {
-        OronoStoreContext {
+        OronoStoreContext(PinnedStoreContext {
             explicit_dir: None,
             env_dir: None,
             bundled_dirs: Vec::new(),
@@ -235,7 +157,7 @@ mod tests {
             download_base_url: "http://127.0.0.1:9".to_string(),
             allow_download: false,
             expected_hashes_override: None,
-        }
+        })
     }
 
     #[test]
@@ -342,6 +264,54 @@ mod tests {
         c.explicit_dir = Some(tmp.path().join("nope"));
         let err = resolve_orono_model_dir(&c).unwrap_err();
         assert!(err.to_string().contains("does not exist"), "{err}");
+    }
+
+    #[test]
+    fn pinned_error_messages_keep_domain_and_wording() {
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = tmp.path().join("no_such_model");
+        let mut c = ctx(tmp.path());
+        c.explicit_dir = Some(missing.clone());
+        let err = resolve_orono_model_dir(&c).unwrap_err();
+        assert!(matches!(err, PdfukeiError::OcrModel(_)), "{err:?}");
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "OCR model error: --ocr-model-dir directory '{}' does not exist",
+                missing.display()
+            )
+        );
+
+        let empty = tmp.path().join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        c.explicit_dir = Some(empty.clone());
+        let err = resolve_orono_model_dir(&c).unwrap_err();
+        assert!(matches!(err, PdfukeiError::OcrModel(_)), "{err:?}");
+        let msg = err.to_string();
+        for token in [
+            "--ocr-model-dir",
+            "does not contain the orono-tiny model files",
+            "missing: koume_int8_light.onnx, kibinago_v_int8.onnx, kibinago_h_int8.onnx, vocab.json",
+            "directly or under 'orono-tiny/'",
+            "For PP-OCRv6 models, pass --ocr-engine pp-ocrv6",
+        ] {
+            assert!(msg.contains(token), "missing {token:?}: {msg}");
+        }
+
+        let err = resolve_orono_model_dir(&ctx(tmp.path())).unwrap_err();
+        assert!(matches!(err, PdfukeiError::OcrModel(_)), "{err:?}");
+        let target = tmp
+            .path()
+            .join("cache")
+            .join(ORONO_SUBDIR)
+            .join("koume_int8_light.onnx");
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "OCR model error: Cached OCR model file '{}' is missing or unverified and offline mode is active",
+                target.display()
+            )
+        );
     }
 
     #[test]

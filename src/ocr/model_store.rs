@@ -513,7 +513,7 @@ pub(crate) fn resolve_tiered_source_labeled<T>(
 
 /// Verify one cached asset or download it (shared offline + atomic SHA-256 rules).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn ensure_cached_asset(
+fn ensure_cached_asset(
     target_path: &Path,
     url: &str,
     expected_sha256: &str,
@@ -522,6 +522,7 @@ pub(crate) fn ensure_cached_asset(
     file_index: usize,
     file_count: usize,
     progress: Option<ModelProgressFn<'_>>,
+    missing_error: &dyn Fn(&Path) -> PdfukeiError,
 ) -> Result<()> {
     if target_path.is_file()
         && let Ok(actual) = compute_file_sha256_hex(target_path)
@@ -530,10 +531,7 @@ pub(crate) fn ensure_cached_asset(
         return Ok(());
     }
     if !allow_download {
-        return Err(PdfukeiError::OcrModel(format!(
-            "Cached OCR model file '{}' is missing or unverified and offline mode is active",
-            target_path.display()
-        )));
+        return Err(missing_error(target_path));
     }
     let parent = target_path.parent().unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(parent).map_err(|e| {
@@ -554,18 +552,16 @@ pub(crate) fn ensure_cached_asset(
     )
 }
 
-/// Verify or download each pinned asset under `cache_root`, sharing progress indexes
-/// (`file_index` across all assets, cached ones included) and the offline/atomic rules.
-///
-/// Engine-specific URL construction and sequential layout validation stay with the caller.
-pub(crate) fn ensure_cached_assets(
+#[allow(clippy::too_many_arguments)]
+fn ensure_cached_assets_impl(
     cache_root: &Path,
     base_url: &str,
     assets: &[ModelAsset],
     allow_download: bool,
     expected_hashes_override: Option<&BTreeMap<String, String>>,
     progress: Option<ModelProgressFn<'_>>,
-    mut asset_url: impl FnMut(&str, &ModelAsset) -> String,
+    asset_url: &mut dyn FnMut(&str, &ModelAsset) -> String,
+    missing_error: &dyn Fn(&Path) -> PdfukeiError,
 ) -> Result<()> {
     let base_url = base_url.trim_end_matches('/');
     let mut agent: Option<ureq::Agent> = None;
@@ -582,9 +578,296 @@ pub(crate) fn ensure_cached_assets(
             file_index,
             assets.len(),
             progress,
+            missing_error,
         )?;
     }
     Ok(())
+}
+
+/// Verify or download each pinned asset under `cache_root`, sharing progress indexes
+/// (`file_index` across all assets, cached ones included) and the offline/atomic rules.
+///
+/// Engine-specific URL construction and sequential layout validation stay with the caller.
+pub(crate) fn ensure_cached_assets(
+    cache_root: &Path,
+    base_url: &str,
+    assets: &[ModelAsset],
+    allow_download: bool,
+    expected_hashes_override: Option<&BTreeMap<String, String>>,
+    progress: Option<ModelProgressFn<'_>>,
+    mut asset_url: impl FnMut(&str, &ModelAsset) -> String,
+) -> Result<()> {
+    let missing_error = |path: &Path| {
+        PdfukeiError::OcrModel(format!(
+            "Cached OCR model file '{}' is missing or unverified and offline mode is active",
+            path.display()
+        ))
+    };
+    ensure_cached_assets_impl(
+        cache_root,
+        base_url,
+        assets,
+        allow_download,
+        expected_hashes_override,
+        progress,
+        &mut asset_url,
+        &missing_error,
+    )
+}
+
+/// Domain-specific error family and wording for a pinned single-root model store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PinnedStoreDomain {
+    Ocr,
+    SuperRes,
+}
+
+impl PinnedStoreDomain {
+    fn error(self, message: String) -> PdfukeiError {
+        match self {
+            Self::Ocr => PdfukeiError::OcrModel(message),
+            Self::SuperRes => PdfukeiError::SuperResModel(message),
+        }
+    }
+
+    /// Re-wrap shared-helper errors that are still typed as `OcrModel`.
+    ///
+    /// Shared helpers construct `OcrModel` for historical reasons; super-resolution
+    /// keeps its own error type while preserving the same message text.
+    fn map_shared_error(self, err: PdfukeiError) -> PdfukeiError {
+        match (self, err) {
+            (Self::SuperRes, PdfukeiError::OcrModel(message)) => {
+                PdfukeiError::SuperResModel(message)
+            }
+            (_, other) => other,
+        }
+    }
+
+    fn cached_missing_error(self, target_path: &Path) -> PdfukeiError {
+        match self {
+            Self::Ocr => PdfukeiError::OcrModel(format!(
+                "Cached OCR model file '{}' is missing or unverified and offline mode is active",
+                target_path.display()
+            )),
+            Self::SuperRes => PdfukeiError::SuperResModel(format!(
+                "Cached super-resolution model file '{}' is missing or unverified and offline mode is active",
+                target_path.display()
+            )),
+        }
+    }
+}
+
+/// Specification for a model store with pinned assets under a single root/subdir layout.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PinnedStoreSpec {
+    pub(crate) domain: PinnedStoreDomain,
+    pub(crate) flag: &'static str,
+    pub(crate) env_dir: &'static str,
+    pub(crate) env_base_url: &'static str,
+    pub(crate) offline_envs: &'static [&'static str],
+    pub(crate) root_subdir: &'static str,
+    pub(crate) subdir: &'static str,
+    pub(crate) assets: &'static [ModelAsset],
+    pub(crate) default_base_url: &'static str,
+    /// Whether explicit/env directories must also verify a manifest inside the resolved layout subdir.
+    pub(crate) verify_manifest_in_layout_on_explicit: bool,
+}
+
+/// Environment and filesystem inputs shared by pinned single-root model stores.
+#[derive(Debug, Clone)]
+pub struct PinnedStoreContext {
+    pub explicit_dir: Option<PathBuf>,
+    pub env_dir: Option<PathBuf>,
+    pub bundled_dirs: Vec<PathBuf>,
+    pub cache_dir: Option<PathBuf>,
+    pub download_base_url: String,
+    pub allow_download: bool,
+    /// Optional `file_name -> sha256_hex` override used only in hermetic tests.
+    pub expected_hashes_override: Option<BTreeMap<String, String>>,
+}
+
+/// Directory holding a pinned model's files and where it came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedPinnedModel {
+    pub dir: PathBuf,
+    pub source: OcrModelSource,
+}
+
+fn env_is_truthy(name: &str) -> bool {
+    std::env::var(name)
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+}
+
+impl PinnedStoreSpec {
+    pub(crate) fn context_from_process_env(
+        self,
+        explicit_dir: Option<PathBuf>,
+    ) -> PinnedStoreContext {
+        let env_dir = std::env::var_os(self.env_dir)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        let download_base_url = std::env::var(self.env_base_url)
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| self.default_base_url.to_string());
+        let offline = self.offline_envs.iter().any(|name| env_is_truthy(name));
+        PinnedStoreContext {
+            explicit_dir,
+            env_dir,
+            bundled_dirs: default_bundled_candidate_dirs_in(self.root_subdir),
+            cache_dir: default_os_cache_dir_in(self.root_subdir),
+            download_base_url,
+            allow_download: !offline,
+            expected_hashes_override: None,
+        }
+    }
+
+    fn has_all_assets(self, dir: &Path) -> bool {
+        assets_present_in_dir(dir, self.assets)
+    }
+
+    /// `root` itself, or `root/<subdir>`, whichever holds the pinned files.
+    fn find_layout(self, root: &Path) -> Option<PathBuf> {
+        if self.has_all_assets(root) {
+            return Some(root.to_path_buf());
+        }
+        let sub = root.join(self.subdir);
+        self.has_all_assets(&sub).then_some(sub)
+    }
+
+    fn validate_files(self, dir: &Path) -> Result<()> {
+        validate_nonempty_files(
+            dir,
+            self.assets.iter().map(|asset| asset.file_name),
+            self.subdir,
+        )
+        .map_err(|e| self.domain.map_shared_error(e))
+    }
+
+    fn missing_layout_error(self, root: &Path, label: &str) -> PdfukeiError {
+        match self.domain {
+            PinnedStoreDomain::Ocr => {
+                let missing: Vec<&str> = self
+                    .assets
+                    .iter()
+                    .map(|a| a.file_name)
+                    .filter(|name| !root.join(name).is_file())
+                    .collect();
+                self.domain.error(format!(
+                    "{label} '{}' does not contain the orono-tiny model files (missing: {}), directly or under '{}/'. For PP-OCRv6 models, pass --ocr-engine pp-ocrv6",
+                    root.display(),
+                    missing.join(", "),
+                    self.subdir,
+                ))
+            }
+            PinnedStoreDomain::SuperRes => self.domain.error(format!(
+                "{label} '{}' does not contain '{}', directly or under '{}/'",
+                root.display(),
+                self.assets.first().map_or("model", |a| a.file_name),
+                self.subdir,
+            )),
+        }
+    }
+
+    fn validate_explicit_or_env_dir(self, root: &Path, label: &str) -> Result<PathBuf> {
+        if !root.exists() {
+            return Err(self.domain.error(format!(
+                "{label} directory '{}' does not exist",
+                root.display()
+            )));
+        }
+        if !root.is_dir() {
+            return Err(self.domain.error(format!(
+                "{label} path '{}' is not a directory",
+                root.display()
+            )));
+        }
+        verify_optional_sha256_manifest(root).map_err(|e| self.domain.map_shared_error(e))?;
+        let dir = self
+            .find_layout(root)
+            .ok_or_else(|| self.missing_layout_error(root, label))?;
+        self.validate_files(&dir)?;
+        if self.verify_manifest_in_layout_on_explicit {
+            verify_optional_sha256_manifest(&dir).map_err(|e| self.domain.map_shared_error(e))?;
+        }
+        Ok(dir)
+    }
+
+    fn ensure_cached(
+        self,
+        cache_root: &Path,
+        ctx: &PinnedStoreContext,
+        progress: Option<ModelProgressFn<'_>>,
+    ) -> Result<PathBuf> {
+        let dir = cache_root.join(self.subdir);
+        let missing_error = |path: &Path| self.domain.cached_missing_error(path);
+        let mut asset_url =
+            |base_url: &str, asset: &ModelAsset| format!("{base_url}/{}", asset.file_name);
+        ensure_cached_assets_impl(
+            &dir,
+            &ctx.download_base_url,
+            self.assets,
+            ctx.allow_download,
+            ctx.expected_hashes_override.as_ref(),
+            progress,
+            &mut asset_url,
+            &missing_error,
+        )
+        .map_err(|e| self.domain.map_shared_error(e))?;
+        self.validate_files(&dir)?;
+        Ok(dir)
+    }
+}
+
+/// Resolve a pinned single-root model store with the shared 4-tier priority and caching rules.
+pub(crate) fn resolve_pinned_store(
+    ctx: &PinnedStoreContext,
+    spec: PinnedStoreSpec,
+    progress: Option<ModelProgressFn<'_>>,
+) -> Result<ResolvedPinnedModel> {
+    let (dir, source) = resolve_tiered_source_labeled(
+        ctx.explicit_dir.as_deref(),
+        ctx.env_dir.as_deref(),
+        &ctx.bundled_dirs,
+        ctx.cache_dir.as_deref(),
+        spec.flag,
+        spec.env_dir,
+        |root, label| spec.validate_explicit_or_env_dir(root, label),
+        |root| {
+            let dir = spec.find_layout(root)?;
+            (spec.validate_files(&dir).is_ok() && verify_optional_sha256_manifest(&dir).is_ok())
+                .then_some(dir)
+        },
+        |cache_root| spec.ensure_cached(cache_root, ctx, progress),
+        || {
+            spec.domain.error(format!(
+                "Could not determine OS cache directory; specify {} explicitly",
+                spec.flag
+            ))
+        },
+    )?;
+    Ok(ResolvedPinnedModel { dir, source })
+}
+
+/// Whether a pinned model is already present locally without downloading.
+pub(crate) fn is_pinned_store_available_locally(
+    ctx: &PinnedStoreContext,
+    spec: PinnedStoreSpec,
+) -> bool {
+    let layout_ok = |root: &Path| spec.find_layout(root).is_some();
+    if ctx.explicit_dir.is_some() {
+        return ctx.explicit_dir.as_deref().is_some_and(layout_ok);
+    }
+    if ctx.env_dir.as_deref().is_some_and(layout_ok) {
+        return true;
+    }
+    if ctx.bundled_dirs.iter().any(|d| layout_ok(d)) {
+        return true;
+    }
+    ctx.cache_dir
+        .as_deref()
+        .is_some_and(|root| spec.has_all_assets(&root.join(spec.subdir)))
 }
 
 /// Resolve PP-OCRv6 `det` and `rec` model directories following the strict 3-tier order.
