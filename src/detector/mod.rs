@@ -909,6 +909,72 @@ impl<'a> VisualRenderContext<'a> {
     }
 }
 
+type RenderedGray = (Vec<f64>, usize, usize);
+
+/// Decide whether a rendered page is blank (dropped) or kept when blank dropping is active.
+fn blank_page_decision(
+    rendered: Option<std::result::Result<RenderedGray, String>>,
+    keep_reason: KeepReason,
+) -> (SplitDecision, Option<RenderedGray>, bool) {
+    match rendered {
+        Some(Ok((gray, width, height))) => {
+            let blank = analyze_region_blankness(&gray, width, height, 0.04, 0.96, 0.04, 0.96);
+            if blank.is_blank {
+                (
+                    SplitDecision::DropPage(DropReason::BlankPage {
+                        page_stddev: blank.stddev,
+                    }),
+                    Some((gray, width, height)),
+                    true,
+                )
+            } else {
+                (
+                    SplitDecision::KeepSingle(keep_reason),
+                    Some((gray, width, height)),
+                    false,
+                )
+            }
+        }
+        _ => (SplitDecision::KeepSingle(keep_reason), None, false),
+    }
+}
+
+/// Run gutter + half-blankness analysis for a spread, transposing for top-bottom pages.
+fn analyze_spread_regions(
+    gray: &[f64],
+    width: usize,
+    height: usize,
+    transposed: bool,
+    config: &DetectorConfig,
+) -> (SplitDecision, Option<f64>, RegionBlankness, RegionBlankness) {
+    let transposed_buf;
+    let (buf, buf_w, buf_h) = if transposed {
+        // Transposing turns a horizontal gutter into a vertical one so the
+        // column-based analyzers work unchanged for top-bottom splits.
+        transposed_buf = transpose_grayscale(gray, width, height);
+        (&transposed_buf[..], height, width)
+    } else {
+        (gray, width, height)
+    };
+    let base_dec = if config.adaptive_gutter {
+        analyze_grayscale_gutter_adaptive(buf, buf_w, buf_h, config.gutter_threshold)
+    } else {
+        analyze_grayscale_gutter(buf, buf_w, buf_h, config.gutter_threshold)
+    };
+    let split_frac = if config.adaptive_gutter && matches!(base_dec, SplitDecision::SplitSpread(_))
+    {
+        find_adaptive_gutter_split(buf, buf_w, buf_h, config.gutter_threshold)
+    } else {
+        None
+    };
+    let (first_blank, second_blank) = if config.adaptive_gutter {
+        analyze_spread_halves_blankness_at(buf, buf_w, buf_h, split_frac.unwrap_or(0.5))
+    } else {
+        analyze_spread_halves_blankness(buf, buf_w, buf_h)
+    };
+    (base_dec, split_frac, first_blank, second_blank)
+}
+
 fn analyze_single_page<'a>(
     idx: usize,
     all_metrics: &[PageMetrics],
@@ -930,58 +996,21 @@ fn analyze_single_page<'a>(
     let mut split_frac: Option<f64> = None;
 
     let auto_decision = if config.no_split {
-        if config.drop_blank_pages && !config.no_visual {
-            match render_ctx.render_grayscale(cache, idx) {
-                Ok((gray, w, h)) => {
-                    let blank = analyze_region_blankness(&gray, w, h, 0.04, 0.96, 0.04, 0.96);
-                    rendered_gray = Some((gray, w, h));
-                    if blank.is_blank {
-                        whole_page_blank = true;
-                        SplitDecision::DropPage(DropReason::BlankPage {
-                            page_stddev: blank.stddev,
-                        })
-                    } else {
-                        SplitDecision::KeepSingle(KeepReason::SplitDisabled)
-                    }
-                }
-                Err(_) => SplitDecision::KeepSingle(KeepReason::SplitDisabled),
-            }
-        } else {
-            SplitDecision::KeepSingle(KeepReason::SplitDisabled)
-        }
+        let rendered = (config.drop_blank_pages && !config.no_visual)
+            .then(|| render_ctx.render_grayscale(cache, idx));
+        let (decision, gray, blank) = blank_page_decision(rendered, KeepReason::SplitDisabled);
+        rendered_gray = gray;
+        whole_page_blank = blank;
+        decision
     } else if is_portrait_split_candidate(all_metrics, idx, config) {
         if config.no_visual {
             SplitDecision::SplitVerticalSpread(SplitReason::AspectRatioOnly)
         } else {
             match render_ctx.render_grayscale(cache, idx) {
                 Ok((gray, w, h)) => {
-                    // The transposed buffer is `h` wide and `w` tall, so the existing
-                    // column-based analyzers see the horizontal gutter as a vertical one.
-                    let transposed = transpose_grayscale(&gray, w, h);
-                    let base_dec = if config.adaptive_gutter {
-                        analyze_grayscale_gutter_adaptive(
-                            &transposed,
-                            h,
-                            w,
-                            config.gutter_threshold,
-                        )
-                    } else {
-                        analyze_grayscale_gutter(&transposed, h, w, config.gutter_threshold)
-                    };
-                    if config.adaptive_gutter && matches!(base_dec, SplitDecision::SplitSpread(_)) {
-                        split_frac =
-                            find_adaptive_gutter_split(&transposed, h, w, config.gutter_threshold);
-                    }
-                    let (top_blank, bottom_blank) = if config.adaptive_gutter {
-                        analyze_spread_halves_blankness_at(
-                            &transposed,
-                            h,
-                            w,
-                            split_frac.unwrap_or(0.5),
-                        )
-                    } else {
-                        analyze_spread_halves_blankness(&transposed, h, w)
-                    };
+                    let (base_dec, local_split_frac, top_blank, bottom_blank) =
+                        analyze_spread_regions(&gray, w, h, true, config);
+                    split_frac = local_split_frac;
                     top_half_blank = top_blank.is_blank;
                     bottom_half_blank = bottom_blank.is_blank;
                     let refined = refine_wide_page_decision(
@@ -998,43 +1027,21 @@ fn analyze_single_page<'a>(
             }
         }
     } else if aspect_ratio < config.ratio {
-        if config.drop_blank_pages && !config.no_visual {
-            match render_ctx.render_grayscale(cache, idx) {
-                Ok((gray, w, h)) => {
-                    let blank = analyze_region_blankness(&gray, w, h, 0.04, 0.96, 0.04, 0.96);
-                    rendered_gray = Some((gray, w, h));
-                    if blank.is_blank {
-                        whole_page_blank = true;
-                        SplitDecision::DropPage(DropReason::BlankPage {
-                            page_stddev: blank.stddev,
-                        })
-                    } else {
-                        SplitDecision::KeepSingle(KeepReason::AspectRatioBelowThreshold)
-                    }
-                }
-                Err(_) => SplitDecision::KeepSingle(KeepReason::AspectRatioBelowThreshold),
-            }
-        } else {
-            SplitDecision::KeepSingle(KeepReason::AspectRatioBelowThreshold)
-        }
+        let rendered = (config.drop_blank_pages && !config.no_visual)
+            .then(|| render_ctx.render_grayscale(cache, idx));
+        let (decision, gray, blank) =
+            blank_page_decision(rendered, KeepReason::AspectRatioBelowThreshold);
+        rendered_gray = gray;
+        whole_page_blank = blank;
+        decision
     } else if config.no_visual {
         SplitDecision::SplitSpread(SplitReason::AspectRatioOnly)
     } else {
         match render_ctx.render_grayscale(cache, idx) {
             Ok((gray, w, h)) => {
-                let base_dec = if config.adaptive_gutter {
-                    analyze_grayscale_gutter_adaptive(&gray, w, h, config.gutter_threshold)
-                } else {
-                    analyze_grayscale_gutter(&gray, w, h, config.gutter_threshold)
-                };
-                if config.adaptive_gutter && matches!(base_dec, SplitDecision::SplitSpread(_)) {
-                    split_frac = find_adaptive_gutter_split(&gray, w, h, config.gutter_threshold);
-                }
-                let (l_blank, r_blank) = if config.adaptive_gutter {
-                    analyze_spread_halves_blankness_at(&gray, w, h, split_frac.unwrap_or(0.5))
-                } else {
-                    analyze_spread_halves_blankness(&gray, w, h)
-                };
+                let (base_dec, local_split_frac, l_blank, r_blank) =
+                    analyze_spread_regions(&gray, w, h, false, config);
+                split_frac = local_split_frac;
                 left_half_blank = l_blank.is_blank;
                 right_half_blank = r_blank.is_blank;
 
@@ -1304,6 +1311,111 @@ mod portrait_candidate_tests {
             transposed_to_top_bottom(SplitDecision::SplitSpread(SplitReason::AspectRatioOnly)),
             SplitDecision::SplitVerticalSpread(SplitReason::AspectRatioOnly)
         );
+    }
+}
+
+#[cfg(test)]
+mod analysis_rule_tests {
+    use super::*;
+
+    fn synthetic_spread_gray() -> (Vec<f64>, usize, usize) {
+        let w = 200;
+        let h = 100;
+        let mut gray = vec![250.0; w * h];
+        for y in 0..h {
+            for x in 96..104 {
+                gray[y * w + x] = 140.0;
+            }
+        }
+        for y in 15..85 {
+            for x in 10..85 {
+                if (y / 4) % 2 == 0 {
+                    gray[y * w + x] = 20.0;
+                }
+            }
+            for x in 115..190 {
+                if (y / 4) % 2 == 0 {
+                    gray[y * w + x] = 20.0;
+                }
+            }
+        }
+        (gray, w, h)
+    }
+
+    fn assert_region_eq(a: RegionBlankness, b: RegionBlankness) {
+        assert!((a.stddev - b.stddev).abs() < 1e-9, "{a:?} vs {b:?}");
+        assert!(
+            (a.dark_ratio - b.dark_ratio).abs() < 1e-12,
+            "{a:?} vs {b:?}"
+        );
+        assert_eq!(a.is_blank, b.is_blank, "{a:?} vs {b:?}");
+    }
+
+    #[test]
+    fn blank_page_decision_drops_blank_and_keeps_non_blank_or_error() {
+        let (w, h) = (100usize, 80usize);
+        let white = vec![255.0; w * h];
+        let (decision, gray, blank) =
+            blank_page_decision(Some(Ok((white, w, h))), KeepReason::SplitDisabled);
+        assert!(matches!(
+            decision,
+            SplitDecision::DropPage(DropReason::BlankPage { .. })
+        ));
+        assert!(blank);
+        assert!(gray.is_some());
+
+        let gradient: Vec<f64> = (0..w * h).map(|i| (i % w) as f64 * 2.5).collect();
+        let (decision, gray, blank) = blank_page_decision(
+            Some(Ok((gradient, w, h))),
+            KeepReason::AspectRatioBelowThreshold,
+        );
+        assert_eq!(
+            decision,
+            SplitDecision::KeepSingle(KeepReason::AspectRatioBelowThreshold)
+        );
+        assert!(!blank);
+        assert!(gray.is_some());
+
+        let (decision, gray, blank) = blank_page_decision(
+            Some(Err("render failed".to_string())),
+            KeepReason::AspectRatioBelowThreshold,
+        );
+        assert_eq!(
+            decision,
+            SplitDecision::KeepSingle(KeepReason::AspectRatioBelowThreshold)
+        );
+        assert!(!blank);
+        assert!(gray.is_none());
+
+        let (decision, gray, blank) = blank_page_decision(None, KeepReason::SplitDisabled);
+        assert_eq!(
+            decision,
+            SplitDecision::KeepSingle(KeepReason::SplitDisabled)
+        );
+        assert!(!blank);
+        assert!(gray.is_none());
+    }
+
+    #[test]
+    fn spread_regions_match_between_lr_and_transposed_tb_inputs() {
+        let (wide, w, h) = synthetic_spread_gray();
+        let tall = transpose_grayscale(&wide, w, h); // dimensions: h wide x w tall
+        let config = DetectorConfig {
+            adaptive_gutter: true,
+            ..DetectorConfig::default()
+        };
+
+        let (lr_dec, lr_frac, lr_a, lr_b) = analyze_spread_regions(&wide, w, h, false, &config);
+        let (tb_dec, tb_frac, tb_a, tb_b) = analyze_spread_regions(&tall, h, w, true, &config);
+
+        assert!(
+            matches!(lr_dec, SplitDecision::SplitSpread(_)),
+            "{lr_dec:?}"
+        );
+        assert_eq!(lr_dec, tb_dec);
+        assert_eq!(lr_frac, tb_frac);
+        assert_region_eq(lr_a, tb_a);
+        assert_region_eq(lr_b, tb_b);
     }
 }
 
