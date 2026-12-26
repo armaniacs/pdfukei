@@ -9,6 +9,7 @@ const tauriDir = join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri"
 const html = readFileSync(join(distDir, "index.html"), "utf8");
 const css = readFileSync(join(distDir, "styles.css"), "utf8");
 const appJs = readFileSync(join(distDir, "app.js"), "utf8");
+const previewLayoutJs = readFileSync(join(distDir, "preview_layout.js"), "utf8");
 const controllerJs = readFileSync(join(distDir, "preview_controller.js"), "utf8");
 const backendRs = readFileSync(join(tauriDir, "main.rs"), "utf8");
 
@@ -23,17 +24,30 @@ test("After spread container and card styles exist without breaking zoom DOM con
 });
 
 test("app.js wires multi-card After preview, overlay reparenting, pan guard, and per-page cache", () => {
+  assert.match(
+    appJs,
+    /import \{ activeAfterCard, createPreviewLayout \} from "\.\/preview_layout\.js"/
+  );
+  assert.match(appJs, /const previewLayout = createPreviewLayout\(\{/);
   for (const symbol of [
     "afterPreviewSlots",
-    "PREVIEW_SPREAD_GAP_PX",
-    "computeSpreadFitScale",
-    "computeSpreadLayout",
     "attachCleanOverlaysToTarget",
     "activeCleanBoxTargetImg",
     "cleanPreviewSignatureForPage",
     "showAfterSpreadResponse",
   ]) {
     assert.ok(appJs.includes(symbol), `app.js must reference ${symbol}`);
+  }
+  for (const symbol of [
+    "PREVIEW_SPREAD_GAP_PX",
+    "computeSpreadFitScale",
+    "computeSpreadLayout",
+    "showAfterSpreadResponse",
+  ]) {
+    assert.ok(
+      previewLayoutJs.includes(symbol),
+      `preview_layout.js must reference ${symbol}`
+    );
   }
   for (const symbol of [
     "render_cleaned_pages_preview",
@@ -47,7 +61,7 @@ test("app.js wires multi-card After preview, overlay reparenting, pan guard, and
     /pageOverride:\s*payload\.pageOverrides\[String\(outputPageNumber\)\]\s*\?\?\s*null/
   );
   assert.match(
-    appJs,
+    previewLayoutJs,
     /el\.afterSpreadWrap\?\.addEventListener\("click",[\s\S]*?previewPanMoved[\s\S]*?handTool === true \|\| state\.previewZoom\.spaceHeld === true/
   );
   assert.match(appJs, /const targetImg = activeCleanBoxTargetImg\(\);/);

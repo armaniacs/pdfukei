@@ -31,13 +31,7 @@ import {
   setPageDewarpMode,
   toCleanBackendPayload,
 } from "./clean_controls.js";
-import {
-  createDewarpMesh,
-  dragMeshPoint,
-  fromBackendMesh,
-  halfOverlayRect,
-  meshGridLines,
-} from "./dewarp_mesh.js";
+import { createDewarpMesh } from "./dewarp_mesh.js";
 import {
   DEFAULT_AI_METADATA_SETTINGS,
   DEFAULT_OCR_SETTINGS,
@@ -55,11 +49,7 @@ import {
   setSessionApiKey,
   setTextDecision,
 } from "./ai_metadata.js";
-import {
-  buildIssueBody,
-  buildMeasurementContent,
-  detectOsInfo,
-} from "./report.js";
+import { applyDialogScheme, createReportDialog } from "./report_dialog.js";
 import {
   actionShortLabel,
   basename,
@@ -68,23 +58,9 @@ import {
   recalcInspectionCounts,
 } from "./queue.js";
 import { afterPreviewSlots, inferAxis, overlayState, overrideChoices } from "./split_controls.js";
-import {
-  DEFAULT_PREVIEW_RENDER_WIDTH,
-  PREVIEW_SPREAD_GAP_PX,
-  canStepPreviewZoom,
-  clampComparisonPercent,
-  computeFitScale,
-  computeSpreadFitScale,
-  computeSpreadLayout,
-  pageCssSize,
-  panScrollOffset,
-  previewResolutionBucket,
-  resolvePreviewPageSize,
-  setActualSizeZoom,
-  setFitZoom,
-  shiftWheelHorizontalDelta,
-  stepPreviewZoom,
-} from "./preview_view.js";
+import { DEFAULT_PREVIEW_RENDER_WIDTH } from "./preview_view.js";
+import { createDewarpOverlay } from "./dewarp_overlay.js";
+import { activeAfterCard, createPreviewLayout } from "./preview_layout.js";
 import {
   createBoundedPreviewCache,
   createPreviewController,
@@ -436,9 +412,58 @@ const inspectionController = createInspectionController({
   },
 });
 
-let previewStageObserver = null;
-let previewPanState = null;
-let previewPanMoved = false;
+const reportDialogController = createReportDialog({
+  state,
+  el,
+  invoke,
+  appendLog: (text, kind) => appendLog(text, kind),
+  fetchOcrMeasurementReport: () => aiController.fetchOcrMeasurementReport(),
+  navigatorRef: typeof navigator !== "undefined" ? navigator : undefined,
+});
+
+const previewLayout = createPreviewLayout({
+  state,
+  el,
+  attachCleanOverlaysToTarget: (targetEl) => attachCleanOverlaysToTarget(targetEl),
+  updateSplitOverlay: (item, pageInfo) => updateSplitOverlay(item, pageInfo),
+  updateCleanPageControls: (item, pageInfo) => updateCleanPageControls(item, pageInfo),
+  selectedOutputPageFor: (item, pageInfo) => selectedOutputPageFor(item, pageInfo),
+  afterSlotBaseKey: (item, inputPageNumber, outputPageNumber) =>
+    afterSlotBaseKey(item, inputPageNumber, outputPageNumber),
+  schedulePreviewHighRes: () => previewController.schedulePreviewHighRes(),
+  documentRef: typeof document !== "undefined" ? document : undefined,
+});
+
+const {
+  updatePreviewZoomControls,
+  finishPreviewPan,
+  showPreviewResponse,
+  showAfterSpreadResponse,
+  hideComparisonStage,
+  updateComparisonPosition,
+  showComparisonResponse,
+  applyComparisonHighRes,
+  applyHighResPreview,
+  applyAfterHighResResponses,
+  bindEvents: bindPreviewEvents,
+} = previewLayout;
+
+const dewarpOverlay = createDewarpOverlay({
+  state,
+  el,
+  invoke,
+  cleanPreviewSignature: (item, outputPageNumber) =>
+    cleanPreviewSignature(item, outputPageNumber),
+  selectedOutputPageFor: (item, pageInfo) => selectedOutputPageFor(item, pageInfo),
+  documentRef: typeof document !== "undefined" ? document : undefined,
+});
+
+const {
+  hideDewarpOverlay,
+  refreshDewarpOverlay,
+  displayedDewarpMesh,
+  bindDragEvents: bindDewarpDragEvents,
+} = dewarpOverlay;
 
 const previewController = createPreviewController({
   state,
@@ -1139,22 +1164,9 @@ function attachCleanOverlaysToTarget(targetEl) {
   }
 }
 
-function activeAfterCard(outputPageNumber = null) {
-  if (!el.afterSpreadWrap || el.afterSpreadWrap.hidden) return null;
-  if (outputPageNumber != null) {
-    return el.afterSpreadWrap.querySelector(
-      `.preview-page-card[data-output-page="${outputPageNumber}"]`
-    );
-  }
-  return (
-    el.afterSpreadWrap.querySelector(".preview-page-card.is-selected") ??
-    el.afterSpreadWrap.querySelector(".preview-page-card")
-  );
-}
-
 function activeCleanBoxTargetImg() {
   if (state.previewMode === "after" && state.previewAfterState) {
-    return activeAfterCard()?.querySelector("img") ?? el.previewImg;
+    return activeAfterCard(el)?.querySelector("img") ?? el.previewImg;
   }
   return el.previewImg;
 }
@@ -1196,165 +1208,20 @@ function updateCleanBoxOverlay(item, outputPageNumber) {
   el.cleanBoxRect.style.height = `${(box.y1 - box.y0) * 100}%`;
 }
 
-/* ---- Dewarp mesh editor (blue grid + red control points) ---- */
-
-function dewarpHalfFor(item, pageInfo, outputPage) {
-  const pages = outputPagesForInputPage(item?.inspection, pageInfo?.pageNumber);
-  const entry = pages.find((p) => p.outputPageNumber === outputPage);
-  let half = entry?.half ?? "single";
-  // A split emits both halves, but RTL output order lists the right half
-  // first; the Before preview still shows the full spread image.
-  if (
-    pages.length === 2 &&
-    (half === "left" || half === "right") &&
-    getEffectiveRtl(item, state.options.directionMode)
-  ) {
-    half = half === "left" ? "right" : "left";
-  }
-  return half;
-}
-
-function dewarpEstimateKey(item, outputPage) {
-  return `${item.path}::${outputPage}::${cleanPreviewSignature(item, outputPage)}`;
-}
-
-function pageDewarpIsActive(item, outputPage) {
-  if (!item || outputPage == null) return false;
-  const mode = getPageDewarpMode(state.cleanControls, item.path, outputPage);
-  if (mode === "off") return false;
-  if (getPageDewarpMesh(state.cleanControls, item.path, outputPage) != null) return true;
-  return state.options.clean.dewarp || mode === "auto";
-}
-
-/** Manual mesh if set, otherwise the cached auto-estimated mesh (null when off). */
-function displayedDewarpMesh(item, outputPage) {
-  if (!pageDewarpIsActive(item, outputPage)) return null;
-  const manual = getPageDewarpMesh(state.cleanControls, item.path, outputPage);
-  if (manual) return manual;
-  return state.dewarpEstimates.get(dewarpEstimateKey(item, outputPage)) ?? null;
-}
-
-function hideDewarpOverlay() {
-  if (!el.dewarpOverlay) return;
-  el.dewarpOverlay.hidden = true;
-}
-
-function drawDewarpOverlay(item, pageInfo, outputPage, mesh) {
-  if (state.previewMode === "compare") {
-    hideDewarpOverlay();
-    return;
-  }
-  if (!el.dewarpOverlay || !el.dewarpGridLines || !el.dewarpHandles || !mesh) {
-    hideDewarpOverlay();
-    return;
-  }
-  const after = state.previewMode === "after";
-  const rect = after
-    ? { left: 0, top: 0, width: 1, height: 1 }
-    : halfOverlayRect(dewarpHalfFor(item, pageInfo, outputPage));
-  el.dewarpOverlay.hidden = false;
-  el.dewarpOverlay.style.left = `${rect.left * 100}%`;
-  el.dewarpOverlay.style.top = `${rect.top * 100}%`;
-  el.dewarpOverlay.style.width = `${rect.width * 100}%`;
-  el.dewarpOverlay.style.height = `${rect.height * 100}%`;
-  el.dewarpOverlay.classList.toggle("is-readonly", after);
-
-  const grid = meshGridLines(mesh, { columns: 8, rows: 5 });
-  const polyline = (points, boundary) => {
-    const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-    line.setAttribute("points", points.map(([x, y]) => `${x},${y}`).join(" "));
-    line.setAttribute(
-      "class",
-      boundary ? "dewarp-grid-line dewarp-grid-boundary" : "dewarp-grid-line"
-    );
-    return line;
-  };
-  const lines = [];
-  grid.horizontals.forEach((points, i) =>
-    lines.push(polyline(points, i === 0 || i === grid.horizontals.length - 1))
-  );
-  grid.verticals.forEach((points) => lines.push(polyline(points, false)));
-  el.dewarpGridLines.replaceChildren(...lines);
-
-  const handles = [];
-  for (const curve of ["top", "bottom"]) {
-    mesh[curve].forEach(([x, y], index) => {
-      const handle = document.createElement("button");
-      handle.type = "button";
-      handle.className = "dewarp-handle";
-      handle.dataset.curve = curve;
-      handle.dataset.index = String(index);
-      handle.style.left = `${x * 100}%`;
-      handle.style.top = `${y * 100}%`;
-      handle.setAttribute(
-        "aria-label",
-        `${curve === "top" ? "上辺" : "下辺"}の湾曲制御点 ${index + 1}`
-      );
-      handles.push(handle);
-    });
-  }
-  el.dewarpHandles.replaceChildren(...handles);
-}
-
-/**
- * Redraw the mesh for the selected output page. Auto meshes are fetched once
- * per configuration signature and cached; no IPC runs while dragging.
- */
-async function refreshDewarpOverlay(item, pageInfo) {
-  if (!el.dewarpOverlay) return;
-  if (!item || !pageInfo || el.previewCanvasWrap.hidden || state.previewMode === "compare") {
-    hideDewarpOverlay();
-    return;
-  }
-  const outputPage = selectedOutputPageFor(item, pageInfo);
-  if (outputPage == null || !pageDewarpIsActive(item, outputPage)) {
-    hideDewarpOverlay();
-    return;
-  }
-  const mesh = displayedDewarpMesh(item, outputPage);
-  if (mesh) {
-    drawDewarpOverlay(item, pageInfo, outputPage, mesh);
-    return;
-  }
-  hideDewarpOverlay();
-  if (!invoke) return;
-  const key = dewarpEstimateKey(item, outputPage);
-  if (state.dewarpEstimates.has(key) || state.dewarpEstimatePending.has(key)) return;
-  state.dewarpEstimatePending.add(key);
-  const modeAtRequest = state.previewMode;
-  try {
-    const res = await invoke("estimate_dewarp_mesh", {
-      path: item.path,
-      outputPageNumber: outputPage,
-      options: state.options,
-      pageOverrides: item.overrides,
-      cleanOverrides: toCleanBackendPayload(state.cleanControls, item.path),
-    });
-    const estimated = fromBackendMesh(res?.mesh);
-    if (estimated) state.dewarpEstimates.set(key, estimated);
-  } catch {
-    // The preview error path already reports failures; a missing mesh just
-    // hides the editor overlay.
-  } finally {
-    state.dewarpEstimatePending.delete(key);
-  }
-  if (
-    state.selectedPath === item.path &&
-    state.currentPage === pageInfo.pageNumber &&
-    state.previewMode === modeAtRequest
-  ) {
-    const current = displayedDewarpMesh(item, outputPage);
-    if (current && dewarpEstimateKey(item, outputPage) === key) {
-      drawDewarpOverlay(item, pageInfo, outputPage, current);
-    }
-  }
-}
-
 function selectedOutputPageFor(item, pageInfo) {
   if (!item || !pageInfo) return null;
   const pages = outputPagesForInputPage(item.inspection, pageInfo.pageNumber);
   const key = `${item.path}::${pageInfo.pageNumber}`;
   return normalizeSelectedOutputPage(pages, state.selectedOutputPages[key]);
+}
+
+function selectedCleanContext() {
+  const item = state.queue.find((q) => q.path === state.selectedPath);
+  if (!item?.inspection) return null;
+  const pageInfo = item.inspection.pages.find((p) => p.pageNumber === state.currentPage);
+  if (!pageInfo) return null;
+  const outputPage = selectedOutputPageFor(item, pageInfo);
+  return { item, pageInfo, outputPage };
 }
 
 function updateCleanPageControls(item, pageInfo) {
@@ -1426,412 +1293,6 @@ function cleanPreviewSignature(item, outputPageNumber) {
 
 function afterSlotBaseKey(item, inputPageNumber, outputPageNumber) {
   return previewController.afterSlotBaseKey(item, inputPageNumber, outputPageNumber);
-}
-
-const PREVIEW_FIT_PADDING = 24;
-
-function updatePreviewZoomControls() {
-  const z = state.previewZoom;
-  const previewVisible = Boolean(el.previewCanvasWrap && !el.previewCanvasWrap.hidden);
-  if (el.previewZoomBar) el.previewZoomBar.hidden = !previewVisible;
-  if (el.btnPreviewZoomOut) el.btnPreviewZoomOut.disabled = !canStepPreviewZoom(z, -1);
-  if (el.btnPreviewZoomIn) el.btnPreviewZoomIn.disabled = !canStepPreviewZoom(z, 1);
-  if (el.btnPreviewFit) el.btnPreviewFit.classList.toggle("is-active", z.mode === "fit");
-  if (el.btnPreviewActualSize) {
-    el.btnPreviewActualSize.classList.toggle(
-      "is-active",
-      z.mode === "manual" && Math.abs(z.percent - 100) < 1e-6
-    );
-  }
-  const compareMode = state.previewMode === "compare";
-  const handActive = !compareMode && (z.handTool === true || z.spaceHeld === true);
-  if (el.btnPreviewHandTool) {
-    el.btnPreviewHandTool.disabled = compareMode;
-    el.btnPreviewHandTool.setAttribute("aria-pressed", String(handActive));
-    el.btnPreviewHandTool.classList.toggle("is-active", handActive);
-  }
-  if (el.previewStage) el.previewStage.classList.toggle("is-hand-tool", handActive);
-}
-
-function applyPreviewZoomState(nextState) {
-  state.previewZoom = { ...state.previewZoom, ...nextState };
-  applyPreviewLayout({ preserveCenter: true });
-  updatePreviewZoomControls();
-  previewController.schedulePreviewHighRes();
-}
-
-function handlePreviewStageResize() {
-  if (el.previewCanvasWrap?.hidden || !(state.previewPageSize.widthPt > 0)) return;
-  if (state.previewZoom.mode === "fit") {
-    applyPreviewLayout();
-  }
-}
-
-function isSpaceKey(event) {
-  return event.key === " " || event.code === "Space";
-}
-
-function isTextEditingTarget(target) {
-  if (typeof HTMLElement === "undefined" || !(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  return ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(target.tagName);
-}
-
-function applyPreviewLayout({ preserveCenter = false, resetScroll = false } = {}) {
-  const stage = el.previewScroll;
-  if (!stage || !el.previewCanvasWrap) {
-    updatePreviewZoomControls();
-    return;
-  }
-  const afterState = state.previewMode === "after" ? state.previewAfterState : null;
-  if (afterState && afterState.slots.length > 0) {
-    const pages = afterState.slots.map((slot) => slot.pageSize);
-    if (pages.some((p) => !(p.widthPt > 0) || !(p.heightPt > 0))) {
-      updatePreviewZoomControls();
-      return;
-    }
-    let spread;
-    if (state.previewZoom.mode === "fit") {
-      spread = computeSpreadFitScale({
-        viewportWidth: stage.clientWidth,
-        viewportHeight: stage.clientHeight,
-        pages,
-        layout: afterState.layout,
-        padding: PREVIEW_FIT_PADDING,
-        gap: PREVIEW_SPREAD_GAP_PX,
-      });
-      state.previewZoom.fitPercent = spread.percent;
-      state.previewZoom.percent = spread.percent;
-    } else {
-      spread = computeSpreadLayout({
-        pages,
-        layout: afterState.layout,
-        zoomPercent: state.previewZoom.percent,
-        gap: PREVIEW_SPREAD_GAP_PX,
-      });
-    }
-    if (spread.items.length === 0) {
-      updatePreviewZoomControls();
-      return;
-    }
-    let centerX = 0.5;
-    let centerY = 0.5;
-    if (preserveCenter && !el.previewCanvasWrap.hidden) {
-      const stageRect = stage.getBoundingClientRect();
-      const rect = el.previewCanvasWrap.getBoundingClientRect();
-      if (rect.width > 0) {
-        centerX = (stageRect.left + stage.clientWidth / 2 - rect.left) / rect.width;
-      }
-      if (rect.height > 0) {
-        centerY = (stageRect.top + stage.clientHeight / 2 - rect.top) / rect.height;
-      }
-    }
-    el.previewCanvasWrap.style.width = `${spread.width}px`;
-    el.previewCanvasWrap.style.height = `${spread.height}px`;
-    if (el.afterSpreadWrap) {
-      el.afterSpreadWrap.style.gap = `${spread.gap}px`;
-      const cards = el.afterSpreadWrap.querySelectorAll(".preview-page-card");
-      cards.forEach((card, index) => {
-        const dim = spread.items[index];
-        if (dim) {
-          card.style.width = `${dim.width}px`;
-          card.style.height = `${dim.height}px`;
-        }
-      });
-    }
-    if (resetScroll) {
-      stage.scrollLeft = 0;
-      stage.scrollTop = 0;
-    } else if (preserveCenter) {
-      const stageRect = stage.getBoundingClientRect();
-      const rect = el.previewCanvasWrap.getBoundingClientRect();
-      const deltaX = rect.left + centerX * rect.width - (stageRect.left + stage.clientWidth / 2);
-      const deltaY = rect.top + centerY * rect.height - (stageRect.top + stage.clientHeight / 2);
-      stage.scrollLeft += deltaX;
-      stage.scrollTop += deltaY;
-    }
-    updatePreviewZoomControls();
-    return;
-  }
-
-  const size = state.previewPageSize;
-  if (!(size.widthPt > 0) || !(size.heightPt > 0)) {
-    updatePreviewZoomControls();
-    return;
-  }
-  if (state.previewZoom.mode === "fit") {
-    const fit = computeFitScale({
-      viewportWidth: stage.clientWidth,
-      viewportHeight: stage.clientHeight,
-      pageWidthPt: size.widthPt,
-      pageHeightPt: size.heightPt,
-      padding: PREVIEW_FIT_PADDING,
-    });
-    state.previewZoom.fitPercent = fit.percent;
-    state.previewZoom.percent = fit.percent;
-  }
-
-  let centerX = 0.5;
-  let centerY = 0.5;
-  if (preserveCenter && !el.previewCanvasWrap.hidden) {
-    const stageRect = stage.getBoundingClientRect();
-    const rect = el.previewCanvasWrap.getBoundingClientRect();
-    if (rect.width > 0) {
-      centerX = (stageRect.left + stage.clientWidth / 2 - rect.left) / rect.width;
-    }
-    if (rect.height > 0) {
-      centerY = (stageRect.top + stage.clientHeight / 2 - rect.top) / rect.height;
-    }
-  }
-
-  const css = pageCssSize(size.widthPt, size.heightPt, state.previewZoom.percent);
-  if (css.width > 0 && css.height > 0) {
-    el.previewCanvasWrap.style.width = `${css.width}px`;
-    el.previewCanvasWrap.style.height = `${css.height}px`;
-  }
-
-  if (resetScroll) {
-    stage.scrollLeft = 0;
-    stage.scrollTop = 0;
-  } else if (preserveCenter) {
-    const stageRect = stage.getBoundingClientRect();
-    const rect = el.previewCanvasWrap.getBoundingClientRect();
-    const deltaX = rect.left + centerX * rect.width - (stageRect.left + stage.clientWidth / 2);
-    const deltaY = rect.top + centerY * rect.height - (stageRect.top + stage.clientHeight / 2);
-    stage.scrollLeft += deltaX;
-    stage.scrollTop += deltaY;
-  }
-  updatePreviewZoomControls();
-}
-
-function finishPreviewPan() {
-  if (previewPanState && el.previewCanvasWrap?.releasePointerCapture) {
-    try {
-      el.previewCanvasWrap.releasePointerCapture(previewPanState.pointerId);
-    } catch {
-      // Capture may already be gone after pointer cancel or window blur.
-    }
-  }
-  previewPanState = null;
-  el.previewStage?.classList.remove("is-panning");
-}
-
-function showPreviewResponse(res, item, pageInfo, { resetScroll = false } = {}) {
-  const size = resolvePreviewPageSize({
-    pageWidthPt: res.pageWidthPt,
-    pageHeightPt: res.pageHeightPt,
-    renderedWidth: res.width,
-    renderedHeight: res.height,
-  });
-  state.previewAfterState = null;
-  state.previewPageSize = size;
-  attachCleanOverlaysToTarget(el.previewCanvasWrap);
-  el.previewCanvasWrap.classList.remove("is-after-spread");
-  if (el.afterSpreadWrap) {
-    el.afterSpreadWrap.hidden = true;
-    el.afterSpreadWrap.replaceChildren();
-  }
-  hideComparisonStage();
-  el.previewImg.hidden = false;
-  el.previewLoading.hidden = true;
-  el.previewCanvasWrap.hidden = false;
-  el.previewImg.src = res.dataUrl;
-  applyPreviewLayout({ resetScroll, preserveCenter: !resetScroll });
-  updateSplitOverlay(item, pageInfo);
-  updateCleanPageControls(item, pageInfo);
-  updatePreviewZoomControls();
-}
-
-function showAfterSpreadResponse(slotResponses, slotSpec, item, pageInfo, { resetScroll = false } = {}) {
-  attachCleanOverlaysToTarget(el.previewCanvasWrap);
-  const slotEntries = slotSpec.slots.map((slot, idx) => {
-    const res = slotResponses[idx];
-    const pageSize = resolvePreviewPageSize({
-      pageWidthPt: res.pageWidthPt,
-      pageHeightPt: res.pageHeightPt,
-      renderedWidth: res.width,
-      renderedHeight: res.height,
-    });
-    return {
-      ...slot,
-      pageSize,
-      bucket: DEFAULT_PREVIEW_RENDER_WIDTH,
-      baseKey: afterSlotBaseKey(item, pageInfo.pageNumber, slot.outputPageNumber),
-    };
-  });
-  const selectedOutputPage = selectedOutputPageFor(item, pageInfo);
-  state.previewAfterState = {
-    layout: slotSpec.layout,
-    slots: slotEntries,
-    selectedOutputPage,
-  };
-  state.previewPageSize = {
-    widthPt:
-      slotSpec.layout === "row"
-        ? slotEntries.reduce((sum, s) => sum + s.pageSize.widthPt, 0)
-        : Math.max(...slotEntries.map((s) => s.pageSize.widthPt)),
-    heightPt:
-      slotSpec.layout === "column"
-        ? slotEntries.reduce((sum, s) => sum + s.pageSize.heightPt, 0)
-        : Math.max(...slotEntries.map((s) => s.pageSize.heightPt)),
-    hasPhysicalSize: slotEntries.every((s) => s.pageSize.hasPhysicalSize),
-  };
-
-  const multi = slotEntries.length > 1;
-  const cards = slotEntries.map((slot, idx) => {
-    const res = slotResponses[idx];
-    const card = document.createElement("div");
-    card.className = "preview-page-card";
-    if (!multi) card.classList.add("is-single");
-    if (multi && slot.outputPageNumber === selectedOutputPage) {
-      card.classList.add("is-selected");
-    }
-    card.dataset.outputPage = String(slot.outputPageNumber);
-    card.dataset.side = slot.side;
-    card.setAttribute("role", multi ? "button" : "group");
-    card.setAttribute("aria-label", slot.label);
-    if (multi) card.setAttribute("aria-pressed", String(slot.outputPageNumber === selectedOutputPage));
-
-    const img = document.createElement("img");
-    img.src = res.dataUrl;
-    img.alt = `${slot.label} プレビュー`;
-    img.draggable = false;
-
-    const badge = document.createElement("span");
-    badge.className = "side-label tabular-num";
-    badge.textContent = slot.label;
-
-    card.append(img, badge);
-    return card;
-  });
-
-  hideComparisonStage();
-  el.previewLoading.hidden = true;
-  el.previewImg.hidden = true;
-  el.splitOverlay.hidden = true;
-  el.previewCanvasWrap.classList.add("is-after-spread");
-  if (el.afterSpreadWrap) {
-    el.afterSpreadWrap.classList.toggle("is-column", slotSpec.layout === "column");
-    el.afterSpreadWrap.replaceChildren(...cards);
-    el.afterSpreadWrap.hidden = false;
-  }
-  el.previewCanvasWrap.hidden = false;
-  applyPreviewLayout({ resetScroll, preserveCenter: !resetScroll });
-  updateCleanPageControls(item, pageInfo);
-  updatePreviewZoomControls();
-}
-
-function hideComparisonStage(clearImages = true) {
-  if (el.comparisonWrap) el.comparisonWrap.hidden = true;
-  if (clearImages) {
-    el.comparisonBefore?.removeAttribute("src");
-    el.comparisonAfter?.removeAttribute("src");
-  }
-}
-
-function updateComparisonPosition(percent) {
-  const pos = clampComparisonPercent(percent);
-  state.previewComparePos = pos;
-  if (el.comparisonWrap) el.comparisonWrap.style.setProperty("--compare-pos", `${pos}%`);
-  if (el.comparisonRange && el.comparisonRange.value !== String(pos)) {
-    el.comparisonRange.value = String(pos);
-  }
-}
-
-function showComparisonResponse(res, item, pageInfo, { resetScroll = false } = {}) {
-  const size = resolvePreviewPageSize({
-    pageWidthPt: res.after.pageWidthPt,
-    pageHeightPt: res.after.pageHeightPt,
-    renderedWidth: res.after.width,
-    renderedHeight: res.after.height,
-  });
-  state.previewAfterState = null;
-  state.previewPageSize = size;
-  attachCleanOverlaysToTarget(el.previewCanvasWrap);
-  el.previewCanvasWrap.classList.remove("is-after-spread");
-  if (el.afterSpreadWrap) {
-    el.afterSpreadWrap.hidden = true;
-    el.afterSpreadWrap.replaceChildren();
-  }
-  el.previewImg.hidden = true;
-  el.splitOverlay.hidden = true;
-  if (el.comparisonBefore) el.comparisonBefore.src = res.before.dataUrl;
-  if (el.comparisonAfter) el.comparisonAfter.src = res.after.dataUrl;
-  if (el.comparisonWrap) el.comparisonWrap.hidden = false;
-  el.previewLoading.hidden = true;
-  el.previewCanvasWrap.hidden = false;
-  updateComparisonPosition(state.previewComparePos);
-  applyPreviewLayout({ resetScroll, preserveCenter: !resetScroll });
-  updateCleanPageControls(item, pageInfo);
-  updatePreviewZoomControls();
-}
-
-function applyComparisonHighRes(res, _baseKey, bucket) {
-  // Staleness (baseKey/mode/visibility) is owned by preview_controller.
-  if (!res?.before || !res?.after) return false;
-  if (bucket < state.previewRenderBucket) return false;
-  const size = resolvePreviewPageSize({
-    pageWidthPt: res.after.pageWidthPt,
-    pageHeightPt: res.after.pageHeightPt,
-    renderedWidth: res.after.width,
-    renderedHeight: res.after.height,
-  });
-  if (size.widthPt > 0 && size.heightPt > 0) state.previewPageSize = size;
-  if (el.comparisonBefore) el.comparisonBefore.src = res.before.dataUrl;
-  if (el.comparisonAfter) el.comparisonAfter.src = res.after.dataUrl;
-  state.previewRenderBucket = bucket;
-  applyPreviewLayout({ preserveCenter: true });
-  updateComparisonPosition(state.previewComparePos);
-  return true;
-}
-
-function applyHighResPreview(res, _baseKey, bucket) {
-  // Staleness (baseKey/visibility) is owned by preview_controller.
-  if (bucket < state.previewRenderBucket) return false;
-  const size = resolvePreviewPageSize({
-    pageWidthPt: res.pageWidthPt,
-    pageHeightPt: res.pageHeightPt,
-    renderedWidth: res.width,
-    renderedHeight: res.height,
-  });
-  if (size.widthPt > 0 && size.heightPt > 0) state.previewPageSize = size;
-  el.previewImg.src = res.dataUrl;
-  state.previewRenderBucket = bucket;
-  applyPreviewLayout({ preserveCenter: true });
-  const item = state.queue.find((q) => q.path === state.selectedPath);
-  if (item?.inspection) {
-    const pageInfo = getFilteredPages(item.inspection, state.filter).find(
-      (p) => p.pageNumber === state.currentPage
-    );
-    if (pageInfo) {
-      updateSplitOverlay(item, pageInfo);
-      updateCleanPageControls(item, pageInfo);
-    }
-  }
-  return true;
-}
-
-function applyAfterHighResResponses(responses, _baseKey, bucket) {
-  // Staleness (baseKey/visibility) is owned by preview_controller.
-  if (!state.previewAfterState) return false;
-  let changed = false;
-  for (const res of responses) {
-    const slot = state.previewAfterState.slots.find((s) => s.outputPageNumber === res.pageNumber);
-    if (!slot || bucket < slot.bucket) continue;
-    const size = resolvePreviewPageSize({
-      pageWidthPt: res.pageWidthPt,
-      pageHeightPt: res.pageHeightPt,
-      renderedWidth: res.width,
-      renderedHeight: res.height,
-    });
-    if (size.widthPt > 0 && size.heightPt > 0) slot.pageSize = size;
-    const img = activeAfterCard(res.pageNumber)?.querySelector("img");
-    if (img) img.src = res.dataUrl;
-    slot.bucket = bucket;
-    changed = true;
-  }
-  if (changed) applyPreviewLayout({ preserveCenter: true });
-  return changed;
 }
 
 async function loadCurrentPagePreview() {
@@ -2301,130 +1762,7 @@ function wireEvents() {
     }
   });
 
-  el.comparisonRange?.addEventListener("input", () => {
-    updateComparisonPosition(el.comparisonRange.value);
-  });
-
-  el.btnPreviewZoomOut?.addEventListener("click", () => {
-    applyPreviewZoomState(stepPreviewZoom(state.previewZoom, -1));
-  });
-
-  el.btnPreviewZoomIn?.addEventListener("click", () => {
-    applyPreviewZoomState(stepPreviewZoom(state.previewZoom, 1));
-  });
-
-  el.btnPreviewActualSize?.addEventListener("click", () => {
-    applyPreviewZoomState(setActualSizeZoom(state.previewZoom));
-  });
-
-  el.btnPreviewFit?.addEventListener("click", () => {
-    applyPreviewZoomState(setFitZoom(state.previewZoom));
-  });
-
-  el.btnPreviewHandTool?.addEventListener("click", () => {
-    state.previewZoom = {
-      ...state.previewZoom,
-      handTool: !state.previewZoom.handTool,
-    };
-    updatePreviewZoomControls();
-  });
-
-  el.previewScroll?.addEventListener(
-    "wheel",
-    (event) => {
-      if (!event.shiftKey) return;
-      const delta = shiftWheelHorizontalDelta(event.deltaX, event.deltaY);
-      if (!delta) return;
-      event.preventDefault();
-      el.previewScroll.scrollLeft += delta;
-    },
-    { passive: false }
-  );
-
-  el.previewCanvasWrap?.addEventListener("pointerdown", (event) => {
-    previewPanMoved = false;
-    if (state.previewMode === "compare") return;
-    if (event.button !== 0) return;
-    if (!(state.previewZoom.handTool === true || state.previewZoom.spaceHeld === true)) return;
-    if (event.target instanceof Element && event.target.closest(".clean-box-handle, .dewarp-handle")) return;
-    if (!el.previewScroll) return;
-    event.preventDefault();
-    previewPanState = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      startScrollLeft: el.previewScroll.scrollLeft,
-      startScrollTop: el.previewScroll.scrollTop,
-    };
-    el.previewCanvasWrap.setPointerCapture?.(event.pointerId);
-    el.previewStage?.classList.add("is-panning");
-  });
-
-  el.previewCanvasWrap?.addEventListener("pointermove", (event) => {
-    if (!previewPanState || event.pointerId !== previewPanState.pointerId) return;
-    if (!el.previewScroll) return;
-    if (
-      Math.hypot(event.clientX - previewPanState.startX, event.clientY - previewPanState.startY) > 4
-    ) {
-      previewPanMoved = true;
-    }
-    const next = panScrollOffset({
-      startScrollLeft: previewPanState.startScrollLeft,
-      startScrollTop: previewPanState.startScrollTop,
-      startX: previewPanState.startX,
-      startY: previewPanState.startY,
-      currentX: event.clientX,
-      currentY: event.clientY,
-    });
-    el.previewScroll.scrollLeft = next.scrollLeft;
-    el.previewScroll.scrollTop = next.scrollTop;
-  });
-
-  el.previewCanvasWrap?.addEventListener("pointerup", finishPreviewPan);
-  el.previewCanvasWrap?.addEventListener("pointercancel", finishPreviewPan);
-
-  window.addEventListener("keydown", (event) => {
-    if (!isSpaceKey(event) || event.repeat) return;
-    if (isTextEditingTarget(event.target)) return;
-    if (!el.previewCanvasWrap || el.previewCanvasWrap.hidden) return;
-    if (state.previewMode === "compare") return;
-    if (state.previewZoom.spaceHeld) return;
-    state.previewZoom = { ...state.previewZoom, spaceHeld: true };
-    updatePreviewZoomControls();
-    event.preventDefault();
-  });
-
-  window.addEventListener("keyup", (event) => {
-    if (!isSpaceKey(event) || !state.previewZoom.spaceHeld) return;
-    state.previewZoom = { ...state.previewZoom, spaceHeld: false };
-    updatePreviewZoomControls();
-  });
-
-  window.addEventListener("blur", () => {
-    if (state.previewZoom.spaceHeld) {
-      state.previewZoom = { ...state.previewZoom, spaceHeld: false };
-      updatePreviewZoomControls();
-    }
-    finishPreviewPan();
-  });
-
-  if (el.previewStage) {
-    if (typeof ResizeObserver === "function") {
-      previewStageObserver = new ResizeObserver(() => handlePreviewStageResize());
-      previewStageObserver.observe(el.previewStage);
-    } else {
-      window.addEventListener("resize", handlePreviewStageResize);
-    }
-  }
-
-  const selectedCleanContext = () => {
-    const item = state.queue.find((q) => q.path === state.selectedPath);
-    if (!item?.inspection) return null;
-    const pageInfo = item.inspection.pages.find((p) => p.pageNumber === state.currentPage);
-    if (!pageInfo) return null;
-    const outputPage = selectedOutputPageFor(item, pageInfo);
-    return { item, pageInfo, outputPage };
-  };
+  bindPreviewEvents({ selectedCleanContext });
 
   const refreshAfterCleanOverride = () => {
     const ctx = selectedCleanContext();
@@ -2447,25 +1785,6 @@ function wireEvents() {
       state.previewMode === "after" &&
       state.previewAfterState?.slots.some((slot) => slot.outputPageNumber === value);
     if (!alreadyDisplayed) loadCurrentPagePreview();
-  });
-
-  el.afterSpreadWrap?.addEventListener("click", (event) => {
-    if (state.previewMode !== "after") return;
-    if (previewPanMoved) {
-      previewPanMoved = false;
-      return;
-    }
-    if (state.previewZoom.handTool === true || state.previewZoom.spaceHeld === true) return;
-    if (!(event.target instanceof Element)) return;
-    if (event.target.closest(".clean-box-handle, .dewarp-handle")) return;
-    const card = event.target.closest(".preview-page-card");
-    if (!card) return;
-    const value = Number(card.dataset.outputPage);
-    if (!Number.isInteger(value) || value < 1) return;
-    const ctx = selectedCleanContext();
-    if (!ctx || ctx.outputPage === value) return;
-    state.selectedOutputPages[`${ctx.item.path}::${ctx.pageInfo.pageNumber}`] = value;
-    updateCleanPageControls(ctx.item, ctx.pageInfo);
   });
 
   el.btnCleanRotateLeft?.addEventListener("click", () => {
@@ -2571,51 +1890,7 @@ function wireEvents() {
     refreshAfterCleanOverride();
   });
 
-  // Dragging redraws the SVG grid at animation-frame rate; the expensive IPC
-  // (After preview + speculative reschedule) fires once on pointerup.
-  el.dewarpHandles?.addEventListener("pointerdown", (e) => {
-    const handle =
-      e.target instanceof Element ? e.target.closest(".dewarp-handle") : null;
-    if (!handle || state.previewMode !== "before") return;
-    const ctx = selectedCleanContext();
-    if (!ctx || ctx.outputPage == null) return;
-    const startMesh = displayedDewarpMesh(ctx.item, ctx.outputPage);
-    if (!startMesh) return;
-    const overlayRect = el.dewarpOverlay?.getBoundingClientRect();
-    if (!overlayRect || overlayRect.width <= 0 || overlayRect.height <= 0) return;
-    e.preventDefault();
-    let draft = startMesh;
-    let frame = null;
-    const target = {
-      curve: handle.dataset.curve,
-      index: Number(handle.dataset.index),
-    };
-    const onMove = (ev) => {
-      const x = (ev.clientX - overlayRect.left) / overlayRect.width;
-      const y = (ev.clientY - overlayRect.top) / overlayRect.height;
-      draft = dragMeshPoint(draft, target, { x, y });
-      if (frame == null) {
-        frame = requestAnimationFrame(() => {
-          frame = null;
-          drawDewarpOverlay(ctx.item, ctx.pageInfo, ctx.outputPage, draft);
-        });
-      }
-    };
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      if (frame != null) cancelAnimationFrame(frame);
-      state.cleanControls = setPageDewarpMesh(
-        state.cleanControls,
-        ctx.item.path,
-        ctx.outputPage,
-        draft
-      );
-      refreshAfterCleanOverride();
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-  });
+  bindDewarpDragEvents({ selectedCleanContext, refreshAfterCleanOverride });
 
   for (const handle of document.querySelectorAll(".clean-box-handle")) {
     handle.addEventListener("pointerdown", (e) => {
@@ -2678,20 +1953,21 @@ function wireEvents() {
     el.logContainer.innerHTML = "";
   });
 
-  el.btnReport.addEventListener("click", () => openReportDialog());
-  el.btnOcrReport?.addEventListener("click", () => openOcrMeasurementReport());
-  el.reportUserText.addEventListener("input", () => {
-    if (reportBodyManuallyEdited) return;
-    el.reportBodyText.value = buildReportBody(el.reportUserText.value);
-  });
-  el.reportBodyText.addEventListener("input", () => {
-    reportBodyManuallyEdited = true;
-  });
+  el.btnReport.addEventListener("click", () => reportDialogController.openReportDialog());
+  el.btnOcrReport?.addEventListener("click", () =>
+    reportDialogController.openOcrMeasurementReport()
+  );
+  el.reportUserText.addEventListener("input", () =>
+    reportDialogController.handleUserTextInput()
+  );
+  el.reportBodyText.addEventListener("input", () =>
+    reportDialogController.markBodyManuallyEdited()
+  );
   el.btnReportCancel.addEventListener("click", () => el.reportDialog.close());
   el.reportDialog.addEventListener("close", () => {
     el.btnReport.focus();
   });
-  el.btnReportOpen.addEventListener("click", () => submitReport());
+  el.btnReportOpen.addEventListener("click", () => reportDialogController.submitReport());
 
   // Tauri native drag-and-drop & progress events
   if (listen) {
@@ -2725,64 +2001,6 @@ function wireEvents() {
   }
 }
 
-let reportBodyManuallyEdited = false;
-
-function collectReportVerdict() {
-  const item = state.queue.find((q) => q.path === state.selectedPath);
-  const ins = item?.inspection;
-  if (!ins) return null;
-  const reasonCounts = {};
-  for (const pg of ins.pages ?? []) {
-    const code = pg.reasonCode ?? pg.reason_code ?? "unknown";
-    reasonCounts[code] = (reasonCounts[code] ?? 0) + 1;
-  }
-  return {
-    inputPages: ins.inputPages ?? ins.input_pages ?? 0,
-    splitCount: ins.splitCount ?? ins.split_count ?? 0,
-    droppedCount: ins.droppedCount ?? ins.dropped_count ?? 0,
-    outputPages: ins.outputPages ?? ins.output_pages ?? 0,
-    effectiveRtl: getEffectiveRtl(item, state.options.directionMode),
-    directionReason: ins.directionReason ?? ins.direction_reason ?? "",
-    reasonCounts,
-  };
-}
-
-function buildReportBody(userContent) {
-  const platform = typeof navigator !== "undefined" ? (navigator.platform ?? "") : "";
-  const userAgent = typeof navigator !== "undefined" ? (navigator.userAgent ?? "") : "";
-  const info = detectOsInfo({ userAgent, platform });
-  // The UA compat string hides Apple Silicon; prefer the backend value.
-  const arch = typeof state.systemArch === "string" && state.systemArch.length > 0
-    ? state.systemArch
-    : info.arch;
-  const versionText = (el.appVersion?.textContent ?? "").replace(/^v/, "").trim() || "?";
-  return buildIssueBody({
-    appVersion: versionText,
-    os: info.os,
-    osVersion: "",
-    arch,
-    userAgent,
-    options: state.options,
-    outputDirSet: typeof state.outputDir === "string" && state.outputDir.length > 0,
-    verdict: collectReportVerdict(),
-    errors: state.recentErrors.slice(-5),
-    userContent: userContent ?? "",
-    knownPaths: state.queue.map((q) => q.path),
-  });
-}
-
-// Top-layer dialogs pin color resolution to light; pick the theme from the body's background.
-function applyDialogScheme(dialog) {
-  try {
-    const bg = getComputedStyle(document.body).backgroundColor;
-    const rgb = bg.match(/[\d.]+/g)?.map(Number) ?? [255, 255, 255];
-    const lum = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
-    dialog.dataset.scheme = lum < 0.5 ? "dark" : "light";
-  } catch {
-    dialog.dataset.scheme = "light";
-  }
-}
-
 // Resolves to the picked engine id, or null when dismissed (Esc or "あとで").
 function askOcrEngine() {
   const dialog = el.ocrEngineDialog;
@@ -2804,67 +2022,6 @@ function askOcrEngine() {
     applyDialogScheme(dialog);
     dialog.showModal();
   });
-}
-
-async function openOcrMeasurementReport() {
-  const markdown = await aiController.fetchOcrMeasurementReport();
-  const content = buildMeasurementContent(markdown);
-  if (content.length === 0) {
-    el.ocrReportNote.textContent =
-      "計測記録がありません。OCRを実行してから、もう一度お試しください。";
-    el.ocrReportNote.hidden = false;
-    return;
-  }
-  el.ocrReportNote.hidden = true;
-  openReportDialog(content);
-}
-
-function openReportDialog(prefill = "") {
-  reportBodyManuallyEdited = false;
-  el.reportFallback.hidden = true;
-  el.reportFallback.textContent = "";
-  el.reportUserText.value = prefill;
-  applyDialogScheme(el.reportDialog);
-  const body = buildReportBody(prefill);
-  el.reportDiagnostics.textContent = body.split("## 内容")[0].trimEnd();
-  el.reportBodyText.value = body;
-  if (typeof el.reportDialog.showModal === "function") {
-    el.reportDialog.showModal();
-  }
-  el.reportUserText.focus();
-}
-
-async function submitReport() {
-  const body = el.reportBodyText.value;
-  el.reportFallback.hidden = true;
-  if (!invoke) {
-    await copyReportToClipboard(body);
-    return;
-  }
-  try {
-    const res = await invoke("open_issue_report", { body });
-    if (res && res.opened) {
-      el.reportDialog.close();
-    } else {
-      await copyReportToClipboard(body);
-    }
-  } catch (err) {
-    appendLog(`issue 画面を開けませんでした: ${err}`, "error");
-    await copyReportToClipboard(body);
-  }
-}
-
-async function copyReportToClipboard(body) {
-  try {
-    await navigator.clipboard.writeText(body);
-    el.reportFallback.textContent =
-      "本文が長いかブラウザを開けないため、本文をクリップボードにコピーしました。開いた issue 画面（https://github.com/armaniacs/pdfukei/issues/new）に貼り付けてください。";
-  } catch {
-    el.reportFallback.textContent =
-      "ブラウザを開けませんでした。本文をコピーして https://github.com/armaniacs/pdfukei/issues/new に貼り付けてください。";
-  }
-  el.reportFallback.hidden = false;
-  // Keep the dialog open so the user can review the copied body.
 }
 
 const restored = loadSettings();

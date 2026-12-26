@@ -17,6 +17,7 @@ import {
 
 const distDir = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
 const appJs = readFileSync(join(distDir, "app.js"), "utf8");
+const dewarpOverlayJs = readFileSync(join(distDir, "dewarp_overlay.js"), "utf8");
 const tauriSrcDir = join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri", "src");
 const backendRs = readFileSync(join(tauriSrcDir, "main.rs"), "utf8");
 const previewRs = readFileSync(join(tauriSrcDir, "preview.rs"), "utf8");
@@ -315,11 +316,17 @@ test("backend wires Tauri state, join on run, cache-backed After preview, and ca
 });
 
 test("dewarp mesh edits redraw at 60fps and only reschedule IPC on pointerup", () => {
-  const start = appJs.indexOf('el.dewarpHandles?.addEventListener("pointerdown"');
+  assert.match(appJs, /import \{ createDewarpOverlay \} from "\.\/dewarp_overlay\.js"/);
+  assert.match(appJs, /const dewarpOverlay = createDewarpOverlay\(\{/);
+  assert.match(
+    appJs,
+    /bindDewarpDragEvents\(\{ selectedCleanContext, refreshAfterCleanOverride \}\);/
+  );
+  const start = dewarpOverlayJs.indexOf('el.dewarpHandles?.addEventListener("pointerdown"');
   assert.ok(start >= 0, "dewarp handle drag handler must exist");
-  const end = appJs.indexOf('window.addEventListener("pointerup", onUp);', start);
+  const end = dewarpOverlayJs.indexOf('window.addEventListener("pointerup", onUp);', start);
   assert.ok(end > start, "drag handler must register a pointerup listener");
-  const dragBlock = appJs.slice(start, end);
+  const dragBlock = dewarpOverlayJs.slice(start, end);
   assert.match(dragBlock, /requestAnimationFrame\(/, "pointermove redraws via rAF");
   assert.match(dragBlock, /drawDewarpOverlay\(/, "pointermove only redraws the SVG grid");
   assert.doesNotMatch(dragBlock, /invoke\(/, "no IPC during pointermove");
