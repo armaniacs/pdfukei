@@ -943,11 +943,11 @@ impl MetadataAdvisor for OpenAiCompatAdvisor {
         // Audit logging is best-effort: it must never discard or mask the
         // primary suggestion outcome, including when the log path is
         // unwritable or purge fails.
-        if let Err(err) = logger.log(&record) {
-            eprintln!(
-                "warning: failed to write communication log: {}",
-                self.mask_config_secrets(&format!("{err:#}"))
-            );
+        if logger.log(&record).is_err() {
+            // Keep the diagnostic static: interpolating the logger error into
+            // stderr can be flagged as cleartext logging of config-derived data
+            // and may include a filesystem path. The primary outcome still wins.
+            eprintln!("warning: failed to write communication log");
         }
         match outcome {
             Ok((suggestion, _)) => Ok(suggestion),
