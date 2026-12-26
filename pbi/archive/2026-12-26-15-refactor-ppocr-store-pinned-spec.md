@@ -1,6 +1,6 @@
 # PBI: PP-OCRv6 モデルストアをピン留めストア共通層へ統合し可用性判定を一致させる
 
-> ステータス: **READY**（2026-12-26 大局的コード改善ラウンド 2・順位 10）
+> ステータス: **DONE**（2026-12-26 大局的コード改善ラウンド 2・順位 10・model_store 50 / orono 14 / super_res 10 / guard 4 passed）
 
 ## ユーザーストーリー
 OCR モデルのローカル利用可否に依存する機能を使う利用者・保守担当として、モデルストアの解決規則と環境解決が1つの実装に統一され、壊れたマニフェストや改ざんキャッシュを「利用可能」と誤判定しないでほしい、なぜなら現在も PP-OCRv6 側に並列実装が残り、解決処理と可用性判定が異なる規則で動いているから
@@ -22,11 +22,11 @@ OCR モデルのローカル利用可否に依存する機能を使う利用者�
 3. Given orono-tiny / 超解像モデルの既存解決・ダウンロード・進捗・エラー文言、When 共通層統合後に各経路を実行する、Then 既存の探索順・エラー文言・ダウンロード挙動・マニフェスト検証は不変。
 
 ## 受け入れ基準
-- [ ] 環境変数からの `PinnedStoreContext` / `ModelStoreContext` 構築を単一の共通ビルダーへ統合し、`env_is_truthy` とオフライン解釈を1実装にする
-- [ ] `is_pp_ocr_model_available_locally` が解決処理と同じレイアウト探索（`find_variant_layout_in_root` 等の共通ヘルパー）と同じ検証規則（非空＋任意 `SHA256SUMS`＋キャッシュ SHA-256）を使う
-- [ ] 共有検証層のエラー型をドメイン中立にし（または境界で1回だけ変換）、文字列/バリアント再ラップの `map_shared_error` 呼び出し重複を解消する。既存のエラー文言・`PdfukeiError` バリアントは外部向けに不変
-- [ ] 既存の `orono-tiny` / `super-res` の解決順・検証・ダウンロードテストを回帰し、追加の PP-OCRv6 可用性パリティテスト（壊れた manifest、空ファイル、改ざんキャッシュ、env/bundled フォールバック禁止、正常 explicit/env/bundled/cache）を追加
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 環境変数からの `PinnedStoreContext` / `ModelStoreContext` 構築を単一の共通ビルダーへ統合し、`env_is_truthy` とオフライン解釈を1実装にする
+- [x] `is_pp_ocr_model_available_locally` が解決処理と同じレイアウト探索（`find_variant_layout_in_root` 等の共通ヘルパー）と同じ検証規則（非空＋任意 `SHA256SUMS`＋キャッシュ SHA-256）を使う
+- [x] 共有検証層のエラー型をドメイン中立にし（または境界で1回だけ変換）、文字列/バリアント再ラップの `map_shared_error` 呼び出し重複を解消する。既存のエラー文言・`PdfukeiError` バリアントは外部向けに不変
+- [x] 既存の `orono-tiny` / `super-res` の解決順・検証・ダウンロードテストを回帰し、追加の PP-OCRv6 可用性パリティテスト（壊れた manifest、空ファイル、改ざんキャッシュ、env/bundled フォールバック禁止、正常 explicit/env/bundled/cache）を追加
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 
 ## テスト戦略
 - `src/ocr/model_store.rs` 既存の model store テスト群に PP-OCRv6 の可用性 vs 解決の真理値一致テストを追加（利用可能=true なら resolve が成功、不正時は false/エラー）
@@ -41,6 +41,6 @@ OCR モデルのローカル利用可否に依存する機能を使う利用者�
 ## 見積もり
 - SP: 5
 - Definition of Done:
-  - [ ] 受け入れ基準を満たし、テストが追加されている
-  - [ ] `RUSTC_WRAPPER="" make ci` が全緑
-  - [ ] 完了後 `pbi/archive/` へアーカイブし台帳を更新
+  - [x] 受け入れ基準を満たし、テストが追加されている
+  - [x] `RUSTC_WRAPPER="" make ci` が全緑
+  - [x] 完了後 `pbi/archive/` へアーカイブし台帳を更新

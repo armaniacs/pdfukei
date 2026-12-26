@@ -1,6 +1,6 @@
 # PBI: 清書オプションの有効化判定を SSOT 化しプレビュー変換を網羅的分解にする
 
-> ステータス: **READY**（2026-12-26 大局的コード改善ラウンド 2・順位 8）
+> ステータス: **DONE**（2026-12-26 大局的コード改善ラウンド 2・順位 8・lib 424 passed、clean 136 / preview 19 / parity green）
 
 ## ユーザーストーリー
 清書機能の保守担当として、新しい清書オプションを追加したときに「有効判定やプレビュー変換への反映漏れ」がコンパイルエラーで即座に見つかってほしい、なぜなら現在は同種の判定が複製され、プレビュー用オプション再構築がフィールド列挙のため、追加フィールドが黙って無視されるから
@@ -21,11 +21,11 @@
 3. Given 比較プレビュー用オプション、When `pre_layer2_comparison_options` を生成する、Then Layer 2 フィルタとページ別 mode override だけがリセットされ、Layer 1 と回転などは維持される。
 
 ## 受け入れ基準
-- [ ] Layer 2 有効化条件を単一の predicate / ヘルパーに集約し、`is_layer2_enabled` と `page_needs_layer2_without_dewarp` が同じ SSOT を使う
-- [ ] `effective_dewarp_mode` と `plan.rs` の `no_clean`/`Off` 判定の重複を整理し、優先順位の規則を1箇所に固定する
-- [ ] `pre_layer2_comparison_options` / `pre_layer_split_options` を `CleanOptions` の網羅的分解（で構造体を再構築）に変更し、新フィールド追加時にコンパイルで漏れを検出できるようにする
-- [ ] 既存の分割・清書出力 PDF バイト、プレビュー結果、CLI JSON、エラー文言は不変（ガードテストで確認）
-- [ ] 判定と変換の回帰テストを追加し、`RUSTC_WRAPPER="" make ci` が全緑
+- [x] Layer 2 有効化条件を単一の predicate / ヘルパーに集約し、`is_layer2_enabled` と `page_needs_layer2_without_dewarp` が同じ SSOT を使う
+- [x] `effective_dewarp_mode` と `plan.rs` の `no_clean`/`Off` 判定の重複を整理し、優先順位の規則を1箇所に固定する
+- [x] `pre_layer2_comparison_options` / `pre_layer_split_options` を `CleanOptions` の網羅的分解（で構造体を再構築）に変更し、新フィールド追加時にコンパイルで漏れを検出できるようにする
+- [x] 既存の分割・清書出力 PDF バイト、プレビュー結果、CLI JSON、エラー文言は不変（ガードテストで確認）
+- [x] 判定と変換の回帰テストを追加し、`RUSTC_WRAPPER="" make ci` が全緑
 
 ## テスト戦略
 - `src/clean/mod.rs` / `src/preview.rs` の単体テストで全オプション代表値の有効判定とプレビュー変換結果を pin
@@ -39,6 +39,6 @@
 ## 見積もり
 - SP: 2
 - Definition of Done:
-  - [ ] 受け入れ基準を満たし、テストが追加されている
-  - [ ] `RUSTC_WRAPPER="" make ci` が全緑
-  - [ ] 完了後 `pbi/archive/` へアーカイブし台帳を更新
+  - [x] 受け入れ基準を満たし、テストが追加されている
+  - [x] `RUSTC_WRAPPER="" make ci` が全緑
+  - [x] 完了後 `pbi/archive/` へアーカイブし台帳を更新
