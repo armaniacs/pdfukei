@@ -33,6 +33,14 @@ pub const DEFAULT_API_KEY_ENV: &str = "PDFUKEI_AI_API_KEY";
 pub const DEFAULT_TIMEOUT_SECS: u64 = 30;
 /// Communication log retention (7 days, in hours for file-name math).
 pub const LOG_RETENTION_DAYS: i64 = 7;
+/// Maximum total size of a [`CommLogTarget::SingleFile`] log in bytes.
+///
+/// Every append compacts the file: records older than [`LOG_RETENTION_DAYS`]
+/// are removed, then the oldest fresh records are dropped until the rewritten
+/// file fits this budget. The newest record is always retained.
+pub const SINGLE_FILE_MAX_BYTES: usize = 8 * 1024 * 1024;
+/// Sibling suffix used to quarantine unparseable lines from a single-file log.
+pub const SINGLE_FILE_QUARANTINE_SUFFIX: &str = ".corrupt";
 
 /// Live network indicator event (stderr in the CLI, Tauri event in the GUI).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -491,6 +499,7 @@ pub struct AiCommLogger {
     target: CommLogTarget,
     clock: fn() -> SystemTime,
     request_counter: std::sync::atomic::AtomicU64,
+    max_single_file_bytes: usize,
 }
 
 impl AiCommLogger {
@@ -499,6 +508,7 @@ impl AiCommLogger {
             target,
             clock,
             request_counter: std::sync::atomic::AtomicU64::new(0),
+            max_single_file_bytes: SINGLE_FILE_MAX_BYTES,
         }
     }
 
@@ -613,7 +623,10 @@ impl AiCommLogger {
     }
 
     fn log_single(&self, path: &Path, record: &CommRecord) -> Result<()> {
-        let mut kept = self.read_fresh_records(path, self.today_days())?;
+        let (mut kept, corrupt) = self.read_fresh_records(path, self.today_days())?;
+        if !corrupt.is_empty() {
+            self.quarantine_corrupt_lines(path, &corrupt)?;
+        }
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
@@ -625,12 +638,19 @@ impl AiCommLogger {
             })?;
         }
         kept.push(record.to_json().to_string());
+        let kept = trim_single_file_records(kept, self.max_single_file_bytes);
         self.write_single_file(path, &kept)
     }
 
-    /// Read single-file records, keeping only those within 7 days.
-    fn read_fresh_records(&self, path: &Path, today: i64) -> Result<Vec<String>> {
+    /// Read single-file records, returning `(fresh_records, unparseable_lines)`.
+    ///
+    /// Fresh records are those parsed with a timestamp within 7 days. Lines
+    /// with an invalid timestamp are treated as unparseable and returned for
+    /// quarantine instead of being silently discarded; valid but expired
+    /// records are dropped by the retention policy.
+    fn read_fresh_records(&self, path: &Path, today: i64) -> Result<(Vec<String>, Vec<String>)> {
         let mut kept = Vec::new();
+        let mut corrupt = Vec::new();
         if path.exists() {
             let content = std::fs::read_to_string(path).map_err(|source| {
                 PdfukeiError::AiMetadata(format!(
@@ -639,18 +659,32 @@ impl AiCommLogger {
                 ))
             })?;
             for line in content.lines().filter(|l| !l.trim().is_empty()) {
-                let value: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
-                let fresh = value
-                    .get("timestamp")
-                    .and_then(|t| t.as_str())
-                    .and_then(parse_record_days)
-                    .is_some_and(|days| today - days <= LOG_RETENTION_DAYS);
-                if fresh {
-                    kept.push(line.to_string());
+                let days = serde_json::from_str::<serde_json::Value>(line)
+                    .ok()
+                    .and_then(|value| {
+                        value
+                            .get("timestamp")
+                            .and_then(|t| t.as_str())
+                            .and_then(parse_record_days)
+                    });
+                match days {
+                    Some(days) if today - days <= LOG_RETENTION_DAYS => {
+                        kept.push(line.to_string());
+                    }
+                    Some(_) => {}
+                    None => corrupt.push(line.to_string()),
                 }
             }
         }
-        Ok(kept)
+        Ok((kept, corrupt))
+    }
+
+    fn quarantine_corrupt_lines(&self, path: &Path, lines: &[String]) -> Result<()> {
+        let quarantine = single_file_quarantine_path(path);
+        for line in lines {
+            self.write_jsonl_line(&quarantine, line)?;
+        }
+        Ok(())
     }
 
     /// Atomically rewrite the single-file log (compaction helper).
@@ -669,14 +703,40 @@ impl AiCommLogger {
         })
     }
 
-    /// Rewrite the single-file log keeping only in-retention records.
+    /// Rewrite the single-file log keeping only in-retention records,
+    /// quarantining unparseable lines and enforcing the size budget.
     fn compact_single_file(&self, path: &Path) -> Result<()> {
         if !path.exists() {
             return Ok(());
         }
-        let kept = self.read_fresh_records(path, self.today_days())?;
+        let (kept, corrupt) = self.read_fresh_records(path, self.today_days())?;
+        if !corrupt.is_empty() {
+            self.quarantine_corrupt_lines(path, &corrupt)?;
+        }
+        let kept = trim_single_file_records(kept, self.max_single_file_bytes);
         self.write_single_file(path, &kept)
     }
+}
+
+fn single_file_quarantine_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(SINGLE_FILE_QUARANTINE_SUFFIX);
+    PathBuf::from(name)
+}
+
+/// Drop the oldest lines until the rewritten JSONL payload fits `max_bytes`.
+///
+/// Each retained line is counted with its trailing newline. The newest line
+/// is always kept so the current attempt remains auditable even if it alone
+/// exceeds the budget.
+fn trim_single_file_records(lines: Vec<String>, max_bytes: usize) -> Vec<String> {
+    let mut total: usize = lines.iter().map(|line| line.len() + 1).sum();
+    let mut start = 0;
+    while total > max_bytes && lines.len().saturating_sub(start) > 1 {
+        total -= lines[start].len() + 1;
+        start += 1;
+    }
+    lines[start..].to_vec()
 }
 
 /// Parse `ai-comm-YYYY-MM-DD.jsonl` to epoch days (`None` for anything else,
@@ -880,7 +940,15 @@ impl MetadataAdvisor for OpenAiCompatAdvisor {
             elapsed_ms,
             error,
         };
-        logger.log(&record)?;
+        // Audit logging is best-effort: it must never discard or mask the
+        // primary suggestion outcome, including when the log path is
+        // unwritable or purge fails.
+        if let Err(err) = logger.log(&record) {
+            eprintln!(
+                "warning: failed to write communication log: {}",
+                self.mask_config_secrets(&format!("{err:#}"))
+            );
+        }
         match outcome {
             Ok((suggestion, _)) => Ok(suggestion),
             Err(e) => Err(e),
@@ -1623,5 +1691,137 @@ mod tests {
         let log = std::fs::read_to_string(&log_path).unwrap();
         assert!(!log.contains("sk-test-secret"));
         assert!(log.contains("\"response_status\":500"));
+    }
+
+    fn test_record(logger: &AiCommLogger, request_id: &str) -> CommRecord {
+        CommRecord {
+            timestamp: logger.now_rfc3339(),
+            request_id: request_id.to_string(),
+            endpoint_url: "http://x/v1/chat/completions".to_string(),
+            model: "m".to_string(),
+            input_filename: None,
+            request_headers_masked: serde_json::json!({}),
+            request_body: serde_json::json!({}),
+            response_status: Some(200),
+            response_body: Some("{}".to_string()),
+            elapsed_ms: 1,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn logging_failure_does_not_fail_successful_suggestion() {
+        let (base_url, _, handle) = serve_canned(1, |_, _| {
+            (
+                200,
+                r#"{"choices": [{"message": {"content": "{\"suggested_filename\": \"ok\", \"category\": \"その他\", \"summary\": \"s\"}"}}]}"#.to_string(),
+            )
+        });
+        let dir = tempfile::tempdir().unwrap();
+        // A directory at the log path makes every read/write fail.
+        let log_path = dir.path().join("broken.jsonl");
+        std::fs::create_dir(&log_path).unwrap();
+        let mut config = test_config(CommLogTarget::SingleFile(log_path));
+        config.base_url = base_url.clone();
+        config.endpoint_url = format!("{base_url}/v1/chat/completions");
+        config.host = base_url.trim_start_matches("http://").to_string();
+        let advisor = OpenAiCompatAdvisor::new(config, None, Arc::new(|_: AiNetworkEvent| {}));
+        let suggestion = advisor
+            .suggest("本文")
+            .expect("log write failure must not fail a successful suggestion");
+        assert_eq!(suggestion.suggested_filename, "ok");
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn logging_failure_keeps_primary_api_error() {
+        let (base_url, _, handle) =
+            serve_canned(1, |_, _| (500, r#"{"error": "boom"}"#.to_string()));
+        let dir = tempfile::tempdir().unwrap();
+        let log_path = dir.path().join("broken.jsonl");
+        std::fs::create_dir(&log_path).unwrap();
+        let mut config = test_config(CommLogTarget::SingleFile(log_path));
+        config.base_url = base_url.clone();
+        config.endpoint_url = format!("{base_url}/chat/completions");
+        config.host = base_url.trim_start_matches("http://").to_string();
+        let advisor = OpenAiCompatAdvisor::new(config, None, Arc::new(|_: AiNetworkEvent| {}));
+        let err = advisor
+            .suggest("本文")
+            .expect_err("API error must still be returned");
+        let msg = format!("{err:#}");
+        assert!(msg.contains("500"), "primary API error must survive: {msg}");
+        assert!(
+            !msg.contains("cannot read log file"),
+            "log failure must not mask the primary error: {msg}"
+        );
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn single_file_log_caps_size_and_drops_oldest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("comm.jsonl");
+        let mut logger = AiCommLogger::new(CommLogTarget::SingleFile(path.clone()), test_clock);
+
+        let mut template = test_record(&logger, "r0");
+        template.response_body = Some("x".repeat(200));
+        let line_bytes = template.to_json().to_string().len() + 1;
+        // Room for exactly two records; every add must evict the oldest.
+        let cap = line_bytes * 2 + 1;
+        logger.max_single_file_bytes = cap;
+
+        for i in 1..=7 {
+            let mut record = template.clone();
+            record.request_id = format!("r{i}");
+            logger.log(&record).unwrap();
+            assert!(
+                std::fs::metadata(&path).unwrap().len() as usize <= cap,
+                "log must stay within the size cap"
+            );
+        }
+
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert!(content.len() <= cap);
+        let lines: Vec<&str> = content.lines().collect();
+        assert_eq!(lines.len(), 2, "only the newest records fit");
+        assert!(
+            lines
+                .iter()
+                .all(|line| serde_json::from_str::<serde_json::Value>(line).is_ok())
+        );
+        assert!(content.contains("\"r6\""), "newest-1 record kept");
+        assert!(content.contains("\"r7\""), "newest record kept");
+        assert!(!content.contains("\"r1\""), "oldest record evicted");
+    }
+
+    #[test]
+    fn unparseable_single_file_lines_are_quarantined_and_valid_records_preserved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("comm.jsonl");
+        std::fs::write(
+            &path,
+            concat!(
+                "not-json-garbage\n",
+                "{\"timestamp\":\"2026-11-01T00:00:00Z\",\"v\":1}\n",
+                "{\"timestamp\":\"2026-12-09T00:00:00Z\",\"v\":2}\n",
+                "{\"timestamp\":\"bogus\",\"v\":3}\n",
+            ),
+        )
+        .unwrap();
+        let logger = AiCommLogger::new(CommLogTarget::SingleFile(path.clone()), test_clock);
+        let record = test_record(&logger, "r-new");
+        logger.log(&record).unwrap();
+
+        let main = std::fs::read_to_string(&path).unwrap();
+        assert!(main.contains("\"v\":2"), "valid fresh record preserved");
+        assert!(main.contains("r-new"), "new record appended");
+        assert!(!main.contains("not-json-garbage"));
+        assert!(!main.contains("\"v\":3"));
+        assert!(!main.contains("\"v\":1"), "expired valid record dropped");
+
+        let quarantine = std::fs::read_to_string(single_file_quarantine_path(&path)).unwrap();
+        assert!(quarantine.contains("not-json-garbage"));
+        assert!(quarantine.contains("\"v\":3"));
+        assert!(!quarantine.contains("\"v\":2"));
     }
 }
