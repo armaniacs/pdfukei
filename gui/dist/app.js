@@ -7,7 +7,7 @@ import {
   applyCleanOptionsToDom as applyCleanOptionsToDomFromSchema,
   isCleanOptionsModified,
   loadSettings,
-  readCleanOptionsFromDom as readCleanOptionsFromDomFromSchema,
+  readCleanOptionsFromDom,
   saveSettings,
 } from "./settings.js";
 import {
@@ -55,6 +55,7 @@ import {
   basename,
   getEffectiveRtl,
   getFilteredPages,
+  isManualOverride,
   recalcInspectionCounts,
 } from "./queue.js";
 import { afterPreviewSlots, inferAxis, overlayState, overrideChoices } from "./split_controls.js";
@@ -635,10 +636,6 @@ function applyCleanOptionsToDom() {
   }
 }
 
-function readCleanOptionsFromDom() {
-  return readCleanOptionsFromDomFromSchema();
-}
-
 function applyOptionsToDom() {
   const dirRadio = el.directionGroup.querySelector(
     `input[name="direction-mode"][value="${state.options.directionMode}"]`
@@ -669,8 +666,16 @@ function applyOutputDirToDom() {
   }
 }
 
+function selectedItem() {
+  return state.queue.find((q) => q.path === state.selectedPath);
+}
+
+function selectedPage(item = selectedItem()) {
+  return item?.inspection?.pages.find((p) => p.pageNumber === state.currentPage);
+}
+
 function updateDirectionStatus() {
-  const item = state.queue.find((q) => q.path === state.selectedPath);
+  const item = selectedItem();
   if (state.options.directionMode === "rtl") {
     el.directionStatus.textContent = "手動指定: 右開き（縦書き・漫画: 右 → 左）";
   } else if (state.options.directionMode === "ltr") {
@@ -934,7 +939,7 @@ async function selectFile(path) {
 }
 
 function updatePreviewControls() {
-  const item = state.queue.find((q) => q.path === state.selectedPath);
+  const item = selectedItem();
   if (!item || !item.inspection) {
     clearPreview();
     return;
@@ -1014,6 +1019,16 @@ function updateTextBadge(item, pageNumber) {
   badge.hidden = !hasText;
 }
 
+const VERDICT_STATUS = new Map([
+  ["drop", ["verdict-status is-drop", "ページ削除"]],
+  ["left", ["verdict-status is-split", "左のみ出力（右削除）"]],
+  ["right", ["verdict-status is-split", "右のみ出力（左削除）"]],
+  ["top", ["verdict-status is-split", "上のみ出力（下削除）"]],
+  ["bottom", ["verdict-status is-split", "下のみ出力（上削除）"]],
+  ["split_tb", ["verdict-status is-split", "上下2分割対象"]],
+  ["split", ["verdict-status is-split", "2分割対象"]],
+]);
+
 function updateVerdictBanner(pageInfo) {
   if (!pageInfo) {
     el.verdictBanner.hidden = true;
@@ -1022,31 +1037,12 @@ function updateVerdictBanner(pageInfo) {
   el.verdictBanner.hidden = false;
 
   const action = pageInfo.action;
-  if (action === "drop") {
-    el.verdictStatus.className = "verdict-status is-drop";
-    el.verdictStatus.textContent = "ページ削除";
-  } else if (action === "left") {
-    el.verdictStatus.className = "verdict-status is-split";
-    el.verdictStatus.textContent = "左のみ出力（右削除）";
-  } else if (action === "right") {
-    el.verdictStatus.className = "verdict-status is-split";
-    el.verdictStatus.textContent = "右のみ出力（左削除）";
-  } else if (action === "top") {
-    el.verdictStatus.className = "verdict-status is-split";
-    el.verdictStatus.textContent = "上のみ出力（下削除）";
-  } else if (action === "bottom") {
-    el.verdictStatus.className = "verdict-status is-split";
-    el.verdictStatus.textContent = "下のみ出力（上削除）";
-  } else if (action === "split_tb") {
-    el.verdictStatus.className = "verdict-status is-split";
-    el.verdictStatus.textContent = "上下2分割対象";
-  } else if (action === "split") {
-    el.verdictStatus.className = "verdict-status is-split";
-    el.verdictStatus.textContent = "2分割対象";
-  } else {
-    el.verdictStatus.className = "verdict-status is-keep";
-    el.verdictStatus.textContent = "単ページ維持";
-  }
+  const [statusClass, statusText] = VERDICT_STATUS.get(action) ?? [
+    "verdict-status is-keep",
+    "単ページ維持",
+  ];
+  el.verdictStatus.className = statusClass;
+  el.verdictStatus.textContent = statusText;
 
   const manualReasons = {
     split: "手動指定により2分割",
@@ -1214,9 +1210,9 @@ function selectedOutputPageFor(item, pageInfo) {
 }
 
 function selectedCleanContext() {
-  const item = state.queue.find((q) => q.path === state.selectedPath);
+  const item = selectedItem();
   if (!item?.inspection) return null;
-  const pageInfo = item.inspection.pages.find((p) => p.pageNumber === state.currentPage);
+  const pageInfo = selectedPage(item);
   if (!pageInfo) return null;
   const outputPage = selectedOutputPageFor(item, pageInfo);
   return { item, pageInfo, outputPage };
@@ -1289,66 +1285,29 @@ function afterSlotBaseKey(item, inputPageNumber, outputPageNumber) {
   return previewController.afterSlotBaseKey(item, inputPageNumber, outputPageNumber);
 }
 
-async function loadCurrentPagePreview() {
-  await previewController.loadCurrentPagePreview();
-}
+const { loadCurrentPagePreview } = previewController;
 
 function scheduleReinspect() {
   speculativeScheduler.cancelForPath();
   inspectionController.scheduleReinspect();
 }
 
-function persistAiSettings() {
-  aiController.persistAiSettings();
-}
+const {
+  persistAiSettings,
+  setAiStatus,
+  renderOcrEngineOptions,
+  loadOcrEngines,
+  applyAiSettingsToDom,
+  syncAiVisibility,
+  refreshCommBadge,
+  refreshSuggestProgress,
+  renderProposalCard,
+  runSuggestPreview,
+  openCommLog,
+  readAiSettingsFromDom,
+} = aiController;
 
-function setAiStatus(text, isError = false) {
-  aiController.setAiStatus(text, isError);
-}
-
-function renderOcrEngineOptions() {
-  aiController.renderOcrEngineOptions();
-}
-
-async function loadOcrEngines() {
-  await aiController.loadOcrEngines();
-}
-
-function applyAiSettingsToDom() {
-  aiController.applyAiSettingsToDom();
-}
-
-function syncAiVisibility() {
-  aiController.syncAiVisibility();
-}
-
-function refreshCommBadge() {
-  aiController.refreshCommBadge();
-}
-
-function refreshSuggestProgress() {
-  aiController.refreshSuggestProgress();
-}
-
-function renderProposalCard(item, suggestion) {
-  aiController.renderProposalCard(item, suggestion);
-}
-
-async function runSuggestPreview() {
-  await aiController.runSuggestPreview();
-}
-
-async function openCommLog() {
-  await aiController.openCommLog();
-}
-
-function readAiSettingsFromDom() {
-  aiController.readAiSettingsFromDom();
-}
-
-async function runBatchSplit() {
-  await batchController.runBatchSplit();
-}
+const { runBatchSplit } = batchController;
 
 async function openPdfDialog() {
   if (!dialog) return;
@@ -1586,7 +1545,7 @@ function wireEvents() {
   el.btnOpenCommLog.addEventListener("click", () => openCommLog());
 
   el.btnApproveRename.addEventListener("click", () => {
-    const item = state.queue.find((q) => q.path === state.selectedPath);
+    const item = selectedItem();
     if (!item || !el.proposalFilename) return;
     const name = el.proposalFilename.value.trim();
     if (!name) {
@@ -1598,7 +1557,7 @@ function wireEvents() {
   });
 
   el.btnRejectRename.addEventListener("click", () => {
-    const item = state.queue.find((q) => q.path === state.selectedPath);
+    const item = selectedItem();
     if (!item) return;
     state.renameDecisions = setRenameDecision(state.renameDecisions, item.path, "rejected");
     setAiStatus("却下しました: 既定のファイル名で出力します");
@@ -1634,24 +1593,22 @@ function wireEvents() {
     speculativeScheduler.reschedule();
     updateDirectionStatus();
     renderQueue();
-    const item = state.queue.find((q) => q.path === state.selectedPath);
+    const item = selectedItem();
     if (item?.inspection) {
       updatePreviewControls();
-      const pg = item.inspection.pages.find((p) => p.pageNumber === state.currentPage);
+      const pg = selectedPage(item);
       updateSplitOverlay(item, pg);
     }
   });
 
   el.pageOverrideGroup.addEventListener("change", (e) => {
     if (!(e.target instanceof HTMLInputElement) || e.target.name !== "page-override") return;
-    const item = state.queue.find((q) => q.path === state.selectedPath);
+    const item = selectedItem();
     if (!item?.inspection) return;
     const mode = e.target.value;
     if (mode === "auto") {
       delete item.overrides[state.currentPage];
-    } else if (
-      ["split", "keep", "left", "right", "drop", "split_tb", "top", "bottom"].includes(mode)
-    ) {
+    } else if (isManualOverride(mode)) {
       item.overrides[state.currentPage] = mode;
     }
     recalcInspectionCounts(item);
@@ -1664,8 +1621,8 @@ function wireEvents() {
 
   el.pageAxisGroup.addEventListener("change", (e) => {
     if (!(e.target instanceof HTMLInputElement) || e.target.name !== "page-axis") return;
-    const item = state.queue.find((q) => q.path === state.selectedPath);
-    const pg = item?.inspection?.pages.find((p) => p.pageNumber === state.currentPage);
+    const item = selectedItem();
+    const pg = selectedPage(item);
     if (!pg) return;
     state.pageAxis[pageAxisKey(pg)] = e.target.value === "tb" ? "tb" : "lr";
     updateVerdictBanner(pg);
@@ -1684,8 +1641,8 @@ function wireEvents() {
     syncOptionLabels();
     persistSettings();
     speculativeScheduler.reschedule();
-    const item = state.queue.find((q) => q.path === state.selectedPath);
-    const pg = item?.inspection?.pages.find((p) => p.pageNumber === state.currentPage);
+    const item = selectedItem();
+    const pg = selectedPage(item);
     updateSplitOverlay(item, pg);
   });
 
@@ -1694,8 +1651,8 @@ function wireEvents() {
     syncOptionLabels();
     persistSettings();
     speculativeScheduler.reschedule();
-    const item = state.queue.find((q) => q.path === state.selectedPath);
-    const pg = item?.inspection?.pages.find((p) => p.pageNumber === state.currentPage);
+    const item = selectedItem();
+    const pg = selectedPage(item);
     updateSplitOverlay(item, pg);
   });
 
@@ -1781,108 +1738,72 @@ function wireEvents() {
     if (!alreadyDisplayed) loadCurrentPagePreview();
   });
 
-  el.btnCleanRotateLeft?.addEventListener("click", () => {
-    const ctx = selectedCleanContext();
-    if (!ctx) return;
-    state.cleanControls = rotatePage(
-      state.cleanControls,
-      ctx.item.path,
-      ctx.pageInfo.pageNumber,
-      -90
-    );
-    updateCleanPageControls(ctx.item, ctx.pageInfo);
-    scheduleReinspect();
-  });
+  for (const [button, delta] of [
+    [el.btnCleanRotateLeft, -90],
+    [el.btnCleanRotateRight, 90],
+  ]) {
+    button?.addEventListener("click", () => {
+      const ctx = selectedCleanContext();
+      if (!ctx) return;
+      state.cleanControls = rotatePage(
+        state.cleanControls,
+        ctx.item.path,
+        ctx.pageInfo.pageNumber,
+        delta
+      );
+      updateCleanPageControls(ctx.item, ctx.pageInfo);
+      scheduleReinspect();
+    });
+  }
 
-  el.btnCleanRotateRight?.addEventListener("click", () => {
-    const ctx = selectedCleanContext();
-    if (!ctx) return;
-    state.cleanControls = rotatePage(
-      state.cleanControls,
-      ctx.item.path,
-      ctx.pageInfo.pageNumber,
-      90
-    );
-    updateCleanPageControls(ctx.item, ctx.pageInfo);
-    scheduleReinspect();
-  });
+  const bindOutputCleanEdit = (target, event, mutate) => {
+    target?.addEventListener(event, () => {
+      const ctx = selectedCleanContext();
+      if (!ctx || ctx.outputPage == null) return;
+      state.cleanControls = mutate(ctx, state.cleanControls);
+      refreshAfterCleanOverride();
+    });
+  };
 
-  el.optCleanPageDisable?.addEventListener("change", () => {
-    const ctx = selectedCleanContext();
-    if (!ctx || ctx.outputPage == null) return;
-    state.cleanControls = setNoCleanPage(
-      state.cleanControls,
+  bindOutputCleanEdit(el.optCleanPageDisable, "change", (ctx, cleanControls) =>
+    setNoCleanPage(
+      cleanControls,
       ctx.item.path,
       ctx.outputPage,
       el.optCleanPageDisable.checked === true
-    );
-    refreshAfterCleanOverride();
-  });
+    )
+  );
 
-  el.optCleanPageMode?.addEventListener("change", () => {
-    const ctx = selectedCleanContext();
-    if (!ctx || ctx.outputPage == null) return;
-    state.cleanControls = setCleanModePage(
-      state.cleanControls,
+  bindOutputCleanEdit(el.optCleanPageMode, "change", (ctx, cleanControls) =>
+    setCleanModePage(
+      cleanControls,
       ctx.item.path,
       ctx.outputPage,
       el.optCleanPageMode.value
-    );
-    refreshAfterCleanOverride();
-  });
+    )
+  );
 
-  el.btnCleanBoxReset?.addEventListener("click", () => {
-    const ctx = selectedCleanContext();
-    if (!ctx || ctx.outputPage == null) return;
-    state.cleanControls = resetContentBox(
-      state.cleanControls,
-      ctx.item.path,
-      ctx.outputPage
-    );
-    refreshAfterCleanOverride();
-  });
+  bindOutputCleanEdit(el.btnCleanBoxReset, "click", (ctx, cleanControls) =>
+    resetContentBox(cleanControls, ctx.item.path, ctx.outputPage)
+  );
 
-  el.optDewarpPageMode?.addEventListener("change", () => {
-    const ctx = selectedCleanContext();
-    if (!ctx || ctx.outputPage == null) return;
+  bindOutputCleanEdit(el.optDewarpPageMode, "change", (ctx, cleanControls) => {
     const value = el.optDewarpPageMode.value;
     if (value === "manual") {
       const current =
         displayedDewarpMesh(ctx.item, ctx.outputPage) ??
         createDewarpMesh(state.options.clean.dewarpDepth);
-      state.cleanControls = setPageDewarpMesh(
-        state.cleanControls,
-        ctx.item.path,
-        ctx.outputPage,
-        current
-      );
-    } else if (value === "auto" || value === "off") {
-      state.cleanControls = setPageDewarpMode(
-        state.cleanControls,
-        ctx.item.path,
-        ctx.outputPage,
-        value
-      );
-    } else {
-      state.cleanControls = resetPageDewarp(
-        state.cleanControls,
-        ctx.item.path,
-        ctx.outputPage
-      );
+      return setPageDewarpMesh(cleanControls, ctx.item.path, ctx.outputPage, current);
     }
-    refreshAfterCleanOverride();
+    if (value === "auto" || value === "off") {
+      return setPageDewarpMode(cleanControls, ctx.item.path, ctx.outputPage, value);
+    }
+    return resetPageDewarp(cleanControls, ctx.item.path, ctx.outputPage);
   });
 
-  el.btnDewarpReset?.addEventListener("click", () => {
-    const ctx = selectedCleanContext();
-    if (!ctx || ctx.outputPage == null) return;
-    state.cleanControls = resetPageDewarp(
-      state.cleanControls,
-      ctx.item.path,
-      ctx.outputPage
-    );
-    refreshAfterCleanOverride();
-  });
+  bindOutputCleanEdit(el.btnDewarpReset, "click", (ctx, cleanControls) =>
+    resetPageDewarp(cleanControls, ctx.item.path, ctx.outputPage)
+  );
 
   bindDewarpDragEvents({ selectedCleanContext, refreshAfterCleanOverride });
 
@@ -1923,7 +1844,7 @@ function wireEvents() {
   }
 
   const stepPage = (delta) => {
-    const item = state.queue.find((q) => q.path === state.selectedPath);
+    const item = selectedItem();
     if (!item?.inspection) return;
     const filtered = getFilteredPages(item.inspection, state.filter);
     const idx = filtered.findIndex((p) => p.pageNumber === state.currentPage);

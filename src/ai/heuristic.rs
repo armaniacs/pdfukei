@@ -370,6 +370,24 @@ fn parse_kanji_number(text: &str) -> Option<(u32, usize)> {
     }
 }
 
+/// 4 ASCII digits at `k` not preceded by another digit, parsed as a year in
+/// 1900..=2100. Returns the year or `None`.
+fn western_year_at(idx: &[(usize, char)], text: &str, k: usize) -> Option<i32> {
+    let n = idx.len();
+    if k + 4 <= n
+        && idx[k..k + 4].iter().all(|(_, c)| c.is_ascii_digit())
+        && (k == 0 || !idx[k - 1].1.is_ascii_digit())
+    {
+        let tail = &text[idx[k].0..];
+        if let Ok(year) = tail[..4].parse::<i32>()
+            && (1900..=2100).contains(&year)
+        {
+            return Some(year);
+        }
+    }
+    None
+}
+
 /// Extract a fiscal/academic year label such as `2023年度`, `令和5年度`, `平成31年度`,
 /// or kanji-numeral forms like `平成三十一年度` -> `平成31年度`.
 pub fn extract_fiscal_year(text: &str) -> Option<String> {
@@ -401,11 +419,7 @@ pub fn extract_fiscal_year(text: &str) -> Option<String> {
             }
         }
         // Western fiscal year: 4 digits + 年度.
-        if k + 4 <= n
-            && idx[k..k + 4].iter().all(|(_, c)| c.is_ascii_digit())
-            && (k == 0 || !idx[k - 1].1.is_ascii_digit())
-            && let Ok(year) = tail[..4].parse::<i32>()
-            && (1900..=2100).contains(&year)
+        if let Some(year) = western_year_at(&idx, &normalized, k)
             && tail[4..].starts_with("年度")
         {
             return Some(format!("{year:04}年度"));
@@ -436,11 +450,7 @@ pub fn extract_date(text: &str) -> Option<String> {
             }
         }
         // Western year: 4 ASCII digits not preceded by another digit.
-        if k + 4 <= n
-            && idx[k..k + 4].iter().all(|(_, c)| c.is_ascii_digit())
-            && (k == 0 || !idx[k - 1].1.is_ascii_digit())
-            && let Ok(year) = tail[..4].parse::<i32>()
-            && (1900..=2100).contains(&year)
+        if let Some(year) = western_year_at(&idx, &normalized, k)
             && let Some((month, day)) = parse_month_day(&tail[4..])
         {
             return Some(format!("{year:04}-{month:02}-{day:02}"));
@@ -451,8 +461,7 @@ pub fn extract_date(text: &str) -> Option<String> {
 }
 
 fn parse_era_year(rest: &str, base: i32) -> Option<(i32, usize)> {
-    if let Some(after) = rest.strip_prefix("元年") {
-        let _ = after;
+    if rest.starts_with("元年") {
         return Some((base + 1, "元年".len()));
     }
     let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
@@ -818,6 +827,14 @@ pub fn classify_category(text: &str) -> &'static str {
     best_cat
 }
 
+fn non_marker_lines(context: &str) -> Vec<&str> {
+    context
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !is_page_marker(l))
+        .collect()
+}
+
 /// First short non-date line (2–60 chars) as a heading candidate.
 pub fn extract_heading(context: &str) -> Option<String> {
     let sections = parse_page_sections(context);
@@ -826,23 +843,14 @@ pub fn extract_heading(context: &str) -> Option<String> {
     if !parts.is_empty() {
         return Some(parts.join("_"));
     }
-    for line in context
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !is_page_marker(l))
-    {
+    for line in non_marker_lines(context) {
         let len = line.chars().count();
         if (2..=60).contains(&len) && !is_date_only_line(line) && !is_noise_line(line) {
             return Some(line.to_string());
         }
     }
     // Fallback: first 30 chars of whitespace-collapsed non-marker text.
-    let collapsed: String = context
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !is_page_marker(l))
-        .collect::<Vec<_>>()
-        .join(" ");
+    let collapsed = non_marker_lines(context).join(" ");
     let fallback: String = collapsed.chars().take(30).collect();
     if fallback.chars().count() >= 2 {
         return Some(fallback);
@@ -1273,12 +1281,7 @@ pub fn make_summary(context: &str) -> String {
             return truncate_chars(cleaned, MAX_SUMMARY_CHARS);
         }
     }
-    let fallback: String = context
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !is_page_marker(l))
-        .collect::<Vec<_>>()
-        .join(" ");
+    let fallback = non_marker_lines(context).join(" ");
     truncate_chars(&fallback, MAX_SUMMARY_CHARS)
 }
 
@@ -1353,9 +1356,8 @@ pub fn normalize_era_kanji(text: &str) -> String {
         let mut matched_era = false;
         for era in ["令和", "平成", "昭和"] {
             if let Some(rest) = tail.strip_prefix(era) {
-                if let Some(after) = rest.strip_prefix("元年年度") {
+                if rest.starts_with("元年年度") {
                     let consumed = era.len() + "元年年度".len();
-                    let _ = after;
                     out.push_str(era);
                     out.push_str("元年度");
                     i = advance_char_index(&chars, i, consumed);

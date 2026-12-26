@@ -528,9 +528,6 @@ impl Cli {
     ///   refused (even with `--force`): it would destroy the source document.
     /// - An existing output file is refused unless `--force` is given.
     pub fn resolve_output_path_for_write(&self) -> Result<PathBuf> {
-        if self.inputs.len() > 1 && self.output.is_some() {
-            return Err(PdfukeiError::MultipleInputsWithSingleOutput);
-        }
         let input = self.single_input()?;
         let output = self.resolved_output_path()?;
         ensure_writable_output(input, &output, self.force)?;
@@ -766,6 +763,15 @@ pub fn file_name_of(path: &Path) -> String {
         .to_string()
 }
 
+/// Derive `<input_stem>_single.pdf` (`"output_single.pdf"` fallback).
+fn default_output_file_name(input: &Path) -> String {
+    let stem = input
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("output");
+    format!("{stem}_single.pdf")
+}
+
 /// Build the default output path `<input_stem>_single.pdf` alongside `input`.
 ///
 /// ```
@@ -782,11 +788,7 @@ pub fn file_name_of(path: &Path) -> String {
 /// );
 /// ```
 pub fn default_output_path(input: &Path) -> PathBuf {
-    let stem = input
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("output");
-    let file_name = format!("{stem}_single.pdf");
+    let file_name = default_output_file_name(input);
     match input.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.join(file_name),
         _ => PathBuf::from(file_name),
@@ -797,13 +799,7 @@ pub fn default_output_path(input: &Path) -> PathBuf {
 /// when set, otherwise the input's own default output path.
 pub fn resolve_batch_output_path(input: &Path, output_dir: Option<&Path>) -> PathBuf {
     match output_dir {
-        Some(dir) => {
-            let stem = input
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("output");
-            dir.join(format!("{stem}_single.pdf"))
-        }
+        Some(dir) => dir.join(default_output_file_name(input)),
         None => default_output_path(input),
     }
 }

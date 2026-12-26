@@ -773,17 +773,13 @@ impl PinnedStoreSpec {
         }
     }
 
-    fn has_all_assets(self, dir: &Path) -> bool {
-        assets_present_in_dir(dir, self.assets)
-    }
-
     /// `root` itself, or `root/<subdir>`, whichever holds the pinned files.
     fn find_layout(self, root: &Path) -> Option<PathBuf> {
-        if self.has_all_assets(root) {
+        if assets_present_in_dir(root, self.assets) {
             return Some(root.to_path_buf());
         }
         let sub = root.join(self.subdir);
-        self.has_all_assets(&sub).then_some(sub)
+        assets_present_in_dir(&sub, self.assets).then_some(sub)
     }
 
     fn validate_files_shared(self, dir: &Path) -> SharedResult<()> {
@@ -848,10 +844,6 @@ impl PinnedStoreSpec {
             .then_some(dir)
     }
 
-    fn bundled_root_is_valid(self, root: &Path) -> bool {
-        self.valid_bundled_layout(root).is_some()
-    }
-
     /// Whether the OS cache already holds every pinned asset with its expected SHA-256.
     fn cached_assets_are_verified(self, ctx: &PinnedStoreContext) -> bool {
         let Some(root) = ctx.cache_dir.as_deref() else {
@@ -861,15 +853,7 @@ impl PinnedStoreSpec {
         if self.validate_files_shared(&dir).is_err() {
             return false;
         }
-        self.assets.iter().all(|asset| {
-            compute_file_sha256_hex_shared(&asset.target_path(&dir))
-                .map(|actual| {
-                    actual.eq_ignore_ascii_case(
-                        asset.expected_sha256(ctx.expected_hashes_override.as_ref()),
-                    )
-                })
-                .unwrap_or(false)
-        })
+        assets_verified_under(self.assets, &dir, ctx.expected_hashes_override.as_ref())
     }
 
     fn ensure_cached(
@@ -948,7 +932,7 @@ pub(crate) fn is_pinned_store_available_locally(
     if ctx
         .bundled_dirs
         .iter()
-        .any(|root| spec.bundled_root_is_valid(root))
+        .any(|root| spec.valid_bundled_layout(root).is_some())
     {
         return true;
     }
@@ -1037,23 +1021,24 @@ fn find_variant_layout_in_root(
     variant: OcrModelVariant,
     allow_direct_det_rec: bool,
 ) -> Option<(PathBuf, PathBuf)> {
+    let both_dirs = |det: &Path, rec: &Path| det.is_dir() && rec.is_dir();
     let official_det = root.join(variant.official_det_dir_name());
     let official_rec = root.join(variant.official_rec_dir_name());
-    if official_det.is_dir() && official_rec.is_dir() {
+    if both_dirs(&official_det, &official_rec) {
         return Some((official_det, official_rec));
     }
 
     let sub_root = root.join(variant.as_code());
     let sub_det = sub_root.join("det");
     let sub_rec = sub_root.join("rec");
-    if sub_det.is_dir() && sub_rec.is_dir() {
+    if both_dirs(&sub_det, &sub_rec) {
         return Some((sub_det, sub_rec));
     }
 
     if allow_direct_det_rec {
         let direct_det = root.join("det");
         let direct_rec = root.join("rec");
-        if direct_det.is_dir() && direct_rec.is_dir() {
+        if both_dirs(&direct_det, &direct_rec) {
             return Some((direct_det, direct_rec));
         }
     }
@@ -1128,14 +1113,22 @@ fn cached_official_assets_are_verified(
     if validate_stage_files_shared(&det_dir, &rec_dir).is_err() {
         return false;
     }
-    variant.official_assets().iter().all(|asset| {
-        compute_file_sha256_hex_shared(&asset.target_path(cache_root))
-            .map(|actual| {
-                actual.eq_ignore_ascii_case(
-                    asset.expected_sha256(ctx.expected_hashes_override.as_ref()),
-                )
-            })
-            .unwrap_or(false)
+    assets_verified_under(
+        variant.official_assets(),
+        cache_root,
+        ctx.expected_hashes_override.as_ref(),
+    )
+}
+
+/// Whether every pinned asset under `root` hashes to its expected (optionally overridden) SHA-256.
+fn assets_verified_under(
+    assets: &[ModelAsset],
+    root: &Path,
+    overrides: Option<&BTreeMap<String, String>>,
+) -> bool {
+    assets.iter().all(|asset| {
+        compute_file_sha256_hex_shared(&asset.target_path(root))
+            .is_ok_and(|actual| actual.eq_ignore_ascii_case(asset.expected_sha256(overrides)))
     })
 }
 
