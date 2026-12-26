@@ -1,0 +1,53 @@
+# バックログ台帳: 大局的コード改善ラウンド（2026-12-26）
+
+出所: 2026-12-26 の `holistic-code-improvement` で検出した 4 テーマ（モデル取得境界・GUI/コア境界・投機実行スケジューラ・湾曲補正トレース分割）を RICE 採点し、既存 READY の PBI-14（清書前後スライダー比較）を先頭に加えた 6 件のラウンド台帳。
+
+## スコープと不変条件
+
+- 既存 CLI/JSON 契約、無劣化分割（`I1`）、純 Rust（`I3`）、ゼロビルド GUI（`I4`）、CLI/GUI 共有コア（`I5`）、CLI ファースト（`I6`）、ネットワーク境界（`I7`）を維持する。
+- PBI-14 は既存の READY PBI と設計書（`docs/superpowers/specs/2026-12-20-preview-compare-slider-design.md`）をそのまま使う。
+- C2（`2026-12-26-02`）はプレビュー初回の未取得モデル自動取得を維持しつつ、進捗が報告される取得経路へ変更する（オーナー決定）。
+- `ON HOLD` の署名 PBI（`2026-12-04-01` / `02`）は触らない。
+- 検証コマンド: `RUSTC_WRAPPER="" make ci`、GUI 変更を含むため `make e2e-app`。
+
+## ファイル所有権と並列性
+
+- PBI-14: `src/preview.rs`、`gui/src-tauri/src/{main,preview}.rs`、`gui/dist/{preview_view,preview_controller,app,index,styles}.js|html|css`、`gui/tests/*.test.mjs`、`README.md`、`docs/{guide,en/guide}.html`、`CHANGELOG.md`
+- 01: `src/ocr/model_store.rs`、`src/ocr/orono_model_store.rs`、`src/clean/super_res_model_store.rs`、関連テスト
+- 02: `src/clean/super_res.rs`、`src/clean/enhance/mod.rs`、`gui/src-tauri/src/main.rs`、`gui/dist/app.js`、関連テスト（01 の後に実施）
+- 03: `gui/dist/settings.js`、`gui/dist/clean_controls.js`、`gui/dist/app.js`、`gui/src-tauri/src/main.rs`、`gui/tests/settings.test.mjs` 等
+- 04: `gui/dist/speculative_scheduler.js`（新規）、`gui/dist/app.js`、`gui/tests/speculative.test.mjs`
+- 05: `src/clean/dewarp/trace.rs`（モジュール分割）、関連テスト
+
+GUI ファイル（`app.js` / `index.html` / `main.rs`）を共有する PBI-14 → 02 → 03 → 04 は直列。01 は 02 の依存かつ 14 とファイル非重複だが、本ラウンドは承認済み順序で逐次実装する。
+
+## RICE 表（全候補・同一基準）
+
+基準: Reach = 1〜10、Impact = 1（中）/ 2（大）/ 3（最大）、Confidence = 0.0〜1.0、Effort = 相対工数（SP）。`RICE = (Reach × Impact × Confidence) / Effort`。
+
+| 順位 | PBI | テーマ | SP | R | I | C | E | RICE | 依存 |
+|---:|---|---|---:|---:|---:|---:|---:|---|---|
+| 1 | [2026-12-20-14-feat-preview-compare-slider.md](archive/2026-12-20-14-feat-preview-compare-slider.md) | GUI プレビュー清書前後スライダー比較（既存・オーナー優先 #1） | 3 | 9 | 2 | 0.90 | 3.0 | **5.40** | なし |
+| 2 | [2026-12-26-01-refactor-model-local-availability.md](archive/2026-12-26-01-refactor-model-local-availability.md) | モデルローカル可用性判定の解決規則統一 | 3 | 9 | 2 | 0.90 | 3.0 | **5.40** | なし |
+| 3 | [2026-12-26-02-feat-super-res-provisioning-progress.md](archive/2026-12-26-02-feat-super-res-provisioning-progress.md) | 超解像モデルの明示取得・進捗付き自動取得境界 | 4 | 8 | 2 | 0.75 | 4.0 | **3.00** | 01 |
+| 4 | [2026-12-26-03-refactor-gui-core-option-boundary.md](archive/2026-12-26-03-refactor-gui-core-option-boundary.md) | GUI 専用設定とコア清書オプション境界の分離 | 3 | 8 | 1 | 0.90 | 3.0 | **2.40** | なし（GUI 共有・14 の後） |
+| 5 | [2026-12-26-04-refactor-speculative-scheduler-extraction.md](archive/2026-12-26-04-refactor-speculative-scheduler-extraction.md) | 投機実行スケジューラの DOM 非依存モジュール抽出 | 3 | 6 | 1 | 0.99 | 3.0 | **1.98** | なし（GUI 共有・14/02/03 の後） |
+| 6 | [2026-12-26-05-refactor-dewarp-trace-split.md](archive/2026-12-26-05-refactor-dewarp-trace-split.md) | 湾曲補正トレース 1,802 行モノリスの段階分割 | 5 | 6 | 1 | 0.50 | 5.0 | **0.60** | なし |
+
+純 RICE 順: PBI-14（オーナー優先 #1） → 01 → 02 → 03 → 04 → 05。01 は 02 の依存、02/03/04 は GUI ファイル共有のため直列。
+
+## 実行順
+
+**PBI-14（READY・実装） → 01 → 02 → 03 → 04 → 05**
+
+## 実行結果
+
+- 進行中（本台帳はラウンド完了時に更新する）。
+
+## 積み残しセクション
+
+- `pbi/2026-12-04-01-backlog-macos-codesign-notarization.md` / `2026-12-04-02-backlog-windows-code-signing.md` は `ON HOLD` 継続（オーナー判断待ち）。
+
+## 台帳送りと再検討トリガー
+
+- なし（検出 4 テーマすべて候補化し、既存 PBI-14 と合わせて 6 件を今回ラウンドで処理する）。
