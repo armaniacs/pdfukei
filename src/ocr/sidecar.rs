@@ -591,25 +591,29 @@ pub fn sidecar_paths(input: &Path, dir: &Path) -> SidecarPaths {
     }
 }
 
-/// Validate the sidecar destination before any PDF is written.
+/// Enforce the sidecar output policy without creating files or directories.
 ///
-/// Pure check: creates no directories or files. Existing sidecars are refused
-/// unless `force` is set, matching the normal output overwrite policy.
-pub fn validate_sidecar_output(input: &Path, dir: &Path, force: bool) -> Result<SidecarPaths> {
-    if dir.as_os_str().is_empty() {
+/// Shared by preflight validation, staging, and commit so every public path
+/// applies the same checks and error precedence: destination directory shape,
+/// `path == input` (`OutputSameAsInput`), directory targets, then overwrite.
+pub fn validate_sidecar_targets(
+    input: Option<&Path>,
+    paths: &SidecarPaths,
+    force: bool,
+) -> Result<()> {
+    if paths.directory.as_os_str().is_empty() {
         return Err(PdfukeiError::Sidecar(
             "sidecar output directory must not be empty".to_string(),
         ));
     }
-    if dir.exists() && !dir.is_dir() {
+    if paths.directory.exists() && !paths.directory.is_dir() {
         return Err(PdfukeiError::Sidecar(format!(
             "sidecar output path '{}' is not a directory",
-            dir.display()
+            paths.directory.display()
         )));
     }
-    let paths = sidecar_paths(input, dir);
     for path in [&paths.markdown, &paths.html] {
-        if path == input {
+        if input.is_some_and(|input| path == input) {
             return Err(PdfukeiError::OutputSameAsInput { path: path.clone() });
         }
         if path.exists() {
@@ -624,6 +628,16 @@ pub fn validate_sidecar_output(input: &Path, dir: &Path, force: bool) -> Result<
             }
         }
     }
+    Ok(())
+}
+
+/// Validate the sidecar destination before any PDF is written.
+///
+/// Pure check: creates no directories or files. Existing sidecars are refused
+/// unless `force` is set, matching the normal output overwrite policy.
+pub fn validate_sidecar_output(input: &Path, dir: &Path, force: bool) -> Result<SidecarPaths> {
+    let paths = sidecar_paths(input, dir);
+    validate_sidecar_targets(Some(input), &paths, force)?;
     Ok(paths)
 }
 
@@ -633,6 +647,7 @@ pub fn validate_sidecar_output(input: &Path, dir: &Path, force: bool) -> Result<
 /// only after the PDF save succeeds so a failed save leaves no sidecars.
 #[derive(Debug)]
 pub struct StagedSidecar {
+    input: Option<PathBuf>,
     paths: SidecarPaths,
     markdown: StagedFile,
     html: StagedFile,
@@ -640,34 +655,22 @@ pub struct StagedSidecar {
 
 impl StagedSidecar {
     /// Write both sidecar payloads to hidden temp files in the destination dir.
-    pub fn stage(paths: &SidecarPaths, content: &OcrSidecar, force: bool) -> Result<Self> {
-        if paths.directory.exists() && !paths.directory.is_dir() {
-            return Err(PdfukeiError::Sidecar(format!(
-                "sidecar output path '{}' is not a directory",
-                paths.directory.display()
-            )));
-        }
+    pub fn stage(
+        input: Option<&Path>,
+        paths: &SidecarPaths,
+        content: &OcrSidecar,
+        force: bool,
+    ) -> Result<Self> {
+        validate_sidecar_targets(input, paths, force)?;
         std::fs::create_dir_all(&paths.directory).map_err(|source| {
             PdfukeiError::Sidecar(format!(
                 "failed to create sidecar directory '{}': {source}",
                 paths.directory.display()
             ))
         })?;
-        for path in [&paths.markdown, &paths.html] {
-            if path.exists() {
-                if path.is_dir() {
-                    return Err(PdfukeiError::Sidecar(format!(
-                        "sidecar output path '{}' is a directory",
-                        path.display()
-                    )));
-                }
-                if !force {
-                    return Err(PdfukeiError::OutputExists { path: path.clone() });
-                }
-            }
-        }
         let (markdown, html) = write_pair_temp(paths, content)?;
         Ok(Self {
+            input: input.map(Path::to_path_buf),
             paths: paths.clone(),
             markdown,
             html,
@@ -679,19 +682,7 @@ impl StagedSidecar {
     /// Existing sidecars are backed up first so a failure while publishing the
     /// second file restores the first instead of leaving a mixed pair.
     pub fn commit(self, force: bool) -> Result<()> {
-        for path in [&self.paths.markdown, &self.paths.html] {
-            if path.exists() {
-                if path.is_dir() {
-                    return Err(PdfukeiError::Sidecar(format!(
-                        "sidecar output path '{}' is a directory",
-                        path.display()
-                    )));
-                }
-                if !force {
-                    return Err(PdfukeiError::OutputExists { path: path.clone() });
-                }
-            }
-        }
+        validate_sidecar_targets(self.input.as_deref(), &self.paths, force)?;
         let md_backup = OutputBackup::capture(&self.paths.markdown)
             .map_err(|source| PdfukeiError::Sidecar(source.to_string()))?;
         let html_backup = OutputBackup::capture(&self.paths.html)
@@ -700,6 +691,7 @@ impl StagedSidecar {
             paths,
             markdown,
             html,
+            ..
         } = self;
         if let Err(source) = markdown.commit() {
             drop(md_backup);
@@ -748,8 +740,13 @@ fn write_pair_temp(paths: &SidecarPaths, content: &OcrSidecar) -> Result<(Staged
 }
 
 /// Convenience helper: stage and immediately commit both sidecar files.
-pub fn write_sidecar_files(paths: &SidecarPaths, content: &OcrSidecar, force: bool) -> Result<()> {
-    StagedSidecar::stage(paths, content, force)?.commit(force)
+pub fn write_sidecar_files(
+    input: Option<&Path>,
+    paths: &SidecarPaths,
+    content: &OcrSidecar,
+    force: bool,
+) -> Result<()> {
+    StagedSidecar::stage(input, paths, content, force)?.commit(force)
 }
 
 #[cfg(test)]
@@ -1036,7 +1033,7 @@ mod tests {
         let paths = validate_sidecar_output(&input, &side_dir, false).unwrap();
         assert_eq!(paths.markdown, side_dir.join("scan.md"));
         assert_eq!(paths.html, side_dir.join("scan.html"));
-        write_sidecar_files(&paths, &a, false).unwrap();
+        write_sidecar_files(Some(&input), &paths, &a, false).unwrap();
         assert_eq!(
             std::fs::read_to_string(&paths.markdown).unwrap(),
             a.markdown
@@ -1049,10 +1046,10 @@ mod tests {
             Err(PdfukeiError::OutputExists { .. })
         ));
         assert!(matches!(
-            write_sidecar_files(&paths, &a, false),
+            write_sidecar_files(Some(&input), &paths, &a, false),
             Err(PdfukeiError::OutputExists { .. })
         ));
-        write_sidecar_files(&paths, &a, true).unwrap();
+        write_sidecar_files(Some(&input), &paths, &a, true).unwrap();
         // Invalid destination (a file) is rejected without touching it.
         let bogus = dir.path().join("not-a-dir");
         std::fs::write(&bogus, b"keep").unwrap();
@@ -1077,7 +1074,7 @@ mod tests {
             uncertain_lines: 0,
         };
         {
-            let staged = StagedSidecar::stage(&paths, &content, false).unwrap();
+            let staged = StagedSidecar::stage(Some(&input), &paths, &content, false).unwrap();
             let entries: Vec<String> = std::fs::read_dir(&side_dir)
                 .unwrap()
                 .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -1092,7 +1089,7 @@ mod tests {
             let remaining = std::fs::read_dir(&side_dir).unwrap().count();
             assert_eq!(remaining, 0, "uncommitted staging must remove temp files");
         }
-        let staged = StagedSidecar::stage(&paths, &content, false).unwrap();
+        let staged = StagedSidecar::stage(Some(&input), &paths, &content, false).unwrap();
         staged.commit(false).unwrap();
         assert_eq!(std::fs::read_to_string(&paths.markdown).unwrap(), "md\n");
         assert_eq!(std::fs::read_to_string(&paths.html).unwrap(), "html\n");
@@ -1122,7 +1119,7 @@ mod tests {
             kept_lines: 1,
             uncertain_lines: 0,
         };
-        let staged = StagedSidecar::stage(&paths, &content, true).unwrap();
+        let staged = StagedSidecar::stage(None, &paths, &content, true).unwrap();
         // Remove the HTML destination directory after staging so the second
         // rename fails after the Markdown file has already been published.
         std::fs::remove_dir_all(&html_dir).unwrap();
@@ -1145,6 +1142,238 @@ mod tests {
             vec!["scan.md"],
             "no temp/backup leftovers: {names:?}"
         );
+    }
+
+    fn sample_sidecar_content() -> OcrSidecar {
+        OcrSidecar {
+            markdown: "new md\n".to_string(),
+            html: "new html\n".to_string(),
+            kept_lines: 1,
+            uncertain_lines: 0,
+        }
+    }
+
+    fn sidecar_error_message(err: PdfukeiError) -> String {
+        match err {
+            PdfukeiError::Sidecar(message) => message,
+            other => panic!("expected Sidecar error, got {other:?}"),
+        }
+    }
+
+    fn dir_entry_names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn sidecar_input_collision_rejected_on_all_public_paths_without_touching_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("scan.md");
+        let original = b"--- original markdown-named input ---\n";
+        std::fs::write(&input, original).unwrap();
+        let before_mtime = std::fs::metadata(&input).unwrap().modified().unwrap();
+        let content = sample_sidecar_content();
+
+        for force in [false, true] {
+            let err = validate_sidecar_output(&input, dir.path(), force).unwrap_err();
+            assert!(
+                matches!(&err, PdfukeiError::OutputSameAsInput { path } if path == &input),
+                "force={force}: {err:?}"
+            );
+        }
+
+        let paths = sidecar_paths(&input, dir.path());
+        assert_eq!(paths.markdown, input);
+        assert_eq!(paths.html, dir.path().join("scan.html"));
+
+        for force in [false, true] {
+            let err = StagedSidecar::stage(Some(&input), &paths, &content, force).unwrap_err();
+            assert!(
+                matches!(&err, PdfukeiError::OutputSameAsInput { path } if path == &input),
+                "stage force={force}: {err:?}"
+            );
+            let err = write_sidecar_files(Some(&input), &paths, &content, force).unwrap_err();
+            assert!(
+                matches!(&err, PdfukeiError::OutputSameAsInput { path } if path == &input),
+                "write force={force}: {err:?}"
+            );
+        }
+
+        // Commit re-validates with the input retained by staging.
+        let mut staged = StagedSidecar::stage(None, &paths, &content, true).unwrap();
+        staged.input = Some(input.clone());
+        let err = staged.commit(true).unwrap_err();
+        assert!(
+            matches!(&err, PdfukeiError::OutputSameAsInput { path } if path == &input),
+            "{err:?}"
+        );
+
+        assert_eq!(std::fs::read(&input).unwrap(), original);
+        assert_eq!(
+            std::fs::metadata(&input).unwrap().modified().unwrap(),
+            before_mtime,
+            "input mtime must not change"
+        );
+        assert!(!paths.html.exists(), "no sidecar pair may be published");
+        assert_eq!(dir_entry_names(dir.path()), vec!["scan.md"]);
+    }
+
+    #[test]
+    fn sidecar_validation_is_pure_and_stage_creates_directory_after_validation() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("scan.pdf");
+        std::fs::write(&input, b"%PDF input").unwrap();
+        let new_dir = dir.path().join("new-sidecars");
+        let content = sample_sidecar_content();
+
+        let paths = validate_sidecar_output(&input, &new_dir, false).unwrap();
+        assert!(
+            !new_dir.exists(),
+            "pure preflight must not create the destination directory"
+        );
+
+        // A colliding target must fail before `stage` creates the directory.
+        let colliding = SidecarPaths {
+            directory: new_dir.clone(),
+            markdown: input.clone(),
+            html: new_dir.join("scan.html"),
+        };
+        let err = StagedSidecar::stage(Some(&input), &colliding, &content, true).unwrap_err();
+        assert!(
+            matches!(&err, PdfukeiError::OutputSameAsInput { path } if path == &input),
+            "{err:?}"
+        );
+        assert!(
+            !new_dir.exists(),
+            "failed validation must not create the destination directory"
+        );
+        assert_eq!(std::fs::read(&input).unwrap(), b"%PDF input");
+
+        // Successful validation followed by staging creates the directory lazily.
+        let staged = StagedSidecar::stage(Some(&input), &paths, &content, false).unwrap();
+        assert!(new_dir.is_dir());
+        drop(staged);
+        assert_eq!(dir_entry_names(&new_dir), Vec::<String>::new());
+    }
+
+    #[test]
+    fn sidecar_output_policy_error_precedence_matches_across_public_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("scan.pdf");
+        std::fs::write(&input, b"%PDF input").unwrap();
+        let content = sample_sidecar_content();
+
+        // Destination directory is a regular file: same Sidecar wording everywhere.
+        let dest_file = dir.path().join("not-a-directory");
+        std::fs::write(&dest_file, b"keep").unwrap();
+        let not_dir_msg = format!(
+            "sidecar output path '{}' is not a directory",
+            dest_file.display()
+        );
+        let err = validate_sidecar_output(&input, &dest_file, true).unwrap_err();
+        assert_eq!(sidecar_error_message(err), not_dir_msg);
+        let bad_paths = sidecar_paths(&input, &dest_file);
+        for force in [false, true] {
+            let err = StagedSidecar::stage(Some(&input), &bad_paths, &content, force).unwrap_err();
+            assert_eq!(sidecar_error_message(err), not_dir_msg);
+            let err = write_sidecar_files(Some(&input), &bad_paths, &content, force).unwrap_err();
+            assert_eq!(sidecar_error_message(err), not_dir_msg);
+        }
+        assert_eq!(std::fs::read(&dest_file).unwrap(), b"keep");
+
+        // Empty destination directory keeps the preflight wording.
+        let err = validate_sidecar_output(&input, std::path::Path::new(""), true).unwrap_err();
+        assert_eq!(
+            sidecar_error_message(err),
+            "sidecar output directory must not be empty"
+        );
+
+        // The directory-shape check still precedes input-collision detection.
+        let precedence_paths = SidecarPaths {
+            directory: dest_file.clone(),
+            markdown: input.clone(),
+            html: dir.path().join("unused.html"),
+        };
+        let err = validate_sidecar_targets(Some(&input), &precedence_paths, true).unwrap_err();
+        assert_eq!(sidecar_error_message(err), not_dir_msg);
+
+        // Output path is a directory: Sidecar error beats OutputExists for either force.
+        let side_dir = dir.path().join("sidecars-dir-target");
+        std::fs::create_dir(&side_dir).unwrap();
+        let md_dir = side_dir.join("scan.md");
+        std::fs::create_dir(&md_dir).unwrap();
+        let md_dir_msg = format!("sidecar output path '{}' is a directory", md_dir.display());
+        let paths = sidecar_paths(&input, &side_dir);
+        for force in [false, true] {
+            let err = validate_sidecar_output(&input, &side_dir, force).unwrap_err();
+            assert_eq!(sidecar_error_message(err), md_dir_msg);
+            let err = StagedSidecar::stage(Some(&input), &paths, &content, force).unwrap_err();
+            assert_eq!(sidecar_error_message(err), md_dir_msg);
+            let err = write_sidecar_files(Some(&input), &paths, &content, force).unwrap_err();
+            assert_eq!(sidecar_error_message(err), md_dir_msg);
+        }
+        assert_eq!(dir_entry_names(&side_dir), vec!["scan.md"]);
+
+        // Existing sidecars: OutputExists without force, atomic replacement with force.
+        let side_dir = dir.path().join("sidecars-existing");
+        std::fs::create_dir(&side_dir).unwrap();
+        let paths = sidecar_paths(&input, &side_dir);
+        std::fs::write(&paths.markdown, "old md\n").unwrap();
+        std::fs::write(&paths.html, "old html\n").unwrap();
+        let err = validate_sidecar_output(&input, &side_dir, false).unwrap_err();
+        assert!(
+            matches!(&err, PdfukeiError::OutputExists { path } if path == &paths.markdown),
+            "{err:?}"
+        );
+        let err = StagedSidecar::stage(Some(&input), &paths, &content, false).unwrap_err();
+        assert!(
+            matches!(&err, PdfukeiError::OutputExists { path } if path == &paths.markdown),
+            "{err:?}"
+        );
+        let err = write_sidecar_files(Some(&input), &paths, &content, false).unwrap_err();
+        assert!(
+            matches!(&err, PdfukeiError::OutputExists { path } if path == &paths.markdown),
+            "{err:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&paths.markdown).unwrap(),
+            "old md\n"
+        );
+        assert_eq!(std::fs::read_to_string(&paths.html).unwrap(), "old html\n");
+
+        // stage(force=true) keeps existing files untouched until commit.
+        let staged = StagedSidecar::stage(Some(&input), &paths, &content, true).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&paths.markdown).unwrap(),
+            "old md\n"
+        );
+        assert_eq!(std::fs::read_to_string(&paths.html).unwrap(), "old html\n");
+        // commit re-checks force and leaves the old pair intact on refusal.
+        let err = staged.commit(false).unwrap_err();
+        assert!(
+            matches!(&err, PdfukeiError::OutputExists { path } if path == &paths.markdown),
+            "{err:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&paths.markdown).unwrap(),
+            "old md\n"
+        );
+        assert_eq!(std::fs::read_to_string(&paths.html).unwrap(), "old html\n");
+        assert_eq!(dir_entry_names(&side_dir), vec!["scan.html", "scan.md"]);
+
+        // Force commit atomically replaces both files.
+        let staged = StagedSidecar::stage(Some(&input), &paths, &content, true).unwrap();
+        staged.commit(true).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&paths.markdown).unwrap(),
+            content.markdown
+        );
+        assert_eq!(std::fs::read_to_string(&paths.html).unwrap(), content.html);
+        assert_eq!(dir_entry_names(&side_dir), vec!["scan.html", "scan.md"]);
     }
 
     #[test]

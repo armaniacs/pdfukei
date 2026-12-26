@@ -249,7 +249,7 @@ pub fn commit_document_with_sidecar(
         (Some(dir), Some(ocr)) => {
             let paths = validate_sidecar_output(input, dir, force)?;
             let rendered = format_ocr_sidecar(ocr);
-            let staged = StagedSidecar::stage(&paths, &rendered, force)?;
+            let staged = StagedSidecar::stage(Some(input), &paths, &rendered, force)?;
             Some((paths, staged))
         }
         (Some(_), None) => {
