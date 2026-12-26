@@ -360,7 +360,7 @@ const aiController = createOcrAiController({
   invoke,
   el,
   staticOcrModelOptions,
-  appendLog: (text, kind) => appendLog(text, kind),
+  appendLog,
   askOcrEngine: () => askOcrEngine(),
   sessionKey: () => getSessionApiKey(),
 });
@@ -385,7 +385,7 @@ const speculativeScheduler = createSpeculativeScheduler({
 const batchController = createBatchController({
   state,
   invoke,
-  appendLog: (text, kind) => appendLog(text, kind),
+  appendLog,
   renderQueue: () => renderQueue(),
   progress: progressController,
   sessionKey: () => getSessionApiKey(),
@@ -398,7 +398,7 @@ const inspectionController = createInspectionController({
   callbacks: {
     onQueueChanged: () => renderQueue(),
     onDirectionChanged: () => updateDirectionStatus(),
-    onLog: (message, level) => appendLog(message, level),
+    onLog: appendLog,
     onInspectionSettled: () => {
       renderQueue();
       updateDirectionStatus();
@@ -416,7 +416,7 @@ const reportDialogController = createReportDialog({
   state,
   el,
   invoke,
-  appendLog: (text, kind) => appendLog(text, kind),
+  appendLog,
   fetchOcrMeasurementReport: () => aiController.fetchOcrMeasurementReport(),
   navigatorRef: typeof navigator !== "undefined" ? navigator : undefined,
 });
@@ -424,12 +424,11 @@ const reportDialogController = createReportDialog({
 const previewLayout = createPreviewLayout({
   state,
   el,
-  attachCleanOverlaysToTarget: (targetEl) => attachCleanOverlaysToTarget(targetEl),
-  updateSplitOverlay: (item, pageInfo) => updateSplitOverlay(item, pageInfo),
-  updateCleanPageControls: (item, pageInfo) => updateCleanPageControls(item, pageInfo),
-  selectedOutputPageFor: (item, pageInfo) => selectedOutputPageFor(item, pageInfo),
-  afterSlotBaseKey: (item, inputPageNumber, outputPageNumber) =>
-    afterSlotBaseKey(item, inputPageNumber, outputPageNumber),
+  attachCleanOverlaysToTarget,
+  updateSplitOverlay,
+  updateCleanPageControls,
+  selectedOutputPageFor,
+  afterSlotBaseKey,
   schedulePreviewHighRes: () => previewController.schedulePreviewHighRes(),
   documentRef: typeof document !== "undefined" ? document : undefined,
 });
@@ -452,9 +451,8 @@ const dewarpOverlay = createDewarpOverlay({
   state,
   el,
   invoke,
-  cleanPreviewSignature: (item, outputPageNumber) =>
-    cleanPreviewSignature(item, outputPageNumber),
-  selectedOutputPageFor: (item, pageInfo) => selectedOutputPageFor(item, pageInfo),
+  cleanPreviewSignature: cleanPreviewSignatureForPage,
+  selectedOutputPageFor,
   documentRef: typeof document !== "undefined" ? document : undefined,
 });
 
@@ -498,7 +496,7 @@ const previewController = createPreviewController({
       updateCleanBoxOverlay(null, null);
       updatePreviewZoomControls();
     },
-    onLog: (message, level) => appendLog(message, level),
+    onLog: appendLog,
     onHighResBefore: (res, baseKey, bucket) => {
       applyHighResPreview(res, baseKey, bucket);
     },
@@ -1285,10 +1283,6 @@ function updateCleanPageControls(item, pageInfo) {
 
 function cleanPreviewSignatureForPage(item, outputPageNumber) {
   return previewController.cleanPreviewSignature(item, outputPageNumber);
-}
-
-function cleanPreviewSignature(item, outputPageNumber) {
-  return cleanPreviewSignatureForPage(item, outputPageNumber);
 }
 
 function afterSlotBaseKey(item, inputPageNumber, outputPageNumber) {

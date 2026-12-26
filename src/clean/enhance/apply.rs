@@ -445,6 +445,8 @@ fn encode_layer2_page(
 ) -> Result<EncodedLayer2Page> {
     let width = page.width;
     let height = page.height;
+    let w = width as usize;
+    let h = height as usize;
     let rgb: &mut [u8] = &mut page.rgb;
     let effective_dpi = if clean.super_res {
         target_dpi * 2.0
@@ -457,12 +459,7 @@ fn encode_layer2_page(
     let enhancement_active = clean.enhance_text && clean.enhance_strength > 0.0;
     let protection: Option<FigureProtectionMap> =
         if clean.protect_figures && (effective_whiten || clean.darken_ink || enhancement_active) {
-            Some(SignalFigureProtectionEstimator.estimate(
-                rgb,
-                width as usize,
-                height as usize,
-                effective_dpi,
-            ))
+            Some(SignalFigureProtectionEstimator.estimate(rgb, w, h, effective_dpi))
         } else {
             None
         };
@@ -474,8 +471,8 @@ fn encode_layer2_page(
             // RGB pass (no double unsharp mask, single rasterize/encode).
             Some(darken_ink_rgb_impl(
                 rgb,
-                width as usize,
-                height as usize,
+                w,
+                h,
                 effective_whiten,
                 clean.whiten_strength,
                 clean.ink_strength,
@@ -486,8 +483,8 @@ fn encode_layer2_page(
             Some(if let Some(map) = protect {
                 whiten_and_darken_ink_rgb_in_place_with_protection(
                     rgb,
-                    width as usize,
-                    height as usize,
+                    w,
+                    h,
                     clean.whiten_strength,
                     clean.ink_strength,
                     map,
@@ -495,8 +492,8 @@ fn encode_layer2_page(
             } else {
                 whiten_and_darken_ink_rgb_in_place(
                     rgb,
-                    width as usize,
-                    height as usize,
+                    w,
+                    h,
                     clean.whiten_strength,
                     clean.ink_strength,
                 )
@@ -504,31 +501,20 @@ fn encode_layer2_page(
         } else if let Some(map) = protect {
             Some(darken_ink_rgb_in_place_with_protection(
                 rgb,
-                width as usize,
-                height as usize,
+                w,
+                h,
                 clean.ink_strength,
                 map,
             ))
         } else {
-            Some(darken_ink_rgb_in_place(
-                rgb,
-                width as usize,
-                height as usize,
-                clean.ink_strength,
-            ))
+            Some(darken_ink_rgb_in_place(rgb, w, h, clean.ink_strength))
         }
     } else {
         if effective_whiten {
             if let Some(map) = protect {
-                whiten_rgb_in_place_with_protection(
-                    rgb,
-                    width as usize,
-                    height as usize,
-                    clean.whiten_strength,
-                    map,
-                );
+                whiten_rgb_in_place_with_protection(rgb, w, h, clean.whiten_strength, map);
             } else {
-                whiten_rgb_in_place(rgb, width as usize, height as usize, clean.whiten_strength);
+                whiten_rgb_in_place(rgb, w, h, clean.whiten_strength);
             }
         }
         None
@@ -537,24 +523,18 @@ fn encode_layer2_page(
         if clean.darken_ink {
             enhance_text_rgb_impl(
                 rgb,
-                width as usize,
-                height as usize,
+                w,
+                h,
                 clean.enhance_strength,
                 ENHANCE_INTEGRATED_DARK_GAIN_SCALE,
                 protect,
             );
         } else {
-            enhance_text_rgb_in_place(
-                rgb,
-                width as usize,
-                height as usize,
-                clean.enhance_strength,
-                protect,
-            );
+            enhance_text_rgb_in_place(rgb, w, h, clean.enhance_strength, protect);
         }
     }
     if clean.despeckle {
-        despeckle_rgb_in_place(rgb, width as usize, height as usize, effective_dpi);
+        despeckle_rgb_in_place(rgb, w, h, effective_dpi);
     }
 
     let color_class = classify_color(rgb);
@@ -572,7 +552,7 @@ fn encode_layer2_page(
             CleanMode::Gray,
         ),
         CleanMode::Mono => {
-            let dark = sauvola_dark_mask(rgb, width as usize, height as usize, effective_dpi);
+            let dark = sauvola_dark_mask(rgb, w, h, effective_dpi);
             (encode_ccitt_g4(&dark, width, height)?, CleanMode::Mono)
         }
     };

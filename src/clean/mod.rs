@@ -450,22 +450,6 @@ impl CleanOptions {
     }
 }
 
-fn margin_mode_fingerprint_code(mode: MarginMode) -> &'static str {
-    mode.as_str()
-}
-
-fn clean_mode_fingerprint_code(mode: CleanMode) -> &'static str {
-    mode.as_str()
-}
-
-fn page_mode_fingerprint_code(mode: PageCleanModeOverride) -> &'static str {
-    mode.as_str()
-}
-
-fn page_dewarp_mode_fingerprint_code(mode: PageDewarpOverride) -> &'static str {
-    mode.as_str()
-}
-
 impl CleanOptions {
     /// Feed the canonical split/clean fingerprint representation of these
     /// options. Exhaustive destructuring intentionally fails to compile when a
@@ -511,11 +495,11 @@ impl CleanOptions {
         ] {
             digest_bool(h, flag);
         }
-        digest_str(h, margin_mode_fingerprint_code(*margin_mode));
+        digest_str(h, margin_mode.as_str());
         digest_f64(h, *whiten_strength);
         digest_f64(h, *ink_strength);
         digest_f64(h, *enhance_strength);
-        digest_str(h, clean_mode_fingerprint_code(*mode));
+        digest_str(h, mode.as_str());
         digest_f64(h, f64::from(*dpi));
         digest_f64(h, *dewarp_depth);
         for (&page, rotation) in rotate_pages {
@@ -537,7 +521,7 @@ impl CleanOptions {
             match ov.mode {
                 Some(mode) => {
                     h.update([1]);
-                    digest_str(h, page_mode_fingerprint_code(mode));
+                    digest_str(h, mode.as_str());
                 }
                 None => h.update([0]),
             }
@@ -561,7 +545,7 @@ impl CleanOptions {
             match ov.dewarp_mode {
                 Some(dm) => {
                     h.update([1]);
-                    digest_str(h, page_dewarp_mode_fingerprint_code(dm));
+                    digest_str(h, dm.as_str());
                 }
                 None => h.update([0]),
             }
@@ -636,29 +620,30 @@ pub struct CleanReport {
     pub warnings: Vec<String>,
 }
 
+fn empty_clean_page_dto(layout: &crate::splitter::OutputPageLayout) -> CleanPageDto {
+    CleanPageDto {
+        output_page_number: layout.output_page_number,
+        source_input_page: layout.source_input_page,
+        skew_deg: 0.0,
+        content_box: None,
+        detected_color_space: None,
+        effective_clean_mode: None,
+        skipped_reason: None,
+        dewarp_status: None,
+        dewarp_curvature: None,
+        dewarp_mesh: None,
+        ink_black_point: None,
+        ink_applied: None,
+        figure_protected_ratio: None,
+    }
+}
+
 /// Build a summary report when only pre-layer flags (e.g. `--auto-rotate`,
 /// `--rotate-pages`, `--adaptive-gutter`) are active without Layer 1/2 composition.
 pub(crate) fn build_pass_through_clean_report(
     output_layout: &[crate::splitter::OutputPageLayout],
 ) -> CleanReport {
-    let pages = output_layout
-        .iter()
-        .map(|layout| CleanPageDto {
-            output_page_number: layout.output_page_number,
-            source_input_page: layout.source_input_page,
-            skew_deg: 0.0,
-            content_box: None,
-            detected_color_space: None,
-            effective_clean_mode: None,
-            skipped_reason: None,
-            dewarp_status: None,
-            dewarp_curvature: None,
-            dewarp_mesh: None,
-            ink_black_point: None,
-            ink_applied: None,
-            figure_protected_ratio: None,
-        })
-        .collect();
+    let pages = output_layout.iter().map(empty_clean_page_dto).collect();
     CleanReport {
         summary: CleanSummaryDto {
             layer1_enabled: false,
@@ -696,21 +681,7 @@ pub(crate) fn merge_clean_reports(
         let mut page = l1_pages
             .and_then(|pages| pages.get(idx))
             .cloned()
-            .unwrap_or(CleanPageDto {
-                output_page_number: layout.output_page_number,
-                source_input_page: layout.source_input_page,
-                skew_deg: 0.0,
-                content_box: None,
-                detected_color_space: None,
-                effective_clean_mode: None,
-                skipped_reason: None,
-                dewarp_status: None,
-                dewarp_curvature: None,
-                dewarp_mesh: None,
-                ink_black_point: None,
-                ink_applied: None,
-                figure_protected_ratio: None,
-            });
+            .unwrap_or_else(|| empty_clean_page_dto(layout));
         if let Some(l2_page) = l2_pages.and_then(|pages| pages.get(idx))
             && l2_page.output_page_number == page.output_page_number
         {

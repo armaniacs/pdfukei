@@ -39,6 +39,18 @@ pub(crate) struct PageCleanDecision {
     pub layer2_replaces_page: bool,
 }
 
+fn skip_reason(override_skip: bool, facts: PageFacts) -> Option<CleanSkipReason> {
+    if override_skip {
+        Some(CleanSkipReason::UserOverride)
+    } else if facts.has_non_empty_annots {
+        Some(CleanSkipReason::Annotations)
+    } else if facts.has_non_default_user_unit {
+        Some(CleanSkipReason::UserUnit)
+    } else {
+        None
+    }
+}
+
 /// Resolve the per-output-page cleanup decision from pure inputs.
 pub(crate) fn decide_page(
     clean: &CleanOptions,
@@ -47,27 +59,8 @@ pub(crate) fn decide_page(
 ) -> PageCleanDecision {
     let ov = clean.page_overrides.get(&out_num);
 
-    let override_skip = ov.is_some_and(|o| o.no_clean);
-    let skip = if override_skip {
-        Some(CleanSkipReason::UserOverride)
-    } else if facts.has_non_empty_annots {
-        Some(CleanSkipReason::Annotations)
-    } else if facts.has_non_default_user_unit {
-        Some(CleanSkipReason::UserUnit)
-    } else {
-        None
-    };
-
-    let layer2_override_skip = ov.is_some_and(PageCleanOverride::skips_layer2);
-    let layer2_skip = if layer2_override_skip {
-        Some(CleanSkipReason::UserOverride)
-    } else if facts.has_non_empty_annots {
-        Some(CleanSkipReason::Annotations)
-    } else if facts.has_non_default_user_unit {
-        Some(CleanSkipReason::UserUnit)
-    } else {
-        None
-    };
+    let skip = skip_reason(ov.is_some_and(|o| o.no_clean), facts);
+    let layer2_skip = skip_reason(ov.is_some_and(PageCleanOverride::skips_layer2), facts);
 
     let dewarp_mode = clean.effective_dewarp_mode(out_num);
     let layer1_applied = clean.is_layer1_enabled() && skip.is_none();

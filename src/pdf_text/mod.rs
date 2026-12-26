@@ -277,6 +277,15 @@ struct ToUnicodeMap {
 }
 
 impl ToUnicodeMap {
+    fn insert(&mut self, len: usize, code: u16, text: String) {
+        if len == 1 {
+            self.map_1byte.insert(code as u8, text);
+        } else {
+            self.map_2byte.insert(code, text);
+            self.prefer_two_byte = true;
+        }
+    }
+
     fn decode(&self, bytes: &[u8]) -> Option<String> {
         if self.map_1byte.is_empty() && self.map_2byte.is_empty() {
             return None;
@@ -529,12 +538,7 @@ fn parse_to_unicode_cmap(data: &[u8]) -> ToUnicodeMap {
                         if let (Some((len, code)), Some(text)) =
                             (bytes_to_code(src), decode_utf16be_hex(dst))
                         {
-                            if len == 1 {
-                                map.map_1byte.insert(code as u8, text);
-                            } else {
-                                map.map_2byte.insert(code, text);
-                                map.prefer_two_byte = true;
-                            }
+                            map.insert(len, code, text);
                         }
                         i += 2;
                     } else {
@@ -573,12 +577,7 @@ fn parse_to_unicode_cmap(data: &[u8]) -> ToUnicodeMap {
                                 for offset in 0..=span {
                                     let code = lo + offset as u16;
                                     if let Some(text) = decode_utf16be_hex(&dst) {
-                                        if len == 1 {
-                                            map.map_1byte.insert(code as u8, text);
-                                        } else {
-                                            map.map_2byte.insert(code, text);
-                                            map.prefer_two_byte = true;
-                                        }
+                                        map.insert(len, code, text);
                                     }
                                     // Increment last byte(s) big-endian.
                                     if dst.len() >= 2 {
@@ -609,12 +608,7 @@ fn parse_to_unicode_cmap(data: &[u8]) -> ToUnicodeMap {
                                             && code <= hi
                                             && let Some(text) = decode_utf16be_hex(dst)
                                         {
-                                            if len == 1 {
-                                                map.map_1byte.insert(code as u8, text);
-                                            } else {
-                                                map.map_2byte.insert(code, text);
-                                                map.prefer_two_byte = true;
-                                            }
+                                            map.insert(len, code, text);
                                         }
                                         offset = offset.saturating_add(1);
                                         i += 1;

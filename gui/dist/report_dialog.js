@@ -5,6 +5,7 @@
 // can be exercised from Node tests without a browser.
 
 import {
+  ISSUE_NEW_URL,
   buildIssueBody,
   buildMeasurementContent,
   detectOsInfo,
@@ -121,11 +122,9 @@ export function createReportDialog({
   async function copyReportToClipboard(body) {
     try {
       await navigatorRef.clipboard.writeText(body);
-      el.reportFallback.textContent =
-        "本文が長いかブラウザを開けないため、本文をクリップボードにコピーしました。開いた issue 画面（https://github.com/armaniacs/pdfukei/issues/new）に貼り付けてください。";
+      el.reportFallback.textContent = `本文が長いかブラウザを開けないため、本文をクリップボードにコピーしました。開いた issue 画面（${ISSUE_NEW_URL}）に貼り付けてください。`;
     } catch {
-      el.reportFallback.textContent =
-        "ブラウザを開けませんでした。本文をコピーして https://github.com/armaniacs/pdfukei/issues/new に貼り付けてください。";
+      el.reportFallback.textContent = `ブラウザを開けませんでした。本文をコピーして ${ISSUE_NEW_URL} に貼り付けてください。`;
     }
     el.reportFallback.hidden = false;
     // Keep the dialog open so the user can review the copied body.

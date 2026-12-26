@@ -36,8 +36,8 @@ export function createInspectionController({
   }
 
   function invalidateItem(item, { status = "queued" } = {}) {
-    if (!item) return;
-    bumpGeneration(item);
+    if (!item) return null;
+    const seq = bumpGeneration(item);
     item.inspectInFlight = null;
     item.inspection = null;
     item.inspectionInvalidated = true;
@@ -45,6 +45,7 @@ export function createInspectionController({
       item.status = status;
       item.error = null;
     }
+    return seq;
   }
 
   function invalidateAll({ status = "queued" } = {}) {
@@ -65,12 +66,7 @@ export function createInspectionController({
       }
     }
 
-    const seq = bumpGeneration(item);
-    item.inspectionInvalidated = true;
-    item.inspection = null;
-    item.inspectInFlight = null;
-    item.status = "inspecting";
-    item.error = null;
+    const seq = invalidateItem(item, { status: "inspecting" });
     cb.onQueueChanged();
 
     let requestPromise;
