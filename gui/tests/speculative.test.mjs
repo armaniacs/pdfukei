@@ -4,12 +4,16 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// Contract test for PBI-07 GUI speculative execution wiring:
+import {
+  SPECULATIVE_DEBOUNCE_MS,
+  createSpeculativeScheduler,
+} from "../dist/speculative_scheduler.js";
+
+// Contract + behavioral tests for speculative background scheduling:
 // - 10s debounce before invoking schedule_speculative_job when enabled
-// - 清書詳細設定 toggle controls speculative background processing
-// - cancel_speculative_job on content-setting/page-override changes and file removal
-// - cancel_speculative_job_all on queue clear, option disable, and window close
-// - output-dir/overwrite changes never cancel/trigger speculative work
+// - reset on re-schedule, disable cancels pending + all jobs, enable re-schedules
+// - busy/absent targets skip IPC; cancel/dispose semantics are explicit
+// - app.js delegates scheduling/cancellation to the DOM-free scheduler module
 
 const distDir = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
 const appJs = readFileSync(join(distDir, "app.js"), "utf8");
@@ -18,38 +22,276 @@ const backendRs = readFileSync(join(tauriSrcDir, "main.rs"), "utf8");
 const previewRs = readFileSync(join(tauriSrcDir, "preview.rs"), "utf8");
 const batchRs = readFileSync(join(tauriSrcDir, "batch.rs"), "utf8");
 
-test("app.js debounces speculative scheduling by 10s and honors the option", () => {
-  assert.match(appJs, /function scheduleSpeculativeJob\(\)/);
-  const fnMatch = appJs.match(/function scheduleSpeculativeJob\(\)[\s\S]*?\n}/);
-  assert.ok(fnMatch, "scheduleSpeculativeJob function must exist");
-  assert.match(fnMatch[0], /setTimeout\(/);
-  assert.match(fnMatch[0], /speculativeBackground === false/);
-  assert.match(fnMatch[0], /\},\s*10000\);/);
-  assert.match(fnMatch[0], /invoke\("schedule_speculative_job"/);
-  assert.match(fnMatch[0], /cleanOverrides:/);
-  assert.match(fnMatch[0], /ocr: buildBatchOcrParams/);
-  assert.match(
-    appJs,
-    /optCleanSpeculativeBackground:\s*document\.getElementById\("opt-clean-speculative-background"\)/
-  );
-  assert.match(
-    appJs,
-    /el\.optCleanSpeculativeBackground\?\.addEventListener\("change",[\s\S]*?cancelAllSpeculativeJobs\(\)/
-  );
-  assert.match(
-    appJs,
-    /function scheduleReinspect\(\) \{[\s\S]*?clearTimeout\(speculativeTimer\)[\s\S]*?cancelSpeculativeJob\(\)/
-  );
+function createTimers() {
+  let nextId = 1;
+  const tasks = new Map();
+  return {
+    setTimeoutFn(fn, ms) {
+      const task = { id: nextId++, fn, ms, cleared: false };
+      tasks.set(task.id, task);
+      return task.id;
+    },
+    clearTimeoutFn(id) {
+      const task = tasks.get(id);
+      if (task) task.cleared = true;
+    },
+    pending() {
+      return [...tasks.values()].filter((task) => !task.cleared);
+    },
+    runPending() {
+      const pending = this.pending();
+      for (const task of pending) {
+        task.cleared = true;
+        task.fn();
+      }
+    },
+  };
+}
+
+function createState(overrides = {}) {
+  return {
+    busy: false,
+    selectedPath: "/tmp/scan.pdf",
+    queue: [
+      {
+        path: "/tmp/scan.pdf",
+        name: "scan.pdf",
+        inspection: { pages: [{ pageNumber: 1 }] },
+        overrides: {},
+      },
+    ],
+    options: {},
+    cleanControls: {},
+    aiSettings: { ocr: {}, ai: {} },
+    guiPreferences: { speculativeBackground: true },
+    ...overrides,
+  };
+}
+
+function createRecorder({ fail = false } = {}) {
+  const calls = [];
+  const invoke = async (cmd, args) => {
+    calls.push({ cmd, args });
+    if (fail) throw new Error("ipc boom");
+  };
+  return { calls, invoke };
+}
+
+test("scheduler debounces schedule_speculative_job by 10s and resets on re-schedule", async () => {
+  assert.equal(SPECULATIVE_DEBOUNCE_MS, 10000);
+  const timers = createTimers();
+  const state = createState();
+  const { calls, invoke } = createRecorder();
+  const scheduler = createSpeculativeScheduler({
+    state,
+    invoke,
+    setTimeoutFn: timers.setTimeoutFn,
+    clearTimeoutFn: timers.clearTimeoutFn,
+    buildPayload: (item) => ({ path: item.path, pages: item.inspection.pages.length }),
+  });
+
+  scheduler.schedule();
+  assert.equal(timers.pending().length, 1);
+  assert.equal(timers.pending()[0].ms, 10000);
+  scheduler.schedule();
+  assert.equal(timers.pending().length, 1, "re-schedule keeps a single pending timer");
+  await timers.runPending();
+  await Promise.resolve();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].cmd, "schedule_speculative_job");
+  assert.deepEqual(calls[0].args, { path: "/tmp/scan.pdf", pages: 1 });
+  assert.equal(scheduler.isPending(), false);
 });
 
-test("app.js cancels speculative jobs on changes, removal, clear, and window close", () => {
-  assert.match(appJs, /function cancelSpeculativeJob\(/);
-  assert.match(appJs, /invoke\("cancel_speculative_job",\s*\{\s*path\s*\}\)/);
-  assert.match(appJs, /function cancelAllSpeculativeJobs\(\)/);
-  assert.match(appJs, /invoke\("cancel_speculative_job_all"\)/);
-  assert.match(appJs, /window\.addEventListener\("beforeunload"/);
-  assert.match(appJs, /function removeFile\(path\) \{[\s\S]*?cancelSpeculativeJob\(path\)/);
-  assert.match(appJs, /function scheduleReinspect\(\) \{[\s\S]*?cancelSpeculativeJob\(\)/);
+test("scheduler skips busy, disabled, missing-inspection, and missing-target runs", async () => {
+  const timers = createTimers();
+  const state = createState({ busy: true });
+  const { calls, invoke } = createRecorder();
+  const scheduler = createSpeculativeScheduler({
+    state,
+    invoke,
+    setTimeoutFn: timers.setTimeoutFn,
+    clearTimeoutFn: timers.clearTimeoutFn,
+    buildPayload: (item) => ({ path: item.path }),
+  });
+
+  scheduler.schedule();
+  await timers.runPending();
+  await Promise.resolve();
+  assert.equal(calls.length, 0, "busy skips scheduling");
+
+  state.busy = false;
+  scheduler.schedule();
+  scheduler.cancelPending();
+  await timers.runPending();
+  assert.equal(calls.length, 0, "cancelPending cancels the timer");
+
+  state.queue[0].inspection = null;
+  scheduler.schedule();
+  await timers.runPending();
+  await Promise.resolve();
+  assert.equal(calls.length, 0, "missing inspection skips scheduling");
+
+  state.queue[0].inspection = { pages: [{ pageNumber: 1 }] };
+  state.selectedPath = "/tmp/other.pdf";
+  scheduler.schedule();
+  await timers.runPending();
+  await Promise.resolve();
+  assert.equal(calls.length, 0, "missing selected target skips scheduling");
+
+  const errors = [];
+  const failing = createSpeculativeScheduler({
+    state: createState(),
+    invoke: createRecorder({ fail: true }).invoke,
+    setTimeoutFn: timers.setTimeoutFn,
+    clearTimeoutFn: timers.clearTimeoutFn,
+    buildPayload: () => ({ path: "/tmp/scan.pdf" }),
+    onError: (err) => errors.push(String(err)),
+  });
+  failing.schedule();
+  await timers.runPending();
+  await Promise.resolve();
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /ipc boom/);
+});
+
+test("setEnabled(false) cancels pending and all jobs once; enabling re-schedules", async () => {
+  const timers = createTimers();
+  const state = createState();
+  const { calls, invoke } = createRecorder();
+  const scheduler = createSpeculativeScheduler({
+    state,
+    invoke,
+    setTimeoutFn: timers.setTimeoutFn,
+    clearTimeoutFn: timers.clearTimeoutFn,
+    buildPayload: (item) => ({ path: item.path }),
+  });
+
+  scheduler.schedule();
+  assert.equal(scheduler.isPending(), true);
+  state.guiPreferences.speculativeBackground = false;
+  assert.equal(scheduler.setEnabled(false), true);
+  assert.equal(scheduler.isPending(), false);
+  await Promise.resolve();
+  assert.deepEqual(calls, [{ cmd: "cancel_speculative_job_all", args: undefined }]);
+  assert.equal(scheduler.setEnabled(false), false, "already disabled must not cancel twice");
+  await Promise.resolve();
+  assert.equal(calls.length, 1);
+
+  // Scheduling while disabled cancels only the selected path and sets no timer.
+  assert.equal(scheduler.schedule(), false);
+  await Promise.resolve();
+  assert.equal(scheduler.isPending(), false);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1], {
+    cmd: "cancel_speculative_job",
+    args: { path: "/tmp/scan.pdf" },
+  });
+
+  state.guiPreferences.speculativeBackground = true;
+  assert.equal(scheduler.setEnabled(true), true);
+  assert.equal(timers.pending().length, 1);
+  await timers.runPending();
+  await Promise.resolve();
+  assert.equal(calls.at(-1).cmd, "schedule_speculative_job");
+  assert.equal(scheduler.setEnabled(true), false, "already enabled must not reschedule");
+
+  // A scheduler created while disabled stays quiet when setEnabled(false) is called.
+  const disabledCalls = createRecorder();
+  const disabledState = createState({ guiPreferences: { speculativeBackground: false } });
+  const disabled = createSpeculativeScheduler({
+    state: disabledState,
+    invoke: disabledCalls.invoke,
+    setTimeoutFn: timers.setTimeoutFn,
+    clearTimeoutFn: timers.clearTimeoutFn,
+  });
+  assert.equal(disabled.setEnabled(false), false);
+  await Promise.resolve();
+  assert.equal(disabledCalls.calls.length, 0);
+});
+
+test("cancel/dispose helpers clear timers and dispatch the expected IPC", async () => {
+  const timers = createTimers();
+  const state = createState();
+  const { calls, invoke } = createRecorder();
+  const scheduler = createSpeculativeScheduler({
+    state,
+    invoke,
+    setTimeoutFn: timers.setTimeoutFn,
+    clearTimeoutFn: timers.clearTimeoutFn,
+    buildPayload: (item) => ({ path: item.path }),
+  });
+
+  scheduler.schedule();
+  assert.equal(scheduler.cancelForPath("/tmp/dropped.pdf"), true);
+  assert.equal(scheduler.isPending(), false);
+  await Promise.resolve();
+  assert.deepEqual(calls.at(-1), {
+    cmd: "cancel_speculative_job",
+    args: { path: "/tmp/dropped.pdf" },
+  });
+
+  scheduler.schedule();
+  assert.deepEqual(scheduler.reschedule(), { cancelled: true, scheduled: true });
+  assert.equal(timers.pending().length, 1);
+  await Promise.resolve();
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1], {
+    cmd: "cancel_speculative_job",
+    args: { path: "/tmp/scan.pdf" },
+  });
+
+  scheduler.cancelPending();
+  assert.equal(scheduler.isPending(), false);
+  assert.equal(scheduler.cancelPending(), false);
+
+  scheduler.schedule();
+  scheduler.cancelAll();
+  assert.equal(scheduler.isPending(), false);
+  await Promise.resolve();
+  assert.equal(calls.at(-1).cmd, "cancel_speculative_job_all");
+
+  scheduler.schedule();
+  assert.equal(scheduler.dispose(), true);
+  assert.equal(scheduler.isPending(), false);
+  await Promise.resolve();
+  assert.equal(calls.at(-1).cmd, "cancel_speculative_job_all");
+
+  const noInvoke = createSpeculativeScheduler({
+    state,
+    invoke: undefined,
+    setTimeoutFn: timers.setTimeoutFn,
+    clearTimeoutFn: timers.clearTimeoutFn,
+  });
+  assert.equal(noInvoke.schedule(), false);
+  assert.equal(noInvoke.cancelForPath("/tmp/a.pdf"), false);
+  assert.equal(noInvoke.cancelAll(), false);
+  assert.equal(noInvoke.dispose(), false);
+  assert.equal(noInvoke.syncEnabled(), true);
+});
+
+test("app.js delegates speculative scheduling to the scheduler module", () => {
+  assert.match(appJs, /import \{ createSpeculativeScheduler \} from "\.\/speculative_scheduler\.js"/);
+  assert.match(appJs, /const speculativeScheduler = createSpeculativeScheduler\(\{/);
+  assert.match(
+    appJs,
+    /buildPayload: \(item\) => \(\{[\s\S]*?path: item\.path[\s\S]*?options: state\.options[\s\S]*?pageOverrides: item\.overrides[\s\S]*?cleanOverrides: toCleanBackendPayload\(state\.cleanControls, item\.path\)[\s\S]*?ocr: buildBatchOcrParams\(state\.aiSettings\.ocr\)[\s\S]*?ai: buildBatchAiParams/
+  );
+  assert.match(appJs, /beforeRun: \(\) => speculativeScheduler\.cancelPending\(\)/);
+  assert.match(appJs, /optCleanSpeculativeBackground:\s*document\.getElementById\("opt-clean-speculative-background"\)/);
+  assert.match(
+    appJs,
+    /el\.optCleanSpeculativeBackground\?\.addEventListener\("change",[\s\S]*?speculativeBackground: el\.optCleanSpeculativeBackground\.checked === true[\s\S]*?speculativeScheduler\.setEnabled\(state\.guiPreferences\.speculativeBackground\)/
+  );
+  assert.match(appJs, /function scheduleReinspect\(\) \{[\s\S]*?speculativeScheduler\.cancelForPath\(\)/);
+  assert.match(appJs, /function removeFile\(path\) \{[\s\S]*?speculativeScheduler\.cancelForPath\(path\)/);
+  assert.match(appJs, /el\.btnClearQueue\.addEventListener\("click", \(\) => \{[\s\S]*?speculativeScheduler\.cancelAll\(\)/);
+  assert.match(appJs, /window\.addEventListener\("beforeunload", \(\) => \{[\s\S]*?speculativeScheduler\.dispose\(\)/);
+  assert.match(appJs, /speculativeScheduler\.syncEnabled\(\)/);
+  assert.equal(appJs.includes("speculativeTimer"), false, "timer state must live in the scheduler module");
+  assert.equal(appJs.includes('invoke("schedule_speculative_job"'), false);
+  assert.equal(appJs.includes('invoke("cancel_speculative_job"'), false);
+  assert.equal(appJs.includes('invoke("cancel_speculative_job_all"'), false);
 });
 
 test("backend wires Tauri state, join on run, cache-backed After preview, and cancel commands", () => {

@@ -154,7 +154,7 @@ test("scan cleanup advertises super-resolution duration and speculative backgrou
   assert.equal(isGuiPreferencesModified({ speculativeBackground: true }), false);
   assert.equal(isGuiPreferencesModified({ speculativeBackground: false }), true);
   assert.match(appJs, /guiPreferences:\s*\{\s*\.\.\.DEFAULT_GUI_PREFERENCES\s*\}/);
-  assert.match(appJs, /state\.guiPreferences\.speculativeBackground === false/);
+  assert.match(appJs, /speculativeScheduler\.setEnabled\(state\.guiPreferences\.speculativeBackground\)/);
   assert.match(appJs, /applyGuiPreferencesToDom\(\)/);
 });
 

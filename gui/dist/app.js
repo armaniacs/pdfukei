@@ -87,6 +87,7 @@ import {
   stepPreviewZoom,
 } from "./preview_view.js";
 import { createPreviewController } from "./preview_controller.js";
+import { createSpeculativeScheduler } from "./speculative_scheduler.js";
 import {
   createBatchController,
   createProgressController,
@@ -385,6 +386,23 @@ const aiController = createOcrAiController({
   sessionKey: () => getSessionApiKey(),
 });
 
+const speculativeScheduler = createSpeculativeScheduler({
+  state,
+  invoke,
+  buildPayload: (item) => ({
+    path: item.path,
+    options: state.options,
+    pageOverrides: item.overrides,
+    cleanOverrides: toCleanBackendPayload(state.cleanControls, item.path),
+    ocr: buildBatchOcrParams(state.aiSettings.ocr),
+    ai: buildBatchAiParams({
+      ai: state.aiSettings.ai,
+      sessionKey: getSessionApiKey(),
+      renameOverrides: {},
+    }),
+  }),
+});
+
 const batchController = createBatchController({
   state,
   invoke,
@@ -392,11 +410,10 @@ const batchController = createBatchController({
   renderQueue: () => renderQueue(),
   progress: progressController,
   sessionKey: () => getSessionApiKey(),
-  beforeRun: () => clearTimeout(speculativeTimer),
+  beforeRun: () => speculativeScheduler.cancelPending(),
 });
 
 let reinspectTimer = null;
-let speculativeTimer = null;
 let previewStageObserver = null;
 let previewPanState = null;
 let previewPanMoved = false;
@@ -447,44 +464,6 @@ const previewController = createPreviewController({
     isPreviewVisible: () => Boolean(el.previewCanvasWrap && !el.previewCanvasWrap.hidden),
   },
 });
-
-function cancelSpeculativeJob(path = state.selectedPath) {
-  if (!invoke || !path) return;
-  invoke("cancel_speculative_job", { path }).catch(() => {});
-}
-
-function cancelAllSpeculativeJobs() {
-  if (!invoke) return;
-  invoke("cancel_speculative_job_all").catch(() => {});
-}
-
-function scheduleSpeculativeJob() {
-  if (!invoke) return;
-  clearTimeout(speculativeTimer);
-  if (state.guiPreferences.speculativeBackground === false) {
-    cancelSpeculativeJob();
-    return;
-  }
-  speculativeTimer = setTimeout(() => {
-    speculativeTimer = null;
-    if (state.busy) return;
-    if (state.guiPreferences.speculativeBackground === false) return;
-    const item = state.queue.find((q) => q.path === state.selectedPath);
-    if (!item?.inspection) return;
-    invoke("schedule_speculative_job", {
-      path: item.path,
-      options: state.options,
-      pageOverrides: item.overrides,
-      cleanOverrides: toCleanBackendPayload(state.cleanControls, item.path),
-      ocr: buildBatchOcrParams(state.aiSettings.ocr),
-      ai: buildBatchAiParams({
-        ai: state.aiSettings.ai,
-        sessionKey: getSessionApiKey(),
-        renameOverrides: {},
-      }),
-    }).catch(() => {});
-  }, 10000);
-}
 
 function setSuperResModelStatus(message, { percent = null, error = false, ready = false } = {}) {
   if (!el.superResModelStatus) return;
@@ -826,7 +805,7 @@ async function addFiles(paths) {
 }
 
 function removeFile(path) {
-  cancelSpeculativeJob(path);
+  speculativeScheduler.cancelForPath(path);
   state.queue = state.queue.filter((item) => item.path !== path);
   state.cleanControls = removeFileCleanState(state.cleanControls, path);
   previewController.removePathFromCache(path);
@@ -930,7 +909,7 @@ async function inspectItem(item) {
   }
   renderQueue();
   updateDirectionStatus();
-  scheduleSpeculativeJob();
+  speculativeScheduler.schedule();
 }
 
 function updatePreviewControls() {
@@ -1871,8 +1850,7 @@ async function loadCurrentPagePreview() {
 
 function scheduleReinspect() {
   clearTimeout(reinspectTimer);
-  clearTimeout(speculativeTimer);
-  cancelSpeculativeJob();
+  speculativeScheduler.cancelForPath();
   reinspectTimer = setTimeout(async () => {
     const item = state.queue.find((q) => q.path === state.selectedPath);
     if (!item) return;
@@ -1961,8 +1939,7 @@ function wireEvents() {
   });
 
   el.btnClearQueue.addEventListener("click", () => {
-    clearTimeout(speculativeTimer);
-    cancelAllSpeculativeJobs();
+    speculativeScheduler.cancelAll();
     state.queue = [];
     state.selectedPath = null;
     previewController.clearCache();
@@ -2015,12 +1992,7 @@ function wireEvents() {
       speculativeBackground: el.optCleanSpeculativeBackground.checked === true,
     };
     persistSettings();
-    if (state.guiPreferences.speculativeBackground === false) {
-      clearTimeout(speculativeTimer);
-      cancelAllSpeculativeJobs();
-    } else {
-      scheduleSpeculativeJob();
-    }
+    speculativeScheduler.setEnabled(state.guiPreferences.speculativeBackground);
   });
 
   el.optCleanWhitenStrength?.addEventListener("input", () => {
@@ -2099,21 +2071,18 @@ function wireEvents() {
 
   el.optOcr.addEventListener("change", async () => {
     await aiController.handleOcrEnabledChange();
-    cancelSpeculativeJob();
-    scheduleSpeculativeJob();
+    speculativeScheduler.reschedule();
   });
 
   el.optOcrEngine.addEventListener("change", () => {
     aiController.handleOcrEngineChange();
-    cancelSpeculativeJob();
-    scheduleSpeculativeJob();
+    speculativeScheduler.reschedule();
   });
 
   el.optOcrModel.addEventListener("change", () => {
     readAiSettingsFromDom();
     persistAiSettings();
-    cancelSpeculativeJob();
-    scheduleSpeculativeJob();
+    speculativeScheduler.reschedule();
   });
 
   el.optForceOcr.addEventListener("change", () => {
@@ -2181,15 +2150,13 @@ function wireEvents() {
   el.optPruneDroppedPages.addEventListener("change", () => {
     state.options.pruneDroppedPages = el.optPruneDroppedPages.checked;
     persistSettings();
-    cancelSpeculativeJob();
-    scheduleSpeculativeJob();
+    speculativeScheduler.reschedule();
   });
 
   el.optRedactHidden.addEventListener("change", () => {
     state.options.redactHidden = el.optRedactHidden.checked;
     persistSettings();
-    cancelSpeculativeJob();
-    scheduleSpeculativeJob();
+    speculativeScheduler.reschedule();
   });
 
   // Session-only: never persisted (see `state.allowOverwrite`).
@@ -2201,8 +2168,7 @@ function wireEvents() {
     if (!(e.target instanceof HTMLInputElement) || e.target.name !== "direction-mode") return;
     state.options.directionMode = e.target.value;
     persistSettings();
-    cancelSpeculativeJob();
-    scheduleSpeculativeJob();
+    speculativeScheduler.reschedule();
     updateDirectionStatus();
     renderQueue();
     const item = state.queue.find((q) => q.path === state.selectedPath);
@@ -2226,11 +2192,11 @@ function wireEvents() {
       item.overrides[state.currentPage] = mode;
     }
     recalcInspectionCounts(item);
-    cancelSpeculativeJob();
+    speculativeScheduler.cancelForPath();
     renderQueue();
     updatePreviewControls();
     loadCurrentPagePreview();
-    scheduleSpeculativeJob();
+    speculativeScheduler.schedule();
   });
 
   el.pageAxisGroup.addEventListener("change", (e) => {
@@ -2246,7 +2212,7 @@ function wireEvents() {
     state.options.splitAxis = el.optSplitAxis.value;
     syncOptionLabels();
     persistSettings();
-    cancelSpeculativeJob();
+    speculativeScheduler.cancelForPath();
     scheduleReinspect();
   });
 
@@ -2254,8 +2220,7 @@ function wireEvents() {
     state.options.verticalOrder = el.optVerticalOrder.value;
     syncOptionLabels();
     persistSettings();
-    cancelSpeculativeJob();
-    scheduleSpeculativeJob();
+    speculativeScheduler.reschedule();
     const item = state.queue.find((q) => q.path === state.selectedPath);
     const pg = item?.inspection?.pages.find((p) => p.pageNumber === state.currentPage);
     updateSplitOverlay(item, pg);
@@ -2265,8 +2230,7 @@ function wireEvents() {
     state.options.overlap = Number(el.optOverlap.value);
     syncOptionLabels();
     persistSettings();
-    cancelSpeculativeJob();
-    scheduleSpeculativeJob();
+    speculativeScheduler.reschedule();
     const item = state.queue.find((q) => q.path === state.selectedPath);
     const pg = item?.inspection?.pages.find((p) => p.pageNumber === state.currentPage);
     updateSplitOverlay(item, pg);
@@ -2457,10 +2421,10 @@ function wireEvents() {
   const refreshAfterCleanOverride = () => {
     const ctx = selectedCleanContext();
     if (!ctx) return;
-    cancelSpeculativeJob();
+    speculativeScheduler.cancelForPath();
     updateCleanPageControls(ctx.item, ctx.pageInfo);
     loadCurrentPagePreview();
-    scheduleSpeculativeJob();
+    speculativeScheduler.schedule();
   };
 
   el.outputPageSelect?.addEventListener("change", () => {
@@ -2672,9 +2636,9 @@ function wireEvents() {
       const onUp = () => {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
-        cancelSpeculativeJob();
+        speculativeScheduler.cancelForPath();
         loadCurrentPagePreview();
-        scheduleSpeculativeJob();
+        speculativeScheduler.schedule();
       };
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
@@ -2900,6 +2864,7 @@ state.options = {
 };
 state.outputDir = restored.outputDir;
 state.guiPreferences = { ...DEFAULT_GUI_PREFERENCES, ...(restored.guiPreferences ?? {}) };
+speculativeScheduler.syncEnabled();
 state.aiSettings = loadAiSettings();
 clearSessionApiKey();
 applyOptionsToDom();
@@ -2951,6 +2916,5 @@ if (invoke) {
 
 // Release speculative cache and cancel running jobs when the window closes.
 window.addEventListener("beforeunload", () => {
-  clearTimeout(speculativeTimer);
-  cancelAllSpeculativeJobs();
+  speculativeScheduler.dispose();
 });
