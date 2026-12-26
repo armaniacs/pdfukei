@@ -79,8 +79,6 @@ export const CLEAN_OPTION_FIELDS = Object.freeze([
     outputId: "val-clean-dewarp-depth",
     outputDecimals: 1,
   }),
-  // GUI-only preference: no CLI flag; controls background speculative image processing.
-  cleanBooleanField("speculativeBackground", true, "opt-clean-speculative-background"),
 ]);
 
 const CLEAN_OPTION_FIELD_BY_KEY = new Map(CLEAN_OPTION_FIELDS.map((field) => [field.key, field]));
@@ -103,10 +101,34 @@ export const DEFAULT_OPTIONS = Object.freeze({
   clean: DEFAULT_CLEAN_OPTIONS,
 });
 
+/**
+ * GUI-only preferences kept outside the core clean-option schema so they are
+ * never sent to the backend's `CleanOptions` DTOs.
+ */
+export const DEFAULT_GUI_PREFERENCES = Object.freeze({
+  speculativeBackground: true,
+});
+
 export const DEFAULT_SETTINGS = Object.freeze({
   options: DEFAULT_OPTIONS,
   outputDir: null,
+  guiPreferences: DEFAULT_GUI_PREFERENCES,
 });
+
+export function sanitizeGuiPreferences(raw) {
+  const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  return {
+    speculativeBackground:
+      typeof src.speculativeBackground === "boolean"
+        ? src.speculativeBackground
+        : DEFAULT_GUI_PREFERENCES.speculativeBackground,
+  };
+}
+
+export function isGuiPreferencesModified(preferences) {
+  const p = preferences ?? DEFAULT_GUI_PREFERENCES;
+  return p.speculativeBackground !== DEFAULT_GUI_PREFERENCES.speculativeBackground;
+}
 
 const VALID_DIRECTION_MODES = new Set(["auto", "rtl", "ltr"]);
 const VALID_SPLIT_AXES = new Set(["auto", "lr", "tb"]);
@@ -270,6 +292,7 @@ function defaultSettings() {
   return {
     options: { ...DEFAULT_OPTIONS, clean: { ...DEFAULT_CLEAN_OPTIONS } },
     outputDir: null,
+    guiPreferences: { ...DEFAULT_GUI_PREFERENCES },
   };
 }
 
@@ -277,9 +300,19 @@ export function sanitizeSettings(raw) {
   const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
   const outputDir =
     typeof src.outputDir === "string" && src.outputDir.trim().length > 0 ? src.outputDir : null;
+  // Migrate the legacy `options.clean.speculativeBackground` (GUI-only) out
+  // of the core clean schema; prefer the new top-level preferences object.
+  const legacySpec = src.options?.clean?.speculativeBackground;
+  const prefsSrc =
+    src.guiPreferences && typeof src.guiPreferences === "object" && !Array.isArray(src.guiPreferences)
+      ? src.guiPreferences
+      : typeof legacySpec === "boolean"
+        ? { speculativeBackground: legacySpec }
+        : {};
   return {
     options: sanitizeOptions(src.options),
     outputDir,
+    guiPreferences: sanitizeGuiPreferences(prefsSrc),
   };
 }
 
@@ -309,6 +342,7 @@ export function saveSettings(settings, storage = globalThis.localStorage) {
       version: 1,
       options: normalized.options,
       outputDir: normalized.outputDir,
+      guiPreferences: normalized.guiPreferences,
     });
     storage.setItem(SETTINGS_STORAGE_KEY, payload);
     return true;

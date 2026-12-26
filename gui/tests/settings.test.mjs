@@ -7,14 +7,17 @@ import { fileURLToPath } from "node:url";
 import {
   CLEAN_OPTION_FIELDS,
   DEFAULT_CLEAN_OPTIONS,
+  DEFAULT_GUI_PREFERENCES,
   DEFAULT_OPTIONS,
   SETTINGS_STORAGE_KEY,
   applyCleanOptionsToDom,
   cleanOptionsToCliArgs,
   isCleanOptionsModified,
+  isGuiPreferencesModified,
   loadSettings,
   readCleanOptionsFromDom,
   sanitizeCleanOptions,
+  sanitizeGuiPreferences,
   sanitizeOptions,
   sanitizeSettings,
   saveSettings,
@@ -67,10 +70,10 @@ test("roundtrips custom options and outputDir", () => {
         cleanDpi: 200,
         dewarp: true,
         dewarpDepth: 3.5,
-        speculativeBackground: true,
       },
     },
     outputDir: "/Users/example/output",
+    guiPreferences: { speculativeBackground: false },
   };
 
   assert.equal(saveSettings(custom, storage), true);
@@ -86,6 +89,7 @@ test("falls back to defaults on corrupted JSON, null, or unexpected shapes", () 
     assert.deepEqual(loadSettings(storage), {
       options: { ...DEFAULT_OPTIONS },
       outputDir: null,
+      guiPreferences: { ...DEFAULT_GUI_PREFERENCES },
     });
   }
 });
@@ -108,6 +112,7 @@ test("sanitizes out-of-range numbers, unknown directionMode, wrong types, and bl
   assert.deepEqual(sanitized, {
     options: { ...DEFAULT_OPTIONS },
     outputDir: null,
+    guiPreferences: { ...DEFAULT_GUI_PREFERENCES },
   });
 
   assert.equal(sanitizeOptions({ ratio: Number.NaN }).ratio, DEFAULT_OPTIONS.ratio);
@@ -207,9 +212,24 @@ test("sanitizes clean options: clamps ranges and validates enums and booleans", 
   assert.equal(sanitizeCleanOptions({ dewarpDepth: 0.1 }).dewarpDepth, 0.5);
   assert.equal(sanitizeCleanOptions({ dewarpDepth: 9 }).dewarpDepth, 5);
   assert.equal(sanitizeCleanOptions({ dewarpDepth: Number.NaN }).dewarpDepth, 2);
-  assert.equal(sanitizeCleanOptions({}).speculativeBackground, true);
-  assert.equal(sanitizeCleanOptions({ speculativeBackground: false }).speculativeBackground, false);
-  assert.equal(sanitizeCleanOptions({ speculativeBackground: "no" }).speculativeBackground, true);
+  assert.equal("speculativeBackground" in sanitizeCleanOptions({}), false);
+  assert.equal(
+    "speculativeBackground" in
+      sanitizeCleanOptions({ speculativeBackground: false }),
+    false
+  );
+  assert.deepEqual(sanitizeGuiPreferences({}), { speculativeBackground: true });
+  assert.deepEqual(
+    sanitizeGuiPreferences({ speculativeBackground: false }),
+    { speculativeBackground: false }
+  );
+  assert.deepEqual(
+    sanitizeGuiPreferences({ speculativeBackground: "no" }),
+    { speculativeBackground: true }
+  );
+  assert.equal(isGuiPreferencesModified({ speculativeBackground: true }), false);
+  assert.equal(isGuiPreferencesModified({ speculativeBackground: false }), true);
+  assert.equal(isCleanOptionsModified(DEFAULT_CLEAN_OPTIONS), false);
 });
 
 test("migrates legacy clean JSON without dewarp fields to safe defaults", () => {
@@ -261,10 +281,10 @@ test("roundtrips clean settings through save and load", () => {
         cleanDpi: 150,
         dewarp: true,
         dewarpDepth: 1.5,
-        speculativeBackground: true,
       },
     },
     outputDir: "/tmp/clean",
+    guiPreferences: { speculativeBackground: true },
   };
   assert.equal(saveSettings(settings, storage), true);
   assert.deepEqual(loadSettings(storage), settings);
@@ -283,6 +303,7 @@ test("handles storage exceptions gracefully without throwing", () => {
   assert.deepEqual(loadSettings(brokenStorage), {
     options: { ...DEFAULT_OPTIONS },
     outputDir: null,
+    guiPreferences: { ...DEFAULT_GUI_PREFERENCES },
   });
   assert.equal(saveSettings({ options: DEFAULT_OPTIONS, outputDir: "/tmp" }, brokenStorage), false);
 });
@@ -309,6 +330,7 @@ test("resetting options and outputDir overwrites persisted values cleanly", () =
   assert.deepEqual(loadSettings(storage), {
     options: { ...DEFAULT_OPTIONS },
     outputDir: null,
+    guiPreferences: { ...DEFAULT_GUI_PREFERENCES },
   });
 });
 
@@ -370,7 +392,8 @@ test("migrates legacy clean JSON without enhanceText and enhanceStrength to safe
   assert.equal(restored.options.clean.enhanceText, false);
   assert.equal(restored.options.clean.enhanceStrength, 0.5);
   assert.equal(restored.options.clean.superRes, false);
-  assert.equal(restored.options.clean.speculativeBackground, true);
+  assert.equal("speculativeBackground" in restored.options.clean, false);
+  assert.equal(restored.guiPreferences.speculativeBackground, true);
   assert.equal(restored.options.clean.protectFigures, true);
   assert.equal(sanitizeCleanOptions({ superRes: true }).superRes, true);
   assert.equal(sanitizeCleanOptions({ superRes: "yes" }).superRes, false);
@@ -542,4 +565,43 @@ test("cleanOptionsToCliArgs emits every schema-defined flag only when non-defaul
       );
     }
   }
+});
+
+
+test("migrates legacy clean.speculativeBackground into guiPreferences and keeps new field authoritative", () => {
+  const storage = createMemoryStorage({
+    [SETTINGS_STORAGE_KEY]: JSON.stringify({
+      version: 1,
+      options: {
+        ...DEFAULT_OPTIONS,
+        clean: { enabled: true, whiten: true, speculativeBackground: false },
+      },
+      outputDir: null,
+    }),
+  });
+  const restored = loadSettings(storage);
+  assert.equal(restored.options.clean.enabled, true);
+  assert.equal(restored.options.clean.whiten, true);
+  assert.equal("speculativeBackground" in restored.options.clean, false);
+  assert.equal(restored.guiPreferences.speculativeBackground, false);
+
+  const both = sanitizeSettings({
+    options: { clean: { speculativeBackground: false } },
+    guiPreferences: { speculativeBackground: true },
+  });
+  assert.equal("speculativeBackground" in both.options.clean, false);
+  assert.equal(both.guiPreferences.speculativeBackground, true);
+
+  const saved = saveSettings(
+    {
+      options: { ...DEFAULT_OPTIONS, clean: { ...DEFAULT_CLEAN_OPTIONS, whiten: true } },
+      outputDir: null,
+      guiPreferences: { speculativeBackground: false },
+    },
+    storage
+  );
+  assert.equal(saved, true);
+  const savedJson = JSON.parse(storage.getItem(SETTINGS_STORAGE_KEY));
+  assert.equal("speculativeBackground" in savedJson.options.clean, false);
+  assert.equal(savedJson.guiPreferences.speculativeBackground, false);
 });

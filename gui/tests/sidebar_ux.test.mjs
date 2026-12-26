@@ -7,7 +7,9 @@ import { fileURLToPath } from "node:url";
 import {
   CLEAN_OPTION_FIELDS,
   DEFAULT_CLEAN_OPTIONS,
+  DEFAULT_GUI_PREFERENCES,
   isCleanOptionsModified,
+  isGuiPreferencesModified,
 } from "../dist/settings.js";
 
 // Contract test:
@@ -146,13 +148,14 @@ test("scan cleanup advertises super-resolution duration and speculative backgrou
     /optCleanSpeculativeBackground:\s*document\.getElementById\("opt-clean-speculative-background"\)/
   );
   const field = CLEAN_OPTION_FIELDS.find((f) => f.key === "speculativeBackground");
-  assert.equal(field?.domId, "opt-clean-speculative-background");
-  assert.equal(field?.default, true);
-  assert.equal(field?.cliFlag, undefined);
-  assert.equal(
-    isCleanOptionsModified({ ...DEFAULT_CLEAN_OPTIONS, speculativeBackground: false }),
-    true
-  );
+  assert.equal(field, undefined);
+  assert.equal("speculativeBackground" in DEFAULT_CLEAN_OPTIONS, false);
+  assert.equal(DEFAULT_GUI_PREFERENCES.speculativeBackground, true);
+  assert.equal(isGuiPreferencesModified({ speculativeBackground: true }), false);
+  assert.equal(isGuiPreferencesModified({ speculativeBackground: false }), true);
+  assert.match(appJs, /guiPreferences:\s*\{\s*\.\.\.DEFAULT_GUI_PREFERENCES\s*\}/);
+  assert.match(appJs, /state\.guiPreferences\.speculativeBackground === false/);
+  assert.match(appJs, /applyGuiPreferencesToDom\(\)/);
 });
 
 test("styles.css defines styles for brand-link and advanced-options", () => {

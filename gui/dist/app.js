@@ -2,6 +2,7 @@
 
 import {
   DEFAULT_CLEAN_OPTIONS,
+  DEFAULT_GUI_PREFERENCES,
   DEFAULT_OPTIONS,
   applyCleanOptionsToDom as applyCleanOptionsToDomFromSchema,
   isCleanOptionsModified,
@@ -107,6 +108,8 @@ const state = {
   outputDir: null,
   busy: false,
   options: { ...DEFAULT_OPTIONS },
+  /** GUI-only preferences kept out of `state.options.clean` and backend clean DTOs. */
+  guiPreferences: { ...DEFAULT_GUI_PREFERENCES },
   /**
    * Allow overwriting existing outputs for the next batch run.
    * Session-only safety switch: never persisted, never part of
@@ -458,14 +461,14 @@ function cancelAllSpeculativeJobs() {
 function scheduleSpeculativeJob() {
   if (!invoke) return;
   clearTimeout(speculativeTimer);
-  if (state.options.clean?.speculativeBackground === false) {
+  if (state.guiPreferences.speculativeBackground === false) {
     cancelSpeculativeJob();
     return;
   }
   speculativeTimer = setTimeout(() => {
     speculativeTimer = null;
     if (state.busy) return;
-    if (state.options.clean?.speculativeBackground === false) return;
+    if (state.guiPreferences.speculativeBackground === false) return;
     const item = state.queue.find((q) => q.path === state.selectedPath);
     if (!item?.inspection) return;
     invoke("schedule_speculative_job", {
@@ -579,7 +582,15 @@ function persistSettings() {
   saveSettings({
     options: state.options,
     outputDir: state.outputDir,
+    guiPreferences: state.guiPreferences,
   });
+}
+
+function applyGuiPreferencesToDom() {
+  if (el.optCleanSpeculativeBackground) {
+    el.optCleanSpeculativeBackground.checked =
+      state.guiPreferences.speculativeBackground !== false;
+  }
 }
 
 function ensureComparisonPreviewForCleanEdit() {
@@ -1999,10 +2010,12 @@ function wireEvents() {
   }
 
   el.optCleanSpeculativeBackground?.addEventListener("change", () => {
-    state.options.clean = readCleanOptionsFromDom();
-    applyCleanOptionsToDom();
+    state.guiPreferences = {
+      ...state.guiPreferences,
+      speculativeBackground: el.optCleanSpeculativeBackground.checked === true,
+    };
     persistSettings();
-    if (state.options.clean.speculativeBackground === false) {
+    if (state.guiPreferences.speculativeBackground === false) {
       clearTimeout(speculativeTimer);
       cancelAllSpeculativeJobs();
     } else {
@@ -2886,9 +2899,11 @@ state.options = {
   clean: { ...DEFAULT_CLEAN_OPTIONS, ...(restored.options.clean ?? {}) },
 };
 state.outputDir = restored.outputDir;
+state.guiPreferences = { ...DEFAULT_GUI_PREFERENCES, ...(restored.guiPreferences ?? {}) };
 state.aiSettings = loadAiSettings();
 clearSessionApiKey();
 applyOptionsToDom();
+applyGuiPreferencesToDom();
 applyOutputDirToDom();
 applyAiSettingsToDom();
 wireEvents();

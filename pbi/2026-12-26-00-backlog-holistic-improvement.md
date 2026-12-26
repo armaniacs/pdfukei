@@ -45,7 +45,8 @@ GUI ファイル（`app.js` / `index.html` / `main.rs`）を共有する PBI-14 
 - PBI-14: DONE・アーカイブ済み。3モード切替（Before / 比較 / After）、清書前後スライダー、共通ジオメトリの Before 派生、Before/After 寸法一致検証、比較キャッシュ・180ms 高解像度差し替え、閲覧専用ガード、清書変更時の自動切替、日英ガイド・README・CHANGELOG 更新を実装。`RUSTC_WRAPPER="" make ci` green（746 tests passed / 0 failed）、`make e2e-app` green。
 - 01: DONE・アーカイブ済み。`is_pinned_store_available_locally` を解決規則（explicit/env 厳格・非空・SHA-256・任意マニフェスト）へ統一し、`is_pp_ocr_model_available_locally` の env フォールバックを修正。空ファイル・改ざんキャッシュ・壊れた env/explicit の回帰テストを追加。`make ci` green（749 tests passed / 0 failed）。
 - 02: DONE・アーカイブ済み。`apply_layer2_preview_pages_with_progress` と進捗付きプレビュー API を追加し、Tauri の preview 各コマンドから `pdfukei://super-res-model-progress` を送出。`provision_super_res_model` コマンドと GUI の「超解像モデルを取得」ボタン・状態・進捗バーを追加し、オフライン/失敗は日本語エラー。`make ci` green（751 tests passed / 0 failed）・`make e2e-app` green。
-- 残り（03〜05）は進行中。
+- 03: DONE・アーカイブ済み。`speculativeBackground` を `CLEAN_OPTION_FIELDS` / `DEFAULT_CLEAN_OPTIONS` / `state.options.clean` からトップレベル GUI 設定 `guiPreferences` へ移し、旧 `options.clean.speculativeBackground` を移行読み込み。`GuiCleanOptions` / `GuiCleanPageOverride` / `GuiCleanFileOverrides` / `GuiSplitOptions` に `deny_unknown_fields` を追加し、JS↔Rust フィールド一致ガード `option_boundary.test.mjs` を追加。`make ci` green（752 tests passed / 0 failed）・`make e2e-app` green。
+- 残り（04〜05）は進行中。
 
 ## 積み残しセクション
 

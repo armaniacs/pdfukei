@@ -114,7 +114,7 @@ impl GuiDewarpMesh {
 /// `--no-clean-pages`, `--clean-mode-pages`, `--dewarp-pages`, and
 /// `--dewarp-mesh` equivalents).
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct GuiCleanPageOverride {
     #[serde(default)]
     content_box: Option<[f64; 4]>,
@@ -178,7 +178,7 @@ impl GuiCleanPageOverride {
 
 /// Scan-cleanup settings sent from the GUI (CLI `--clean` family parity).
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 struct GuiCleanOptions {
     enabled: bool,
     auto_rotate: bool,
@@ -301,7 +301,7 @@ impl GuiCleanOptions {
 
 /// Per-file clean overrides (page rotations and per-output-page overrides).
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct GuiCleanFileOverrides {
     #[serde(default)]
     rotate_pages: BTreeMap<usize, i64>,
@@ -325,7 +325,7 @@ impl GuiCleanFileOverrides {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct GuiSplitOptions {
     #[serde(default = "default_direction_mode")]
     direction_mode: String,
@@ -3837,5 +3837,82 @@ mod tests {
         assert!(err.contains("超解像モデルの準備に失敗しました"), "{err}");
         assert!(err.contains("モデルフォルダーの指定"), "{err}");
         assert!(err.contains("does not exist"), "{err}");
+    }
+
+    #[test]
+    fn gui_clean_dtos_reject_unknown_and_gui_only_fields() {
+        let err = serde_json::from_value::<GuiCleanOptions>(serde_json::json!({
+            "whiten": true,
+            "speculativeBackground": false
+        }))
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("unknown field") && err.contains("speculativeBackground"),
+            "{err}"
+        );
+        let err = serde_json::from_value::<GuiCleanPageOverride>(serde_json::json!({
+            "noClean": true,
+            "speculativeBackground": true
+        }))
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("unknown field"), "{err}");
+        let err = serde_json::from_value::<GuiCleanFileOverrides>(serde_json::json!({
+            "rotatePages": {},
+            "pageOverrides": {},
+            "guiPreferences": {}
+        }))
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("unknown field"), "{err}");
+        let err = serde_json::from_value::<GuiSplitOptions>(serde_json::json!({
+            "ratio": 1.2,
+            "overlap": 0.0,
+            "noVisual": false,
+            "gutterThreshold": 18.0,
+            "clean": { "whiten": true, "speculativeBackground": false }
+        }))
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("unknown field"), "{err}");
+
+        // Exact frontend clean payload still deserializes after removing GUI-only keys.
+        let opts: GuiSplitOptions = serde_json::from_value(serde_json::json!({
+            "directionMode": "auto",
+            "ratio": 1.2,
+            "overlap": 0.0,
+            "noVisual": false,
+            "gutterThreshold": 18.0,
+            "dropBlankPages": true,
+            "pruneDroppedPages": false,
+            "redactHidden": false,
+            "splitAxis": "auto",
+            "verticalOrder": "ttb",
+            "clean": {
+                "enabled": false,
+                "autoRotate": false,
+                "adaptiveGutter": false,
+                "marginMode": "keep-size",
+                "whiten": true,
+                "whitenStrength": 0.5,
+                "darkenInk": false,
+                "inkStrength": 0.5,
+                "enhanceText": false,
+                "enhanceStrength": 0.5,
+                "superRes": true,
+                "protectFigures": true,
+                "despeckle": false,
+                "cleanMode": "auto",
+                "cleanDpi": 300.0,
+                "dewarp": false,
+                "dewarpDepth": 2.0,
+                "rotatePages": {},
+                "pageOverrides": {}
+            }
+        }))
+        .unwrap();
+        assert!(opts.clean.whiten);
+        assert!(opts.clean.super_res);
     }
 }
