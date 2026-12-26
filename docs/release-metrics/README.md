@@ -61,5 +61,6 @@ python3 scripts/benchmark-ocr-release.py \
 - [v0.9.7.md](v0.9.7.md) / [JSON](v0.9.7.json): v0.9.6 → v0.9.7（orono-tiny 0.2.4、依存更新、解答用紙判定の刷新を含む）の比較
 - [v0.9.8.md](v0.9.8.md) / [JSON](v0.9.8.json): v0.9.7 → v0.9.8（orono-tiny 0.2.4 → 0.2.6、セキュリティ・堅牢性修正を含む）の比較
 - [v0.10.0.md](v0.10.0.md) / [JSON](v0.10.0.json): v0.9.7 / v0.9.8 / v0.10.0 の同一セッション・`--repeat 5` 再測定（v0.9.8 ノイズ再検証と v0.10.0 の退行確認）
+- [v0.10.1.md](v0.10.1.md) / [JSON](v0.10.1.json): v0.10.0 → v0.10.1（`doc-restoration 0.2.0 → 0.3.0`・依存更新）の既定 `--ocr` 退行確認と `--super-res` 比較
 
 `scripts/benchmark-ocr-release.py` が出力する Markdown をそのまま置きます。先頭にデータセットの由来（ローカル / 合成 / 公開 URL）と、前回リリースとの比較に関する補足を必要なら追記してください。
