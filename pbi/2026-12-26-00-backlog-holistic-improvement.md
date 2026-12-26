@@ -1,6 +1,6 @@
 # バックログ台帳: 大局的コード改善ラウンド（2026-12-26）
 
-出所: 2026-12-26 の `holistic-code-improvement` で検出した 4 テーマ（モデル取得境界・GUI/コア境界・投機実行スケジューラ・湾曲補正トレース分割）を RICE 採点し、既存 READY の PBI-14（清書前後スライダー比較）を先頭に加えた 6 件のラウンド台帳。
+出所: 2026-12-26 の `holistic-code-improvement` で検出した 4 テーマ（モデル取得境界・GUI/コア境界・投機実行スケジューラ・湾曲補正トレース分割）を RICE 採点し、既存 READY の PBI-14（清書前後スライダー比較）を先頭に加えた 6 件のラウンド台帳。**全 6 件 DONE・アーカイブ済み。**
 
 ## スコープと不変条件
 
@@ -47,7 +47,8 @@ GUI ファイル（`app.js` / `index.html` / `main.rs`）を共有する PBI-14 
 - 02: DONE・アーカイブ済み。`apply_layer2_preview_pages_with_progress` と進捗付きプレビュー API を追加し、Tauri の preview 各コマンドから `pdfukei://super-res-model-progress` を送出。`provision_super_res_model` コマンドと GUI の「超解像モデルを取得」ボタン・状態・進捗バーを追加し、オフライン/失敗は日本語エラー。`make ci` green（751 tests passed / 0 failed）・`make e2e-app` green。
 - 03: DONE・アーカイブ済み。`speculativeBackground` を `CLEAN_OPTION_FIELDS` / `DEFAULT_CLEAN_OPTIONS` / `state.options.clean` からトップレベル GUI 設定 `guiPreferences` へ移し、旧 `options.clean.speculativeBackground` を移行読み込み。`GuiCleanOptions` / `GuiCleanPageOverride` / `GuiCleanFileOverrides` / `GuiSplitOptions` に `deny_unknown_fields` を追加し、JS↔Rust フィールド一致ガード `option_boundary.test.mjs` を追加。`make ci` green（752 tests passed / 0 failed）・`make e2e-app` green。
 - 04: DONE・アーカイブ済み。`gui/dist/speculative_scheduler.js` に 10 秒デバウンス・リセット・OFF/ON 切替・busy/対象不在スキップ・キャンセル/dispose を抽出し、`app.js` の散在タイマーと直接 IPC を排除。`speculative.test.mjs` を振る舞いテストへ置換。`make ci` green（752 tests passed / 0 failed）・`make e2e-app` green。
-- 残り（05）は進行中。
+- 05: DONE・アーカイブ済み。`src/clean/dewarp/trace.rs` を `trace/{mod,guard,contour,ink,curves,fit,tests}.rs` へ分割し、公開 API・閾値・出力メッシュ・既存テストを不変に保った。`make ci` green（752 tests passed / 0 failed）。
+- 最終検証: `RUSTC_WRAPPER="" make ci` green（752 tests passed / 0 failed）、`make e2e-app` green。6 件すべて DONE・アーカイブ済み。
 
 ## 積み残しセクション
 

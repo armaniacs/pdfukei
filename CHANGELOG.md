@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **2x 超解像＋紙地白化コア・モデルストア・CLI (`--super-res` / `--super-res-model-dir`)**: 独立公開クレート `doc-restoration = "=0.2.0"`（exact pin・既定純 Rust `tract` feature のみ、`MIT OR Apache-2.0`）を導入し、公式 2x 文字優先モデル `text-first-2x-t128-v0.1.0` と既定 `BackgroundPolicy::WhitenPaper` による Layer 2 単一パス統合を追加。4 層モデル解決（明示パス → `PDFUKEI_SUPER_RES_MODEL_DIR` → 同梱 `restoration-models/doc-restoration` → OS キャッシュ自動取得・SHA-256 検証、`PDFUKEI_SUPER_RES_OFFLINE=1` でオフライン強制）、入力 DPI 予算（`--clean-dpi` の 1/2・`native_dpi * 1.15` 上限・長辺 2100px 上限で物理 `MediaBox` pt 維持）、`--whiten` 併用時の二重白化回避、`--no-protect-figures` 連動（`TextPrioritized` / `FullPage`）、処理前（`--dry-run` 含む）fail-fast 検証、未指定時出力バイト一致を実装。`CleanSummaryDto` / `CleanPageDto` の既存 JSON スキーマは不変
 
 ### Changed
+- 湾曲補正の自動推定 `src/clean/dewarp/trace.rs` を段階別モジュール（安全性ガード・輪郭抽出・インク二値化・曲線トレース・ロバスト曲面フィット・テスト）へ分割した（公開 API・閾値・出力メッシュ・アルゴリズム手順は不変）
 - 投機実行のデバウンス・キャンセル・有効/無効切替を DOM 非依存の `gui/dist/speculative_scheduler.js` へ抽出し、振る舞いテストを追加した（10 秒デバウンス・IPC・設定互換は不変）
 - GUI の投機実行デバウンスを設定変更から約 10 秒に変更し、ローカルにモデルがある場合の超解像も投機実行の対象にした（外部通信・未取得モデルのダウンロードは従来どおり投機実行しない）
 - ピン留めモデルストア解決（orono-tiny／doc-restoration）、Layer 2 清書のページ処理、超解像バックエンド解決境界、detector の白紙・見開き判定、GUI バックエンドのオプション変換を内部モジュールへ整理・共通化した（CLI 引数・JSON・設定互換・出力形式・エラー文言・進捗は不変）
