@@ -1,6 +1,6 @@
 # PBI: GUI の AI リクエスト境界を統一し提案に清書上書きを反映する
 
-> ステータス: **READY**（2026-12-26 大局的コード改善ラウンド 2・順位 4）
+> ステータス: **DONE**（2026-12-26 大局的コード改善ラウンド 2・順位 4・cargo test -p pdfukei-gui 67 passed、ai_metadata/ocr_ai_controller 30 passed）
 
 ## ユーザーストーリー
 GUI で AI メタデータ提案を使う利用者として、単一ファイル提案とバッチ出力で同じ分割・清書条件が使われ、エラーや進捗の表示も操作ごとに不揃いにならないでほしい、なぜなら現在は `suggest_metadata` が清書上書きを受け取らず、提案の内容と実際の出力が食い違い得るから
@@ -23,12 +23,12 @@ GUI で AI メタデータ提案を使う利用者として、単一ファイル
 3. Given 超解像モデル進捗イベント、When preview / cleaned preview / comparison / inspect のいずれかを実行する、Then どの経路でも同じイベント形状・進捗生成関数で送出される。
 
 ## 受け入れ基準
-- [ ] AI 設定フィールドを単一の共有構造体（`#[serde(flatten)]` 等で既存 JSON 契約を維持）に集約し、`GuiAiOptions` / `GuiSuggestOptions` の重複定義を解消する
-- [ ] OpenAI 互換リクエスト生成を単一ヘルパーに集約し、単一/バッチが同じ入力から同じ `SuggestionRequest` を作る
-- [ ] `suggest_metadata` が `cleanOverrides` を受け取り、`resolve_gui_split_options` に渡す。フロント `ai_metadata.js` が inspect/preview と同じ payload を送る
-- [ ] GUI コマンド境界のエラー変換を統一し、既存の日本語エラー文言は保つ（`inspect_pdf_file` / preview の raw 表示が直ることをテストで固定）
-- [ ] 超解像モデル進捗クロージャの複製を単一の生成関数へ寄せ、イベント契約のテストで固定
-- [ ] 既存の GUI JS/Rust テストが全緑で、`RUSTC_WRAPPER="" make ci` が全緑
+- [x] AI 設定フィールドを単一の共有構造体（`#[serde(flatten)]` 等で既存 JSON 契約を維持）に集約し、`GuiAiOptions` / `GuiSuggestOptions` の重複定義を解消する
+- [x] OpenAI 互換リクエスト生成を単一ヘルパーに集約し、単一/バッチが同じ入力から同じ `SuggestionRequest` を作る
+- [x] `suggest_metadata` が `cleanOverrides` を受け取り、`resolve_gui_split_options` に渡す。フロント `ai_metadata.js` が inspect/preview と同じ payload を送る
+- [x] GUI コマンド境界のエラー変換を統一し、既存の日本語エラー文言は保つ（`inspect_pdf_file` / preview の raw 表示が直ることをテストで固定）
+- [x] 超解像モデル進捗クロージャの複製を単一の生成関数へ寄せ、イベント契約のテストで固定
+- [x] 既存の GUI JS/Rust テストが全緑で、`RUSTC_WRAPPER="" make ci` が全緑
 
 ## テスト戦略
 - Rust 単体/統合テスト: `suggest_metadata_impl` が `cleanOverrides` を反映した分割結果を使うこと、エラー文言の統一、共有設定構造体の JSON デシリアライズ互換
@@ -43,6 +43,6 @@ GUI で AI メタデータ提案を使う利用者として、単一ファイル
 ## 見積もり
 - SP: 3
 - Definition of Done:
-  - [ ] 受け入れ基準を満たし、テストが追加されている
-  - [ ] `RUSTC_WRAPPER="" make ci` が全緑
-  - [ ] 完了後 `pbi/archive/` へアーカイブし台帳を更新
+  - [x] 受け入れ基準を満たし、テストが追加されている
+  - [x] `RUSTC_WRAPPER="" make ci` が全緑
+  - [x] 完了後 `pbi/archive/` へアーカイブし台帳を更新

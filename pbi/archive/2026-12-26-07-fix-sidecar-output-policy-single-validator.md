@@ -1,6 +1,6 @@
 # PBI: sidecar 出力ポリシーを単一検証へ集約し入力上書きガードを閉じる
 
-> ステータス: **READY**（2026-12-26 大局的コード改善ラウンド 2・順位 2）
+> ステータス: **DONE**（2026-12-26 大局的コード改善ラウンド 2・順位 2・sidecar 19 passed、ocr_sidecar 統合 3 passed）
 
 ## ユーザーストーリー
 sidecar を書き出す利用者として、Markdown/HTML の書き出し先が入力 PDF や既存ファイルと衝突した場合、どの公開 API 経由でも同じ規則で拒否され、入力を壊さないでほしい、なぜなら現在は検証経路によって `出力==入力` のガードが抜けており、入力ファイルを上書きし得るから
@@ -22,11 +22,11 @@ sidecar を書き出す利用者として、Markdown/HTML の書き出し先が�
 3. Given 既存の `.md` / `.html` があり force=false、When 任意の公開経路で作成する、Then `OutputExists` エラーになる。force=true なら従来どおり原子的に置換される。
 
 ## 受け入れ基準
-- [ ] 出力先ポリシー検証を単一の純粋関数へ集約し、`validate_sidecar_output` / `stage` / `commit` が同じ検証関数を通る（重複ロジックを削除）
-- [ ] `path == input` ガードが `stage` / `commit` を含む全公開経路で有効になり、入力ファイルへ触れないことをテストで固定
-- [ ] `validate_sidecar_output` はファイル/DIR を作成しない純粋検証のまま、`stage` のディレクトリ作成は検証成功後に実行される
-- [ ] 既存の sidecar の正常系（新規作成・force 置換・原子的ペア公開・失敗時ロールバック）の挙動とエラー文言は不変
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 出力先ポリシー検証を単一の純粋関数へ集約し、`validate_sidecar_output` / `stage` / `commit` が同じ検証関数を通る（重複ロジックを削除）
+- [x] `path == input` ガードが `stage` / `commit` を含む全公開経路で有効になり、入力ファイルへ触れないことをテストで固定
+- [x] `validate_sidecar_output` はファイル/DIR を作成しない純粋検証のまま、`stage` のディレクトリ作成は検証成功後に実行される
+- [x] 既存の sidecar の正常系（新規作成・force 置換・原子的ペア公開・失敗時ロールバック）の挙動とエラー文言は不変
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 
 ## テスト戦略
 - `src/ocr/sidecar.rs` の単体テストに `scan.md` 入力の衝突ケース、`stage`/`commit` 直接呼び出しの衝突ケース、force 有無、出力先がファイル/ディレクトリのケースを追加
@@ -39,6 +39,6 @@ sidecar を書き出す利用者として、Markdown/HTML の書き出し先が�
 ## 見積もり
 - SP: 1
 - Definition of Done:
-  - [ ] 受け入れ基準を満たし、テストが追加されている
-  - [ ] `RUSTC_WRAPPER="" make ci` が全緑
-  - [ ] 完了後 `pbi/archive/` へアーカイブし台帳を更新
+  - [x] 受け入れ基準を満たし、テストが追加されている
+  - [x] `RUSTC_WRAPPER="" make ci` が全緑
+  - [x] 完了後 `pbi/archive/` へアーカイブし台帳を更新

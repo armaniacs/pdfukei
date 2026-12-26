@@ -1,6 +1,6 @@
 # PBI: GUI 検査リクエストに世代管理と in-flight 共有を導入する
 
-> ステータス: **READY**（2026-12-26 大局的コード改善ラウンド 2・順位 3）
+> ステータス: **DONE**（2026-12-26 大局的コード改善ラウンド 2・順位 3・inspection_controller 7 passed、Node 全体 188 passed）
 
 ## ユーザーストーリー
 GUI 利用者として、オプション変更やファイル切替を素早く行っても、古い検査結果が新しい表示を上書きしたり同じ PDF の検査が二重実行されたりしてほしくない、なぜなら現在は応答順によってページ数・分割結果・プレビューが食い違い得るから
@@ -22,12 +22,12 @@ GUI 利用者として、オプション変更やファイル切替を素早く�
 3. Given 複数ファイルが queue にありオプションを変更する、When デバウンス再検査が実行される、Then 非選択項目が「inspection なし・status だけ ready/done」の不整合状態にならず、選択項目の検査結果が正しく更新される。
 
 ## 受け入れ基準
-- [ ] ファイル項目ごとに検査要求の世代/ID と in-flight Promise を管理し、古い応答を適用しない
-- [ ] `selectFile` 経由の重複 `inspect_pdf_file` 呼び出しを 1 回にまとめる（in-flight 共有）
-- [ ] `scheduleReinspect` は全項目の inspection を無条件に null 化せず、状態整合を保つ（必要なら全項目を再検査対象にするか、無効化状態を明示する）
-- [ ] `removeFile` など未 await の非同期呼び出しに拒否ハンドリングを設け、unhandled rejection を出さない
-- [ ] `gui/tests` に偽 invoke と可変タイマーで上記シナリオのテストを追加し、既存の GUI テストが全緑
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] ファイル項目ごとに検査要求の世代/ID と in-flight Promise を管理し、古い応答を適用しない
+- [x] `selectFile` 経由の重複 `inspect_pdf_file` 呼び出しを 1 回にまとめる（in-flight 共有）
+- [x] `scheduleReinspect` は全項目の inspection を無条件に null 化せず、状態整合を保つ（必要なら全項目を再検査対象にするか、無効化状態を明示する）
+- [x] `removeFile` など未 await の非同期呼び出しに拒否ハンドリングを設け、unhandled rejection を出さない
+- [x] `gui/tests` に偽 invoke と可変タイマーで上記シナリオのテストを追加し、既存の GUI テストが全緑
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 
 ## テスト戦略
 - `gui/tests/*.test.mjs` に `inspectItem` / `selectFile` / `scheduleReinspect` を検証するテストを追加（遅延解決の fake invoke、deferred Promise、競合順序）
@@ -41,6 +41,6 @@ GUI 利用者として、オプション変更やファイル切替を素早く�
 ## 見積もり
 - SP: 2
 - Definition of Done:
-  - [ ] 受け入れ基準を満たし、テストが追加されている
-  - [ ] `RUSTC_WRAPPER="" make ci` が全緑
-  - [ ] 完了後 `pbi/archive/` へアーカイブし台帳を更新
+  - [x] 受け入れ基準を満たし、テストが追加されている
+  - [x] `RUSTC_WRAPPER="" make ci` が全緑
+  - [x] 完了後 `pbi/archive/` へアーカイブし台帳を更新

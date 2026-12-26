@@ -46,13 +46,13 @@
 
 | 順位 | PBI | テーマ | SP | R | I | C | E | RICE | 依存 |
 |---:|---|---|---:|---:|---:|---:|---:|---|---|
-| 1 | [2026-12-26-06-fix-pdf-stream-decompression-limit.md](2026-12-26-06-fix-pdf-stream-decompression-limit.md) | 信頼できない PDF ストリームの展開上限欠落 | 2 | 9 | 3 | 0.90 | 2.0 | **12.15** | なし |
-| 2 | [2026-12-26-07-fix-sidecar-output-policy-single-validator.md](2026-12-26-07-fix-sidecar-output-policy-single-validator.md) | sidecar 出力検証の3重複と `出力==入力` ガード欠落 | 1 | 4 | 2 | 0.95 | 1.0 | **7.60** | なし |
-| 3 | [2026-12-26-08-fix-gui-inspection-request-generation.md](2026-12-26-08-fix-gui-inspection-request-generation.md) | GUI 検査の世代管理欠如と古い応答の上書き | 2 | 8 | 2 | 0.85 | 2.0 | **6.80** | なし（11 の前） |
-| 4 | [2026-12-26-09-refactor-gui-ai-request-boundary.md](2026-12-26-09-refactor-gui-ai-request-boundary.md) | GUI AI リクエスト境界の重複・乖離とエラー変換不統一 | 3 | 6 | 2 | 0.90 | 3.0 | **3.60** | なし |
-| 5 | [2026-12-26-10-fix-ai-audit-log-decoupling-and-cap.md](2026-12-26-10-fix-ai-audit-log-decoupling-and-cap.md) | AI 監査ログが提案結果の成否を左右し単一ファイルが無制限 | 2 | 4 | 2 | 0.85 | 2.0 | **3.40** | なし |
+| 1 | [2026-12-26-06-fix-pdf-stream-decompression-limit.md](archive/2026-12-26-06-fix-pdf-stream-decompression-limit.md) | 信頼できない PDF ストリームの展開上限欠落 | 2 | 9 | 3 | 0.90 | 2.0 | **12.15** | なし |
+| 2 | [2026-12-26-07-fix-sidecar-output-policy-single-validator.md](archive/2026-12-26-07-fix-sidecar-output-policy-single-validator.md) | sidecar 出力検証の3重複と `出力==入力` ガード欠落 | 1 | 4 | 2 | 0.95 | 1.0 | **7.60** | なし |
+| 3 | [2026-12-26-08-fix-gui-inspection-request-generation.md](archive/2026-12-26-08-fix-gui-inspection-request-generation.md) | GUI 検査の世代管理欠如と古い応答の上書き | 2 | 8 | 2 | 0.85 | 2.0 | **6.80** | なし（11 の前） |
+| 4 | [2026-12-26-09-refactor-gui-ai-request-boundary.md](archive/2026-12-26-09-refactor-gui-ai-request-boundary.md) | GUI AI リクエスト境界の重複・乖離とエラー変換不統一 | 3 | 6 | 2 | 0.90 | 3.0 | **3.60** | なし |
+| 5 | [2026-12-26-10-fix-ai-audit-log-decoupling-and-cap.md](archive/2026-12-26-10-fix-ai-audit-log-decoupling-and-cap.md) | AI 監査ログが提案結果の成否を左右し単一ファイルが無制限 | 2 | 4 | 2 | 0.85 | 2.0 | **3.40** | なし |
 | 6 | [2026-12-26-11-refactor-gui-preview-request-pipeline.md](2026-12-26-11-refactor-gui-preview-request-pipeline.md) | GUI プレビュー3モードの並列実装と失効判定欠落・キャッシュ無制限 | 4 | 8 | 2 | 0.80 | 4.0 | **3.20** | 08 の後（`app.js` 共有） |
-| 7 | [2026-12-26-12-fix-ci-workflow-permissions.md](2026-12-26-12-fix-ci-workflow-permissions.md) | CI ワークフローの GITHUB_TOKEN 最小権限（Code Scanning #1/#2/#8） | 1 | 3 | 1 | 1.00 | 1.0 | **3.00** | なし |
+| 7 | [2026-12-26-12-fix-ci-workflow-permissions.md](archive/2026-12-26-12-fix-ci-workflow-permissions.md) | CI ワークフローの GITHUB_TOKEN 最小権限（Code Scanning #1/#2/#8） | 1 | 3 | 1 | 1.00 | 1.0 | **3.00** | なし |
 | 8 | [2026-12-26-13-refactor-clean-option-projection-ssot.md](2026-12-26-13-refactor-clean-option-projection-ssot.md) | 清書オプション有効判定の重複とプレビュー変換の非網羅性 | 2 | 7 | 1 | 0.85 | 2.0 | **2.98** | なし（14 の前） |
 | 9 | [2026-12-26-14-refactor-layer1-shared-planner.md](2026-12-26-14-refactor-layer1-shared-planner.md) | Layer 1 本番/プレビュー計画の重複とページ書き換え方針の乖離 | 4 | 7 | 1 | 0.75 | 4.0 | **1.31** | 13 の後（`preview.rs` 共有） |
 | 10 | [2026-12-26-15-refactor-ppocr-store-pinned-spec.md](2026-12-26-15-refactor-ppocr-store-pinned-spec.md) | PP-OCRv6 モデルストアの並列実装と可用性判定の乖離 | 5 | 4 | 2 | 0.70 | 5.0 | **1.12** | なし |
@@ -61,11 +61,20 @@
 
 ## 実行順
 
-**06 → 07 → 08 → 09 → 10 → 11 → 12 → 13 → 14 → 15**
+**06（DONE） → 07（DONE） → 08（DONE） → 09（DONE） → 10（DONE） → 11 → 12（DONE） → 13 → 14 → 15**
 
-- Batch 1: 06 / 07 / 08 / 09 / 10 / 12
+- Batch 1（DONE）: 06 / 07 / 08 / 09 / 10 / 12
 - Batch 2: 11 / 13 / 15
 - Batch 3: 14
+
+## 実行結果
+
+- 06: DONE・アーカイブ済み。`pdf_obj::decode_stream_with_limit` と共有 `MAX_DECOMPRESSED_BYTES`（512MiB）を導入し、`pdf_text` 4箇所・`metadata` 1箇所・`redact` のローカル定数を統合。上限超過は Result 境界で `PdfStructure` エラー（上限値明記）、best-effort API は安全にスキップ。単体・統合テスト追加。
+- 07: DONE・アーカイブ済み。`validate_sidecar_targets` へ出力ポリシーを集約し、`validate_sidecar_output` / `stage` / `commit` が共通検証を使用。`scan.md` 入力衝突を含む全公開経路で `OutputSameAsInput` を保証。sidecar 19 passed・ocr_sidecar 3 passed。
+- 08: DONE・アーカイブ済み。DOM 非依存 `gui/dist/inspection_controller.js` を追加し、項目別世代・in-flight Promise 共有・デバウンス再検査の整合状態・未 await 呼び出しの拒否処理を実装。inspection_controller 7 passed・Node 全体 188 passed。
+- 09: DONE・アーカイブ済み。`GuiAiRequestOptions` 共有構造体、`build_suggestion_request` 共通化、`suggest_metadata` への `cleanOverrides` 追加と `ocr_ai_controller.js` からの送信、`format_gui_error` へのエラー統一、超解像進捗ハンドラ共通化を実施。pdfukei-gui 67 passed・ai_metadata/ocr_ai_controller 30 passed。
+- 10: DONE・アーカイブ済み。監査ログを提案結果確定後の best-effort に変更し、単一ファイルログへ 8MiB 上限・7日保持・最古削除・破損行の `.corrupt` 隔離を導入。openai_compat 28 passed。
+- 12: DONE・アーカイブ済み。`.github/workflows/ci.yml` にルート `permissions: contents: read` を追加し Code Scanning 3件に対応。stdlib のみの権限ガードテストを追加（Python 20 passed）。
 
 ## 積み残しセクション
 

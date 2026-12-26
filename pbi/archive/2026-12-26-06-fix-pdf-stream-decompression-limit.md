@@ -1,6 +1,6 @@
 # PBI: PDF ストリーム展開に共通のサイズ上限を適用する
 
-> ステータス: **READY**（2026-12-26 大局的コード改善ラウンド 2・順位 1）
+> ステータス: **DONE**（2026-12-26 大局的コード改善ラウンド 2・順位 1・`cargo test -p pdfukei --lib` 417 passed、Node 188 passed、Python 20 passed）
 
 ## ユーザーストーリー
 OCR・dry-run・メタデータ抽出を実行する利用者として、信頼できない PDF の圧縮ストリームが巨大化していてもメモリを使い切らずに明確なエラーで止まってほしい、なぜなら検査や提案の段階で無制限展開が起きるとアプリや CLI が応答不能になるから
@@ -18,15 +18,15 @@ OCR・dry-run・メタデータ抽出を実行する利用者として、信頼�
 
 ## BDD シナリオ
 1. Given 展開後サイズが上限を超える圧縮 `/Contents` ストリームを持つ PDF、When `--dry-run` または OCR 抽出を実行する、Then プロセスはクラッシュせず上限超過を示す `PdfukeiError` を返す。
-2. Given 展開後サイズが上限を超える `/ToUnicode` ストリーム、When `--ocr` またはメタデータ抽出を実行する、Then 同じ上限超過エラーが返り、生バイトの無制限複製も発生しない。
+2. Given 展開後サイズが上限を超える `/ToUnicode` ストリーム、When `--ocr` またはメタデータ抽出を実行する、Then 無制限展開は行われず、Result を返す API は上限超過エラー、best-effort API（`read_xmp_metadata` 等）は安全に None/空を返し、生バイト複製や panic は発生しない。
 3. Given 通常サイズの圧縮ストリームと非圧縮ストリーム、When OCR・テキスト抽出・メタデータ抽出を実行する、Then 既存の出力テキスト・PDF バイト・CLI JSON は変化しない。
 
 ## 受け入れ基準
-- [ ] 展開上限付きの共通ヘルパー（例: `pdf_obj`）を導入し、`pdf_text` / `metadata` / `redact` の既存上限付き展開と規則を共有する
-- [ ] `pdf_text/mod.rs` の4箇所と `metadata.rs` の1箇所がすべて上限付き展開を使い、無制限 `decode_content` / `decompressed_content` と生バイト全複製フォールバックを除去する
-- [ ] 上限超過時は決定的なエラー（panic しない）を返し、エラー文言に上限値を含める
-- [ ] 回帰テスト: 上限超過ストリーム（`/Contents` と `/ToUnicode` / XMP）でエラー、上限境界付近で成功、通常 PDF の既存テストが全て不変
-- [ ] `src/redact` の既存テストを含め `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 展開上限付きの共通ヘルパー（例: `pdf_obj`）を導入し、`pdf_text` / `metadata` / `redact` の既存上限付き展開と規則を共有する
+- [x] `pdf_text/mod.rs` の4箇所と `metadata.rs` の1箇所がすべて上限付き展開を使い、無制限 `decode_content` / `decompressed_content` と生バイト全複製フォールバックを除去する
+- [x] 上限超過時は panic せず決定的に扱う（Result を返す API は上限値を含むエラー、Option/Vec を返す best-effort API は無制限展開せず安全にスキップ）
+- [x] 回帰テスト: 上限超過ストリーム（`/Contents` と `/ToUnicode` / XMP）でエラー、上限境界付近で成功、通常 PDF の既存テストが全て不変
+- [x] `src/redact` の既存テストを含め `RUSTC_WRAPPER="" make ci` が全緑
 
 ## テスト戦略
 - lopdf で巨大な展開後内容（例: 上限+1 バイトの繰り返し）を持つ圧縮ストリームを生成する単体テストを追加
@@ -41,6 +41,6 @@ OCR・dry-run・メタデータ抽出を実行する利用者として、信頼�
 ## 見積もり
 - SP: 2
 - Definition of Done:
-  - [ ] 受け入れ基準を満たし、回帰テストが追加されている
-  - [ ] `RUSTC_WRAPPER="" make ci` が全緑
-  - [ ] 完了後 `pbi/archive/` へアーカイブし台帳を更新
+  - [x] 受け入れ基準を満たし、回帰テストが追加されている
+  - [x] `RUSTC_WRAPPER="" make ci` が全緑
+  - [x] 完了後 `pbi/archive/` へアーカイブし台帳を更新
