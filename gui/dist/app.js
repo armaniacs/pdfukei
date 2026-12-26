@@ -1917,6 +1917,30 @@ async function runBatchSplit() {
   await batchController.runBatchSplit();
 }
 
+async function openPdfDialog() {
+  if (!dialog) return;
+  const selected = await dialog.open({
+    multiple: true,
+    filters: [{ name: "PDF", extensions: ["pdf"] }],
+  });
+  if (!selected) return;
+  const paths = Array.isArray(selected) ? selected : [selected];
+  await addFiles(paths);
+}
+
+async function chooseOutputDir() {
+  if (!dialog) return;
+  const selected = await dialog.open({
+    directory: true,
+    multiple: false,
+  });
+  if (typeof selected === "string" && selected.length > 0) {
+    state.outputDir = selected;
+    applyOutputDirToDom();
+    persistSettings();
+  }
+}
+
 function wireEvents() {
   if (el.brandLink) {
     el.brandLink.addEventListener("click", async (e) => {

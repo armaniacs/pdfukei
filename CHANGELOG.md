@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - GUI の投機実行デバウンスを設定変更から約 10 秒に変更し、ローカルにモデルがある場合の超解像も投機実行の対象にした（外部通信・未取得モデルのダウンロードは従来どおり投機実行しない）
 - ピン留めモデルストア解決（orono-tiny／doc-restoration）、Layer 2 清書のページ処理、超解像バックエンド解決境界、detector の白紙・見開き判定、GUI バックエンドのオプション変換を内部モジュールへ整理・共通化した（CLI 引数・JSON・設定互換・出力形式・エラー文言・進捗は不変）
 
+### Fixed
+- GUI のファイル選択・出力先選択ダイアログ関数（`openPdfDialog` / `chooseOutputDir`）がリファクタリング時に欠落し、ドロップ領域クリック・出力先「変更」が動作しなくなっていた問題を復元し、`gui/tests/sidebar_ux.test.mjs` に回帰テストを追加した
+
 ## [0.9.10] - 2026-12-21
 
 ### Fixed

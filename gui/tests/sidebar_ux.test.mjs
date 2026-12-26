@@ -163,3 +163,16 @@ test("styles.css defines styles for brand-link and advanced-options", () => {
   assert.match(css, /\.advanced-options \{/);
   assert.match(css, /\.advanced-options-summary \{/);
 });
+
+test("app.js defines openPdfDialog and chooseOutputDir wired to dialog.open", () => {
+  assert.match(
+    appJs,
+    /async function openPdfDialog\(\)\s*\{[\s\S]*?dialog\.open\(\{[\s\S]*?extensions:\s*\["pdf"\][\s\S]*?await addFiles\(paths\);/
+  );
+  assert.match(
+    appJs,
+    /async function chooseOutputDir\(\)\s*\{[\s\S]*?dialog\.open\(\{[\s\S]*?directory:\s*true[\s\S]*?applyOutputDirToDom\(\);[\s\S]*?persistSettings\(\);/
+  );
+  assert.match(appJs, /el\.dropzone\.addEventListener\("click",\s*\(\)\s*=>\s*openPdfDialog\(\)\);/);
+  assert.match(appJs, /el\.btnChooseOutput\.addEventListener\("click",\s*\(\)\s*=>\s*chooseOutputDir\(\)\);/);
+});
