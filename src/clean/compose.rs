@@ -98,32 +98,53 @@ struct PlannedPage {
     content_box: NormalizedRect,
 }
 
-/// Apply lossless Layer 1 geometry composition (deskew + border clip + margin unification)
-/// across all output pages in `doc`, updating `output_layout` to unified upright `Rotation::Deg0`.
-pub(crate) fn apply_layer1_clean(
-    doc: &mut Document,
-    output_layout: &mut [OutputPageLayout],
+struct Layer1Plan {
+    plans: Vec<PlannedPage>,
+    warnings: Vec<String>,
+    need_render_indices: Vec<usize>,
+    unified_canvas: (f64, f64),
+}
+
+fn check_layer1_page_counts(
+    doc_pages: usize,
+    layout_pages: usize,
+    single_kept_flags: usize,
+) -> Result<()> {
+    if doc_pages != layout_pages {
+        return Err(PdfukeiError::PdfStructure(format!(
+            "Layer 1 page count mismatch (doc={}, layout={})",
+            doc_pages, layout_pages
+        )));
+    }
+    if single_kept_flags != layout_pages {
+        return Err(PdfukeiError::PdfStructure(format!(
+            "Layer 1 single-page flag count mismatch (flags={}, layout={})",
+            single_kept_flags, layout_pages
+        )));
+    }
+    Ok(())
+}
+
+/// Shared Layer 1 page planner used by production and preview paths.
+///
+/// Validates page counts, builds one [`PlannedPage`] per output page, applies
+/// `decide_page_for_doc` skip decisions and warnings, selects pages that need
+/// 150 DPI analysis, and computes the unified canvas. Callers decide which
+/// indices actually get analyzed/composed (production: all; preview: subset).
+fn plan_layer1_pages(
+    doc: &Document,
+    ordered_page_ids: &[ObjectId],
+    output_layout: &[OutputPageLayout],
     clean: &CleanOptions,
     single_kept: &[bool],
     resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
     cancel: Option<&AtomicBool>,
-) -> Result<CleanReport> {
-    check_compose_cancel(cancel)?;
-    let ordered_page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
-    if ordered_page_ids.len() != output_layout.len() {
-        return Err(PdfukeiError::PdfStructure(format!(
-            "Layer 1 page count mismatch (doc={}, layout={})",
-            ordered_page_ids.len(),
-            output_layout.len()
-        )));
-    }
-    if single_kept.len() != output_layout.len() {
-        return Err(PdfukeiError::PdfStructure(format!(
-            "Layer 1 single-page flag count mismatch (flags={}, layout={})",
-            single_kept.len(),
-            output_layout.len()
-        )));
-    }
+) -> Result<Layer1Plan> {
+    check_layer1_page_counts(
+        ordered_page_ids.len(),
+        output_layout.len(),
+        single_kept.len(),
+    )?;
 
     let full_box = NormalizedRect {
         x0: 0.0,
@@ -184,11 +205,45 @@ pub(crate) fn apply_layer1_clean(
         });
     }
 
+    let unified_canvas = unified_target_size(&plans, clean.margin_mode);
+    Ok(Layer1Plan {
+        plans,
+        warnings,
+        need_render_indices,
+        unified_canvas,
+    })
+}
+
+/// Apply lossless Layer 1 geometry composition (deskew + border clip + margin unification)
+/// across all output pages in `doc`, updating `output_layout` to unified upright `Rotation::Deg0`.
+pub(crate) fn apply_layer1_clean(
+    doc: &mut Document,
+    output_layout: &mut [OutputPageLayout],
+    clean: &CleanOptions,
+    single_kept: &[bool],
+    resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
+    cancel: Option<&AtomicBool>,
+) -> Result<CleanReport> {
+    check_compose_cancel(cancel)?;
+    let ordered_page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
+    let Layer1Plan {
+        mut plans,
+        warnings,
+        need_render_indices,
+        unified_canvas,
+    } = plan_layer1_pages(
+        doc,
+        &ordered_page_ids,
+        output_layout,
+        clean,
+        single_kept,
+        resolved_dewarp,
+        cancel,
+    )?;
+
     if !need_render_indices.is_empty() {
         analyze_pages_150dpi(doc, &need_render_indices, &mut plans, clean, cancel)?;
     }
-
-    let unified_canvas = unified_target_size(&plans, clean.margin_mode);
 
     let mut dto_pages = Vec::with_capacity(plans.len());
     for (idx, plan) in plans.iter().enumerate() {
@@ -321,6 +376,12 @@ fn compose_planned_page(
 
 /// Apply Layer 1 geometry composition to selected output pages in one analysis
 /// pass without rewriting the other pages in the document.
+///
+/// Uses the same [`plan_layer1_pages`] planner as production so skip decisions,
+/// validation, 150 DPI selection, and unified canvas sizing cannot drift. Only
+/// the requested indices are analyzed/composed. Skip reasons are returned for
+/// the caller; warnings are planned but not exposed by the preview return value
+/// (previously preview produced neither warnings nor a clean DTO).
 pub(crate) fn apply_layer1_preview_pages(
     doc: &mut Document,
     output_layout: &mut [OutputPageLayout],
@@ -330,13 +391,11 @@ pub(crate) fn apply_layer1_preview_pages(
     resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
 ) -> Result<Vec<Option<CleanSkipReason>>> {
     let ordered_page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
-    if ordered_page_ids.len() != output_layout.len() {
-        return Err(PdfukeiError::PdfStructure(format!(
-            "Layer 1 page count mismatch (doc={}, layout={})",
-            ordered_page_ids.len(),
-            output_layout.len()
-        )));
-    }
+    check_layer1_page_counts(
+        ordered_page_ids.len(),
+        output_layout.len(),
+        single_kept.len(),
+    )?;
     if indices.is_empty() {
         return Ok(Vec::new());
     }
@@ -348,64 +407,48 @@ pub(crate) fn apply_layer1_preview_pages(
             });
         }
     }
-    let full_box = NormalizedRect {
-        x0: 0.0,
-        y0: 0.0,
-        x1: 1.0,
-        y1: 1.0,
-    };
+
+    let Layer1Plan {
+        mut plans,
+        warnings: _,
+        need_render_indices,
+        unified_canvas,
+    } = plan_layer1_pages(
+        doc,
+        &ordered_page_ids,
+        output_layout,
+        clean,
+        single_kept,
+        resolved_dewarp,
+        None,
+    )?;
+
     let mut results = vec![None; indices.len()];
-    let mut plans: Vec<PlannedPage> = output_layout
-        .iter()
-        .zip(ordered_page_ids.iter())
-        .enumerate()
-        .map(|(i, (layout, &page_id))| {
-            let (w_disp, h_disp) = layout.crop_box.display_size(layout.rotation);
-            PlannedPage {
-                page_id,
-                output_page_number: layout.output_page_number,
-                single_kept: single_kept.get(i).copied().unwrap_or(false),
-                orig_crop: layout.crop_box,
-                orig_rot: layout.rotation,
-                w_disp,
-                h_disp,
-                skipped: None,
-                skew_deg: 0.0,
-                content_box: full_box,
-            }
-        })
-        .collect();
     let mut active_indices = Vec::new();
-    let mut need_render_indices = Vec::new();
+    let mut preview_render_indices = Vec::new();
     for (pos, &idx) in indices.iter().enumerate() {
-        let page_id = ordered_page_ids[idx];
-        let out_num = output_layout[idx].output_page_number;
-        let ov = clean.page_overrides.get(&out_num);
-        let manual_box = ov.and_then(|o| o.content_box);
-        if let Some(reason) = decide_page_for_doc(doc, page_id, clean, out_num)?.skip {
+        let plan = &plans[idx];
+        if let Some(reason) = plan.skipped {
             results[pos] = Some(reason);
             continue;
         }
         if resolved_dewarp
-            .get(&out_num)
+            .get(&plan.output_page_number)
             .is_some_and(|d| d.status == DewarpStatus::Applied)
         {
             continue;
         }
-        plans[idx].content_box = manual_box.unwrap_or(full_box);
-        if clean.deskew || (clean.crop_border && manual_box.is_none()) {
-            need_render_indices.push(idx);
+        if need_render_indices.contains(&idx) {
+            preview_render_indices.push(idx);
         }
         active_indices.push(idx);
     }
     if active_indices.is_empty() {
         return Ok(results);
     }
-    if !need_render_indices.is_empty() {
-        analyze_pages_150dpi(doc, &need_render_indices, &mut plans, clean, None)?;
+    if !preview_render_indices.is_empty() {
+        analyze_pages_150dpi(doc, &preview_render_indices, &mut plans, clean, None)?;
     }
-    let unified_canvas =
-        unified_target_size_for_layout(doc, output_layout, &ordered_page_ids, single_kept, clean)?;
     for idx in active_indices {
         compose_planned_page(
             doc,
@@ -606,6 +649,59 @@ fn decode_stream_with_limit(stream: &Stream, max_bytes: usize) -> Result<Vec<u8>
     }
 }
 
+/// Explicit `/Group` handling when a page dictionary is rewritten.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PageGroupPolicy {
+    /// Layer 1 moves `/Group` to the replacement Form XObject, so remove it
+    /// from the page to avoid applying transparency twice.
+    RemoveFromPage,
+    /// Layer 2 replaces the page content with an image and leaves `/Group`
+    /// on the page dictionary untouched.
+    PreserveOnPage,
+}
+
+/// Apply the shared page-dictionary reset used by both Layer 1 Form wrapping
+/// and Layer 2 image replacement. Keeps insertion/removal order identical to
+/// the previous per-path implementations so serialized PDF bytes stay stable.
+pub(crate) fn rewrite_page_dict_for_replacement(
+    page: &mut Dictionary,
+    contents_id: ObjectId,
+    resources: Dictionary,
+    page_w: f64,
+    page_h: f64,
+    group_policy: PageGroupPolicy,
+) {
+    let out_box = vec![
+        Object::Real(0.0),
+        Object::Real(0.0),
+        Object::Real(page_w),
+        Object::Real(page_h),
+    ];
+    page.set("Contents", Object::Reference(contents_id));
+    page.set("Resources", resources);
+    page.set("MediaBox", Object::Array(out_box.clone()));
+    page.set("CropBox", Object::Array(out_box));
+    page.set("Rotate", Object::Integer(0));
+    match group_policy {
+        PageGroupPolicy::RemoveFromPage => {
+            page.remove(b"Group");
+        }
+        PageGroupPolicy::PreserveOnPage => {}
+    }
+    page.remove(b"Thumb");
+    page.remove(b"TrimBox");
+    page.remove(b"BleedBox");
+    page.remove(b"ArtBox");
+}
+
+fn compress_stream(stream: &mut Stream, label: &str) -> Result<()> {
+    compress_stream_with(|| stream.compress(), label)
+}
+
+fn compress_stream_with(compress: impl FnOnce() -> lopdf::Result<()>, label: &str) -> Result<()> {
+    compress().map_err(|e| PdfukeiError::PdfStructure(format!("Failed to compress {label}: {e}")))
+}
+
 fn rewrite_page_with_form_xobject(
     doc: &mut Document,
     page_id: ObjectId,
@@ -650,7 +746,7 @@ fn rewrite_page_with_form_xobject(
         form_dict.set("Group", group.clone());
     }
     let mut form_stream = Stream::new(form_dict, combined_content);
-    let _ = form_stream.compress();
+    compress_stream(&mut form_stream, "Layer 1 Form XObject stream")?;
     let form_id = doc.add_object(form_stream);
 
     let wrapper_ops = format!(
@@ -667,35 +763,24 @@ fn rewrite_page_with_form_xobject(
         fmt_pdf_num(m_total[5]),
     );
     let mut wrapper_stream = Stream::new(Dictionary::new(), wrapper_ops.into_bytes());
-    let _ = wrapper_stream.compress();
+    compress_stream(&mut wrapper_stream, "Layer 1 wrapper stream")?;
     let wrapper_id = doc.add_object(wrapper_stream);
 
-    let out_box = vec![
-        Object::Real(0.0),
-        Object::Real(0.0),
-        Object::Real(out_w),
-        Object::Real(out_h),
-    ];
     let page_mut = doc.get_dictionary_mut(page_id).map_err(|_| {
         PdfukeiError::PdfStructure(format!("Missing dictionary for page {page_id:?}"))
     })?;
-    page_mut.set("Contents", Object::Reference(wrapper_id));
-    page_mut.set(
-        "Resources",
+    rewrite_page_dict_for_replacement(
+        page_mut,
+        wrapper_id,
         dictionary! {
             "XObject" => dictionary! {
                 "P0" => Object::Reference(form_id),
             },
         },
+        out_w,
+        out_h,
+        PageGroupPolicy::RemoveFromPage,
     );
-    page_mut.set("MediaBox", Object::Array(out_box.clone()));
-    page_mut.set("CropBox", Object::Array(out_box));
-    page_mut.set("Rotate", Object::Integer(0));
-    page_mut.remove(b"Group");
-    page_mut.remove(b"Thumb");
-    page_mut.remove(b"TrimBox");
-    page_mut.remove(b"BleedBox");
-    page_mut.remove(b"ArtBox");
 
     Ok(())
 }
@@ -801,5 +886,312 @@ mod tests {
         );
         // Normal pages keep the 150 DPI base scale.
         assert_eq!(analysis_render_scale(842.0, base), base);
+    }
+
+    fn fnv1a64(bytes: &[u8]) -> u64 {
+        const OFFSET: u64 = 0xcbf29ce484222325;
+        const PRIME: u64 = 0x100000001b3;
+        let mut hash = OFFSET;
+        for b in bytes {
+            hash ^= u64::from(*b);
+            hash = hash.wrapping_mul(PRIME);
+        }
+        hash
+    }
+
+    fn build_layer1_pin_doc() -> Document {
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let metadata_id = doc.add_object(Stream::new(dictionary! {}, b"meta".to_vec()));
+        let section = b"q 0.85 g 0 0 300 400 re f Q\nq 0 0 0 rg 30 80 240 240 re f Q\n".to_vec();
+        let mut kids = Vec::new();
+        for index in 0..3 {
+            let content_id = doc.add_object(Stream::new(dictionary! {}, section.clone()));
+            let mut page = dictionary! {
+                "Type" => "Page",
+                "Parent" => pages_id,
+                "MediaBox" => vec![0.into(), 0.into(), 300.into(), 400.into()],
+                "Contents" => content_id,
+                "Resources" => dictionary! {},
+            };
+            if index == 0 {
+                page.set(
+                    "Group",
+                    dictionary! {
+                        "Type" => "Group",
+                        "S" => "Transparency",
+                        "CS" => "DeviceRGB",
+                    },
+                );
+                page.set("Thumb", dictionary! { "Thumb" => 1i64 });
+                page.set("TrimBox", vec![0.into(), 0.into(), 300.into(), 400.into()]);
+                page.set("BleedBox", vec![0.into(), 0.into(), 300.into(), 400.into()]);
+                page.set("ArtBox", vec![0.into(), 0.into(), 300.into(), 400.into()]);
+                page.set("Trans", dictionary! { "D" => "1" });
+                page.set("Metadata", Object::Reference(metadata_id));
+            } else if index == 1 {
+                let annot_id = doc.add_object(dictionary! { "Subtype" => "Text" });
+                page.set("Annots", vec![Object::Reference(annot_id)]);
+            } else if index == 2 {
+                page.set("UserUnit", Object::Real(2.0));
+            }
+            let page_id = doc.add_object(page);
+            kids.push(Object::Reference(page_id));
+        }
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => kids,
+                "Count" => 3,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", catalog_id);
+        doc
+    }
+
+    fn pin_layout() -> Vec<OutputPageLayout> {
+        (0..3)
+            .map(|index| OutputPageLayout {
+                output_page_number: index + 1,
+                source_input_page: index + 1,
+                crop_box: PdfRect::new(0.0, 0.0, 300.0, 400.0),
+                rotation: Rotation::Deg0,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn layer1_representative_production_and_preview_output_is_pinned() {
+        let clean = CleanOptions {
+            unify_margins: true,
+            margin_mode: MarginMode::KeepSize,
+            ..Default::default()
+        };
+        let single_kept = [true, false, false];
+        let resolved_dewarp = BTreeMap::new();
+
+        let mut prod_doc = build_layer1_pin_doc();
+        let mut prod_layout = pin_layout();
+        let report = apply_layer1_clean(
+            &mut prod_doc,
+            &mut prod_layout,
+            &clean,
+            &single_kept,
+            &resolved_dewarp,
+            None,
+        )
+        .unwrap();
+        let mut prod_bytes = Vec::new();
+        prod_doc.save_to(&mut prod_bytes).unwrap();
+
+        let mut prev_doc = build_layer1_pin_doc();
+        let mut prev_layout = pin_layout();
+        let reasons = apply_layer1_preview_pages(
+            &mut prev_doc,
+            &mut prev_layout,
+            &[0, 1, 2],
+            &single_kept,
+            &clean,
+            &resolved_dewarp,
+        )
+        .unwrap();
+        let mut prev_bytes = Vec::new();
+        prev_doc.save_to(&mut prev_bytes).unwrap();
+
+        assert_eq!(
+            prod_bytes, prev_bytes,
+            "production and preview bytes diverge"
+        );
+        assert_eq!(
+            fnv1a64(&prod_bytes),
+            3467843399005574093,
+            "layer1 golden output hash"
+        );
+        assert_eq!(
+            reasons,
+            vec![
+                None,
+                Some(CleanSkipReason::Annotations),
+                Some(CleanSkipReason::UserUnit),
+            ]
+        );
+        assert_eq!(
+            report
+                .summary
+                .pages
+                .iter()
+                .map(|p| p.skipped_reason)
+                .collect::<Vec<_>>(),
+            vec![
+                None,
+                Some(CleanSkipReason::Annotations),
+                Some(CleanSkipReason::UserUnit),
+            ]
+        );
+        assert_eq!(
+            report.warnings,
+            vec![
+                "Warning: output page 2 (from input page 2) contains /Annots; skipped clean composition",
+                "Warning: output page 3 (from input page 3) has non-default /UserUnit; skipped clean composition",
+            ]
+        );
+        for (prod, prev) in prod_layout.iter().zip(prev_layout.iter()) {
+            assert_eq!(prod.output_page_number, prev.output_page_number);
+            assert_eq!(prod.source_input_page, prev.source_input_page);
+            assert_eq!(prod.crop_box, prev.crop_box);
+            assert_eq!(prod.rotation, prev.rotation);
+        }
+        let json = report.summary.to_json();
+        assert_eq!(json["layer1_enabled"], true);
+        assert_eq!(json["layer2_enabled"], false);
+        assert_eq!(json["pages"][0]["skipped_reason"], serde_json::Value::Null);
+        assert_eq!(json["pages"][1]["skipped_reason"], "annotations");
+        assert_eq!(json["pages"][2]["skipped_reason"], "user_unit");
+
+        let page_ids: Vec<_> = prod_doc.get_pages().into_values().collect();
+        let page0 = prod_doc.get_dictionary(page_ids[0]).unwrap();
+        assert!(!page0.has(b"Group"), "Layer 1 removes page /Group");
+        assert!(!page0.has(b"Thumb"));
+        assert!(!page0.has(b"TrimBox"));
+        assert!(!page0.has(b"BleedBox"));
+        assert!(!page0.has(b"ArtBox"));
+        assert!(page0.has(b"Trans"), "/Trans must stay on the page");
+        assert!(page0.has(b"Metadata"), "/Metadata must stay on the page");
+        assert_eq!(page0.get(b"Rotate").unwrap().as_i64().unwrap(), 0);
+        let resources = page0.get(b"Resources").unwrap().as_dict().unwrap();
+        let form_id = resources
+            .get(b"XObject")
+            .unwrap()
+            .as_dict()
+            .unwrap()
+            .get(b"P0")
+            .unwrap()
+            .as_reference()
+            .unwrap();
+        let form = prod_doc.get_object(form_id).unwrap().as_stream().unwrap();
+        assert!(form.dict.has(b"Group"), "/Group moves to the Form XObject");
+    }
+
+    #[test]
+    fn single_kept_mismatch_returns_same_pdf_structure_error_for_production_and_preview() {
+        let clean = CleanOptions {
+            unify_margins: true,
+            ..Default::default()
+        };
+        let resolved_dewarp = BTreeMap::new();
+        let short_flags = [true, false];
+
+        let mut prod_doc = build_layer1_pin_doc();
+        let mut prod_layout = pin_layout();
+        let prod_err = apply_layer1_clean(
+            &mut prod_doc,
+            &mut prod_layout,
+            &clean,
+            &short_flags,
+            &resolved_dewarp,
+            None,
+        )
+        .unwrap_err();
+
+        let mut prev_doc = build_layer1_pin_doc();
+        let mut prev_layout = pin_layout();
+        let prev_err = apply_layer1_preview_pages(
+            &mut prev_doc,
+            &mut prev_layout,
+            &[0],
+            &short_flags,
+            &clean,
+            &resolved_dewarp,
+        )
+        .unwrap_err();
+
+        assert!(matches!(prod_err, PdfukeiError::PdfStructure(_)));
+        assert!(matches!(prev_err, PdfukeiError::PdfStructure(_)));
+        assert_eq!(
+            prod_err.to_string(),
+            "Layer 1 single-page flag count mismatch (flags=2, layout=3)"
+        );
+        assert_eq!(prod_err.to_string(), prev_err.to_string());
+
+        // Empty preview indices still validate the shared page-planning inputs.
+        let empty_err = apply_layer1_preview_pages(
+            &mut prev_doc,
+            &mut prev_layout,
+            &[],
+            &short_flags,
+            &clean,
+            &resolved_dewarp,
+        )
+        .unwrap_err();
+        assert_eq!(prod_err.to_string(), empty_err.to_string());
+    }
+
+    #[test]
+    fn page_dictionary_reset_applies_common_fields_and_explicit_group_policy() {
+        let base_page = || {
+            dictionary! {
+                "Type" => "Page",
+                "Group" => dictionary! { "S" => "Transparency" },
+                "Thumb" => 1i64,
+                "TrimBox" => vec![0.into(), 0.into(), 1.into(), 1.into()],
+                "BleedBox" => vec![0.into(), 0.into(), 1.into(), 1.into()],
+                "ArtBox" => vec![0.into(), 0.into(), 1.into(), 1.into()],
+                "Trans" => dictionary! { "D" => 1i64 },
+                "Metadata" => 2i64,
+            }
+        };
+        let resources = || dictionary! { "XObject" => dictionary! {} };
+
+        let mut preserve = base_page();
+        rewrite_page_dict_for_replacement(
+            &mut preserve,
+            (11, 0),
+            resources(),
+            100.0,
+            200.0,
+            PageGroupPolicy::PreserveOnPage,
+        );
+        assert!(preserve.has(b"Group"), "Layer 2 policy preserves /Group");
+        assert_preserve_common_rewrite(&preserve);
+
+        let mut remove = base_page();
+        rewrite_page_dict_for_replacement(
+            &mut remove,
+            (12, 0),
+            resources(),
+            100.0,
+            200.0,
+            PageGroupPolicy::RemoveFromPage,
+        );
+        assert!(!remove.has(b"Group"), "Layer 1 policy removes /Group");
+        assert_preserve_common_rewrite(&remove);
+    }
+
+    fn assert_preserve_common_rewrite(page: &Dictionary) {
+        assert!(page.has(b"Contents"));
+        assert!(page.has(b"Resources"));
+        assert!(page.has(b"MediaBox"));
+        assert!(page.has(b"CropBox"));
+        assert_eq!(page.get(b"Rotate").unwrap().as_i64().unwrap(), 0);
+        assert!(!page.has(b"Thumb"));
+        assert!(!page.has(b"TrimBox"));
+        assert!(!page.has(b"BleedBox"));
+        assert!(!page.has(b"ArtBox"));
+        assert!(page.has(b"Trans"));
+        assert!(page.has(b"Metadata"));
+    }
+
+    #[test]
+    fn compress_stream_failure_is_propagated_not_discarded() {
+        let err = compress_stream_with(
+            || Err(lopdf::Error::InvalidStream("injected failure".to_string())),
+            "Layer 1 Form XObject stream",
+        )
+        .unwrap_err();
+        assert!(matches!(err, PdfukeiError::PdfStructure(_)));
+        assert!(err.to_string().contains("Layer 1 Form XObject stream"));
+        assert!(err.to_string().contains("injected failure"));
     }
 }

@@ -742,6 +742,9 @@ pub(crate) fn render_cleaned_pages_preview_png_bytes_with_backend_and_progress(
         None,
     )?;
     if options.clean.is_layer1_enabled() {
+        // Layer 1 skip reasons affect the in-memory document (skipped pages keep
+        // original content) and are intentionally not surfaced in the preview
+        // DTO/PNG contract; visible preview output stays as before.
         let _ = crate::clean::compose::apply_layer1_preview_pages(
             &mut doc,
             &mut layout,
@@ -2250,5 +2253,75 @@ mod tests {
         assert_eq!(before.clean, expected_clean);
         assert!(before.redact_hidden);
         assert_eq!(options.clean, source_before.clean);
+    }
+
+    fn fnv1a64(bytes: &[u8]) -> u64 {
+        const OFFSET: u64 = 0xcbf29ce484222325;
+        const PRIME: u64 = 0x100000001b3;
+        let mut hash = OFFSET;
+        for b in bytes {
+            hash ^= u64::from(*b);
+            hash = hash.wrapping_mul(PRIME);
+        }
+        hash
+    }
+
+    #[test]
+    fn cleaned_preview_representative_png_bytes_are_pinned() {
+        let pdf = build_tone_spread_pdf();
+        let mut opts = SplitOptions {
+            no_visual: true,
+            ..SplitOptions::default()
+        };
+        opts.page_overrides
+            .insert(1, crate::detector::PageOverride::ForceSplit);
+        opts.clean.deskew = true;
+        opts.clean.crop_border = true;
+        opts.clean.unify_margins = true;
+        opts.clean.dpi = 72.0;
+
+        let rendered = render_cleaned_pages_preview_png_bytes(pdf, &[1, 2], &opts, 320.0).unwrap();
+        assert_eq!(rendered.len(), 2);
+        assert_eq!(
+            fnv1a64(&rendered[0].png_bytes),
+            16409966798903327829,
+            "cleaned preview page 1 PNG bytes changed"
+        );
+        assert_eq!(
+            fnv1a64(&rendered[1].png_bytes),
+            6624074972784347566,
+            "cleaned preview page 2 PNG bytes changed"
+        );
+    }
+
+    #[test]
+    fn preview_layer1_planner_receives_single_kept_flags_matching_layout() {
+        let pdf = build_tone_spread_pdf();
+        let mut opts = SplitOptions {
+            no_visual: true,
+            ..SplitOptions::default()
+        };
+        opts.page_overrides
+            .insert(1, crate::detector::PageOverride::ForceSplit);
+        opts.clean.deskew = true;
+        let base = pre_layer_split_options(&opts);
+        let (mut doc, report) = crate::splitter::split_pdf_bytes(pdf, &base).unwrap();
+        let flags = crate::splitter::single_kept_flags_for_layout(
+            &report.output_layout,
+            &report.detections,
+        );
+        assert_eq!(flags.len(), report.output_layout.len());
+        assert_eq!(report.output_layout.len(), 2);
+        let mut layout = report.output_layout;
+        let reasons = crate::clean::compose::apply_layer1_preview_pages(
+            &mut doc,
+            &mut layout,
+            &[0, 1],
+            &flags,
+            &opts.clean,
+            &std::collections::BTreeMap::new(),
+        )
+        .unwrap();
+        assert_eq!(reasons, vec![None, None]);
     }
 }
