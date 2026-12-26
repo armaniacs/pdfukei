@@ -19,7 +19,10 @@ const distDir = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
 const appJs = readFileSync(join(distDir, "app.js"), "utf8");
 const dewarpOverlayJs = readFileSync(join(distDir, "dewarp_overlay.js"), "utf8");
 const tauriSrcDir = join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri", "src");
-const backendRs = readFileSync(join(tauriSrcDir, "main.rs"), "utf8");
+const backendRs = [
+  readFileSync(join(tauriSrcDir, "main.rs"), "utf8"),
+  readFileSync(join(tauriSrcDir, "tests.rs"), "utf8"),
+].join("\n");
 const previewRs = readFileSync(join(tauriSrcDir, "preview.rs"), "utf8");
 const batchRs = readFileSync(join(tauriSrcDir, "batch.rs"), "utf8");
 

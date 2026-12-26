@@ -12,7 +12,7 @@ const html = readFileSync(join(distDir, "index.html"), "utf8");
 const appJs = readFileSync(join(distDir, "app.js"), "utf8");
 const batchJs = readFileSync(join(distDir, "batch_controller.js"), "utf8");
 const settingsJs = readFileSync(join(distDir, "settings.js"), "utf8");
-const backendRs = readFileSync(join(tauriDir, "main.rs"), "utf8");
+const backendRs = readFileSync(join(tauriDir, "dto.rs"), "utf8");
 
 test("redact-hidden checkbox exists with warning and is off by default", () => {
   assert.match(html, /id="opt-redact-hidden"/);
@@ -35,6 +35,6 @@ test("app.js binds redact-hidden and persists it with split options", () => {
 });
 
 test("Tauri backend accepts redact_hidden and forwards it to core options", () => {
-  assert.match(backendRs, /#\[serde\(default\)\]\s+redact_hidden: bool,/);
+  assert.match(backendRs, /#\[serde\(default\)\]\s+(?:pub\(crate\)\s+)?redact_hidden: bool,/);
   assert.match(backendRs, /self\.redact_hidden,/);
 });

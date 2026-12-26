@@ -19,7 +19,7 @@ const html = readFileSync(join(distDir, "index.html"), "utf8");
 const appJs = readFileSync(join(distDir, "app.js"), "utf8");
 const aiControllerJs = readFileSync(join(distDir, "ocr_ai_controller.js"), "utf8");
 const batchRs = readFileSync(join(tauriDir, "batch.rs"), "utf8");
-const backendRs = readFileSync(join(tauriDir, "main.rs"), "utf8");
+const backendRs = readFileSync(join(tauriDir, "dto.rs"), "utf8");
 
 test("OCR sidecar checkbox exists with Japanese label and defaults off", () => {
   assert.match(html, /id="opt-ocr-sidecar"/);
