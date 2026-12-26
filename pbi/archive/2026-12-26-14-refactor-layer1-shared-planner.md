@@ -1,6 +1,6 @@
 # PBI: Layer 1 本番/プレビュー計画を共通化しページ書き換え方針を統一する
 
-> ステータス: **READY**（2026-12-26 大局的コード改善ラウンド 2・順位 9）
+> ステータス: **DONE**（2026-12-26 大局的コード改善ラウンド 2・順位 9・clean 141 / preview 23 / parity・guard green）
 
 ## ユーザーストーリー
 Layer 1 清書の保守担当・GUI 利用者として、本番出力とプレビューが同じ計画規則でページを扱い、ページ辞書の書き換えが経路ごとに黙って違う方針にならないでほしい、なぜなら現在は本番/プレビュー計画が複製されて既に挙動が分岐し、Layer 1 と Layer 2 でページ辞書のリセット方針も異なるから
@@ -22,12 +22,12 @@ Layer 1 清書の保守担当・GUI 利用者として、本番出力とプレ�
 3. Given Layer 2 画像置換と Layer 1 Form ラップ、When 各書き換えを実行する、Then 共通フィールドのリセット方針は単一ヘルパー経由で適用され、`/Group` の意図的な差異は明示的なポリシー引数としてテストで固定される。
 
 ## 受け入れ基準
-- [ ] ページ計画（検証・`PlannedPage` 構築・skip 判定・150dpi 対象選択・統一キャンバス計算）を共通関数へ抽出し、本番/プレビューが同じ実装を使う
-- [ ] `single_kept` 件数不一致の扱いを両経路で統一（既存本番のエラーに合わせる）し、プレビューの skip 理由破棄については既存表示挙動を pin したうえで扱いを明確化する
-- [ ] ページ辞書の共通リセット（Contents/Resources/MediaBox/CropBox/Rotate/Thumb/TrimBox/BleedBox/ArtBox）を単一ヘルパー化し、`/Group` の扱いは経路別に明示的なポリシーとして残しテストで固定する
-- [ ] `compress()` 失敗を黙って破棄しない（エラー返却へ変更。正常時の出力バイトは不変）
-- [ ] 既存の出力 PDF バイト・CLI JSON・警告文字列・プレビュー結果が不変（意図した件数不一致エラー統一を除く）
-- [ ] 回帰テストを追加し、`RUSTC_WRAPPER="" make ci` が全緑
+- [x] ページ計画（検証・`PlannedPage` 構築・skip 判定・150dpi 対象選択・統一キャンバス計算）を共通関数へ抽出し、本番/プレビューが同じ実装を使う
+- [x] `single_kept` 件数不一致の扱いを両経路で統一（既存本番のエラーに合わせる）し、プレビューの skip 理由破棄については既存表示挙動を pin したうえで扱いを明確化する
+- [x] ページ辞書の共通リセット（Contents/Resources/MediaBox/CropBox/Rotate/Thumb/TrimBox/BleedBox/ArtBox）を単一ヘルパー化し、`/Group` の扱いは経路別に明示的なポリシーとして残しテストで固定する
+- [x] `compress()` 失敗を黙って破棄しない（エラー返却へ変更。正常時の出力バイトは不変）
+- [x] 既存の出力 PDF バイト・CLI JSON・警告文字列・プレビュー結果が不変（意図した件数不一致エラー統一を除く）
+- [x] 回帰テストを追加し、`RUSTC_WRAPPER="" make ci` が全緑
 
 ## テスト戦略
 - `tests/integration/clean_geometry_parity.rs`、`tests/guards/load_analyze_parity.rs`、`tests/integration/clean_layer1_attributes.rs` 等の既存パリティを拡張
@@ -42,6 +42,6 @@ Layer 1 清書の保守担当・GUI 利用者として、本番出力とプレ�
 ## 見積もり
 - SP: 4
 - Definition of Done:
-  - [ ] 受け入れ基準を満たし、テストが追加されている
-  - [ ] `RUSTC_WRAPPER="" make ci` が全緑
-  - [ ] 完了後 `pbi/archive/` へアーカイブし台帳を更新
+  - [x] 受け入れ基準を満たし、テストが追加されている
+  - [x] `RUSTC_WRAPPER="" make ci` が全緑
+  - [x] 完了後 `pbi/archive/` へアーカイブし台帳を更新

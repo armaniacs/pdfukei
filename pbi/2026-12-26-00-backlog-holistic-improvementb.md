@@ -54,18 +54,18 @@
 | 6 | [2026-12-26-11-refactor-gui-preview-request-pipeline.md](archive/2026-12-26-11-refactor-gui-preview-request-pipeline.md) | GUI プレビュー3モードの並列実装と失効判定欠落・キャッシュ無制限 | 4 | 8 | 2 | 0.80 | 4.0 | **3.20** | 08 の後（`app.js` 共有） |
 | 7 | [2026-12-26-12-fix-ci-workflow-permissions.md](archive/2026-12-26-12-fix-ci-workflow-permissions.md) | CI ワークフローの GITHUB_TOKEN 最小権限（Code Scanning #1/#2/#8） | 1 | 3 | 1 | 1.00 | 1.0 | **3.00** | なし |
 | 8 | [2026-12-26-13-refactor-clean-option-projection-ssot.md](archive/2026-12-26-13-refactor-clean-option-projection-ssot.md) | 清書オプション有効判定の重複とプレビュー変換の非網羅性 | 2 | 7 | 1 | 0.85 | 2.0 | **2.98** | なし（14 の前） |
-| 9 | [2026-12-26-14-refactor-layer1-shared-planner.md](2026-12-26-14-refactor-layer1-shared-planner.md) | Layer 1 本番/プレビュー計画の重複とページ書き換え方針の乖離 | 4 | 7 | 1 | 0.75 | 4.0 | **1.31** | 13 の後（`preview.rs` 共有） |
+| 9 | [2026-12-26-14-refactor-layer1-shared-planner.md](archive/2026-12-26-14-refactor-layer1-shared-planner.md) | Layer 1 本番/プレビュー計画の重複とページ書き換え方針の乖離 | 4 | 7 | 1 | 0.75 | 4.0 | **1.31** | 13 の後（`preview.rs` 共有） |
 | 10 | [2026-12-26-15-refactor-ppocr-store-pinned-spec.md](archive/2026-12-26-15-refactor-ppocr-store-pinned-spec.md) | PP-OCRv6 モデルストアの並列実装と可用性判定の乖離 | 5 | 4 | 2 | 0.70 | 5.0 | **1.12** | なし |
 
 純 RICE 順と実行順は一致。逸脱なし（ファイル共有順 08→11、13→14 も RICE 順と整合）。
 
 ## 実行順
 
-**06（DONE） → 07（DONE） → 08（DONE） → 09（DONE） → 10（DONE） → 11（DONE） → 12（DONE） → 13（DONE） → 14 → 15（DONE）**
+**06（DONE） → 07（DONE） → 08（DONE） → 09（DONE） → 10（DONE） → 11（DONE） → 12（DONE） → 13（DONE） → 14（DONE） → 15（DONE）**
 
 - Batch 1（DONE）: 06 / 07 / 08 / 09 / 10 / 12
 - Batch 2（DONE）: 11 / 13 / 15
-- Batch 3: 14
+- Batch 3（DONE）: 14
 
 ## 実行結果
 
@@ -78,6 +78,7 @@
 - 11: DONE・アーカイブ済み。Before/After/Compare の取得・キャッシュ・失効判定を `runPreviewRequest` / `isPreviewCurrent` の単一パイプラインへ統合し、After/Before 高解像度の await 後失効判定欠落とキャッシュ汚染を修正。LRU 容量上限付き `createBoundedPreviewCache`（entries/chars/bytes）を導入。Node 193 passed。
 - 13: DONE・アーカイブ済み。Layer 2 有効化判定を `layer2_document_features_enabled` と `PageCleanModeOverride` ヘルパーへ集約し、`effective_dewarp_mode` / `plan.rs` の `no_clean`/`Off` 優先順位を共通化。`pre_layer2_comparison_options` / `pre_layer_split_options` を `CleanOptions` 網羅的分解へ変更。clean 136・preview 19・parity/guard green。
 - 15: DONE・アーカイブ済み。`process_env_defaults` 共有化、ドメイン中立 `SharedStoreError` への変換一元化、`is_pp_ocr_model_available_locally` のレイアウト探索・マニフェスト/SHA-256 検証を解決処理と共通化。model_store 50・orono 14・super_res 10・guard 4 passed。
+- 14: DONE・アーカイブ済み。共有 `plan_layer1_pages` / `Layer1Plan` を抽出し本番/プレビュー計画と `single_kept` 検証を統一。`rewrite_page_dict_for_replacement` と明示的 `PageGroupPolicy` で共通フィールドリセットを統一し、`Stream::compress()` 失敗をエラー伝播。正常時の出力 PDF バイトとプレビュー PNG バイトは不変。clean 141・preview 23・parity/guard green。
 
 ## 積み残しセクション
 
