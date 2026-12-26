@@ -18,7 +18,7 @@ import { createCleanState, toCleanBackendPayload } from "../dist/clean_controls.
 const distDir = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
 const tauriDir = join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri", "src");
 const appJs = readFileSync(join(distDir, "app.js"), "utf8");
-const backendRs = readFileSync(join(tauriDir, "main.rs"), "utf8");
+const backendRs = readFileSync(join(tauriDir, "dto.rs"), "utf8");
 
 function snakeToCamel(name) {
   return name.replace(/_([a-z0-9])/g, (_, ch) => ch.toUpperCase());
@@ -27,7 +27,9 @@ function snakeToCamel(name) {
 function rustStructFields(source, structName) {
   const match = source.match(new RegExp(`struct ${structName} \\{([\\s\\S]*?)\\n\\}`));
   assert.ok(match, `missing struct ${structName}`);
-  return [...match[1].matchAll(/^\s*([a-z_][a-z0-9_]*):/gm)].map((m) => snakeToCamel(m[1]));
+  return [...match[1].matchAll(/^\s*(?:pub\(crate\)\s+)?([a-z_][a-z0-9_]*):/gm)].map((m) =>
+    snakeToCamel(m[1])
+  );
 }
 
 test("Rust GuiSplitOptions fields match DEFAULT_OPTIONS and clean excludes GUI preferences", () => {
@@ -54,7 +56,7 @@ test("Rust GuiCleanOptions fields match frontend clean fields plus file override
   ].sort();
   assert.deepEqual(rustFields, jsFields);
   assert.equal(rustFields.includes("speculativeBackground"), false);
-  assert.match(backendRs, /#\[serde\(default, rename_all = "camelCase", deny_unknown_fields\)\]\s*struct GuiCleanOptions/);
+  assert.match(backendRs, /#\[serde\(default, rename_all = "camelCase", deny_unknown_fields\)\]\s*(?:pub\(crate\)\s+)?struct GuiCleanOptions/);
 });
 
 test("Rust GuiCleanPageOverride and file override fields match backend payload keys", () => {
@@ -107,10 +109,10 @@ test("Rust GuiCleanPageOverride and file override fields match backend payload k
   ]);
   assert.match(
     backendRs,
-    /#\[serde\(rename_all = "camelCase", deny_unknown_fields\)\]\s*struct GuiCleanPageOverride/
+    /#\[serde\(rename_all = "camelCase", deny_unknown_fields\)\]\s*(?:pub\(crate\)\s+)?struct GuiCleanPageOverride/
   );
   assert.match(
     backendRs,
-    /#\[serde\(rename_all = "camelCase", deny_unknown_fields\)\]\s*struct GuiCleanFileOverrides/
+    /#\[serde\(rename_all = "camelCase", deny_unknown_fields\)\]\s*(?:pub\(crate\)\s+)?struct GuiCleanFileOverrides/
   );
 });

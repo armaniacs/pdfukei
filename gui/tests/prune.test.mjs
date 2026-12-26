@@ -13,7 +13,7 @@ const html = readFileSync(join(distDir, "index.html"), "utf8");
 const appJs = readFileSync(join(distDir, "app.js"), "utf8");
 const batchJs = readFileSync(join(distDir, "batch_controller.js"), "utf8");
 const settingsJs = readFileSync(join(distDir, "settings.js"), "utf8");
-const backendRs = readFileSync(join(tauriDir, "main.rs"), "utf8");
+const backendRs = readFileSync(join(tauriDir, "dto.rs"), "utf8");
 
 test("prune checkbox exists with Japanese label and is off by default", () => {
   assert.match(html, /id="opt-prune-dropped-pages"/);
@@ -44,6 +44,6 @@ test("settings.js sanitizes pruneDroppedPages as a boolean", () => {
 });
 
 test("Tauri backend accepts prune_dropped_pages and forwards it to core options", () => {
-  assert.match(backendRs, /#\[serde\(default\)\]\s+prune_dropped_pages: bool,/);
+  assert.match(backendRs, /#\[serde\(default\)\]\s+(?:pub\(crate\)\s+)?prune_dropped_pages: bool,/);
   assert.match(backendRs, /self\.prune_dropped_pages,/);
 });
