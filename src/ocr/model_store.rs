@@ -20,6 +20,31 @@ use sha2::{Digest, Sha256};
 use crate::net::build_http_agent;
 use crate::{PdfukeiError, Result};
 
+/// Domain-neutral error for shared model-store validation, hashing, and download helpers.
+///
+/// Each store converts it once at its owning boundary into domain-specific
+/// [`PdfukeiError`] variants while keeping the exact user-facing message text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SharedStoreError(String);
+
+impl SharedStoreError {
+    fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+
+    fn into_message(self) -> String {
+        self.0
+    }
+}
+
+impl fmt::Display for SharedStoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+pub(crate) type SharedResult<T> = std::result::Result<T, SharedStoreError>;
+
 /// Default Hugging Face organization base URL hosting official PaddleOCR ONNX exports.
 pub const DEFAULT_MODEL_DOWNLOAD_BASE_URL: &str = "https://huggingface.co/PaddlePaddle";
 
@@ -235,27 +260,66 @@ pub struct ModelStoreContext {
     pub expected_hashes_override: Option<BTreeMap<String, String>>,
 }
 
+/// Raw process-environment defaults shared by every model store context builder.
+#[derive(Debug, Clone)]
+struct ProcessEnvDefaults {
+    env_dir: Option<PathBuf>,
+    bundled_dirs: Vec<PathBuf>,
+    cache_dir: Option<PathBuf>,
+    download_base_url: String,
+    allow_download: bool,
+}
+
+/// Single truthiness interpretation for offline-style environment variables.
+fn env_is_truthy(name: &str) -> bool {
+    std::env::var(name)
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+}
+
+/// Single env construction path for [`ModelStoreContext`] and [`PinnedStoreContext`].
+fn process_env_defaults(
+    env_dir_var: &str,
+    env_base_url_var: &str,
+    offline_envs: &[&str],
+    default_base_url: &str,
+    root_subdir: &str,
+) -> ProcessEnvDefaults {
+    let env_dir = std::env::var_os(env_dir_var)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let download_base_url = std::env::var(env_base_url_var)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| default_base_url.to_string());
+    let offline = offline_envs.iter().any(|name| env_is_truthy(name));
+    ProcessEnvDefaults {
+        env_dir,
+        bundled_dirs: default_bundled_candidate_dirs_in(root_subdir),
+        cache_dir: default_os_cache_dir_in(root_subdir),
+        download_base_url,
+        allow_download: !offline,
+    }
+}
+
 impl ModelStoreContext {
     /// Construct the default runtime resolution context from OS environment and executable path.
     pub fn from_process_env(explicit_dir: Option<PathBuf>) -> Self {
-        let env_dir = std::env::var_os(ENV_OCR_MODEL_DIR)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from);
-        let download_base_url = std::env::var(ENV_OCR_MODEL_BASE_URL)
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| DEFAULT_MODEL_DOWNLOAD_BASE_URL.to_string());
-        let offline = std::env::var(ENV_OCR_OFFLINE).ok().is_some_and(|v| {
-            matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes")
-        });
+        let defaults = process_env_defaults(
+            ENV_OCR_MODEL_DIR,
+            ENV_OCR_MODEL_BASE_URL,
+            &[ENV_OCR_OFFLINE],
+            DEFAULT_MODEL_DOWNLOAD_BASE_URL,
+            "ocr-models",
+        );
 
         Self {
             explicit_dir,
-            env_dir,
-            bundled_dirs: default_bundled_candidate_dirs(),
-            cache_dir: default_os_cache_dir(),
-            download_base_url,
-            allow_download: !offline,
+            env_dir: defaults.env_dir,
+            bundled_dirs: defaults.bundled_dirs,
+            cache_dir: defaults.cache_dir,
+            download_base_url: defaults.download_base_url,
+            allow_download: defaults.allow_download,
             expected_hashes_override: None,
         }
     }
@@ -401,7 +465,7 @@ pub(crate) fn download_asset_with_progress(
     file_index: usize,
     file_count: usize,
     progress: Option<ModelProgressFn<'_>>,
-) -> Result<()> {
+) -> SharedResult<()> {
     let file_name = target
         .file_name()
         .and_then(|s| s.to_str())
@@ -419,7 +483,7 @@ pub(crate) fn download_asset_with_progress(
         }
     };
     let hook_ref: Option<&dyn Fn(u64, Option<u64>)> = progress.map(|_| &hook as _);
-    download_and_verify_atomic(
+    download_and_verify_atomic_shared(
         agent,
         url,
         target,
@@ -431,15 +495,15 @@ pub(crate) fn download_asset_with_progress(
 
 /// Common pre-check for an explicit or environment-specified model directory:
 /// exists, is a directory, and passes the optional `SHA256SUMS` manifest.
-pub(crate) fn ensure_explicit_dir_root(root: &Path, label: &str) -> Result<()> {
+pub(crate) fn ensure_explicit_dir_root_shared(root: &Path, label: &str) -> SharedResult<()> {
     if !root.exists() {
-        return Err(PdfukeiError::OcrModel(format!(
+        return Err(SharedStoreError::new(format!(
             "{label} directory '{}' does not exist",
             root.display()
         )));
     }
     if !root.is_dir() {
-        return Err(PdfukeiError::OcrModel(format!(
+        return Err(SharedStoreError::new(format!(
             "{label} path '{}' is not a directory",
             root.display()
         )));
@@ -522,10 +586,10 @@ fn ensure_cached_asset(
     file_index: usize,
     file_count: usize,
     progress: Option<ModelProgressFn<'_>>,
-    missing_error: &dyn Fn(&Path) -> PdfukeiError,
-) -> Result<()> {
+    missing_error: &dyn Fn(&Path) -> SharedStoreError,
+) -> SharedResult<()> {
     if target_path.is_file()
-        && let Ok(actual) = compute_file_sha256_hex(target_path)
+        && let Ok(actual) = compute_file_sha256_hex_shared(target_path)
         && actual.eq_ignore_ascii_case(expected_sha256)
     {
         return Ok(());
@@ -535,7 +599,7 @@ fn ensure_cached_asset(
     }
     let parent = target_path.parent().unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(parent).map_err(|e| {
-        PdfukeiError::OcrModel(format!(
+        SharedStoreError::new(format!(
             "Failed to create model cache directory '{}': {e}",
             parent.display()
         ))
@@ -561,8 +625,8 @@ fn ensure_cached_assets_impl(
     expected_hashes_override: Option<&BTreeMap<String, String>>,
     progress: Option<ModelProgressFn<'_>>,
     asset_url: &mut dyn FnMut(&str, &ModelAsset) -> String,
-    missing_error: &dyn Fn(&Path) -> PdfukeiError,
-) -> Result<()> {
+    missing_error: &dyn Fn(&Path) -> SharedStoreError,
+) -> SharedResult<()> {
     let base_url = base_url.trim_end_matches('/');
     let mut agent: Option<ureq::Agent> = None;
     for (file_index, asset) in assets.iter().enumerate() {
@@ -598,7 +662,7 @@ pub(crate) fn ensure_cached_assets(
     mut asset_url: impl FnMut(&str, &ModelAsset) -> String,
 ) -> Result<()> {
     let missing_error = |path: &Path| {
-        PdfukeiError::OcrModel(format!(
+        SharedStoreError::new(format!(
             "Cached OCR model file '{}' is missing or unverified and offline mode is active",
             path.display()
         ))
@@ -613,6 +677,7 @@ pub(crate) fn ensure_cached_assets(
         &mut asset_url,
         &missing_error,
     )
+    .map_err(|e| PdfukeiError::OcrModel(e.into_message()))
 }
 
 /// Domain-specific error family and wording for a pinned single-root model store.
@@ -630,29 +695,21 @@ impl PinnedStoreDomain {
         }
     }
 
-    /// Re-wrap shared-helper errors that are still typed as `OcrModel`.
-    ///
-    /// Shared helpers construct `OcrModel` for historical reasons; super-resolution
-    /// keeps its own error type while preserving the same message text.
-    fn map_shared_error(self, err: PdfukeiError) -> PdfukeiError {
-        match (self, err) {
-            (Self::SuperRes, PdfukeiError::OcrModel(message)) => {
-                PdfukeiError::SuperResModel(message)
-            }
-            (_, other) => other,
-        }
+    /// Single boundary conversion from domain-neutral shared errors to this store's error type.
+    fn shared_error(self, err: SharedStoreError) -> PdfukeiError {
+        self.error(err.into_message())
     }
 
-    fn cached_missing_error(self, target_path: &Path) -> PdfukeiError {
+    fn cached_missing_message(self, target_path: &Path) -> String {
         match self {
-            Self::Ocr => PdfukeiError::OcrModel(format!(
+            Self::Ocr => format!(
                 "Cached OCR model file '{}' is missing or unverified and offline mode is active",
                 target_path.display()
-            )),
-            Self::SuperRes => PdfukeiError::SuperResModel(format!(
+            ),
+            Self::SuperRes => format!(
                 "Cached super-resolution model file '{}' is missing or unverified and offline mode is active",
                 target_path.display()
-            )),
+            ),
         }
     }
 }
@@ -693,32 +750,25 @@ pub struct ResolvedPinnedModel {
     pub source: OcrModelSource,
 }
 
-fn env_is_truthy(name: &str) -> bool {
-    std::env::var(name)
-        .ok()
-        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-}
-
 impl PinnedStoreSpec {
     pub(crate) fn context_from_process_env(
         self,
         explicit_dir: Option<PathBuf>,
     ) -> PinnedStoreContext {
-        let env_dir = std::env::var_os(self.env_dir)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from);
-        let download_base_url = std::env::var(self.env_base_url)
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| self.default_base_url.to_string());
-        let offline = self.offline_envs.iter().any(|name| env_is_truthy(name));
+        let defaults = process_env_defaults(
+            self.env_dir,
+            self.env_base_url,
+            self.offline_envs,
+            self.default_base_url,
+            self.root_subdir,
+        );
         PinnedStoreContext {
             explicit_dir,
-            env_dir,
-            bundled_dirs: default_bundled_candidate_dirs_in(self.root_subdir),
-            cache_dir: default_os_cache_dir_in(self.root_subdir),
-            download_base_url,
-            allow_download: !offline,
+            env_dir: defaults.env_dir,
+            bundled_dirs: defaults.bundled_dirs,
+            cache_dir: defaults.cache_dir,
+            download_base_url: defaults.download_base_url,
+            allow_download: defaults.allow_download,
             expected_hashes_override: None,
         }
     }
@@ -736,16 +786,15 @@ impl PinnedStoreSpec {
         self.has_all_assets(&sub).then_some(sub)
     }
 
-    fn validate_files(self, dir: &Path) -> Result<()> {
+    fn validate_files_shared(self, dir: &Path) -> SharedResult<()> {
         validate_nonempty_files(
             dir,
             self.assets.iter().map(|asset| asset.file_name),
             self.subdir,
         )
-        .map_err(|e| self.domain.map_shared_error(e))
     }
 
-    fn missing_layout_error(self, root: &Path, label: &str) -> PdfukeiError {
+    fn missing_layout_message(self, root: &Path, label: &str) -> String {
         match self.domain {
             PinnedStoreDomain::Ocr => {
                 let missing: Vec<&str> = self
@@ -754,53 +803,65 @@ impl PinnedStoreSpec {
                     .map(|a| a.file_name)
                     .filter(|name| !root.join(name).is_file())
                     .collect();
-                self.domain.error(format!(
+                format!(
                     "{label} '{}' does not contain the orono-tiny model files (missing: {}), directly or under '{}/'. For PP-OCRv6 models, pass --ocr-engine pp-ocrv6",
                     root.display(),
                     missing.join(", "),
                     self.subdir,
-                ))
+                )
             }
-            PinnedStoreDomain::SuperRes => self.domain.error(format!(
+            PinnedStoreDomain::SuperRes => format!(
                 "{label} '{}' does not contain '{}', directly or under '{}/'",
                 root.display(),
                 self.assets.first().map_or("model", |a| a.file_name),
                 self.subdir,
-            )),
+            ),
         }
     }
 
-    fn validate_explicit_or_env_dir(self, root: &Path, label: &str) -> Result<PathBuf> {
+    fn validate_explicit_or_env_dir_shared(
+        self,
+        root: &Path,
+        label: &str,
+    ) -> SharedResult<PathBuf> {
         if !root.exists() {
-            return Err(self.domain.error(format!(
+            return Err(SharedStoreError::new(format!(
                 "{label} directory '{}' does not exist",
                 root.display()
             )));
         }
         if !root.is_dir() {
-            return Err(self.domain.error(format!(
+            return Err(SharedStoreError::new(format!(
                 "{label} path '{}' is not a directory",
                 root.display()
             )));
         }
-        verify_optional_sha256_manifest(root).map_err(|e| self.domain.map_shared_error(e))?;
+        verify_optional_sha256_manifest(root)?;
         let dir = self
             .find_layout(root)
-            .ok_or_else(|| self.missing_layout_error(root, label))?;
-        self.validate_files(&dir)?;
+            .ok_or_else(|| SharedStoreError::new(self.missing_layout_message(root, label)))?;
+        self.validate_files_shared(&dir)?;
         if self.verify_manifest_in_layout_on_explicit {
-            verify_optional_sha256_manifest(&dir).map_err(|e| self.domain.map_shared_error(e))?;
+            verify_optional_sha256_manifest(&dir)?;
         }
         Ok(dir)
     }
 
+    fn validate_explicit_or_env_dir(self, root: &Path, label: &str) -> Result<PathBuf> {
+        self.validate_explicit_or_env_dir_shared(root, label)
+            .map_err(|e| self.domain.shared_error(e))
+    }
+
     /// Whether `root` is acceptable as a bundled (non-strict) candidate: layout,
     /// non-empty files, and any optional checksum manifest must validate.
+    fn valid_bundled_layout(self, root: &Path) -> Option<PathBuf> {
+        let dir = self.find_layout(root)?;
+        (self.validate_files_shared(&dir).is_ok() && verify_optional_sha256_manifest(&dir).is_ok())
+            .then_some(dir)
+    }
+
     fn bundled_root_is_valid(self, root: &Path) -> bool {
-        let Some(dir) = self.find_layout(root) else {
-            return false;
-        };
-        self.validate_files(&dir).is_ok() && verify_optional_sha256_manifest(&dir).is_ok()
+        self.valid_bundled_layout(root).is_some()
     }
 
     /// Whether the OS cache already holds every pinned asset with its expected SHA-256.
@@ -809,11 +870,11 @@ impl PinnedStoreSpec {
             return false;
         };
         let dir = root.join(self.subdir);
-        if self.validate_files(&dir).is_err() {
+        if self.validate_files_shared(&dir).is_err() {
             return false;
         }
         self.assets.iter().all(|asset| {
-            compute_file_sha256_hex(&asset.target_path(&dir))
+            compute_file_sha256_hex_shared(&asset.target_path(&dir))
                 .map(|actual| {
                     actual.eq_ignore_ascii_case(
                         asset.expected_sha256(ctx.expected_hashes_override.as_ref()),
@@ -830,22 +891,25 @@ impl PinnedStoreSpec {
         progress: Option<ModelProgressFn<'_>>,
     ) -> Result<PathBuf> {
         let dir = cache_root.join(self.subdir);
-        let missing_error = |path: &Path| self.domain.cached_missing_error(path);
+        let missing_error =
+            |path: &Path| SharedStoreError::new(self.domain.cached_missing_message(path));
         let mut asset_url =
             |base_url: &str, asset: &ModelAsset| format!("{base_url}/{}", asset.file_name);
-        ensure_cached_assets_impl(
-            &dir,
-            &ctx.download_base_url,
-            self.assets,
-            ctx.allow_download,
-            ctx.expected_hashes_override.as_ref(),
-            progress,
-            &mut asset_url,
-            &missing_error,
-        )
-        .map_err(|e| self.domain.map_shared_error(e))?;
-        self.validate_files(&dir)?;
-        Ok(dir)
+        let result = (|| -> SharedResult<PathBuf> {
+            ensure_cached_assets_impl(
+                &dir,
+                &ctx.download_base_url,
+                self.assets,
+                ctx.allow_download,
+                ctx.expected_hashes_override.as_ref(),
+                progress,
+                &mut asset_url,
+                &missing_error,
+            )?;
+            self.validate_files_shared(&dir)?;
+            Ok(dir)
+        })();
+        result.map_err(|e| self.domain.shared_error(e))
     }
 }
 
@@ -863,11 +927,7 @@ pub(crate) fn resolve_pinned_store(
         spec.flag,
         spec.env_dir,
         |root, label| spec.validate_explicit_or_env_dir(root, label),
-        |root| {
-            let dir = spec.find_layout(root)?;
-            (spec.validate_files(&dir).is_ok() && verify_optional_sha256_manifest(&dir).is_ok())
-                .then_some(dir)
-        },
+        |root| spec.valid_bundled_layout(root),
         |cache_root| spec.ensure_cached(cache_root, ctx, progress),
         || {
             spec.domain.error(format!(
@@ -931,12 +991,7 @@ pub fn resolve_model_paths_with_progress(
         &ctx.bundled_dirs,
         ctx.cache_dir.as_deref(),
         |root, label| validate_explicit_or_env_dir(root, variant, label),
-        |bundled_root| {
-            let (det_dir, rec_dir) = find_variant_layout_in_root(bundled_root, variant, false)?;
-            (validate_stage_files(&det_dir, &rec_dir).is_ok()
-                && verify_optional_sha256_manifest(bundled_root).is_ok())
-            .then_some((det_dir, rec_dir))
-        },
+        |bundled_root| pp_ocr_bundled_layout_if_valid(bundled_root, variant),
         |cache_root| ensure_cached_official_model(cache_root, variant, ctx, progress),
     )?;
     Ok(ResolvedModelPaths {
@@ -947,15 +1002,15 @@ pub fn resolve_model_paths_with_progress(
     })
 }
 
-fn validate_explicit_or_env_dir(
+fn validate_explicit_or_env_dir_shared(
     root: &Path,
     variant: OcrModelVariant,
     label: &str,
-) -> Result<(PathBuf, PathBuf)> {
-    ensure_explicit_dir_root(root, label)?;
+) -> SharedResult<(PathBuf, PathBuf)> {
+    ensure_explicit_dir_root_shared(root, label)?;
 
     let (det_dir, rec_dir) = find_variant_layout_in_root(root, variant, true).ok_or_else(|| {
-        PdfukeiError::OcrModel(format!(
+        SharedStoreError::new(format!(
             "{label} '{}' does not contain expected PP-OCRv6 model directories (expected '{}/' + '{}/', or '{}/det' + '{}/rec', or 'det/' + 'rec/')",
             root.display(),
             variant.official_det_dir_name(),
@@ -965,8 +1020,28 @@ fn validate_explicit_or_env_dir(
         ))
     })?;
 
-    validate_stage_files(&det_dir, &rec_dir)?;
+    validate_stage_files_shared(&det_dir, &rec_dir)?;
     Ok((det_dir, rec_dir))
+}
+
+fn validate_explicit_or_env_dir(
+    root: &Path,
+    variant: OcrModelVariant,
+    label: &str,
+) -> Result<(PathBuf, PathBuf)> {
+    validate_explicit_or_env_dir_shared(root, variant, label)
+        .map_err(|e| PdfukeiError::OcrModel(e.into_message()))
+}
+
+/// Layout and validation shared by resolved bundled checks and local availability.
+fn pp_ocr_bundled_layout_if_valid(
+    bundled_root: &Path,
+    variant: OcrModelVariant,
+) -> Option<(PathBuf, PathBuf)> {
+    let (det_dir, rec_dir) = find_variant_layout_in_root(bundled_root, variant, false)?;
+    (validate_stage_files_shared(&det_dir, &rec_dir).is_ok()
+        && verify_optional_sha256_manifest(bundled_root).is_ok())
+    .then_some((det_dir, rec_dir))
 }
 
 /// Locate `(det_dir, rec_dir)` inside `root` supporting:
@@ -1010,17 +1085,17 @@ pub(crate) fn validate_nonempty_files<'a>(
     dir: &Path,
     file_names: impl IntoIterator<Item = &'a str>,
     missing_context: &str,
-) -> Result<()> {
+) -> SharedResult<()> {
     for file_name in file_names {
         let path = dir.join(file_name);
         let meta = std::fs::metadata(&path).map_err(|e| {
-            PdfukeiError::OcrModel(format!(
+            SharedStoreError::new(format!(
                 "Missing required {missing_context} model file '{}': {e}",
                 path.display()
             ))
         })?;
         if !meta.is_file() || meta.len() == 0 {
-            return Err(PdfukeiError::OcrModel(format!(
+            return Err(SharedStoreError::new(format!(
                 "Model file '{}' is empty or not a regular file",
                 path.display()
             )));
@@ -1030,43 +1105,57 @@ pub(crate) fn validate_nonempty_files<'a>(
 }
 
 /// Whether a PP-OCRv6 variant is already present locally without downloading.
+///
+/// Mirrors [`resolve_model_paths`] precedence and validation exactly: explicit
+/// and env directories are strict (an invalid one never falls back), bundled
+/// candidates are skipped when invalid, and the cache must hold every pinned
+/// asset with its expected SHA-256 and non-empty stage files.
 pub(crate) fn is_pp_ocr_model_available_locally(
     variant: OcrModelVariant,
     ctx: &ModelStoreContext,
 ) -> bool {
-    let stage_files_ok = |det: &Path, rec: &Path| validate_stage_files(det, rec).is_ok();
-    let root_ok = |root: &Path, allow_direct: bool| {
-        let official_det = root.join(variant.official_det_dir_name());
-        let official_rec = root.join(variant.official_rec_dir_name());
-        if stage_files_ok(&official_det, &official_rec) {
-            return true;
-        }
-        let sub = root.join(variant.as_code());
-        if stage_files_ok(&sub.join("det"), &sub.join("rec")) {
-            return true;
-        }
-        allow_direct && stage_files_ok(&root.join("det"), &root.join("rec"))
-    };
     if ctx.explicit_dir.is_some() {
-        return ctx
-            .explicit_dir
-            .as_deref()
-            .is_some_and(|root| root_ok(root, true));
+        return ctx.explicit_dir.as_deref().is_some_and(|root| {
+            validate_explicit_or_env_dir_shared(root, variant, "--ocr-model-dir").is_ok()
+        });
     }
     if ctx.env_dir.is_some() {
-        return ctx
-            .env_dir
-            .as_deref()
-            .is_some_and(|root| root_ok(root, true));
+        return ctx.env_dir.as_deref().is_some_and(|root| {
+            validate_explicit_or_env_dir_shared(root, variant, ENV_OCR_MODEL_DIR).is_ok()
+        });
     }
-    if ctx.bundled_dirs.iter().any(|root| root_ok(root, false)) {
+    if ctx
+        .bundled_dirs
+        .iter()
+        .any(|root| pp_ocr_bundled_layout_if_valid(root, variant).is_some())
+    {
         return true;
     }
-    ctx.cache_dir.as_deref().is_some_and(|root| {
-        stage_files_ok(
-            &root.join(variant.official_det_dir_name()),
-            &root.join(variant.official_rec_dir_name()),
-        )
+    ctx.cache_dir
+        .as_deref()
+        .is_some_and(|root| cached_official_assets_are_verified(root, variant, ctx))
+}
+
+/// Whether the OS cache holds every pinned PP-OCRv6 asset under its official layout
+/// with matching SHA-256 digests and non-empty stage files.
+fn cached_official_assets_are_verified(
+    cache_root: &Path,
+    variant: OcrModelVariant,
+    ctx: &ModelStoreContext,
+) -> bool {
+    let det_dir = cache_root.join(variant.official_det_dir_name());
+    let rec_dir = cache_root.join(variant.official_rec_dir_name());
+    if validate_stage_files_shared(&det_dir, &rec_dir).is_err() {
+        return false;
+    }
+    variant.official_assets().iter().all(|asset| {
+        compute_file_sha256_hex_shared(&asset.target_path(cache_root))
+            .map(|actual| {
+                actual.eq_ignore_ascii_case(
+                    asset.expected_sha256(ctx.expected_hashes_override.as_ref()),
+                )
+            })
+            .unwrap_or(false)
     })
 }
 
@@ -1077,7 +1166,7 @@ pub(crate) fn assets_present_in_dir(dir: &Path, assets: &[ModelAsset]) -> bool {
 
 const PP_OCR_STAGE_FILES: [&str; 2] = ["inference.onnx", "inference.yml"];
 
-fn validate_stage_files(det_dir: &Path, rec_dir: &Path) -> Result<()> {
+fn validate_stage_files_shared(det_dir: &Path, rec_dir: &Path) -> SharedResult<()> {
     for (stage, dir) in [("det", det_dir), ("rec", rec_dir)] {
         validate_nonempty_files(dir, PP_OCR_STAGE_FILES, stage)?;
     }
@@ -1085,14 +1174,14 @@ fn validate_stage_files(det_dir: &Path, rec_dir: &Path) -> Result<()> {
 }
 
 /// If `SHA256SUMS` or `SHA256SUMS.txt` exists in `root`, verify every listed relative file.
-pub(crate) fn verify_optional_sha256_manifest(root: &Path) -> Result<()> {
+pub(crate) fn verify_optional_sha256_manifest(root: &Path) -> SharedResult<()> {
     for manifest_name in ["SHA256SUMS", "SHA256SUMS.txt"] {
         let manifest_path = root.join(manifest_name);
         if !manifest_path.is_file() {
             continue;
         }
         let content = std::fs::read_to_string(&manifest_path).map_err(|e| {
-            PdfukeiError::OcrModel(format!(
+            SharedStoreError::new(format!(
                 "Failed to read checksum manifest '{}': {e}",
                 manifest_path.display()
             ))
@@ -1107,7 +1196,7 @@ pub(crate) fn verify_optional_sha256_manifest(root: &Path) -> Result<()> {
                 continue;
             };
             let Some(rel_raw) = parts.next() else {
-                return Err(PdfukeiError::OcrModel(format!(
+                return Err(SharedStoreError::new(format!(
                     "Malformed line {} in '{}'",
                     line_idx + 1,
                     manifest_path.display()
@@ -1116,9 +1205,9 @@ pub(crate) fn verify_optional_sha256_manifest(root: &Path) -> Result<()> {
             let rel_clean = rel_raw.trim_start_matches('*');
             let target =
                 resolve_manifest_relative_path(root, &manifest_path, line_idx + 1, rel_clean)?;
-            let actual_hex = compute_file_sha256_hex(&target)?;
+            let actual_hex = compute_file_sha256_hex_shared(&target)?;
             if !actual_hex.eq_ignore_ascii_case(expected_hex) {
-                return Err(PdfukeiError::OcrModel(format!(
+                return Err(SharedStoreError::new(format!(
                     "SHA-256 mismatch for '{}' (expected {})",
                     target.display(),
                     expected_hex.to_ascii_lowercase()
@@ -1137,9 +1226,9 @@ fn resolve_manifest_relative_path(
     manifest_path: &Path,
     line_number: usize,
     rel: &str,
-) -> Result<PathBuf> {
+) -> SharedResult<PathBuf> {
     let invalid = || {
-        PdfukeiError::OcrModel(format!(
+        SharedStoreError::new(format!(
             "Invalid path '{rel}' on line {line_number} in '{}': manifest paths must be relative and stay within the model directory",
             manifest_path.display()
         ))
@@ -1161,14 +1250,14 @@ fn resolve_manifest_relative_path(
     }
 
     let canonical_root = std::fs::canonicalize(root).map_err(|e| {
-        PdfukeiError::OcrModel(format!(
+        SharedStoreError::new(format!(
             "Failed to resolve model directory '{}': {e}",
             root.display()
         ))
     })?;
     let candidate = canonical_root.join(rel);
     let canonical_target = std::fs::canonicalize(&candidate).map_err(|e| {
-        PdfukeiError::OcrModel(format!(
+        SharedStoreError::new(format!(
             "Failed to resolve model file '{}' listed in '{}': {e}",
             candidate.display(),
             manifest_path.display()
@@ -1178,7 +1267,7 @@ fn resolve_manifest_relative_path(
         return Err(invalid());
     }
     let metadata = std::fs::metadata(&canonical_target).map_err(|e| {
-        PdfukeiError::OcrModel(format!(
+        SharedStoreError::new(format!(
             "Failed to inspect model file '{}' listed in '{}': {e}",
             canonical_target.display(),
             manifest_path.display()
@@ -1218,11 +1307,13 @@ fn ensure_cached_official_model(
 
     let det_dir = cache_root.join(variant.official_det_dir_name());
     let rec_dir = cache_root.join(variant.official_rec_dir_name());
-    validate_stage_files(&det_dir, &rec_dir)?;
+    validate_stage_files_shared(&det_dir, &rec_dir)
+        .map_err(|e| PdfukeiError::OcrModel(e.into_message()))?;
 
     Ok((det_dir, rec_dir))
 }
 
+#[cfg(test)]
 pub(crate) fn download_and_verify_atomic(
     agent: &ureq::Agent,
     url: &str,
@@ -1231,23 +1322,42 @@ pub(crate) fn download_and_verify_atomic(
     max_bytes: u64,
     on_progress: Option<&dyn Fn(u64, Option<u64>)>,
 ) -> Result<()> {
+    download_and_verify_atomic_shared(
+        agent,
+        url,
+        target_path,
+        expected_sha256,
+        max_bytes,
+        on_progress,
+    )
+    .map_err(|e| PdfukeiError::OcrModel(e.into_message()))
+}
+
+fn download_and_verify_atomic_shared(
+    agent: &ureq::Agent,
+    url: &str,
+    target_path: &Path,
+    expected_sha256: &str,
+    max_bytes: u64,
+    on_progress: Option<&dyn Fn(u64, Option<u64>)>,
+) -> SharedResult<()> {
     (|| {
         let mut resp = agent.get(url).call().map_err(|e| {
-            PdfukeiError::OcrModel(format!("Failed to download OCR model from '{url}': {e}"))
+            SharedStoreError::new(format!("Failed to download OCR model from '{url}': {e}"))
         })?;
 
         let content_length = resp.body().content_length();
         if let Some(len) = content_length
             && len > max_bytes
         {
-            return Err(PdfukeiError::OcrModel(format!(
+            return Err(SharedStoreError::new(format!(
                 "Download from '{url}' exceeds maximum allowed size of {max_bytes} bytes (Content-Length: {len})"
             )));
         }
 
         let (staged, mut file) =
             crate::safe_fs::StagedFile::create(target_path, "part").map_err(|e| {
-                PdfukeiError::OcrModel(format!(
+                SharedStoreError::new(format!(
                     "Failed to create temporary download file for '{}': {e}",
                     target_path.display()
                 ))
@@ -1264,19 +1374,19 @@ pub(crate) fn download_and_verify_atomic(
         }
         loop {
             let n = reader.read(&mut buf).map_err(|e| {
-                PdfukeiError::OcrModel(format!("Network read error downloading '{url}': {e}"))
+                SharedStoreError::new(format!("Network read error downloading '{url}': {e}"))
             })?;
             if n == 0 {
                 break;
             }
             let Some(next_total) = checked_download_total(total_bytes, n, max_bytes) else {
-                return Err(PdfukeiError::OcrModel(format!(
+                return Err(SharedStoreError::new(format!(
                     "Download from '{url}' exceeds maximum allowed size of {max_bytes} bytes"
                 )));
             };
             hasher.update(&buf[..n]);
             file.write_all(&buf[..n]).map_err(|e| {
-                PdfukeiError::OcrModel(format!(
+                SharedStoreError::new(format!(
                     "Failed writing temporary model file '{}': {e}",
                     part_path.display()
                 ))
@@ -1295,7 +1405,7 @@ pub(crate) fn download_and_verify_atomic(
             report(total_bytes, content_length.or(Some(total_bytes)));
         }
         file.flush().map_err(|e| {
-            PdfukeiError::OcrModel(format!(
+            SharedStoreError::new(format!(
                 "Failed flushing temporary model file '{}': {e}",
                 part_path.display()
             ))
@@ -1303,21 +1413,21 @@ pub(crate) fn download_and_verify_atomic(
         drop(file);
 
         if total_bytes == 0 {
-            return Err(PdfukeiError::OcrModel(format!(
+            return Err(SharedStoreError::new(format!(
                 "Downloaded empty payload from '{url}'"
             )));
         }
 
         let actual_hex = bytes_to_lower_hex(&hasher.finalize());
         if !actual_hex.eq_ignore_ascii_case(expected_sha256) {
-            return Err(PdfukeiError::OcrModel(format!(
+            return Err(SharedStoreError::new(format!(
                 "SHA-256 verification failed for '{url}' (expected {}, got {actual_hex})",
                 expected_sha256.to_ascii_lowercase()
             )));
         }
 
         staged.commit().map_err(|e| {
-            PdfukeiError::OcrModel(format!(
+            SharedStoreError::new(format!(
                 "Failed to finalize model file '{}': {e}",
                 target_path.display()
             ))
@@ -1328,8 +1438,12 @@ pub(crate) fn download_and_verify_atomic(
 
 /// Compute lowercase hex SHA-256 digest of a file on disk.
 pub fn compute_file_sha256_hex(path: &Path) -> Result<String> {
+    compute_file_sha256_hex_shared(path).map_err(|e| PdfukeiError::OcrModel(e.into_message()))
+}
+
+fn compute_file_sha256_hex_shared(path: &Path) -> SharedResult<String> {
     let mut file = std::fs::File::open(path).map_err(|e| {
-        PdfukeiError::OcrModel(format!(
+        SharedStoreError::new(format!(
             "Failed to open '{}' for hashing: {e}",
             path.display()
         ))
@@ -1338,7 +1452,7 @@ pub fn compute_file_sha256_hex(path: &Path) -> Result<String> {
     let mut buf = [0u8; 64 * 1024];
     loop {
         let n = file.read(&mut buf).map_err(|e| {
-            PdfukeiError::OcrModel(format!(
+            SharedStoreError::new(format!(
                 "Failed reading '{}' for hashing: {e}",
                 path.display()
             ))
@@ -1522,6 +1636,22 @@ mod tests {
         hashes
     }
 
+    /// Assert that local availability is the exact truth value of offline resolution.
+    fn assert_pp_ocr_availability_matches_resolver(
+        variant: OcrModelVariant,
+        ctx: &ModelStoreContext,
+    ) -> bool {
+        let available = is_pp_ocr_model_available_locally(variant, ctx);
+        let resolved = resolve_model_paths(variant, ctx);
+        assert_eq!(
+            available,
+            resolved.is_ok(),
+            "availability ({available}) must match resolver result ({:?})",
+            resolved.err().map(|e| e.to_string())
+        );
+        available
+    }
+
     #[test]
     fn model_store_priority_explicit_over_bundled_over_cache() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1658,6 +1788,208 @@ mod tests {
             OcrModelVariant::Small,
             &ctx
         ));
+    }
+
+    #[test]
+    fn pp_ocr_v6_availability_matches_resolver_for_valid_explicit_env_bundled_and_cache() {
+        for variant in [OcrModelVariant::Small, OcrModelVariant::Medium] {
+            let tmp = tempfile::tempdir().unwrap();
+            let explicit = tmp.path().join("explicit");
+            let env = tmp.path().join("env");
+            let bundled = tmp.path().join("bundled");
+            let cache = tmp.path().join("cache");
+            populate_official_layout(&explicit, variant, b"explicit");
+            populate_official_layout(&env, variant, b"env");
+            populate_official_layout(&bundled, variant, b"bundled");
+            let cache_hashes = populate_official_layout(&cache, variant, b"cache");
+
+            let mut ctx = ModelStoreContext {
+                explicit_dir: Some(explicit.clone()),
+                env_dir: Some(env.clone()),
+                bundled_dirs: vec![bundled.clone()],
+                cache_dir: Some(cache.clone()),
+                download_base_url: "http://127.0.0.1:9".to_string(),
+                allow_download: false,
+                expected_hashes_override: Some(cache_hashes),
+            };
+
+            let r = resolve_model_paths(variant, &ctx).unwrap();
+            assert_eq!(r.source, OcrModelSource::ExplicitDir);
+            assert!(assert_pp_ocr_availability_matches_resolver(variant, &ctx));
+
+            ctx.explicit_dir = None;
+            let r = resolve_model_paths(variant, &ctx).unwrap();
+            assert_eq!(r.source, OcrModelSource::EnvDir);
+            assert_eq!(r.det_dir, env.join(variant.official_det_dir_name()));
+            assert!(assert_pp_ocr_availability_matches_resolver(variant, &ctx));
+
+            ctx.env_dir = None;
+            let r = resolve_model_paths(variant, &ctx).unwrap();
+            assert_eq!(r.source, OcrModelSource::Bundled);
+            assert!(assert_pp_ocr_availability_matches_resolver(variant, &ctx));
+
+            ctx.bundled_dirs = vec![tmp.path().join("no_bundled")];
+            let r = resolve_model_paths(variant, &ctx).unwrap();
+            assert_eq!(r.source, OcrModelSource::Cache);
+            assert!(assert_pp_ocr_availability_matches_resolver(variant, &ctx));
+        }
+    }
+
+    #[test]
+    fn pp_ocr_v6_availability_rejects_empty_file_bad_manifest_and_tampered_cache() {
+        let variant = OcrModelVariant::Small;
+        let tmp = tempfile::tempdir().unwrap();
+        let explicit = tmp.path().join("explicit");
+        populate_official_layout(&explicit, variant, b"payload");
+        let bundled = tmp.path().join("bundled");
+        populate_official_layout(&bundled, variant, b"bundled");
+        let env = tmp.path().join("env");
+        populate_official_layout(&env, variant, b"env");
+        let cache = tmp.path().join("cache");
+        let cache_hashes = populate_official_layout(&cache, variant, b"cache");
+
+        let mut ctx = ModelStoreContext {
+            explicit_dir: Some(explicit.clone()),
+            env_dir: Some(env.clone()),
+            bundled_dirs: vec![bundled.clone()],
+            cache_dir: Some(cache.clone()),
+            download_base_url: "http://127.0.0.1:9".to_string(),
+            allow_download: false,
+            expected_hashes_override: Some(cache_hashes),
+        };
+        assert!(assert_pp_ocr_availability_matches_resolver(variant, &ctx));
+
+        // Empty explicit file: strict (no fallback to valid env/bundled/cache).
+        let det_onnx = explicit
+            .join(variant.official_det_dir_name())
+            .join("inference.onnx");
+        let original = std::fs::read(&det_onnx).unwrap();
+        std::fs::write(&det_onnx, b"").unwrap();
+        assert!(!assert_pp_ocr_availability_matches_resolver(variant, &ctx));
+        std::fs::write(&det_onnx, &original).unwrap();
+
+        // Bad explicit manifest: digest mismatch and malformed line are both rejected.
+        let manifest = explicit.join("SHA256SUMS");
+        std::fs::write(
+            &manifest,
+            format!(
+                "{}  {}/inference.onnx\n",
+                "0".repeat(64),
+                variant.official_det_dir_name()
+            ),
+        )
+        .unwrap();
+        assert!(!assert_pp_ocr_availability_matches_resolver(variant, &ctx));
+        let err = resolve_model_paths(variant, &ctx).unwrap_err();
+        assert!(err.to_string().contains("SHA-256 mismatch"), "{err}");
+        std::fs::write(&manifest, "not-a-valid-manifest-line\n").unwrap();
+        assert!(!assert_pp_ocr_availability_matches_resolver(variant, &ctx));
+        let err = resolve_model_paths(variant, &ctx).unwrap_err();
+        assert!(err.to_string().contains("Malformed line"), "{err}");
+        std::fs::remove_file(&manifest).unwrap();
+        assert!(assert_pp_ocr_availability_matches_resolver(variant, &ctx));
+
+        // Empty or bad-manifest bundled candidates are skipped when no valid cache exists.
+        ctx.explicit_dir = None;
+        ctx.env_dir = None;
+        ctx.cache_dir = Some(tmp.path().join("empty_cache"));
+        let bundled_onnx = bundled
+            .join(variant.official_det_dir_name())
+            .join("inference.onnx");
+        let original_bundled = std::fs::read(&bundled_onnx).unwrap();
+        std::fs::write(&bundled_onnx, b"").unwrap();
+        assert!(!assert_pp_ocr_availability_matches_resolver(variant, &ctx));
+        std::fs::write(&bundled_onnx, &original_bundled).unwrap();
+        let bundled_manifest = bundled.join("SHA256SUMS");
+        std::fs::write(
+            &bundled_manifest,
+            format!(
+                "{}  {}/inference.onnx\n",
+                "0".repeat(64),
+                variant.official_det_dir_name()
+            ),
+        )
+        .unwrap();
+        assert!(!assert_pp_ocr_availability_matches_resolver(variant, &ctx));
+        std::fs::remove_file(&bundled_manifest).unwrap();
+        assert!(assert_pp_ocr_availability_matches_resolver(variant, &ctx));
+
+        // Tampered non-empty cache file: offline resolver errors and availability is false.
+        ctx.bundled_dirs = vec![tmp.path().join("no_bundled")];
+        ctx.cache_dir = Some(cache.clone());
+        assert!(assert_pp_ocr_availability_matches_resolver(variant, &ctx));
+        let cached_file = cache
+            .join(variant.official_det_dir_name())
+            .join("inference.onnx");
+        let cached = std::fs::read(&cached_file).unwrap();
+        std::fs::write(&cached_file, b"tampered-nonempty").unwrap();
+        assert!(!assert_pp_ocr_availability_matches_resolver(variant, &ctx));
+        let err = resolve_model_paths(variant, &ctx).unwrap_err();
+        assert!(err.to_string().contains("offline mode is active"), "{err}");
+        std::fs::write(&cached_file, cached).unwrap();
+        assert!(assert_pp_ocr_availability_matches_resolver(variant, &ctx));
+    }
+
+    #[test]
+    fn pp_ocr_v6_invalid_explicit_or_env_never_falls_back_to_bundled_or_cache() {
+        let variant = OcrModelVariant::Small;
+        let tmp = tempfile::tempdir().unwrap();
+        let bundled = tmp.path().join("bundled");
+        populate_official_layout(&bundled, variant, b"bundled");
+        let cache = tmp.path().join("cache");
+        let cache_hashes = populate_official_layout(&cache, variant, b"cache");
+        let valid_env = tmp.path().join("env");
+        populate_official_layout(&valid_env, variant, b"env");
+
+        let mut ctx = ModelStoreContext {
+            explicit_dir: None,
+            env_dir: Some(valid_env),
+            bundled_dirs: vec![bundled],
+            cache_dir: Some(cache),
+            download_base_url: "http://127.0.0.1:9".to_string(),
+            allow_download: false,
+            expected_hashes_override: Some(cache_hashes),
+        };
+        assert!(assert_pp_ocr_availability_matches_resolver(variant, &ctx));
+
+        // Invalid explicit (missing layout) is strict: no fallback to env, bundled or cache.
+        let broken_explicit = tmp.path().join("broken_explicit");
+        std::fs::create_dir_all(broken_explicit.join("det")).unwrap();
+        ctx.explicit_dir = Some(broken_explicit);
+        assert!(!assert_pp_ocr_availability_matches_resolver(variant, &ctx));
+        assert!(resolve_model_paths(variant, &ctx).is_err());
+
+        // Invalid explicit with a bad manifest is also strict.
+        let bad_manifest_explicit = tmp.path().join("bad_manifest_explicit");
+        populate_official_layout(&bad_manifest_explicit, variant, b"explicit");
+        std::fs::write(
+            bad_manifest_explicit.join("SHA256SUMS"),
+            "not-a-valid-manifest-line\n",
+        )
+        .unwrap();
+        ctx.explicit_dir = Some(bad_manifest_explicit);
+        assert!(!assert_pp_ocr_availability_matches_resolver(variant, &ctx));
+
+        // Invalid env (bad manifest) is strict too: no fallback to bundled or cache.
+        ctx.explicit_dir = None;
+        let broken_env = tmp.path().join("broken_env");
+        populate_official_layout(&broken_env, variant, b"env-broken");
+        std::fs::write(
+            broken_env.join("SHA256SUMS"),
+            format!(
+                "{}  {}/inference.onnx\n",
+                "0".repeat(64),
+                variant.official_det_dir_name()
+            ),
+        )
+        .unwrap();
+        ctx.env_dir = Some(broken_env);
+        assert!(!assert_pp_ocr_availability_matches_resolver(variant, &ctx));
+        assert!(resolve_model_paths(variant, &ctx).is_err());
+
+        // Missing env directory is strict as well.
+        ctx.env_dir = Some(tmp.path().join("no_such_env"));
+        assert!(!assert_pp_ocr_availability_matches_resolver(variant, &ctx));
     }
 
     #[test]
