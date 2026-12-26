@@ -220,6 +220,7 @@ export function createOcrAiController({
         filePath: item.path,
         options: state.options,
         pageOverrides: item.overrides,
+        cleanControls: state.cleanControls,
         ocr: state.aiSettings.ocr,
         ai: state.aiSettings.ai,
         sessionKey: sessionKey(),

@@ -35,6 +35,7 @@ import {
   setTextDecision,
   updateSuggestProgress,
 } from "../dist/ai_metadata.js";
+import { toCleanBackendPayload } from "../dist/clean_controls.js";
 
 function createMemoryStorage(initial = {}) {
   const store = new Map(Object.entries(initial));
@@ -376,6 +377,54 @@ test("buildSuggestParams defaults the OCR engine when settings lack it", () => {
     sessionKey: "",
   });
   assert.equal(params.suggest.ocr.engine, "orono-tiny");
+});
+
+test("buildSuggestParams sends cleanOverrides with the inspect/preview payload shape", () => {
+  const legacy = buildSuggestParams({
+    filePath: "/a.pdf",
+    options: {},
+    pageOverrides: null,
+    ocr: { enabled: false },
+    ai: { provider: "auto" },
+    sessionKey: "",
+  });
+  assert.deepEqual(legacy.cleanOverrides, { rotatePages: {}, pageOverrides: {} });
+
+  const cleanControls = {
+    rotatePages: { "/a.pdf": { 1: 90 } },
+    contentBoxes: { "/a.pdf": { 2: { x0: 0.1, y0: 0.1, x1: 0.9, y1: 0.9 } } },
+    cleanModePages: { "/a.pdf": { 2: "mono" } },
+    noCleanPages: { "/a.pdf": [3] },
+    dewarpModePages: {},
+    dewarpMeshes: {},
+  };
+  const params = buildSuggestParams({
+    filePath: "/a.pdf",
+    options: {},
+    pageOverrides: null,
+    cleanControls,
+    ocr: { enabled: false },
+    ai: { provider: "auto" },
+    sessionKey: "",
+  });
+  assert.deepEqual(params.cleanOverrides, toCleanBackendPayload(cleanControls, "/a.pdf"));
+  assert.deepEqual(params.cleanOverrides.rotatePages, { "1": 90 });
+  assert.equal(params.cleanOverrides.pageOverrides["2"].mode, "mono");
+  assert.equal(params.cleanOverrides.pageOverrides["2"].noClean, false);
+  assert.equal(params.cleanOverrides.pageOverrides["3"].noClean, true);
+
+  const explicitPayload = { rotatePages: {}, pageOverrides: {} };
+  const explicit = buildSuggestParams({
+    filePath: "/a.pdf",
+    options: {},
+    pageOverrides: null,
+    cleanOverrides: explicitPayload,
+    cleanControls,
+    ocr: { enabled: false },
+    ai: { provider: "auto" },
+    sessionKey: "",
+  });
+  assert.deepEqual(explicit.cleanOverrides, explicitPayload);
 });
 
 // --- First-run engine choice (`ocr.engineChosen`) ---

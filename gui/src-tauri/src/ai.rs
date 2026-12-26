@@ -15,8 +15,8 @@ use serde::Serialize;
 
 use super::ocr::{MODEL_PROGRESS_UNITS, format_model_download_message, model_download_units};
 use super::{
-    GuiSplitOptions, GuiSuggestOptions, file_name_of, format_gui_error, parse_gui_ai_provider,
-    resolve_gui_split_options,
+    GuiAiRequestOptions, GuiCleanFileOverrides, GuiSplitOptions, GuiSuggestOptions, file_name_of,
+    format_gui_error, parse_gui_ai_provider, resolve_gui_split_options,
 };
 
 /// Live AI-network indicator event (`pdfukei://ai-network-status`).
@@ -50,18 +50,14 @@ pub(crate) fn suggest_infer_stage_message(provider: AiProvider) -> &'static str 
 ///
 /// The API key comes from the session-memory input when non-empty, otherwise
 /// from the named environment variable. It is never written to disk.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_openai_request(
     network_sink: &NetworkSink,
-    ai_base_url: Option<String>,
-    ai_model: Option<String>,
-    ai_api_key_env: Option<String>,
-    ai_key_session: Option<String>,
-    ai_timeout_secs: Option<u64>,
-    ai_comm_log: Option<String>,
+    ai: &GuiAiRequestOptions,
     file_name: &str,
 ) -> OpenAiCompatRequest {
-    let key_env = ai_api_key_env
+    let key_env = ai
+        .ai_api_key_env
+        .clone()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "PDFUKEI_AI_API_KEY".to_string());
     let sink = Arc::clone(network_sink);
@@ -86,15 +82,38 @@ pub(crate) fn build_openai_request(
         });
     });
     OpenAiCompatRequest {
-        base_url: ai_base_url,
-        model: ai_model,
+        base_url: ai.ai_base_url.clone(),
+        model: ai.ai_model.clone(),
         api_key_env: key_env,
-        api_key_session: ai_key_session,
-        timeout_secs: ai_timeout_secs.unwrap_or(30),
-        comm_log: ai_comm_log.map(PathBuf::from),
+        api_key_session: ai.ai_key_session.clone(),
+        timeout_secs: ai.ai_timeout_secs.unwrap_or(30),
+        comm_log: ai.ai_comm_log.clone().map(PathBuf::from),
         file_name: Some(file_name.to_string()),
         reporter,
     }
+}
+
+/// Single GUI AI request boundary shared by single-file suggestions and batch
+/// processing: resolves the provider and builds the OpenAI-compatible request
+/// only when needed, producing the same `SuggestionRequest` for the same input.
+pub(crate) fn build_suggestion_request(
+    ai: &GuiAiRequestOptions,
+    network_sink: Option<&NetworkSink>,
+    file_name: &str,
+) -> Result<SuggestionRequest, String> {
+    let provider = parse_gui_ai_provider(&ai.provider)?;
+    let openai = if matches!(provider, AiProvider::OpenAiCompat) {
+        let sink =
+            network_sink.ok_or_else(|| "AIプロバイダの通信にはアプリ本体が必要です".to_string())?;
+        Some(build_openai_request(sink, ai, file_name))
+    } else {
+        None
+    };
+    Ok(SuggestionRequest {
+        provider,
+        heuristic_refine: ai.heuristic_refine,
+        openai,
+    })
 }
 
 /// Metadata suggestion for one file (no output is written).
@@ -102,16 +121,23 @@ pub(crate) fn build_openai_request(
 /// `network_sink` is required only for the OpenAI-compatible backend (live
 /// network indicator); heuristic/Apple paths work with `None`, which keeps
 /// this helper unit-testable without a Tauri runtime.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn suggest_metadata_impl(
     progress: &SuggestProgressSink<'_>,
     network_sink: Option<&NetworkSink>,
     path: &str,
     options: GuiSplitOptions,
     page_overrides: Option<BTreeMap<usize, String>>,
+    clean_overrides: Option<GuiCleanFileOverrides>,
     suggest: &GuiSuggestOptions,
 ) -> Result<MetadataSuggestion, String> {
     let no_split_from_ocr = suggest.ocr.as_ref().map(|o| o.no_split);
-    let core_opts = resolve_gui_split_options(&options, page_overrides, None, no_split_from_ocr)?;
+    let core_opts = resolve_gui_split_options(
+        &options,
+        page_overrides,
+        clean_overrides.as_ref(),
+        no_split_from_ocr,
+    )?;
     let input_path = PathBuf::from(path);
     let file_name = file_name_of(&input_path);
     progress(
@@ -180,35 +206,14 @@ pub(crate) fn suggest_metadata_impl(
         extract_document_text(&doc)
     };
 
-    let provider = parse_gui_ai_provider(&suggest.provider)?;
+    let request = build_suggestion_request(&suggest.ai, network_sink, &file_name)?;
     progress(
         true,
         "infer",
-        suggest_infer_stage_message(provider).to_string(),
+        suggest_infer_stage_message(request.provider).to_string(),
         None,
         None,
     );
-    let openai = if matches!(provider, AiProvider::OpenAiCompat) {
-        let sink =
-            network_sink.ok_or_else(|| "AIプロバイダの通信にはアプリ本体が必要です".to_string())?;
-        Some(build_openai_request(
-            sink,
-            suggest.ai_base_url.clone(),
-            suggest.ai_model.clone(),
-            suggest.ai_api_key_env.clone(),
-            suggest.ai_key_session.clone(),
-            suggest.ai_timeout_secs,
-            suggest.ai_comm_log.clone(),
-            &file_name,
-        ))
-    } else {
-        None
-    };
-    let request = SuggestionRequest {
-        provider,
-        heuristic_refine: suggest.heuristic_refine,
-        openai,
-    };
     let suggestion = suggest_metadata_for_pages(&pages, &request).map_err(format_gui_error)?;
     Ok(suggestion)
 }

@@ -191,6 +191,14 @@ test("runSuggestPreview renders a proposal and handles errors without throwing",
   const item = { path, name: "scan.pdf", overrides: {} };
   state.queue = [item];
   state.selectedPath = path;
+  state.cleanControls = {
+    rotatePages: { [path]: { 1: 90 } },
+    contentBoxes: {},
+    cleanModePages: { [path]: { 2: "mono" } },
+    noCleanPages: {},
+    dewarpModePages: {},
+    dewarpMeshes: {},
+  };
   const el = makeEl();
   const calls = [];
   const { controller, logs } = createController(state, el, async (cmd, args) => {
@@ -206,6 +214,8 @@ test("runSuggestPreview renders a proposal and handles errors without throwing",
   await controller.runSuggestPreview();
   assert.equal(calls[0].cmd, "suggest_metadata");
   assert.equal(calls[0].args.path, path);
+  assert.deepEqual(calls[0].args.cleanOverrides.rotatePages, { "1": 90 });
+  assert.equal(calls[0].args.cleanOverrides.pageOverrides["2"].mode, "mono");
   assert.equal(el.proposalCard.hidden, false);
   assert.equal(el.proposalFilename.value, "2026-12-09_Seikyu-sho");
   assert.equal(el.proposalCategory.textContent, "請求書");

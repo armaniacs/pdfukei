@@ -74,15 +74,15 @@ pub(crate) fn preview_response_from_rendered(
     }
 }
 
-/// Render one original (Before) page preview. Mirrors the legacy GUI error
-/// formatting (`{e:#}`) so error display is unchanged.
+/// Render one original (Before) page preview using the shared GUI error
+/// formatting (`format_gui_error`).
 pub(crate) fn render_page_preview_impl(
     path: &Path,
     page_number: usize,
     max_width: f32,
 ) -> Result<PreviewResponse, String> {
     let rendered = pdfukei::preview::render_page_preview_png(path, page_number, max_width)
-        .map_err(|e| format!("{e:#}"))?;
+        .map_err(|e| format!("{:#}", format_gui_error(e)))?;
     Ok(preview_response_from_rendered(page_number, rendered))
 }
 
