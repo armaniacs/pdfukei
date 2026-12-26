@@ -334,7 +334,7 @@ pre {
   border-radius: 12px;
   overflow: hidden;
   border: 1px solid var(--border-strong);
-  background: #111318;
+  background: var(--bg-surface);
   box-shadow:
     0 4px 12px rgba(15, 23, 42, 0.1),
     0 24px 60px rgba(15, 23, 42, 0.22);
@@ -859,6 +859,10 @@ pre {
 
 .perf-bar-fill.is-v096 {
   background: var(--text-muted);
+}
+
+.perf-bar-fill.is-prev {
+  background: color-mix(in srgb, var(--brand) 52%, var(--bg-subtle));
 }
 
 .perf-bar-value {

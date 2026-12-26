@@ -4,8 +4,8 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="color-scheme" content="light dark" />
-<meta name="description" content="A macOS and Windows app that splits scanned spreads without quality loss, then cleans up scans, corrects curvature, and adds offline OCR and AI assistance." />
-<title>pdfukei | Lossless spread splitting and scan cleanup</title>
+<meta name="description" content="A macOS and Windows app that splits scanned spreads losslessly, restores pages with whitening, dewarping, 2x super-resolution, and a comparison slider, and adds offline Japanese OCR and AI assistance—all on your device." />
+<title>pdfukei | Split scanned spreads losslessly, and restore every page</title>
 <link rel="icon" type="image/png" href="../assets/icon.png" />
 <link rel="stylesheet" href="../styles.css" />
 </head>
@@ -35,46 +35,54 @@
 </header>
 <main>
 <section id="top" class="hero-surface"><div class="hero-inner">
-<h1>Split scanned spreads cleanly, without losing a pixel.</h1>
-<p class="hero-lead">Drop in a scanned book or exam paper. This macOS and Windows app tells spreads from single pages, splits them losslessly, cleans up borders, skew, faint text, and curvature when needed, and uses OCR to make the result searchable and copyable.</p>
+<h1>Split scanned spreads losslessly, and restore every page.</h1>
+<p class="hero-lead">Drop in a scanned book or exam paper mixing spreads and single pages. Built on lossless spread splitting, this macOS and Windows app adds opt-in border cleanup, deskewing, paper whitening, dewarping, and 2x super-resolution verified with a Before / Compare / After slider—plus offline Japanese OCR and AI organization—all on your computer.</p>
 <div class="hero-actions">
 <a href="https://github.com/armaniacs/pdfukei/releases/latest" class="btn-primary">Download the latest release</a>
 <a href="guide.html" class="btn-secondary">Read the user guide</a>
 <a href="updates.html" class="btn-secondary">What's new in v0.10.0</a>
 </div>
 <div class="stage-showcase"><div class="mac-frame">
-<img src="../assets/shot-spread.png" alt="A scanned two-page spread with the split line and output order" width="2360" height="1560" />
+<img src="../assets/shot-compare.png" alt="pdfukei v0.10.0 Before / Compare / After slider overlaying a dim, soft scan on the left and a whitened, crisp 2x super-resolved page on the right" width="2360" height="1560" fetchpriority="high" />
 </div></div>
 </div></section>
 <section id="problems" class="band band-surface"><div class="band-inner">
-<h2>Fix messy scans while seeing the result</h2>
+<h2>From splitting to cleanup and OCR, with every page in sight</h2>
 <div class="feature-row"><div class="feature-copy">
 <h3>Spreads and single pages are mixed</h3>
-<p>Only spreads are split. Reading order is detected too: right-to-left for vertical Japanese text, left-to-right for horizontal text.</p>
+<p>Only spreads are split—left/right or top/bottom—without recompressing images. Reading order is detected automatically (right-to-left for vertical Japanese text, left-to-right for horizontal text), and you can check trim lines at full zoom.</p>
 </div>
 <figure class="shot-figure">
-<img src="../assets/shot-spread.png" alt="A scanned two-page spread with the split line and output order" loading="lazy" width="2360" height="1560" />
+<img src="../assets/shot-spread.png" alt="pdfukei v0.10.0 preview of a vertical two-page spread with split line, output order badges, and zoom bar" loading="lazy" width="2360" height="1560" />
 </figure>
 </div>
 <div class="feature-row reverse"><div class="feature-copy">
 <h3>The back of the cover is blank</h3>
-<p>Nearly blank pages and blank halves are removed. The preview hatches what will be dropped before you run it.</p>
+<p>Nearly blank pages and blank halves are removed automatically. The preview hatches what will be dropped, and optional flags strip dropped pages or hidden-side image data completely from the output PDF.</p>
 </div>
 <figure class="shot-figure">
-<img src="../assets/shot-cover-blank.png" alt="A cover spread whose blank right half is marked for removal" loading="lazy" width="2360" height="1560" />
+<img src="../assets/shot-cover-blank.png" alt="A cover spread whose blank right half is marked for removal with a hatched mask" loading="lazy" width="2360" height="1560" />
 </figure>
 </div>
 <div class="feature-row"><div class="feature-copy">
 <h3>Answer sheets get cut in half</h3>
-<p>Ruled grids are recognised and the landscape page stays whole. You can override any page.</p>
+<p>Genkoyoshi grids, faint or dotted ruled answer sheets, and center-crossing landscape figures are recognized and preserved whole. You can override any page with the 6-way control.</p>
 </div>
 <figure class="shot-figure">
-<img src="../assets/shot-answer-sheet.png" alt="A ruled answer sheet kept as a single page" loading="lazy" width="2360" height="1560" />
+<img src="../assets/shot-answer-sheet.png" alt="A ruled answer sheet kept as a single landscape page" loading="lazy" width="2360" height="1560" />
 </figure>
 </div>
 <div class="feature-row reverse"><div class="feature-copy">
+<h3>Shadows, borders, curvature, and soft text hurt readability</h3>
+<p>Start with lossless Layer 1 cleanup (borders, skew, margins), then opt into background whitening, ink darkening, text enhancement, mesh dewarping, and pure-Rust 2x super-resolution (<code>doc-restoration</code>). Photos and figures stay protected by default, and you can inspect every change with the comparison slider or two-card After preview.</p>
+</div>
+<figure class="shot-figure">
+<img src="../assets/shot-cleanup.png" alt="Scan cleanup detailed settings beside a two-card After preview" loading="lazy" width="2360" height="1560" />
+</figure>
+</div>
+<div class="feature-row"><div class="feature-copy">
 <h3>Text stays unsearchable and hard to organize</h3>
-<p>Offline Japanese OCR (orono-tiny by default; PP-OCRv6 is selectable) embeds a lossless transparent text layer so scans become searchable and copyable. You can also save structured Markdown / HTML supplementary text from the OCR result. Beta AI assistance proposes filenames, 12 standardized categories, and summaries—writing approved output names and embedding XMP (<code>dc:subject</code>) and <code>/Info</code> metadata on export.</p>
+<p>Offline Japanese OCR (bundled <code>orono-tiny</code> by default; <code>PP-OCRv6</code> is selectable) embeds a lossless transparent text layer so scans become searchable and copyable. You can also save structured Markdown / HTML supplementary text from the OCR result. Beta AI assistance proposes filenames, 12 standardized categories, and summaries—writing approved output names and embedding XMP (<code>dc:subject</code>) and <code>/Info</code> metadata on export. <a href="ocr-performance.html">Read more about OCR speed and speculative execution</a></p>
 </div>
 <figure class="shot-figure">
 <img src="../assets/shot-ocr-ai.png" alt="OCR and AI beta sidebar with proposal card and vertical spread preview showing text-layer badge" loading="lazy" width="2360" height="1560" />
@@ -95,11 +103,11 @@
 </div>
 <div class="principle">
 <h3>Super-resolution model provisioning</h3>
-<p>The GUI button 「超解像モデルを取得」 prepares the model in advance and shows status with a progress bar. First-use automatic model acquisition during preview also reports progress, with Japanese error messages for offline or failure cases.</p>
+<p>The GUI button 「超解像モデルを取得」 (Get super-resolution model) prepares the model in advance and shows status with a progress bar. First-use automatic model acquisition during preview also reports progress, with Japanese error messages for offline or failure cases.</p>
 </div>
 <div class="principle">
 <h3>Speculative execution ON/OFF</h3>
-<p>Toggle 「画像処理を投機的にバックグラウンドで実行する」 (ON by default) under Detailed cleanup settings. About 10 seconds after a settings change with no interaction, local splitting and cleanup are pre-computed; external communication and missing-model downloads never run speculatively.</p>
+<p>Toggle 「画像処理を投機的にバックグラウンドで実行する」 (Background speculative execution, ON by default) under Detailed cleanup settings. About 10 seconds after a settings change with no interaction, splitting, cleanup, local OCR (when models are downloaded), and super-resolution (when its model is local) are pre-computed in the background so Run saves immediately or joins in progress. External communication and missing-model downloads never run speculatively.</p>
 </div>
 <div class="principle">
 <h3>Existing cleanup, OCR, and AI remain</h3>
@@ -120,12 +128,12 @@
 <p>Add one or more PDFs to the app.</p>
 </div>
 <div class="principle">
-<h3>2. Check</h3>
-<p>Review the split line and verdict for each page.</p>
+<h3>2. Check and compare</h3>
+<p>Review the split line and verdict for each page, and when using cleanup or 2x super-resolution, inspect the result with the Before / Compare / After slider.</p>
 </div>
 <div class="principle">
-<h3>3. Tidy and run</h3>
-<p>Turn on scan cleanup (whitening, text darkening, text enhancement, or dewarping) or OCR if needed, then press 「分割を実行」 (Run) to export single-page PDFs without altering originals. Completed items show the converted filename with a Finder / Explorer link.</p>
+<h3>3. Run and export</h3>
+<p>Turn on OCR or AI suggestions if needed, then press 「分割を実行」 (Run) to export single-page PDFs without altering originals. Completed items show the converted filename with a Finder / Explorer link.</p>
 </div>
 </div>
 </div></section>
@@ -158,7 +166,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
             </div>
             <div class="install-path">
               <h3>Intel Mac / Linux (CLI)</h3>
-              <p>Extract the matching pdfukei-cli-*.tar.gz (from the next release onward) and place pdfukei somewhere on your PATH. Homebrew support for Intel Mac and Linux is planned.</p>
+              <p>Extract the matching pdfukei-cli-*.tar.gz and place pdfukei somewhere on your PATH. With Rust 1.85+, you can also install via <code>cargo install pdfukei</code>.</p>
             </div>
           </div>
 
@@ -176,7 +184,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 </div>
 <div class="principle">
 <h3>Stays on your computer</h3>
-<p>Your PDFs are never uploaded. OCR, cleanup, and preview run locally; OpenAI-compatible AI communicates only when you explicitly select it.</p>
+<p>Your PDFs are never uploaded. The GUI bundles the default OCR (<code>orono-tiny</code>) and 2x super-resolution (<code>doc-restoration</code>) models so they work offline from the first launch; OpenAI-compatible AI communicates only when you explicitly select it.</p>
 </div>
 <div class="principle">
 <h3>Open source</h3>

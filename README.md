@@ -1,6 +1,6 @@
 # pdfukei
 
-見開きページと単ページが混在するスキャンPDFを自動判別し、見開きページだけを無劣化で単ページに分割する Rust 製 CLI & デスクトップ GUI（macOS / Windows）ツールです。分割後のスキャン清書（黒枠・傾き・余白、背景白地化、文字濃度・明瞭化、湾曲補正）と、オフライン OCR の透明テキスト・構造化 sidecar、AI メタデータ支援も備えています。
+見開きページと単ページが混在するスキャンPDFを自動判別し、見開きページだけを無劣化で単ページに分割する Rust 製 CLI & デスクトップ GUI（macOS / Windows）ツールです。無劣化分割を土台に、スキャン清書（黒枠・傾き・余白、背景白地化、文字濃度・明瞭化、湾曲補正、2x 超解像＋紙地白化）と GUI の Before / 比較 / After スライダー確認、オフライン OCR の透明テキスト・構造化 sidecar、AI メタデータ支援まで端末内で一気通貫に備えています。
 
 - 概要とダウンロード: https://armaniacs.github.io/pdfukei/
 - アプリの利用ガイド: https://armaniacs.github.io/pdfukei/guide.html
@@ -68,7 +68,7 @@ cargo install pdfukei
 
 ### ビルド済みアーカイブ
 
-macOS (arm64)・macOS (Intel)・Linux (x86_64 / arm64)・Windows (x86_64) 向けのビルド済みアーカイブは [GitHub Releases](https://github.com/armaniacs/pdfukei/releases/latest) からダウンロードできます（Linux / Intel Mac の CLI 配布は次回リリース以降）。ソースからのビルドは [CONTRIBUTING](https://github.com/armaniacs/pdfukei/blob/main/CONTRIBUTING.md) を参照してください。
+macOS (arm64)・macOS (Intel)・Linux (x86_64 / arm64)・Windows (x86_64) 向けのビルド済みアーカイブは [GitHub Releases](https://github.com/armaniacs/pdfukei/releases/latest) からダウンロードできます。ソースからのビルドは [CONTRIBUTING](https://github.com/armaniacs/pdfukei/blob/main/CONTRIBUTING.md) を参照してください。
 
 ## 使い方
 
@@ -195,9 +195,9 @@ pdfukei --drop-pages 1,10 --prune-dropped-pages input.pdf -o output.pdf
 | OS / アーキテクチャ | GitHub Releases 配布物 (`v*` タグ) | GitHub Actions CI | 動作条件・補足 |
 | --- | --- | --- | --- |
 | macOS (Apple Silicon / arm64) | `pdfukei-cli-macos-arm64.tar.gz`<br>`pdfukei-gui-macos-arm64.app.zip` | CLI + GUI | macOS 11 以降（標準 WKWebView）。未署名のため初回起動時は Gatekeeper の許可が必要です。 |
-| macOS (Intel / x86_64) | `pdfukei-cli-macos-x86_64.tar.gz` | CLI のみ（次回リリース以降） | GUI はソースビルドに対応しています。 |
+| macOS (Intel / x86_64) | `pdfukei-cli-macos-x86_64.tar.gz` | CLI のみ | GUI はソースビルドに対応しています。 |
 | Windows (x86_64) | `pdfukei-cli-windows-x86_64.zip`<br>`pdfukei-gui-windows-x86_64.zip` | CLI + GUI | Windows 10 / 11 (64-bit) + WebView2 Runtime（Windows 11 は標準搭載）。未署名のため初回は SmartScreen の確認が出る場合があります。 |
-| Linux (x86_64 / aarch64) | `pdfukei-cli-linux-x86_64.tar.gz`<br>`pdfukei-cli-linux-aarch64.tar.gz`（いずれも次回リリース以降、glibc 2.35 以降） | CLI のみ | CLI はピュア Rust で単体動作。GUI をソースビルドする場合は WebKitGTK (`webkit2gtk-4.1` / `gtk3`) の開発パッケージが必要です。 |
+| Linux (x86_64 / aarch64) | `pdfukei-cli-linux-x86_64.tar.gz`<br>`pdfukei-cli-linux-aarch64.tar.gz`（glibc 2.35 以降） | CLI のみ | CLI はピュア Rust で単体動作。GUI をソースビルドする場合は WebKitGTK (`webkit2gtk-4.1` / `gtk3`) の開発パッケージが必要です。 |
 
 ### OS ごとの機能差
 

@@ -4,8 +4,8 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="color-scheme" content="light dark" />
-<meta name="description" content="見開きと単ページが混在するスキャンPDFを無劣化で分割し、スキャン清書・湾曲補正・オフラインOCR/AI支援まで備えた macOS / Windows アプリ。" />
-<title>pdfukei | 見開きPDFを無劣化で自動分割・清書</title>
+<meta name="description" content="見開きと単ページが混在するスキャンPDFを無劣化で自動分割し、黒枠・傾き・背景白地化・湾曲補正・2x超解像・比較スライダー、オフライン日本語OCR/AI整理まで端末内で一気通貫に仕上げる macOS / Windows アプリ。" />
+<title>pdfukei | 見開きPDFを無劣化で分け、読みやすく整える</title>
 <link rel="icon" type="image/png" href="assets/icon.png" />
 <link rel="stylesheet" href="styles.css" />
 </head>
@@ -35,46 +35,54 @@
 </header>
 <main>
 <section id="top" class="hero-surface"><div class="hero-inner">
-<h1>見開きPDFだけを、無劣化で正確に切り分ける。</h1>
-<p class="hero-lead">スキャンした本や試験問題のPDFをドロップするだけ。見開きと単ページを見分けて無劣化で単ページに分割し、必要なら黒枠・傾き・薄い文字・湾曲を整え、OCRで検索・コピーできるPDFにします。macOS / Windows アプリです。</p>
+<h1>見開きPDFを無劣化で分け、読みやすく整える。</h1>
+<p class="hero-lead">見開きと単ページが混ざったスキャンPDFをドロップするだけ。無劣化の自動分割を土台に、必要なら黒枠・傾き・背景白地化・湾曲補正・2x超解像を比較スライダーで見比べながら清書し、オフライン日本語OCR・AI整理まで端末の中で一気通貫に仕上げる macOS / Windows アプリです。</p>
 <div class="hero-actions">
 <a href="https://github.com/armaniacs/pdfukei/releases/latest" class="btn-primary">最新版をダウンロード</a>
 <a href="guide.html" class="btn-secondary">利用ガイドを見る</a>
 <a href="updates.html" class="btn-secondary">v0.10.0 の新機能</a>
 </div>
 <div class="stage-showcase"><div class="mac-frame">
-<img src="assets/shot-spread.png" alt="縦書き見開きページの分割プレビュー" width="2360" height="1560" />
+<img src="assets/shot-compare.png" alt="pdfukei v0.10.0 の Before / 比較 / After スライダー画面。左にくすんでぼやけたスキャン、右に白地化と2x超解像でくっきりした文字を重ねて比較" width="2360" height="1560" fetchpriority="high" />
 </div></div>
 </div></section>
 <section id="problems" class="band band-surface"><div class="band-inner">
-<h2>スキャンPDFの困りごとを、画面で確認しながら解決</h2>
+<h2>分割から清書・OCRまで、画面で確認しながら仕上げる</h2>
 <div class="feature-row"><div class="feature-copy">
 <h3>見開きと単ページが混ざっている</h3>
-<p>見開きのページだけを左右に分けます。縦書きは右から、横書きは左からと、ページの順番も自動で判定します。</p>
+<p>見開きのページだけを左右（または上下）に無劣化で切り分けます。縦書きは右から、横書きは左からと出力順も自動判定し、ズームや実寸表示で裁断位置を確認できます。</p>
 </div>
 <figure class="shot-figure">
-<img src="assets/shot-spread.png" alt="縦書き見開きの分割プレビュー" loading="lazy" width="2360" height="1560" />
+<img src="assets/shot-spread.png" alt="pdfukei v0.10.0 の縦書き見開き分割プレビュー。左右の裁断線・出力順バッジ・ズームバーを表示" loading="lazy" width="2360" height="1560" />
 </figure>
 </div>
 <div class="feature-row reverse"><div class="feature-copy">
 <h3>表紙の裏が白紙になっている</h3>
-<p>ほぼ白紙のページや、見開きの白紙の片面を取り除きます。削除する範囲は実行前に斜線で表示します。</p>
+<p>ほぼ白紙のページや、見開きの白紙の片面を取り除きます。削除する範囲は実行前に斜線で表示し、必要に応じて削除ページや非表示側の画像データをファイルから完全に除去できます。</p>
 </div>
 <figure class="shot-figure">
-<img src="assets/shot-cover-blank.png" alt="白紙の片面が削除対象のプレビュー" loading="lazy" width="2360" height="1560" />
+<img src="assets/shot-cover-blank.png" alt="白紙の片面が斜線マスクで削除対象として表示されたプレビュー" loading="lazy" width="2360" height="1560" />
 </figure>
 </div>
 <div class="feature-row"><div class="feature-copy">
 <h3>解答用紙まで真っ二つにされる</h3>
-<p>原稿用紙のマス目や解答欄の罫線を見つけて、横長の1ページのまま残します。判定が違えば、ページごとに直せます。</p>
+<p>原稿用紙のマス目や薄色・点線の解答欄罫線、横長図表を見つけて横長の1ページのまま残します。判定が違えば、ページごとの6択コントロールで直せます。</p>
 </div>
 <figure class="shot-figure">
-<img src="assets/shot-answer-sheet.png" alt="解答用紙が単ページ維持のプレビュー" loading="lazy" width="2360" height="1560" />
+<img src="assets/shot-answer-sheet.png" alt="解答用紙が単ページ維持と判定されているプレビュー" loading="lazy" width="2360" height="1560" />
 </figure>
 </div>
 <div class="feature-row reverse"><div class="feature-copy">
+<h3>影・黒枠・湾曲・ぼやけた文字が読みにくい</h3>
+<p>無劣化の Layer 1（黒枠・傾き・余白）に加え、背景白地化・文字濃化・文字明瞭化・湾曲メッシュ補正・純Rustの 2x 超解像（<code>doc-restoration</code>）を必要なときだけ適用できます。写真や図版は既定で保護され、比較スライダーや After 2面同時プレビューで効果を確認してから書き出せます。</p>
+</div>
+<figure class="shot-figure">
+<img src="assets/shot-cleanup.png" alt="スキャン清書の詳細設定と、2枚のページカードを同時表示した After プレビュー" loading="lazy" width="2360" height="1560" />
+</figure>
+</div>
+<div class="feature-row"><div class="feature-copy">
 <h3>文字が画像のままで検索・整理しにくい</h3>
-<p>オフライン日本語OCR（orono-tiny。PP-OCRv6 も選択可）で無劣化の透明テキストを埋め込み、検索・コピーできるPDFにします。OCR結果から構造化された Markdown / HTML の補助テキストも保存できます。さらにAIによるファイル名案・12カテゴリ分類・要約の提案（ベータ）に対応し、承認した名前での書き出しや PDF の XMP（<code>dc:subject</code>）・<code>/Info</code> メタデータ埋め込みまで行えます。</p>
+<p>オフライン日本語OCR（同梱の <code>orono-tiny</code>。<code>PP-OCRv6</code> も選択可）で無劣化の透明テキストを埋め込み、検索・コピーできるPDFにします。OCR結果から構造化された Markdown / HTML の補助テキストも保存できます。さらにAIによるファイル名案・12カテゴリ分類・要約の提案（ベータ）に対応し、承認した名前での書き出しや PDF の XMP（<code>dc:subject</code>）・<code>/Info</code> メタデータ埋め込みまで行えます。<a href="ocr-performance.html">OCR 速度と投機実行の詳細を見る</a></p>
 </div>
 <figure class="shot-figure">
 <img src="assets/shot-ocr-ai.png" alt="OCR・AI（ベータ）の設定と提案カード、テキスト層ありバッジ付きの縦書き見開きプレビュー" loading="lazy" width="2360" height="1560" />
@@ -99,7 +107,7 @@
 </div>
 <div class="principle">
 <h3>投機実行の ON/OFF</h3>
-<p>「清書詳細設定」の「画像処理を投機的にバックグラウンドで実行する」（既定 ON）を切り替えられます。設定変更から約10秒操作がない場合にローカルな分割・清書を先読みし、外部通信や未取得モデルのダウンロードは行いません。</p>
+<p>「清書詳細設定」の「画像処理を投機的にバックグラウンドで実行する」（既定 ON）を切り替えられます。設定変更から約10秒操作がない場合に分割・清書・取得済みモデルのローカル OCR（ローカルモデルがある場合は超解像も）を裏側で先読みし、完了済みなら即保存・実行中なら途中合流して待ち時間をさらに短くします。外部通信や未取得モデルのダウンロードは行いません。</p>
 </div>
 <div class="principle">
 <h3>既存の清書・OCR・AI を継続</h3>
@@ -120,12 +128,12 @@
 <p>PDFをアプリに入れます。複数まとめて入れられます。</p>
 </div>
 <div class="principle">
-<h3>2. 確認する</h3>
-<p>分割線と判定理由をページごとに確認し、必要なら直します。</p>
+<h3>2. 確認して比較する</h3>
+<p>分割線と判定理由をページごとに確認し、清書や 2x 超解像を使うときは Before / 比較 / After スライダーで仕上がりを見比べます。</p>
 </div>
 <div class="principle">
-<h3>3. 整えて実行する</h3>
-<p>必要ならスキャン清書（白地化・文字濃化・明瞭化・湾曲補正）や OCR をオンにして「分割を実行」。元のPDFは変えずに単ページPDFを書き出し、完了後は一覧に変換後のファイル名と Finder / Explorer リンクが表示されます。</p>
+<h3>3. 実行して書き出す</h3>
+<p>必要なら OCR や AI 提案をオンにして「分割を実行」。元のPDFは変えずに単ページPDFを書き出し、完了後は一覧に変換後のファイル名と Finder / Explorer リンクが表示されます。</p>
 </div>
 </div>
 </div></section>
@@ -158,7 +166,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
             </div>
             <div class="install-path">
               <h3>Intel Mac / Linux (CLI)</h3>
-              <p>対応する pdfukei-cli-*.tar.gz（次回リリース以降）を展開し、中の pdfukei を PATH の通った場所に置きます。Homebrew では Intel Mac と Linux にも対応予定です。</p>
+              <p>対応する pdfukei-cli-*.tar.gz を展開し、中の pdfukei を PATH の通った場所に置きます。Rust 1.85 以降の環境では <code>cargo install pdfukei</code> でも導入できます。</p>
             </div>
           </div>
 
@@ -176,7 +184,7 @@ scoop install pdfukei/pdfukei-gui</code></pre>
 </div>
 <div class="principle">
 <h3>端末の中で完結</h3>
-<p>PDFを外部へ送信しません。OCR・清書・プレビューはローカルで動き、OpenAI互換AIは明示的に選んだときだけ通信します。</p>
+<p>PDFを外部へ送信しません。GUI は既定の OCR（<code>orono-tiny</code>）と 2x 超解像（<code>doc-restoration</code>）のモデルを同梱しているため初回からオフラインで使え、OpenAI互換AIは明示的に選んだときだけ通信します。</p>
 </div>
 <div class="principle">
 <h3>オープンソース</h3>
