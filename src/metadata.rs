@@ -211,9 +211,7 @@ fn merge_subject_list(
             out.push(trimmed.to_string());
         }
     };
-    if !category.is_empty() {
-        push_unique(category);
-    }
+    push_unique(category);
     for item in existing_xmp {
         push_unique(item);
     }

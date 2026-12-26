@@ -824,19 +824,7 @@ impl PinnedStoreSpec {
         root: &Path,
         label: &str,
     ) -> SharedResult<PathBuf> {
-        if !root.exists() {
-            return Err(SharedStoreError::new(format!(
-                "{label} directory '{}' does not exist",
-                root.display()
-            )));
-        }
-        if !root.is_dir() {
-            return Err(SharedStoreError::new(format!(
-                "{label} path '{}' is not a directory",
-                root.display()
-            )));
-        }
-        verify_optional_sha256_manifest(root)?;
+        ensure_explicit_dir_root_shared(root, label)?;
         let dir = self
             .find_layout(root)
             .ok_or_else(|| SharedStoreError::new(self.missing_layout_message(root, label)))?;
@@ -949,17 +937,13 @@ pub(crate) fn is_pinned_store_available_locally(
     ctx: &PinnedStoreContext,
     spec: PinnedStoreSpec,
 ) -> bool {
-    if ctx.explicit_dir.is_some() {
-        return ctx
-            .explicit_dir
-            .as_deref()
-            .is_some_and(|root| spec.validate_explicit_or_env_dir(root, spec.flag).is_ok());
+    if let Some(root) = ctx.explicit_dir.as_deref() {
+        return spec.validate_explicit_or_env_dir(root, spec.flag).is_ok();
     }
-    if ctx.env_dir.is_some() {
-        return ctx.env_dir.as_deref().is_some_and(|root| {
-            spec.validate_explicit_or_env_dir(root, spec.env_dir)
-                .is_ok()
-        });
+    if let Some(root) = ctx.env_dir.as_deref() {
+        return spec
+            .validate_explicit_or_env_dir(root, spec.env_dir)
+            .is_ok();
     }
     if ctx
         .bundled_dirs
@@ -1114,15 +1098,11 @@ pub(crate) fn is_pp_ocr_model_available_locally(
     variant: OcrModelVariant,
     ctx: &ModelStoreContext,
 ) -> bool {
-    if ctx.explicit_dir.is_some() {
-        return ctx.explicit_dir.as_deref().is_some_and(|root| {
-            validate_explicit_or_env_dir_shared(root, variant, "--ocr-model-dir").is_ok()
-        });
+    if let Some(root) = ctx.explicit_dir.as_deref() {
+        return validate_explicit_or_env_dir_shared(root, variant, "--ocr-model-dir").is_ok();
     }
-    if ctx.env_dir.is_some() {
-        return ctx.env_dir.as_deref().is_some_and(|root| {
-            validate_explicit_or_env_dir_shared(root, variant, ENV_OCR_MODEL_DIR).is_ok()
-        });
+    if let Some(root) = ctx.env_dir.as_deref() {
+        return validate_explicit_or_env_dir_shared(root, variant, ENV_OCR_MODEL_DIR).is_ok();
     }
     if ctx
         .bundled_dirs

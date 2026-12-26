@@ -247,7 +247,7 @@ fn is_numeric_grid(page: &OcrPageResult, lines: &[EvaluatedLine]) -> bool {
     };
     let rows = cluster_count(ys, tolerance);
     let cols = cluster_count(xs, tolerance);
-    cells.len() >= 6 && rows >= 3 && cols >= 3
+    rows >= 3 && cols >= 3
 }
 
 fn evaluate_page(page: &OcrPageResult) -> Vec<EvaluatedLine> {

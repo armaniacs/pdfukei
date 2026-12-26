@@ -949,10 +949,7 @@ impl MetadataAdvisor for OpenAiCompatAdvisor {
             // and may include a filesystem path. The primary outcome still wins.
             eprintln!("warning: failed to write communication log");
         }
-        match outcome {
-            Ok((suggestion, _)) => Ok(suggestion),
-            Err(e) => Err(e),
-        }
+        outcome.map(|(suggestion, _)| suggestion)
     }
 }
 

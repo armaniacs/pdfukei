@@ -339,11 +339,7 @@ export function buildSuggestParams({
 }) {
   // Mirror inspect/preview: accept a prebuilt payload or serialize clean
   // control state with the same helper, and always send the same shape.
-  const resolvedCleanOverrides =
-    cleanOverrides ??
-    (cleanControls
-      ? toCleanBackendPayload(cleanControls, filePath)
-      : toCleanBackendPayload(undefined, filePath));
+  const resolvedCleanOverrides = cleanOverrides ?? toCleanBackendPayload(cleanControls, filePath);
   return {
     path: filePath,
     options,

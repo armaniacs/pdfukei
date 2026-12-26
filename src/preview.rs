@@ -84,13 +84,17 @@ pub struct PdfInspectionWithTextLayer {
     pub text_layer: Option<TextLayerSummaryDto>,
 }
 
+fn read_input_bytes(input: &Path) -> Result<Vec<u8>> {
+    std::fs::read(input).map_err(|source| PdfukeiError::Io {
+        path: input.to_path_buf(),
+        source,
+    })
+}
+
 /// Inspect a PDF file and classify every page without modifying or saving any file.
 pub fn inspect_pdf_file(input: &Path, options: &SplitOptions) -> Result<PdfInspection> {
     options.validate()?;
-    let raw_bytes = std::fs::read(input).map_err(|source| PdfukeiError::Io {
-        path: input.to_path_buf(),
-        source,
-    })?;
+    let raw_bytes = read_input_bytes(input)?;
     inspect_pdf_bytes(raw_bytes, options)
 }
 
@@ -113,10 +117,7 @@ pub fn inspect_pdf_file_with_text_layer(
     options: &SplitOptions,
 ) -> Result<PdfInspectionWithTextLayer> {
     options.validate()?;
-    let raw_bytes = std::fs::read(input).map_err(|source| PdfukeiError::Io {
-        path: input.to_path_buf(),
-        source,
-    })?;
+    let raw_bytes = read_input_bytes(input)?;
     inspect_pdf_bytes_with_text_layer(raw_bytes, options)
 }
 
@@ -261,10 +262,7 @@ pub fn render_page_preview_png(
             flag: "page_number",
         });
     }
-    let raw_bytes = std::fs::read(input).map_err(|source| PdfukeiError::Io {
-        path: input.to_path_buf(),
-        source,
-    })?;
+    let raw_bytes = read_input_bytes(input)?;
     render_page_preview_png_bytes(raw_bytes, page_number, max_width)
 }
 
@@ -355,10 +353,7 @@ pub fn render_cleaned_pages_preview_png_with_progress(
         });
     }
     options.validate()?;
-    let raw_bytes = std::fs::read(input).map_err(|source| PdfukeiError::Io {
-        path: input.to_path_buf(),
-        source,
-    })?;
+    let raw_bytes = read_input_bytes(input)?;
     render_cleaned_pages_preview_png_bytes_with_progress(
         raw_bytes,
         output_page_numbers,
@@ -504,10 +499,7 @@ pub fn render_cleaned_comparison_page_preview_png_with_progress(
         });
     }
     options.validate()?;
-    let raw_bytes = std::fs::read(input).map_err(|source| PdfukeiError::Io {
-        path: input.to_path_buf(),
-        source,
-    })?;
+    let raw_bytes = read_input_bytes(input)?;
     render_cleaned_comparison_page_preview_png_bytes_with_progress(
         raw_bytes,
         output_page_number,
@@ -798,10 +790,7 @@ pub fn estimate_cleaned_page_dewarp(
         });
     }
     options.validate()?;
-    let raw_bytes = std::fs::read(input).map_err(|source| PdfukeiError::Io {
-        path: input.to_path_buf(),
-        source,
-    })?;
+    let raw_bytes = read_input_bytes(input)?;
     estimate_cleaned_page_dewarp_bytes(raw_bytes, output_page_number, options)
 }
 
