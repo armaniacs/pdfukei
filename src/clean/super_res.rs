@@ -30,7 +30,7 @@ pub trait SuperResBackend: Send + Sync {
     ) -> Result<(Vec<u8>, usize, usize)>;
 }
 
-/// Production backend delegating directly to `doc-restoration = "=0.2.0"`.
+/// Production backend delegating directly to `doc-restoration = "=0.3.0"`.
 pub struct DocRestorationBackend {
     restorer: Arc<Restorer>,
     spec: ModelSpec,

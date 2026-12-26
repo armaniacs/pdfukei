@@ -272,8 +272,8 @@ fn page_box_failure_classification_matches_between_split_and_preview() {
 
 // Recorded from the pre-refactor implementation; update only with a deliberate
 // golden change, never as part of a behaviour-preserving refactor.
-// The /Producer stamp embeds the crate version ("pdfukei 0.10.0"), so the pin moves on every version bump.
-const GOLDEN_PARITY_PDF_FNV1A64: u64 = 1346237372489566684;
+// The /Producer stamp embeds the crate version ("pdfukei 0.10.1"), so the pin moves on every version bump.
+const GOLDEN_PARITY_PDF_FNV1A64: u64 = 18189909751667670163;
 
 fn build_partial_image_pdf() -> Vec<u8> {
     let mut doc = Document::with_version("1.5");

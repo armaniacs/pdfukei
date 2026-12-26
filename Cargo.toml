@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "pdfukei"
-version = "0.10.0"
+version = "0.10.1"
 edition = "2024"
 description = "Automatically detect and split two-page spreads in scanned PDFs without quality loss"
 license = "Apache-2.0"
@@ -35,7 +35,7 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 dct-io = "0.1"
 # Exact pin: model metadata is verified against ModelManifest::official() in src/clean/super_res_model_store.rs.
-doc-restoration = "=0.2.0"
+doc-restoration = "=0.3.0"
 fax = "0.3"
 hayro = "0.10"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

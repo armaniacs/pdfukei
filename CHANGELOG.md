@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-26
+
+### Changed
+- `doc-restoration` を `0.2.0` から `0.3.0` に更新した（ONNX モデル検証のセッション固定・`ModelSource::VerifiedBytes` による再ハッシュ廃止・`(sha256, tile_size, scale)` プランキャッシュの単一フライト化・`RestorationResult::used_mask` 追加・設定／タイル検証と画像ヘルパの重複解消を取り込み。公式 `v0.1.0` 2x モデルのファイル名・SHA-256・CLI/GUI 契約は不変）
+- 直接・推移的依存クレートを互換最新安定版へ更新した（`thiserror` 2.0.24、`libc` 0.2.192、`tokio` 1.55.0、`rustix` 1.1.7、`cc` 1.16.0、`proc-macro2` 1.0.109、`zune-jpeg` 0.5.19、`zune-inflate` 0.2.56、`zune-core` 0.5.6、`kurbo` 0.13.2、`pic-scale` 0.7.18、`pxfm` 0.2.4、`fearless_simd` 1.4.0、`uuid` 1.30.0、`plist` 1.11.0 ほか計 38 件）
+
 ## [0.10.0] - 2026-12-26
 
 ### Added

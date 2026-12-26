@@ -39,7 +39,7 @@ pub const ENV_SUPER_RES_OFFLINE: &str = "PDFUKEI_SUPER_RES_OFFLINE";
 /// Official model ID in `doc_restoration::ModelManifest::official()`.
 pub const SUPER_RES_MODEL_ID: &str = "text-first-2x-t128-v0.1.0";
 
-/// GitHub Release tag hosting the official v0.1.0 ONNX models (compatible with crate 0.2.0).
+/// GitHub Release tag hosting the official v0.1.0 ONNX models (compatible with crate 0.3.0).
 pub const SUPER_RES_RELEASE_TAG: &str = "v0.1.0";
 
 /// Top-level directory name under bundled resources and OS user cache.

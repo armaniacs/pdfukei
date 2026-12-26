@@ -1127,8 +1127,8 @@ fn doc_restoration_is_exact_pinned_without_download_or_native_features() {
     let cargo_toml =
         std::fs::read_to_string(manifest_dir().join("Cargo.toml")).expect("read Cargo.toml");
     assert!(
-        cargo_toml.contains("doc-restoration = \"=0.2.0\""),
-        "Cargo.toml must exact-pin doc-restoration = \"=0.2.0\" with default features only"
+        cargo_toml.contains("doc-restoration = \"=0.3.0\""),
+        "Cargo.toml must exact-pin doc-restoration = \"=0.3.0\" with default features only"
     );
     let lock_text =
         std::fs::read_to_string(manifest_dir().join("Cargo.lock")).expect("read Cargo.lock");
