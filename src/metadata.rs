@@ -6,7 +6,10 @@ use std::path::Path;
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
 use crate::ai::MetadataSuggestion;
-use crate::pdf_obj::{decode_pdf_text_string, deref_object_opt, encode_pdf_text_string};
+use crate::pdf_obj::{
+    MAX_DECOMPRESSED_BYTES, decode_pdf_text_string, decode_stream_with_limit, deref_object_opt,
+    encode_pdf_text_string,
+};
 
 /// Tag identifying this build of `pdfukei` in PDF `/Info` `/Producer`.
 pub fn pdfukei_producer_tag() -> String {
@@ -166,13 +169,15 @@ pub fn embed_document_keywords_and_summary(doc: &mut Document, category: &str, s
 
 /// Read the UTF-8 XMP packet from `/Catalog` `/Metadata`, if present.
 pub fn read_xmp_metadata(doc: &Document) -> Option<String> {
+    read_xmp_metadata_with_limit(doc, MAX_DECOMPRESSED_BYTES)
+}
+
+fn read_xmp_metadata_with_limit(doc: &Document, max_bytes: usize) -> Option<String> {
     let catalog = doc.catalog().ok()?;
     let meta_obj = catalog.get(b"Metadata").ok()?;
     let resolved = deref_object_opt(doc, meta_obj)?;
     let stream = resolved.as_stream().ok()?;
-    let bytes = stream
-        .decompressed_content()
-        .unwrap_or_else(|_| stream.content.clone());
+    let bytes = decode_stream_with_limit(stream, max_bytes).ok()?;
     String::from_utf8(bytes).ok()
 }
 
@@ -888,5 +893,51 @@ mod tests {
 
         let copied = macos_xattr::get(&dst, attr).expect("xattr should be preserved on output");
         assert_eq!(copied, payload);
+    }
+
+    #[test]
+    fn read_xmp_metadata_rejects_oversized_stream_without_raw_fallback() {
+        let xml = format!("<x:xmpmeta>{}</x:xmpmeta>", " ".repeat(200));
+        let mut doc = minimal_doc();
+        let mut stream = Stream::new(
+            dictionary! { "Type" => "Metadata", "Subtype" => "XML" },
+            xml.as_bytes().to_vec(),
+        );
+        stream.compress().unwrap();
+        assert!(stream.dict.get(b"Filter").is_ok());
+        let meta_id = doc.add_object(stream);
+        let root_id = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
+        doc.get_dictionary_mut(root_id)
+            .unwrap()
+            .set("Metadata", Object::Reference(meta_id));
+
+        assert_eq!(
+            read_xmp_metadata_with_limit(&doc, xml.len()).as_deref(),
+            Some(xml.as_str())
+        );
+        assert_eq!(read_xmp_metadata_with_limit(&doc, xml.len() - 1), None);
+        assert_eq!(read_xmp_metadata(&doc).as_deref(), Some(xml.as_str()));
+
+        // Uncompressed oversized XMP must also be rejected (no raw-clone fallback).
+        let raw_xml = format!("<x:xmpmeta>{}</x:xmpmeta>", "y".repeat(200));
+        let mut raw_doc = minimal_doc();
+        let raw_id = raw_doc.add_object(Stream::new(
+            dictionary! { "Type" => "Metadata", "Subtype" => "XML" },
+            raw_xml.as_bytes().to_vec(),
+        ));
+        let root_id = raw_doc
+            .trailer
+            .get(b"Root")
+            .unwrap()
+            .as_reference()
+            .unwrap();
+        raw_doc
+            .get_dictionary_mut(root_id)
+            .unwrap()
+            .set("Metadata", Object::Reference(raw_id));
+        assert_eq!(
+            read_xmp_metadata_with_limit(&raw_doc, raw_xml.len() - 1),
+            None
+        );
     }
 }
