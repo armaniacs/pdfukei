@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `--ocr-sidecar` の出力先検証を単一の純粋検証へ集約し、`StagedSidecar::stage` / `commit` を含む全公開経路で `出力 == 入力` ガード（`OutputSameAsInput`）を適用した。入力名が `*.md` / `*.html` で出力先が同じディレクトリの場合に入力ファイルを上書きし得る問題を防ぎ、既存 sidecar の強制上書き・原子的公開・エラー文言は維持する
+- GUI の PDF 検査リクエストに世代管理と in-flight 共有を導入し、オプション変更・ファイル切替を素早く行った際に古い検査結果が新しい表示を上書きしたり同じ PDF を二重検査したりする問題を修正した。再検査時に非選択項目が inspection なしの `ready`/`done` に残る不整合も解消し、未 await 非同期処理の拒否ハンドリングを追加した
+- GUI の単一ファイル AI メタデータ提案が清書オプションのページ別上書き（`cleanOverrides`）を送るようにし、清書を設定したファイルでも提案が実際の出力分割と一致するようにした。あわせて `inspect_pdf_file` と `render_page_preview` のエラー変換を共有の日本語エラー整形（`format_gui_error`）へ統一した
+- OpenAI 互換プロバイダの監査ログ書き込み・パージ失敗が、成功した AI メタデータ提案を失敗させないようにした。単一ファイルログは 8MiB 上限・7日保持とし、上限超過時は最古の記録から削除、破損行は `.corrupt` へ隔離する（API キーのマスクは維持）
+- GUI プレビューの Before / 比較 / After で await 後の失効判定を共通パイプラインへ統一し、モード・ページ切替中に古い高解像度応答が描画やキャッシュを汚染する問題を修正した。プレビューキャッシュはエントリ数・文字数・バイト数に LRU 上限を設けた
+- PP-OCRv6 モデルのローカル可用性判定を解決処理と同じレイアウト探索・検証規則（空ファイル拒否・任意 `SHA256SUMS` 検証・キャッシュ SHA-256 検証）へ統一し、壊れたマニフェストや改ざんキャッシュを利用可能と誤判定してオフラインで失敗する問題を修正した
+- PDF のテキスト抽出・XMP メタデータ読み取り・`--redact-hidden` の展開上限を共通の 512MiB ヘルパーへ統一し、信頼できない圧縮ストリームによるメモリ枯渇を防止した（上限超過は Result を返す API では上限値付きエラー、best-effort API では安全にスキップ）
+- `.github/workflows/ci.yml` に最小権限の `permissions: contents: read` を明示し、Code Scanning の `actions/missing-workflow-permissions` 3件（#1 / #2 / #8）に対応した。権限欠落を検出するガードテストも追加した
+- Layer 1 プレビューの `single_kept` 件数不一致を本番経路と同じ `PdfStructure` エラーへ統一した。ページ辞書書き換えの圧縮失敗を黙って破棄せずエラー返却する
+
+### Changed
+- 清書パイプラインの内部構造を整理した: Layer 2 を引数文脈 `Layer2Job`・`Layer2PageSession`・純粋な `Layer2RenderPlan` へ分離して `src/clean/enhance/apply.rs` を新設し、Layer 1 の本番/プレビュー計画を共通化、清書オプションの有効判定を SSOT 化してプレビュー変換を `CleanOptions` の網羅的分解へ変更した（CLI 引数・JSON・設定互換・出力 PDF/PNG バイト・エラー文言・進捗は不変）
+- GUI フロントエンドの `gui/dist/app.js` からレポート/課題報告ダイアログ、湾曲メッシュ SVG オーバーレイ、プレビューのズーム/パン・スプレッドレイアウトを機能別のゼロビルド ES モジュール（`report_dialog.js` / `dewarp_overlay.js` / `preview_layout.js`）へ抽出し、`app.js` を初期化・状態保持・イベント配線中心に縮小した（DOM・IPC・設定キー・操作挙動は不変）
+- Tauri バックエンドの `gui/src-tauri/src/main.rs` から DTO と変換・検証を `dto.rs`、`format_gui_error` と表示契約テストを `error_format.rs`、単体テストを `tests.rs` へ分離し、`main.rs` を起動・コマンド登録・薄いハンドラ中心に縮小した（コマンド名・署名・JSON 契約・エラー文言は不変）
+
 ## [0.10.1] - 2026-12-26
 
 ### Changed
