@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use crate::detector::{DetectedDirection, PageOverride, SplitDecision};
 use crate::json_contract::snake_case_keys;
+use crate::ocr::model_store::ModelProgressFn;
 use crate::pdf_text::{TextLayerPage, has_existing_text_operations};
 use crate::splitter::{LoadedAnalysis, SplitOptions, load_and_analyze};
 use crate::{PdfukeiError, Result};
@@ -289,8 +290,31 @@ pub fn render_cleaned_page_preview_png(
     options: &SplitOptions,
     max_width: f32,
 ) -> Result<RenderedPreview> {
-    let mut rendered =
-        render_cleaned_pages_preview_png(input, &[output_page_number], options, max_width)?;
+    render_cleaned_page_preview_png_with_progress(
+        input,
+        output_page_number,
+        options,
+        max_width,
+        None,
+    )
+}
+
+/// [`render_cleaned_page_preview_png`] forwarding optional super-resolution
+/// model download progress.
+pub fn render_cleaned_page_preview_png_with_progress(
+    input: &Path,
+    output_page_number: usize,
+    options: &SplitOptions,
+    max_width: f32,
+    model_progress: Option<ModelProgressFn<'_>>,
+) -> Result<RenderedPreview> {
+    let mut rendered = render_cleaned_pages_preview_png_with_progress(
+        input,
+        &[output_page_number],
+        options,
+        max_width,
+        model_progress,
+    )?;
     Ok(rendered.remove(0))
 }
 
@@ -302,6 +326,24 @@ pub fn render_cleaned_pages_preview_png(
     output_page_numbers: &[usize],
     options: &SplitOptions,
     max_width: f32,
+) -> Result<Vec<RenderedPreview>> {
+    render_cleaned_pages_preview_png_with_progress(
+        input,
+        output_page_numbers,
+        options,
+        max_width,
+        None,
+    )
+}
+
+/// [`render_cleaned_pages_preview_png`] forwarding optional super-resolution
+/// model download progress (cache hits stay silent).
+pub fn render_cleaned_pages_preview_png_with_progress(
+    input: &Path,
+    output_page_numbers: &[usize],
+    options: &SplitOptions,
+    max_width: f32,
+    model_progress: Option<ModelProgressFn<'_>>,
 ) -> Result<Vec<RenderedPreview>> {
     if output_page_numbers.is_empty() {
         return Ok(Vec::new());
@@ -316,7 +358,13 @@ pub fn render_cleaned_pages_preview_png(
         path: input.to_path_buf(),
         source,
     })?;
-    render_cleaned_pages_preview_png_bytes(raw_bytes, output_page_numbers, options, max_width)
+    render_cleaned_pages_preview_png_bytes_with_progress(
+        raw_bytes,
+        output_page_numbers,
+        options,
+        max_width,
+        model_progress,
+    )
 }
 
 /// Derive the Before options for the comparison slider: disable only the
@@ -374,6 +422,24 @@ pub fn render_cleaned_comparison_page_preview_png(
     options: &SplitOptions,
     max_width: f32,
 ) -> Result<RenderedComparisonPreview> {
+    render_cleaned_comparison_page_preview_png_with_progress(
+        input,
+        output_page_number,
+        options,
+        max_width,
+        None,
+    )
+}
+
+/// [`render_cleaned_comparison_page_preview_png`] forwarding optional
+/// super-resolution model download progress.
+pub fn render_cleaned_comparison_page_preview_png_with_progress(
+    input: &Path,
+    output_page_number: usize,
+    options: &SplitOptions,
+    max_width: f32,
+    model_progress: Option<ModelProgressFn<'_>>,
+) -> Result<RenderedComparisonPreview> {
     if output_page_number == 0 {
         return Err(PdfukeiError::ZeroPageNumber {
             flag: "output_page_number",
@@ -384,11 +450,12 @@ pub fn render_cleaned_comparison_page_preview_png(
         path: input.to_path_buf(),
         source,
     })?;
-    render_cleaned_comparison_page_preview_png_bytes(
+    render_cleaned_comparison_page_preview_png_bytes_with_progress(
         raw_bytes,
         output_page_number,
         options,
         max_width,
+        model_progress,
     )
 }
 
@@ -399,6 +466,23 @@ pub fn render_cleaned_comparison_page_preview_png_bytes(
     options: &SplitOptions,
     max_width: f32,
 ) -> Result<RenderedComparisonPreview> {
+    render_cleaned_comparison_page_preview_png_bytes_with_progress(
+        raw_bytes,
+        output_page_number,
+        options,
+        max_width,
+        None,
+    )
+}
+
+/// In-memory variant of [`render_cleaned_comparison_page_preview_png_with_progress`].
+pub fn render_cleaned_comparison_page_preview_png_bytes_with_progress(
+    raw_bytes: Vec<u8>,
+    output_page_number: usize,
+    options: &SplitOptions,
+    max_width: f32,
+    model_progress: Option<ModelProgressFn<'_>>,
+) -> Result<RenderedComparisonPreview> {
     if output_page_number == 0 {
         return Err(PdfukeiError::ZeroPageNumber {
             flag: "output_page_number",
@@ -406,14 +490,20 @@ pub fn render_cleaned_comparison_page_preview_png_bytes(
     }
     options.validate()?;
     let before_options = pre_layer2_comparison_options(options);
-    let before = render_cleaned_page_preview_png_bytes(
+    let before = render_cleaned_page_preview_png_bytes_with_progress(
         raw_bytes.clone(),
         output_page_number,
         &before_options,
         max_width,
+        model_progress,
     )?;
-    let after =
-        render_cleaned_page_preview_png_bytes(raw_bytes, output_page_number, options, max_width)?;
+    let after = render_cleaned_page_preview_png_bytes_with_progress(
+        raw_bytes,
+        output_page_number,
+        options,
+        max_width,
+        model_progress,
+    )?;
     ensure_comparison_dimensions_match(&before, &after)?;
     Ok(RenderedComparisonPreview { before, after })
 }
@@ -425,11 +515,30 @@ pub fn render_cleaned_page_preview_png_bytes(
     options: &SplitOptions,
     max_width: f32,
 ) -> Result<RenderedPreview> {
-    let mut rendered = render_cleaned_pages_preview_png_bytes(
+    render_cleaned_page_preview_png_bytes_with_progress(
+        raw_bytes,
+        output_page_number,
+        options,
+        max_width,
+        None,
+    )
+}
+
+/// [`render_cleaned_page_preview_png_bytes`] forwarding optional
+/// super-resolution model download progress.
+pub fn render_cleaned_page_preview_png_bytes_with_progress(
+    raw_bytes: Vec<u8>,
+    output_page_number: usize,
+    options: &SplitOptions,
+    max_width: f32,
+    model_progress: Option<ModelProgressFn<'_>>,
+) -> Result<RenderedPreview> {
+    let mut rendered = render_cleaned_pages_preview_png_bytes_with_progress(
         raw_bytes,
         &[output_page_number],
         options,
         max_width,
+        model_progress,
     )?;
     Ok(rendered.remove(0))
 }
@@ -454,7 +563,7 @@ pub fn render_cleaned_pages_preview_png_bytes(
     options: &SplitOptions,
     max_width: f32,
 ) -> Result<Vec<RenderedPreview>> {
-    render_cleaned_pages_preview_png_bytes_with_backend(
+    render_cleaned_pages_preview_png_bytes_with_progress(
         raw_bytes,
         output_page_numbers,
         options,
@@ -463,16 +572,55 @@ pub fn render_cleaned_pages_preview_png_bytes(
     )
 }
 
+/// [`render_cleaned_pages_preview_png_bytes`] forwarding optional
+/// super-resolution model download progress.
+pub fn render_cleaned_pages_preview_png_bytes_with_progress(
+    raw_bytes: Vec<u8>,
+    output_page_numbers: &[usize],
+    options: &SplitOptions,
+    max_width: f32,
+    model_progress: Option<ModelProgressFn<'_>>,
+) -> Result<Vec<RenderedPreview>> {
+    render_cleaned_pages_preview_png_bytes_with_backend_and_progress(
+        raw_bytes,
+        output_page_numbers,
+        options,
+        max_width,
+        None,
+        model_progress,
+    )
+}
+
 /// Backend-injectable variant of [`render_cleaned_pages_preview_png_bytes`].
 ///
 /// Accepts an already-resolved super-resolution backend so preview rendering can be
 /// driven offline/deterministically without model resolution or downloads.
+#[cfg(test)]
 pub(crate) fn render_cleaned_pages_preview_png_bytes_with_backend(
     raw_bytes: Vec<u8>,
     output_page_numbers: &[usize],
     options: &SplitOptions,
     max_width: f32,
     super_res_backend: Option<&dyn crate::clean::super_res::SuperResBackend>,
+) -> Result<Vec<RenderedPreview>> {
+    render_cleaned_pages_preview_png_bytes_with_backend_and_progress(
+        raw_bytes,
+        output_page_numbers,
+        options,
+        max_width,
+        super_res_backend,
+        None,
+    )
+}
+
+/// Backend-injectable variant with optional super-resolution model progress.
+pub(crate) fn render_cleaned_pages_preview_png_bytes_with_backend_and_progress(
+    raw_bytes: Vec<u8>,
+    output_page_numbers: &[usize],
+    options: &SplitOptions,
+    max_width: f32,
+    super_res_backend: Option<&dyn crate::clean::super_res::SuperResBackend>,
+    model_progress: Option<ModelProgressFn<'_>>,
 ) -> Result<Vec<RenderedPreview>> {
     if output_page_numbers.is_empty() {
         return Ok(Vec::new());
@@ -520,7 +668,7 @@ pub(crate) fn render_cleaned_pages_preview_png_bytes_with_backend(
         )?;
     }
     if options.clean.is_layer2_enabled() {
-        crate::clean::enhance::apply_layer2_preview_pages(
+        crate::clean::enhance::apply_layer2_preview_pages_with_progress(
             &mut doc,
             &mut layout,
             &target_indices,
@@ -528,6 +676,7 @@ pub(crate) fn render_cleaned_pages_preview_png_bytes_with_backend(
             &options.clean,
             &resolved_dewarp,
             super_res_backend,
+            model_progress,
         )?;
     }
     let mut bytes = Vec::new();

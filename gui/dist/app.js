@@ -252,6 +252,9 @@ const el = {
   optCleanDpi: document.getElementById("opt-clean-dpi"),
   optCleanDewarp: document.getElementById("opt-clean-dewarp"),
   optCleanSuperRes: document.getElementById("opt-clean-super-res"),
+  btnProvisionSuperRes: document.getElementById("btn-provision-super-res"),
+  superResModelStatus: document.getElementById("super-res-model-status"),
+  superResModelProgress: document.getElementById("super-res-model-progress"),
   optCleanDewarpDepth: document.getElementById("opt-clean-dewarp-depth"),
   valCleanDewarpDepth: document.getElementById("val-clean-dewarp-depth"),
   optCleanSpeculativeBackground: document.getElementById("opt-clean-speculative-background"),
@@ -478,6 +481,56 @@ function scheduleSpeculativeJob() {
       }),
     }).catch(() => {});
   }, 10000);
+}
+
+function setSuperResModelStatus(message, { percent = null, error = false, ready = false } = {}) {
+  if (!el.superResModelStatus) return;
+  el.superResModelStatus.textContent = message;
+  el.superResModelStatus.classList.toggle("is-error", error);
+  el.superResModelStatus.classList.toggle("is-ready", ready);
+  if (el.superResModelProgress) {
+    if (percent == null) {
+      el.superResModelProgress.hidden = true;
+    } else {
+      el.superResModelProgress.hidden = false;
+      const clamped = Math.max(0, Math.min(100, Number(percent)));
+      el.superResModelProgress.value = Number.isFinite(clamped) ? clamped : 0;
+    }
+  }
+}
+
+function applySuperResModelProgressEvent(payload) {
+  if (!payload || typeof payload !== "object") return;
+  const percent = Number(payload.percent);
+  const clamped = Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : 0;
+  const message =
+    typeof payload.message === "string" && payload.message.trim().length > 0
+      ? payload.message
+      : `超解像モデルを準備しています… (${clamped}%)`;
+  setSuperResModelStatus(message, { percent: clamped });
+}
+
+async function provisionSuperResModel() {
+  if (!invoke || el.btnProvisionSuperRes?.disabled) return;
+  if (el.btnProvisionSuperRes) el.btnProvisionSuperRes.disabled = true;
+  setSuperResModelStatus("超解像モデルの準備を確認しています…", { percent: 0 });
+  try {
+    const clean = state.options.clean ?? {};
+    const message = await invoke("provision_super_res_model", {
+      modelDir: clean.superResModelDir ?? clean.super_res_model_dir ?? null,
+    });
+    setSuperResModelStatus(
+      typeof message === "string" && message.trim().length > 0
+        ? message
+        : "超解像モデルの準備が完了しました",
+      { percent: 100, ready: true }
+    );
+  } catch (err) {
+    setSuperResModelStatus(`超解像モデルを取得できませんでした: ${err}`, { error: true });
+    appendLog(`[超解像モデル取得失敗] ${err}`, "error");
+  } finally {
+    if (el.btnProvisionSuperRes) el.btnProvisionSuperRes.disabled = false;
+  }
 }
 
 function appendLog(text, kind = "keep") {
@@ -2007,6 +2060,10 @@ function wireEvents() {
 
   el.optCleanDpi?.addEventListener("change", onCleanOptionChange);
 
+  el.btnProvisionSuperRes?.addEventListener("click", () => {
+    provisionSuperResModel();
+  });
+
   el.btnResetClean?.addEventListener("click", () => {
     state.options.clean = { ...DEFAULT_CLEAN_OPTIONS };
     state.cleanControls = createCleanState();
@@ -2674,6 +2731,9 @@ function wireEvents() {
     });
     listen("pdfukei://ai-suggest-progress", (event) => {
       aiController.applySuggestProgressEvent(event.payload);
+    });
+    listen("pdfukei://super-res-model-progress", (event) => {
+      applySuperResModelProgressEvent(event.payload);
     });
   }
 }

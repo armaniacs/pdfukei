@@ -207,6 +207,11 @@
           <p class="option-note" id="clean-super-res-note">
             超解像処理は時間がかかります（ページ数・解像度・端末性能により完了まで時間がかかります）。
           </p>
+          <div class="super-res-model-row">
+            <button type="button" id="btn-provision-super-res" class="text-action">超解像モデルを取得</button>
+            <span id="super-res-model-status" class="option-status" role="status" aria-live="polite"></span>
+          </div>
+          <progress id="super-res-model-progress" class="inline-progress" max="100" value="0" hidden></progress>
 
           <details id="clean-advanced-options" class="advanced-options">
             <summary class="advanced-options-summary">

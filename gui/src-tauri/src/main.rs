@@ -896,8 +896,13 @@ fn cancel_speculative_job_all(speculative: State<'_, SpeculativeState>) {
     speculative.manager.cancel_all_and_clear();
 }
 
+/// Event name for super-resolution model download/preparation progress.
+const SUPER_RES_MODEL_PROGRESS_EVENT: &str = "pdfukei://super-res-model-progress";
+
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn render_cleaned_page_preview(
+    app: AppHandle,
     speculative: State<'_, SpeculativeState>,
     path: String,
     output_page_number: usize,
@@ -909,7 +914,13 @@ async fn render_cleaned_page_preview(
     let target_w = max_width.unwrap_or(960.0);
     let manager = Arc::clone(&speculative.manager);
     tauri::async_runtime::spawn_blocking(move || {
-        preview::render_cleaned_page_preview_impl(
+        let on_model = |p: &pdfukei::ocr::ModelDownloadProgress| {
+            let _ = app.emit(
+                SUPER_RES_MODEL_PROGRESS_EVENT,
+                preview::super_res_model_progress_event(p),
+            );
+        };
+        preview::render_cleaned_page_preview_impl_with_progress(
             &manager,
             Path::new(&path),
             output_page_number,
@@ -917,6 +928,7 @@ async fn render_cleaned_page_preview(
             page_overrides,
             clean_overrides,
             target_w,
+            Some(&on_model),
         )
     })
     .await
@@ -924,7 +936,9 @@ async fn render_cleaned_page_preview(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn render_cleaned_pages_preview(
+    app: AppHandle,
     speculative: State<'_, SpeculativeState>,
     path: String,
     output_page_numbers: Vec<usize>,
@@ -936,7 +950,13 @@ async fn render_cleaned_pages_preview(
     let target_w = max_width.unwrap_or(960.0);
     let manager = Arc::clone(&speculative.manager);
     tauri::async_runtime::spawn_blocking(move || {
-        preview::render_cleaned_pages_preview_impl(
+        let on_model = |p: &pdfukei::ocr::ModelDownloadProgress| {
+            let _ = app.emit(
+                SUPER_RES_MODEL_PROGRESS_EVENT,
+                preview::super_res_model_progress_event(p),
+            );
+        };
+        preview::render_cleaned_pages_preview_impl_with_progress(
             &manager,
             Path::new(&path),
             &output_page_numbers,
@@ -944,6 +964,7 @@ async fn render_cleaned_pages_preview(
             page_overrides,
             clean_overrides,
             target_w,
+            Some(&on_model),
         )
     })
     .await
@@ -952,6 +973,7 @@ async fn render_cleaned_pages_preview(
 
 #[tauri::command]
 async fn render_cleaned_comparison_preview(
+    app: AppHandle,
     path: String,
     output_page_number: usize,
     options: GuiSplitOptions,
@@ -961,14 +983,55 @@ async fn render_cleaned_comparison_preview(
 ) -> Result<preview::ComparisonPreviewResponse, String> {
     let target_w = max_width.unwrap_or(960.0);
     tauri::async_runtime::spawn_blocking(move || {
-        preview::render_cleaned_comparison_preview_impl(
+        let on_model = |p: &pdfukei::ocr::ModelDownloadProgress| {
+            let _ = app.emit(
+                SUPER_RES_MODEL_PROGRESS_EVENT,
+                preview::super_res_model_progress_event(p),
+            );
+        };
+        preview::render_cleaned_comparison_preview_impl_with_progress(
             Path::new(&path),
             output_page_number,
             options,
             page_overrides,
             clean_overrides,
             target_w,
+            Some(&on_model),
         )
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+/// Explicitly resolve/warm up the super-resolution model, reporting download
+/// progress on `pdfukei://super-res-model-progress`.
+#[tauri::command]
+async fn provision_super_res_model(
+    app: AppHandle,
+    model_dir: Option<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let emit_progress = |event: preview::SuperResModelProgressEvent| {
+            let _ = app.emit(SUPER_RES_MODEL_PROGRESS_EVENT, event);
+        };
+        emit_progress(preview::SuperResModelProgressEvent {
+            percent: 0,
+            message: "超解像モデルの準備を確認しています…".to_string(),
+        });
+        let on_model = |p: &pdfukei::ocr::ModelDownloadProgress| {
+            emit_progress(preview::super_res_model_progress_event(p));
+        };
+        let result = preview::provision_super_res_model_impl(
+            model_dir.as_deref().map(Path::new),
+            Some(&on_model),
+        );
+        if result.is_ok() {
+            emit_progress(preview::SuperResModelProgressEvent {
+                percent: 100,
+                message: "超解像モデルの準備が完了しました".to_string(),
+            });
+        }
+        result
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))?
@@ -1260,6 +1323,7 @@ fn main() {
             render_cleaned_page_preview,
             render_cleaned_pages_preview,
             render_cleaned_comparison_preview,
+            provision_super_res_model,
             estimate_dewarp_mesh,
             schedule_speculative_job,
             get_speculative_status,
@@ -3727,5 +3791,51 @@ mod tests {
         .expect("missing model dir must fail");
         assert!(err.contains("超解像モデル"), "{err}");
         assert!(std::fs::read_dir(&out_dir).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn super_res_model_progress_event_formats_message_and_percent() {
+        let p = ModelDownloadProgress {
+            file_name: "doc-restoration-2x-textfirst-t128-v0.1.0.onnx".to_string(),
+            file_index: 0,
+            file_count: 1,
+            bytes_done: 512 * 1024,
+            bytes_total: Some(1024 * 1024),
+        };
+        let event = preview::super_res_model_progress_event(&p);
+        assert_eq!(event.percent, 50);
+        assert!(
+            event.message.contains("超解像モデルを取得中"),
+            "{}",
+            event.message
+        );
+        assert!(event.message.contains("0.5/1.0 MB"), "{}", event.message);
+        assert!(
+            event.message.contains(p.file_name.as_str()),
+            "{}",
+            event.message
+        );
+
+        let no_total = ModelDownloadProgress {
+            bytes_total: None,
+            bytes_done: 0,
+            ..p.clone()
+        };
+        let event = preview::super_res_model_progress_event(&no_total);
+        assert_eq!(event.percent, 0);
+        assert!(event.message.contains("超解像モデルを取得中"));
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["percent"], 0);
+        assert!(json["message"].as_str().unwrap().contains("超解像モデル"));
+    }
+
+    #[test]
+    fn provision_super_res_model_reports_japanese_error_for_missing_explicit_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = tmp.path().join("missing-super-res");
+        let err = preview::provision_super_res_model_impl(Some(&missing), None).unwrap_err();
+        assert!(err.contains("超解像モデルの準備に失敗しました"), "{err}");
+        assert!(err.contains("モデルフォルダーの指定"), "{err}");
+        assert!(err.contains("does not exist"), "{err}");
     }
 }

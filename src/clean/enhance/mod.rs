@@ -12,6 +12,7 @@ use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 use lopdf::{Document, Object, ObjectId};
 
 use crate::geometry::{PdfRect, Rotation};
+use crate::ocr::model_store::ModelProgressFn;
 use crate::ocr::render::rgba_premul_to_rgb_on_white;
 use crate::pdf_obj::deref_object;
 use crate::splitter::OutputPageLayout;
@@ -140,13 +141,16 @@ pub(crate) fn apply_layer2_whiten_with_super_res(
         cancel,
         super_res_backend,
         on_page,
+        None,
     )
 }
 
 /// Apply Layer 2 processing to selected output pages for previews without
-/// encoding any other page in the document.
+/// encoding any other page in the document, forwarding optional
+/// super-resolution model download progress to the shared resolver when the
+/// preview needs to fetch a missing model on first use.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn apply_layer2_preview_pages(
+pub(crate) fn apply_layer2_preview_pages_with_progress(
     doc: &mut Document,
     output_layout: &mut [OutputPageLayout],
     indices: &[usize],
@@ -154,6 +158,7 @@ pub(crate) fn apply_layer2_preview_pages(
     clean: &CleanOptions,
     resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
     super_res_backend: Option<&dyn super::super_res::SuperResBackend>,
+    model_progress: Option<ModelProgressFn<'_>>,
 ) -> Result<()> {
     if indices.is_empty() {
         return Ok(());
@@ -176,6 +181,7 @@ pub(crate) fn apply_layer2_preview_pages(
         None,
         super_res_backend,
         None,
+        model_progress,
     )?;
     Ok(())
 }
@@ -279,6 +285,7 @@ fn run_layer2_pages(
     cancel: Option<&AtomicBool>,
     super_res_backend: Option<&dyn super::super_res::SuperResBackend>,
     on_page: Option<&dyn Fn(usize, usize)>,
+    model_progress: Option<ModelProgressFn<'_>>,
 ) -> Result<CleanReport> {
     match prepare_layer2_pages(
         doc,
@@ -294,7 +301,7 @@ fn run_layer2_pages(
             let owned_super_res = if clean.super_res && super_res_backend.is_none() {
                 Some(super::super_res::resolve_cached_backend(
                     clean.super_res_model_dir.as_deref(),
-                    None,
+                    model_progress,
                 )?)
             } else {
                 None
