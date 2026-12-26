@@ -225,7 +225,10 @@ test("copyReportToClipboard writes text and shows Japanese guidance", async () =
   assert.deepEqual(nav.written, ["本文"]);
   assert.equal(el.reportFallback.hidden, false);
   assert.ok(el.reportFallback.textContent.includes("クリップボードにコピーしました"));
-  assert.ok(el.reportFallback.textContent.includes("https://github.com/armaniacs/pdfukei/issues/new"));
+  assert.equal(
+    el.reportFallback.textContent,
+    "本文が長いかブラウザを開けないため、本文をクリップボードにコピーしました。開いた issue 画面（https://github.com/armaniacs/pdfukei/issues/new）に貼り付けてください。"
+  );
 });
 
 test("copyReportToClipboard shows failure guidance when clipboard write rejects", async () => {
