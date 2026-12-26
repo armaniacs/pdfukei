@@ -83,8 +83,9 @@
 
 ## 積み残しセクション
 
-- Layer 2 `apply_layer2_pages` の 10 引数関数化・ページ処理シーム抽出（`src/clean/enhance/mod.rs:634-646`、難易度 高）
-- `app.js` / `gui/src-tauri/src/main.rs` の残存巨大モジュールの段階分割（難易度 高）
+- [2026-12-27-01-refactor-layer2-job-session-seam.md](2026-12-27-01-refactor-layer2-job-session-seam.md) — Layer 2 `apply_layer2_pages` の `Layer2Job` / `Layer2PageSession` / `Layer2RenderPlan` 分離と `enhance/apply.rs` 抽出（次ラウンド候補）
+- [2026-12-27-02-refactor-gui-app-workflow-modules.md](2026-12-27-02-refactor-gui-app-workflow-modules.md) — `gui/dist/app.js` の主要ワークフロー（レポート・湾曲オーバーレイ・プレビューズーム/レイアウト）の機能別 ES モジュール抽出（次ラウンド候補）
+- [2026-12-27-03-refactor-gui-tauri-main-modules.md](2026-12-27-03-refactor-gui-tauri-main-modules.md) — `gui/src-tauri/src/main.rs` の DTO・エラー整形・単体テストの責務別モジュール分離（次ラウンド候補）
 - `pbi/2026-12-04-01-backlog-macos-codesign-notarization.md` / `2026-12-04-02-backlog-windows-code-signing.md` は `ON HOLD` 継続（オーナー判断待ち）
 
 ## 台帳送りと再検討トリガー
