@@ -105,7 +105,7 @@ test("app.js wires comparison rendering, cache, high-res, auto-switch, and read-
   );
   assert.match(
     appJs,
-    /function applyComparisonHighRes\([\s\S]*?state\.previewMode !== "compare"[\s\S]*?bucket < state\.previewRenderBucket[\s\S]*?state\.previewRenderBucket = bucket/
+    /function applyComparisonHighRes\([\s\S]*?bucket < state\.previewRenderBucket[\s\S]*?state\.previewRenderBucket = bucket/
   );
   assert.match(
     appJs,
@@ -164,8 +164,14 @@ test("preview controller owns comparison cache keys, stale guards, and debounced
   );
   assert.match(
     controllerJs,
-    /if \(ctx\.effectiveMode === "compare"\)[\s\S]*?previewHighResTimer = setTimeoutFn\([\s\S]*?\}, 180\);/
+    /if \(ctx\.effectiveMode === "compare"\)[\s\S]*?scheduleHighResTimer\(token, async \(\) =>/
   );
+  assert.match(controllerJs, /function isPreviewCurrent\(token\) \{/);
+  assert.match(
+    controllerJs,
+    /state\.previewContext !== token\.context/
+  );
+  assert.match(controllerJs, /async function runPreviewRequest\(/);
 });
 
 test("Tauri backend registers comparison preview command and DTO", () => {

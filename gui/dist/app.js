@@ -85,7 +85,10 @@ import {
   shiftWheelHorizontalDelta,
   stepPreviewZoom,
 } from "./preview_view.js";
-import { createPreviewController } from "./preview_controller.js";
+import {
+  createBoundedPreviewCache,
+  createPreviewController,
+} from "./preview_controller.js";
 import { createSpeculativeScheduler } from "./speculative_scheduler.js";
 import {
   createBatchController,
@@ -133,8 +136,8 @@ const state = {
   suggestProgress: createSuggestProgressState(),
   /** Recent raw error strings for issue reports (capped, redacted at build time). */
   recentErrors: [],
-  /** Cache rendered PNG data URLs by `${path}::${pageNumber}::${mode}...` */
-  previewCache: new Map(),
+  /** Bounded cache of rendered PNG data URLs by `${path}::${pageNumber}::${mode}...` */
+  previewCache: createBoundedPreviewCache(),
   /** Preview display mode: "before" (editable input page), "compare" (read-only slider), or "after" (cleaned output page). */
   previewMode: "before",
   /** Before/After comparison slider position (0..100). Session-only; reset to 50 on file change/clear. */
@@ -1763,16 +1766,9 @@ function showComparisonResponse(res, item, pageInfo, { resetScroll = false } = {
   updatePreviewZoomControls();
 }
 
-function applyComparisonHighRes(res, baseKey, bucket) {
-  if (
-    state.previewBaseKey !== baseKey ||
-    state.previewMode !== "compare" ||
-    el.previewCanvasWrap.hidden ||
-    !res?.before ||
-    !res?.after
-  ) {
-    return false;
-  }
+function applyComparisonHighRes(res, _baseKey, bucket) {
+  // Staleness (baseKey/mode/visibility) is owned by preview_controller.
+  if (!res?.before || !res?.after) return false;
   if (bucket < state.previewRenderBucket) return false;
   const size = resolvePreviewPageSize({
     pageWidthPt: res.after.pageWidthPt,
@@ -1789,8 +1785,8 @@ function applyComparisonHighRes(res, baseKey, bucket) {
   return true;
 }
 
-function applyHighResPreview(res, baseKey, bucket) {
-  if (state.previewBaseKey !== baseKey || el.previewCanvasWrap.hidden) return false;
+function applyHighResPreview(res, _baseKey, bucket) {
+  // Staleness (baseKey/visibility) is owned by preview_controller.
   if (bucket < state.previewRenderBucket) return false;
   const size = resolvePreviewPageSize({
     pageWidthPt: res.pageWidthPt,
@@ -1815,10 +1811,9 @@ function applyHighResPreview(res, baseKey, bucket) {
   return true;
 }
 
-function applyAfterHighResResponses(responses, baseKey, bucket) {
-  if (state.previewBaseKey !== baseKey || !state.previewAfterState || el.previewCanvasWrap.hidden) {
-    return false;
-  }
+function applyAfterHighResResponses(responses, _baseKey, bucket) {
+  // Staleness (baseKey/visibility) is owned by preview_controller.
+  if (!state.previewAfterState) return false;
   let changed = false;
   for (const res of responses) {
     const slot = state.previewAfterState.slots.find((s) => s.outputPageNumber === res.pageNumber);
