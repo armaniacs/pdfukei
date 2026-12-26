@@ -19,7 +19,7 @@ use lopdf::{Document, Object, ObjectId, Stream, StringFormat, dictionary};
 
 use crate::geometry::Rotation;
 use crate::ocr::OcrPageResult;
-use crate::pdf_obj::deref_dict;
+use crate::pdf_obj::{MAX_DECOMPRESSED_BYTES, decode_stream_with_limit, deref_dict};
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
 
@@ -71,9 +71,31 @@ fn page_content_ids(doc: &Document, page_id: ObjectId) -> Result<Vec<ObjectId>> 
     }
 }
 
+/// Decode one content stream with a bounded decompression helper.
+fn decode_content_stream_with_limit(
+    stream: &Stream,
+    id: ObjectId,
+    max_bytes: usize,
+) -> Result<Content<Vec<Operation>>> {
+    let bytes = decode_stream_with_limit(stream, max_bytes).map_err(|e| {
+        PdfukeiError::PdfStructure(format!("Failed to parse content stream {id:?}: {e}"))
+    })?;
+    Content::decode(&bytes).map_err(|e| {
+        PdfukeiError::PdfStructure(format!("Failed to parse content stream {id:?}: {e}"))
+    })
+}
+
 /// `true` when any content stream of `page_id` contains a text-showing
 /// operator (`Tj` / `TJ` / `'` / `"`).
 pub fn has_existing_text_operations(doc: &Document, page_id: ObjectId) -> Result<bool> {
+    has_existing_text_operations_with_limit(doc, page_id, MAX_DECOMPRESSED_BYTES)
+}
+
+fn has_existing_text_operations_with_limit(
+    doc: &Document,
+    page_id: ObjectId,
+    max_bytes: usize,
+) -> Result<bool> {
     for id in page_content_ids(doc, page_id)? {
         let stream = doc.get_object(id).map_err(|_| {
             PdfukeiError::PdfStructure(format!("Failed to dereference content {id:?}"))
@@ -81,9 +103,7 @@ pub fn has_existing_text_operations(doc: &Document, page_id: ObjectId) -> Result
         let stream = stream
             .as_stream()
             .map_err(|_| PdfukeiError::PdfStructure(format!("Content {id:?} is not a stream")))?;
-        let decoded = stream.decode_content().map_err(|e| {
-            PdfukeiError::PdfStructure(format!("Failed to parse content stream {id:?}: {e}"))
-        })?;
+        let decoded = decode_content_stream_with_limit(stream, id, max_bytes)?;
         if decoded
             .operations
             .iter()
@@ -114,6 +134,14 @@ pub fn strip_text_showing_operators(
     doc: &mut Document,
     page_id: ObjectId,
 ) -> Result<StrippedStats> {
+    strip_text_showing_operators_with_limit(doc, page_id, MAX_DECOMPRESSED_BYTES)
+}
+
+fn strip_text_showing_operators_with_limit(
+    doc: &mut Document,
+    page_id: ObjectId,
+    max_bytes: usize,
+) -> Result<StrippedStats> {
     let mut stats = StrippedStats::default();
     for id in page_content_ids(doc, page_id)? {
         let kept: Vec<Operation> = {
@@ -123,9 +151,7 @@ pub fn strip_text_showing_operators(
             let stream = stream.as_stream().map_err(|_| {
                 PdfukeiError::PdfStructure(format!("Content {id:?} is not a stream"))
             })?;
-            let decoded = stream.decode_content().map_err(|e| {
-                PdfukeiError::PdfStructure(format!("Failed to parse content stream {id:?}: {e}"))
-            })?;
+            let decoded = decode_content_stream_with_limit(stream, id, max_bytes)?;
             decoded
                 .operations
                 .into_iter()
@@ -179,9 +205,13 @@ fn fmt_num(v: f64) -> String {
 /// `pdfukei --ocr` outputs round-trip cleanly), falling back to UTF-16BE BOM
 /// or UTF-8 decoding. Scanned pages without text contribute empty strings.
 pub fn extract_document_text(doc: &Document) -> Vec<String> {
+    extract_document_text_with_limit(doc, MAX_DECOMPRESSED_BYTES)
+}
+
+fn extract_document_text_with_limit(doc: &Document, max_bytes: usize) -> Vec<String> {
     let mut pages = Vec::new();
     for (_, page_id) in doc.get_pages() {
-        let font_maps = page_to_unicode_maps(doc, page_id);
+        let font_maps = page_to_unicode_maps_with_limit(doc, page_id, max_bytes);
         let mut current_font: Option<Vec<u8>> = None;
         let mut chunks = Vec::new();
         if let Ok(ids) = page_content_ids(doc, page_id) {
@@ -192,7 +222,10 @@ pub fn extract_document_text(doc: &Document) -> Vec<String> {
                 let Ok(stream) = obj.as_stream() else {
                     continue;
                 };
-                let Ok(decoded) = stream.decode_content() else {
+                let Ok(bytes) = decode_stream_with_limit(stream, max_bytes) else {
+                    continue;
+                };
+                let Ok(decoded) = Content::decode(&bytes) else {
                     continue;
                 };
                 for op in &decoded.operations {
@@ -290,7 +323,11 @@ impl ToUnicodeMap {
     }
 }
 
-fn page_to_unicode_maps(doc: &Document, page_id: ObjectId) -> BTreeMap<Vec<u8>, ToUnicodeMap> {
+fn page_to_unicode_maps_with_limit(
+    doc: &Document,
+    page_id: ObjectId,
+    max_bytes: usize,
+) -> BTreeMap<Vec<u8>, ToUnicodeMap> {
     let mut maps = BTreeMap::new();
     let Some(res_dict) = resolve_inherited_resources(doc, page_id) else {
         return maps;
@@ -316,9 +353,9 @@ fn page_to_unicode_maps(doc: &Document, page_id: ObjectId) -> BTreeMap<Vec<u8>, 
         let Some(stream) = stream else {
             continue;
         };
-        let bytes = stream
-            .decompressed_content()
-            .unwrap_or_else(|_| stream.content.clone());
+        let Ok(bytes) = decode_stream_with_limit(stream, max_bytes) else {
+            continue;
+        };
         let parsed = parse_to_unicode_cmap(&bytes);
         if !parsed.map_1byte.is_empty() || !parsed.map_2byte.is_empty() {
             maps.insert(font_name.clone(), parsed);
@@ -1184,7 +1221,7 @@ mod tests {
         assert_eq!(stats.streams_rewritten, 1);
         assert!(!has_existing_text_operations(&doc, page_id).unwrap());
         let stream = doc.get_object(content_id).unwrap();
-        let decoded = stream.as_stream().unwrap().decode_content().unwrap();
+        let decoded = Content::decode(&stream.as_stream().unwrap().content).unwrap();
         let names: Vec<&str> = decoded
             .operations
             .iter()
@@ -1562,5 +1599,142 @@ mod tests {
                 "page {page_id:?} must keep its own {name} image"
             );
         }
+    }
+
+    fn compressed_stream(bytes: Vec<u8>) -> Stream {
+        let mut stream = Stream::new(dictionary! {}, bytes);
+        stream.compress().unwrap();
+        stream
+    }
+
+    #[test]
+    fn limited_decode_rejects_oversized_contents_with_limit_error() {
+        let mut payload = b"BT (hi) Tj ET".to_vec();
+        payload.resize(256, b' ');
+        let payload_len = payload.len();
+
+        let mut doc = Document::with_version("1.7");
+        let content_id = doc.add_object(compressed_stream(payload));
+        let pages_id = doc.new_object_id();
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "Contents" => content_id,
+            "Resources" => dictionary! {},
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![Object::Reference(page_id)],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+
+        assert!(has_existing_text_operations(&doc, page_id).unwrap());
+        assert!(has_existing_text_operations_with_limit(&doc, page_id, payload_len).unwrap());
+
+        let err =
+            has_existing_text_operations_with_limit(&doc, page_id, payload_len - 1).unwrap_err();
+        assert!(
+            matches!(err, PdfukeiError::PdfStructure(_)),
+            "expected PdfStructure, got {err:?}"
+        );
+        assert!(
+            err.to_string()
+                .contains(&format!("limit {} bytes", payload_len - 1)),
+            "error must mention limit: {err}"
+        );
+
+        let err = strip_text_showing_operators_with_limit(&mut doc, page_id, payload_len - 1)
+            .unwrap_err();
+        assert!(
+            matches!(err, PdfukeiError::PdfStructure(_)),
+            "expected PdfStructure, got {err:?}"
+        );
+        assert!(
+            err.to_string()
+                .contains(&format!("limit {} bytes", payload_len - 1)),
+            "error must mention limit: {err}"
+        );
+
+        assert!(
+            extract_document_text_with_limit(&doc, payload_len)[0].contains("hi"),
+            "at-limit stream must still extract text"
+        );
+        assert_eq!(
+            extract_document_text_with_limit(&doc, payload_len - 1),
+            vec![String::new()],
+            "over-limit stream must be skipped without expanding"
+        );
+
+        let stats =
+            strip_text_showing_operators_with_limit(&mut doc, page_id, payload_len).unwrap();
+        assert_eq!(stats.ops_removed, 1);
+        assert_eq!(stats.streams_rewritten, 1);
+    }
+
+    #[test]
+    fn limited_decode_skips_oversized_to_unicode_and_preserves_boundary() {
+        let cmap = b"1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n\
+                     1 beginbfchar\n<0001> <0041>\nendbfchar\n"
+            .to_vec();
+        let cmap_len = cmap.len();
+
+        let mut doc = Document::with_version("1.7");
+        let cmap_id = doc.add_object(compressed_stream(cmap));
+        let font_id = doc.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type0",
+            "ToUnicode" => cmap_id,
+        });
+        let content_id = doc.add_object(Stream::new(
+            dictionary! {},
+            b"BT /F1 12 Tf <0001> Tj ET".to_vec(),
+        ));
+        let pages_id = doc.new_object_id();
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "Contents" => content_id,
+            "Resources" => dictionary! {
+                "Font" => dictionary! { "F1" => font_id },
+            },
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![Object::Reference(page_id)],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+
+        assert_eq!(extract_document_text(&doc), vec!["A".to_string()]);
+        assert!(
+            page_to_unicode_maps_with_limit(&doc, page_id, cmap_len).contains_key(b"F1".as_slice())
+        );
+        assert_eq!(
+            extract_document_text_with_limit(&doc, cmap_len),
+            vec!["A".to_string()]
+        );
+
+        assert!(page_to_unicode_maps_with_limit(&doc, page_id, cmap_len - 1).is_empty());
+        let skipped = extract_document_text_with_limit(&doc, cmap_len - 1);
+        assert_eq!(skipped.len(), 1);
+        assert_ne!(
+            skipped[0], "A",
+            "over-limit /ToUnicode must not map through raw bytes"
+        );
     }
 }

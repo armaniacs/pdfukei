@@ -5,6 +5,8 @@
 // to saveAiSettings). saveAiSettings allowlists known keys, so even a leaked
 // field on the input object cannot reach localStorage.
 
+import { toCleanBackendPayload } from "./clean_controls.js";
+
 export const AI_SETTINGS_STORAGE_KEY = "pdfukei.ai.settings.v1";
 
 export const DEFAULT_OCR_SETTINGS = Object.freeze({
@@ -325,11 +327,28 @@ export function sanitizeSuggestion(raw) {
 
 // --- GUI request builders (pure; keep IPC shape in one place) ---
 
-export function buildSuggestParams({ filePath, options, pageOverrides, ocr, ai, sessionKey }) {
+export function buildSuggestParams({
+  filePath,
+  options,
+  pageOverrides,
+  cleanOverrides,
+  cleanControls,
+  ocr,
+  ai,
+  sessionKey,
+}) {
+  // Mirror inspect/preview: accept a prebuilt payload or serialize clean
+  // control state with the same helper, and always send the same shape.
+  const resolvedCleanOverrides =
+    cleanOverrides ??
+    (cleanControls
+      ? toCleanBackendPayload(cleanControls, filePath)
+      : toCleanBackendPayload(undefined, filePath));
   return {
     path: filePath,
     options,
     pageOverrides: pageOverrides ?? null,
+    cleanOverrides: resolvedCleanOverrides,
     suggest: {
       ocr: ocr?.enabled
         ? {

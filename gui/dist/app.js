@@ -21,7 +21,6 @@ import {
   isNoCleanPage,
   normalizeSelectedOutputPage,
   outputPagesForInputPage,
-  pruneCleanState,
   removeFileCleanState,
   resetContentBox,
   resetPageDewarp,
@@ -86,13 +85,17 @@ import {
   shiftWheelHorizontalDelta,
   stepPreviewZoom,
 } from "./preview_view.js";
-import { createPreviewController } from "./preview_controller.js";
+import {
+  createBoundedPreviewCache,
+  createPreviewController,
+} from "./preview_controller.js";
 import { createSpeculativeScheduler } from "./speculative_scheduler.js";
 import {
   createBatchController,
   createProgressController,
 } from "./batch_controller.js";
 import { createOcrAiController } from "./ocr_ai_controller.js";
+import { createInspectionController } from "./inspection_controller.js";
 
 const tauri = window.__TAURI__;
 const invoke = tauri?.core?.invoke;
@@ -133,8 +136,8 @@ const state = {
   suggestProgress: createSuggestProgressState(),
   /** Recent raw error strings for issue reports (capped, redacted at build time). */
   recentErrors: [],
-  /** Cache rendered PNG data URLs by `${path}::${pageNumber}::${mode}...` */
-  previewCache: new Map(),
+  /** Bounded cache of rendered PNG data URLs by `${path}::${pageNumber}::${mode}...` */
+  previewCache: createBoundedPreviewCache(),
   /** Preview display mode: "before" (editable input page), "compare" (read-only slider), or "after" (cleaned output page). */
   previewMode: "before",
   /** Before/After comparison slider position (0..100). Session-only; reset to 50 on file change/clear. */
@@ -413,7 +416,26 @@ const batchController = createBatchController({
   beforeRun: () => speculativeScheduler.cancelPending(),
 });
 
-let reinspectTimer = null;
+const inspectionController = createInspectionController({
+  state,
+  invoke,
+  callbacks: {
+    onQueueChanged: () => renderQueue(),
+    onDirectionChanged: () => updateDirectionStatus(),
+    onLog: (message, level) => appendLog(message, level),
+    onInspectionSettled: () => {
+      renderQueue();
+      updateDirectionStatus();
+      speculativeScheduler.schedule();
+    },
+    onReinspected: async () => {
+      updatePreviewControls();
+      await loadCurrentPagePreview();
+    },
+    onError: (err) => appendLog(`[再検査エラー] ${err}`, "error"),
+  },
+});
+
 let previewStageObserver = null;
 let previewPanState = null;
 let previewPanMoved = false;
@@ -772,7 +794,11 @@ function renderQueue() {
 
     li.appendChild(main);
     li.appendChild(actions);
-    li.addEventListener("click", () => selectFile(item.path));
+    li.addEventListener("click", () => {
+      selectFile(item.path).catch((err) => {
+        appendLog(`[ファイル選択エラー] ${err}`, "error");
+      });
+    });
     el.fileQueue.appendChild(li);
   }
 }
@@ -806,6 +832,8 @@ async function addFiles(paths) {
 
 function removeFile(path) {
   speculativeScheduler.cancelForPath(path);
+  const removed = state.queue.find((item) => item.path === path);
+  if (removed) inspectionController.invalidateItem(removed);
   state.queue = state.queue.filter((item) => item.path !== path);
   state.cleanControls = removeFileCleanState(state.cleanControls, path);
   previewController.removePathFromCache(path);
@@ -822,7 +850,9 @@ function removeFile(path) {
   renderQueue();
   updateDirectionStatus();
   if (state.selectedPath) {
-    selectFile(state.selectedPath);
+    selectFile(state.selectedPath).catch((err) => {
+      appendLog(`[ファイル選択エラー] ${err}`, "error");
+    });
   } else {
     clearPreview();
   }
@@ -869,47 +899,15 @@ async function selectFile(path) {
   const item = state.queue.find((q) => q.path === path);
   if (!item) return;
 
-  if (!item.inspection) {
-    await inspectItem(item);
+  let outcome;
+  if (!item.inspection || item.inspectionInvalidated) {
+    outcome = await inspectionController.ensureInspected(item);
   }
-  if (state.selectedPath === path) {
+  if (state.selectedPath === path && outcome?.stale !== true) {
     updateDirectionStatus();
     updatePreviewControls();
     await loadCurrentPagePreview();
   }
-}
-
-async function inspectItem(item) {
-  if (!invoke) return;
-  item.status = "inspecting";
-  item.error = null;
-  renderQueue();
-
-  try {
-    const res = await invoke("inspect_pdf_file", {
-      path: item.path,
-      options: state.options,
-      pageOverrides: item.overrides,
-      cleanOverrides: toCleanBackendPayload(state.cleanControls, item.path),
-    });
-    item.inspection = res;
-    recalcInspectionCounts(item);
-    state.cleanControls = pruneCleanState(state.cleanControls, item.path, {
-      inputPages: res.inputPages,
-      outputPages: res.outputPages,
-    });
-    for (const key of Object.keys(state.selectedOutputPages)) {
-      if (key.startsWith(`${item.path}::`)) delete state.selectedOutputPages[key];
-    }
-    item.status = item.outputPath ? "done" : "ready";
-  } catch (err) {
-    item.status = "error";
-    item.error = String(err);
-    appendLog(`[検査エラー] ${item.name}: ${err}`, "error");
-  }
-  renderQueue();
-  updateDirectionStatus();
-  speculativeScheduler.schedule();
 }
 
 function updatePreviewControls() {
@@ -1768,16 +1766,9 @@ function showComparisonResponse(res, item, pageInfo, { resetScroll = false } = {
   updatePreviewZoomControls();
 }
 
-function applyComparisonHighRes(res, baseKey, bucket) {
-  if (
-    state.previewBaseKey !== baseKey ||
-    state.previewMode !== "compare" ||
-    el.previewCanvasWrap.hidden ||
-    !res?.before ||
-    !res?.after
-  ) {
-    return false;
-  }
+function applyComparisonHighRes(res, _baseKey, bucket) {
+  // Staleness (baseKey/mode/visibility) is owned by preview_controller.
+  if (!res?.before || !res?.after) return false;
   if (bucket < state.previewRenderBucket) return false;
   const size = resolvePreviewPageSize({
     pageWidthPt: res.after.pageWidthPt,
@@ -1794,8 +1785,8 @@ function applyComparisonHighRes(res, baseKey, bucket) {
   return true;
 }
 
-function applyHighResPreview(res, baseKey, bucket) {
-  if (state.previewBaseKey !== baseKey || el.previewCanvasWrap.hidden) return false;
+function applyHighResPreview(res, _baseKey, bucket) {
+  // Staleness (baseKey/visibility) is owned by preview_controller.
   if (bucket < state.previewRenderBucket) return false;
   const size = resolvePreviewPageSize({
     pageWidthPt: res.pageWidthPt,
@@ -1820,10 +1811,9 @@ function applyHighResPreview(res, baseKey, bucket) {
   return true;
 }
 
-function applyAfterHighResResponses(responses, baseKey, bucket) {
-  if (state.previewBaseKey !== baseKey || !state.previewAfterState || el.previewCanvasWrap.hidden) {
-    return false;
-  }
+function applyAfterHighResResponses(responses, _baseKey, bucket) {
+  // Staleness (baseKey/visibility) is owned by preview_controller.
+  if (!state.previewAfterState) return false;
   let changed = false;
   for (const res of responses) {
     const slot = state.previewAfterState.slots.find((s) => s.outputPageNumber === res.pageNumber);
@@ -1849,20 +1839,8 @@ async function loadCurrentPagePreview() {
 }
 
 function scheduleReinspect() {
-  clearTimeout(reinspectTimer);
   speculativeScheduler.cancelForPath();
-  reinspectTimer = setTimeout(async () => {
-    const item = state.queue.find((q) => q.path === state.selectedPath);
-    if (!item) return;
-    for (const q of state.queue) {
-      q.inspection = null;
-    }
-    await inspectItem(item);
-    if (state.selectedPath === item.path) {
-      updatePreviewControls();
-      await loadCurrentPagePreview();
-    }
-  }, 220);
+  inspectionController.scheduleReinspect();
 }
 
 function persistAiSettings() {
@@ -1919,13 +1897,17 @@ async function runBatchSplit() {
 
 async function openPdfDialog() {
   if (!dialog) return;
-  const selected = await dialog.open({
-    multiple: true,
-    filters: [{ name: "PDF", extensions: ["pdf"] }],
-  });
-  if (!selected) return;
-  const paths = Array.isArray(selected) ? selected : [selected];
-  await addFiles(paths);
+  try {
+    const selected = await dialog.open({
+      multiple: true,
+      filters: [{ name: "PDF", extensions: ["pdf"] }],
+    });
+    if (!selected) return;
+    const paths = Array.isArray(selected) ? selected : [selected];
+    await addFiles(paths);
+  } catch (err) {
+    appendLog(`[PDF追加エラー] ${err}`, "error");
+  }
 }
 
 async function chooseOutputDir() {
@@ -1964,6 +1946,8 @@ function wireEvents() {
 
   el.btnClearQueue.addEventListener("click", () => {
     speculativeScheduler.cancelAll();
+    inspectionController.cancelReinspect();
+    inspectionController.invalidateAll();
     state.queue = [];
     state.selectedPath = null;
     previewController.clearCache();
@@ -2721,7 +2705,9 @@ function wireEvents() {
       el.dropzone.classList.remove("drag-over");
       const paths = event.payload?.paths;
       if (Array.isArray(paths)) {
-        addFiles(paths);
+        addFiles(paths).catch((err) => {
+          appendLog(`[PDF追加エラー] ${err}`, "error");
+        });
       }
     });
     listen("pdfukei://progress", (event) => {
@@ -2940,5 +2926,6 @@ if (invoke) {
 
 // Release speculative cache and cancel running jobs when the window closes.
 window.addEventListener("beforeunload", () => {
+  inspectionController.cancelReinspect();
   speculativeScheduler.dispose();
 });

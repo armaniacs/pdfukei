@@ -9,10 +9,31 @@
 //! - [`deref_object_opt`]: best-effort; an unresolved reference yields `None`
 //!   for callers that intentionally treat missing objects as absent.
 
-use lopdf::{Dictionary, Document, Object};
+use lopdf::{Dictionary, Document, Object, Stream};
 
 use crate::error::{PdfukeiError, Result};
 use crate::geometry::PdfRect;
+
+/// Upper bound for decoded PDF stream content (about 512 MiB).
+///
+/// Shared by text extraction, metadata readers, and redaction; matches the
+/// crate-wide decompression cap.
+pub(crate) const MAX_DECOMPRESSED_BYTES: usize = 512 * 1024 * 1024;
+
+/// Decode a PDF stream with an explicit maximum output size.
+///
+/// Both filtered (including decompression bombs) and unfiltered streams are
+/// rejected with a structured [`PdfukeiError::PdfStructure`] whose message
+/// names the limit when the decoded output would exceed `max_bytes`.
+pub(crate) fn decode_stream_with_limit(stream: &Stream, max_bytes: usize) -> Result<Vec<u8>> {
+    stream
+        .decompressed_content_with_limit(max_bytes)
+        .map_err(|e| {
+            PdfukeiError::PdfStructure(format!(
+                "Failed to decode PDF stream (limit {max_bytes} bytes): {e}"
+            ))
+        })
+}
 
 /// Strictly resolve a possibly-indirect object reference.
 ///
@@ -298,5 +319,51 @@ mod tests {
 
         // Non-string objects decode to None.
         assert_eq!(decode_pdf_text_string(&Object::Integer(1)), None);
+    }
+
+    fn zlib_stream(data: &[u8]) -> Stream {
+        use std::io::Write;
+        let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        enc.write_all(data).unwrap();
+        let compressed = enc.finish().unwrap();
+        let mut stream = Stream::new(Dictionary::new(), compressed);
+        stream.dict.set("Filter", "FlateDecode");
+        stream
+    }
+
+    #[test]
+    fn decode_stream_with_limit_enforces_boundary_and_reports_limit() {
+        let compressed = zlib_stream(&vec![0u8; 1024]);
+        assert!(
+            compressed.content.len() < 64,
+            "fixture must be a tiny compressed input"
+        );
+
+        assert_eq!(
+            decode_stream_with_limit(&compressed, 1024).unwrap().len(),
+            1024
+        );
+        let err = decode_stream_with_limit(&compressed, 1023).unwrap_err();
+        assert!(matches!(err, PdfukeiError::PdfStructure(_)));
+        let msg = err.to_string();
+        assert!(msg.contains("limit 1023 bytes"), "unexpected msg: {msg}");
+
+        // Decompression-bomb shape: tiny input rejects well before full expansion.
+        let err = decode_stream_with_limit(&compressed, 128).unwrap_err();
+        assert!(err.to_string().contains("limit 128 bytes"));
+
+        // Unfiltered oversized raw streams are bounded too.
+        let raw = Stream::new(Dictionary::new(), vec![7u8; 32]);
+        assert!(decode_stream_with_limit(&raw, 31).is_err());
+        assert_eq!(decode_stream_with_limit(&raw, 32).unwrap().len(), 32);
+
+        // Default helper uses the shared 512 MiB cap and leaves normal streams intact.
+        assert_eq!(MAX_DECOMPRESSED_BYTES, 512 * 1024 * 1024);
+        assert_eq!(
+            decode_stream_with_limit(&raw, MAX_DECOMPRESSED_BYTES)
+                .unwrap()
+                .len(),
+            32
+        );
     }
 }

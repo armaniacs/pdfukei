@@ -5,6 +5,7 @@ import { createCleanState } from "../dist/clean_controls.js";
 import {
   afterSlotBaseKeyForState,
   comparisonBaseKeyForState,
+  createBoundedPreviewCache,
   createPreviewController,
 } from "../dist/preview_controller.js";
 import { DEFAULT_PREVIEW_RENDER_WIDTH } from "../dist/preview_view.js";
@@ -594,6 +595,272 @@ test("Compare preview discards stale output-page responses and debounces high-re
   assert.equal(timerCalls.length, 1);
   assert.equal(highRes.length, 2);
   assert.equal(highRes[1].bucket, 1600);
+});
+
+test("bounded preview cache evicts oldest entries and chars while preserving active keys", () => {
+  const cache = createBoundedPreviewCache({ maxEntries: 3, maxChars: 10 });
+  cache.set("a", "1111");
+  cache.set("b", "2222");
+  cache.set("c", "3333");
+  assert.equal(cache.has("a"), false, "oldest entry is evicted when char budget overflows");
+  assert.equal(cache.has("b"), true);
+  assert.equal(cache.has("c"), true);
+  assert.ok(cache.totalChars <= 10);
+
+  cache.set("d", "55555");
+  assert.equal(cache.has("b"), false, "next oldest entry is evicted to stay in budget");
+  assert.equal(cache.has("c"), true);
+  assert.equal(cache.has("d"), true);
+  assert.ok(cache.totalChars <= 10);
+
+  const active = createBoundedPreviewCache({ maxEntries: 2, maxChars: 1000 });
+  active.set("old", "123");
+  active.set("current", "123");
+  active.set("new", "123", { preserveKeys: ["current", "new"] });
+  assert.equal(active.has("old"), false);
+  assert.equal(active.has("current"), true, "active key must survive eviction");
+  assert.equal(active.has("new"), true, "newly written key must survive eviction");
+  assert.equal(active.size, 2);
+
+  // Renders are not blocked if a single response exceeds the cache budget.
+  const tiny = createBoundedPreviewCache({ maxEntries: 2, maxChars: 4 });
+  tiny.set("huge", "12345");
+  assert.equal(tiny.size, 0);
+  tiny.set("ok", "1234");
+  assert.equal(tiny.has("ok"), true);
+
+  active.delete("current");
+  assert.equal(active.has("current"), false);
+  active.clear();
+  assert.equal(active.size, 0);
+  assert.equal(active.totalChars, 0);
+});
+
+test("preview controller bounds its cache and keeps the current key", async () => {
+  const state = createState({
+    previewCache: createBoundedPreviewCache({ maxEntries: 2, maxChars: 10_000 }),
+  });
+  const item = createItem("/tmp/bounded.pdf", ["keep", "keep", "keep"]);
+  state.queue = [item];
+  state.selectedPath = item.path;
+  const invoke = async (_cmd, args) => response(args.pageNumber ?? 1);
+
+  const controller = createPreviewController({ state, invoke });
+  await controller.loadCurrentPagePreview();
+  const key1 = `${item.path}::1::before::w${DEFAULT_PREVIEW_RENDER_WIDTH}`;
+  assert.equal(state.previewCache.has(key1), true, "first rendered key is cached");
+
+  state.currentPage = 2;
+  await controller.loadCurrentPagePreview();
+  const key2 = `${item.path}::2::before::w${DEFAULT_PREVIEW_RENDER_WIDTH}`;
+  state.currentPage = 3;
+  await controller.loadCurrentPagePreview();
+  const key3 = `${item.path}::3::before::w${DEFAULT_PREVIEW_RENDER_WIDTH}`;
+  assert.equal(state.previewCache.size, 2);
+  assert.equal(state.previewCache.has(key1), false, "oldest entry is evicted");
+  assert.equal(state.previewCache.has(key2), true);
+  assert.equal(state.previewCache.has(key3), true, "current key stays cached");
+  assert.equal(state.previewBaseKey, `${item.path}::3::before`);
+
+  controller.removePathFromCache(item.path);
+  assert.equal(state.previewCache.size, 0, "path removal clears all bounded entries for the path");
+  state.currentPage = 1;
+  await controller.loadCurrentPagePreview();
+  assert.equal(state.previewCache.size, 1);
+  controller.clearCache();
+  assert.equal(state.previewCache.size, 0);
+});
+
+test("stale load responses do not render or pollute the preview cache", async () => {
+  const state = createState({ previewMode: "after" });
+  const item = createItem("/tmp/spread.pdf", ["split", "split"]);
+  state.queue = [item];
+  state.selectedPath = item.path;
+  const first = createDeferred();
+  const second = createDeferred();
+  let call = 0;
+  const invoke = () => {
+    call += 1;
+    return call === 1 ? first.promise : second.promise;
+  };
+  const rendered = [];
+  const controller = createPreviewController({
+    state,
+    invoke,
+    callbacks: {
+      onAfterRender: (responses) => {
+        rendered.push(responses.map((r) => r.pageNumber));
+        state.previewAfterState = {
+          layout: "row",
+          slots: responses.map((r) => ({
+            pageNumber: r.pageNumber,
+            outputPageNumber: r.pageNumber,
+            pageSize: {
+              widthPt: r.pageWidthPt,
+              heightPt: r.pageHeightPt,
+              hasPhysicalSize: true,
+            },
+            bucket: DEFAULT_PREVIEW_RENDER_WIDTH,
+            baseKey: `slot-${r.pageNumber}`,
+          })),
+        };
+      },
+    },
+  });
+  const pendingFirst = controller.loadCurrentPagePreview();
+  state.currentPage = 2;
+  const pendingSecond = controller.loadCurrentPagePreview();
+  second.resolve([response(3), response(4)]);
+  await pendingSecond;
+  first.resolve([response(1), response(2)]);
+  await pendingFirst;
+  assert.deepEqual(rendered, [[3, 4]], "only the latest After request may render");
+  const keys = [...state.previewCache.keys()];
+  assert.ok(
+    keys.every((key) => !key.includes("::1::after::")),
+    "stale After response must not write cache entries"
+  );
+  assert.equal(keys.filter((key) => key.includes("::2::after::")).length, 2);
+});
+
+test("stale After high-res responses are discarded after mode switch", async () => {
+  const state = createState({ previewMode: "after" });
+  const item = createItem("/tmp/spread.pdf", ["split"]);
+  state.queue = [item];
+  state.selectedPath = item.path;
+  const scheduler = createScheduler();
+  const hiRes = createDeferred();
+  const highResEvents = [];
+  const calls = [];
+
+  const invoke = (cmd, args) => {
+    calls.push({ cmd, args });
+    if (
+      cmd === "render_cleaned_pages_preview" &&
+      args.maxWidth > DEFAULT_PREVIEW_RENDER_WIDTH
+    ) {
+      return hiRes.promise;
+    }
+    if (cmd === "render_cleaned_pages_preview") {
+      return Promise.resolve(
+        args.outputPageNumbers.map((n) => response(n, args.maxWidth))
+      );
+    }
+    return Promise.resolve(response(args.pageNumber ?? 1, args.maxWidth));
+  };
+  const controller = createPreviewController({
+    state,
+    invoke,
+    setTimeoutFn: scheduler.setTimeoutFn,
+    clearTimeoutFn: scheduler.clearTimeoutFn,
+    getDevicePixelRatio: () => 2,
+    callbacks: {
+      onAfterRender: (responses, slotSpec) => {
+        state.previewAfterState = {
+          layout: slotSpec.layout,
+          slots: slotSpec.slots.map((slot, idx) => ({
+            ...slot,
+            pageSize: {
+              widthPt: responses[idx].pageWidthPt,
+              heightPt: responses[idx].pageHeightPt,
+              hasPhysicalSize: true,
+            },
+            bucket: DEFAULT_PREVIEW_RENDER_WIDTH,
+            baseKey: afterSlotBaseKeyForState(state, item, 1, slot.outputPageNumber),
+          })),
+          selectedOutputPage: slotSpec.slots[0]?.outputPageNumber ?? null,
+        };
+      },
+      onHighResAfter: (responses) => highResEvents.push(responses),
+    },
+  });
+  await controller.loadCurrentPagePreview();
+  const slot = state.previewAfterState.slots[0];
+  state.previewZoom = { ...state.previewZoom, mode: "manual", percent: 300 };
+  controller.schedulePreviewHighRes();
+  const timer = scheduler.pending()[0];
+  const highResRun = timer.fn();
+  await Promise.resolve();
+
+  const hiCall = calls.find(
+    (c) => c.cmd === "render_cleaned_pages_preview" && c.args.maxWidth > DEFAULT_PREVIEW_RENDER_WIDTH
+  );
+  assert.ok(hiCall);
+  state.previewMode = "before";
+  state.previewZoom = { ...state.previewZoom, mode: "fit" };
+  await controller.loadCurrentPagePreview();
+  hiRes.resolve([response(1, hiCall.args.maxWidth)]);
+  await highResRun;
+
+  assert.deepEqual(highResEvents, [], "stale After high-res must not reach the callback");
+  const hiKey = `${slot.baseKey}::w${hiCall.args.maxWidth}`;
+  assert.equal(state.previewCache.has(hiKey), false, "stale high-res must not pollute cache");
+});
+
+test("stale Before high-res responses are discarded after mode switch", async () => {
+  const state = createState();
+  const item = createItem();
+  state.queue = [item];
+  state.selectedPath = item.path;
+  const scheduler = createScheduler();
+  const hiRes = createDeferred();
+  const highResEvents = [];
+  const calls = [];
+
+  const invoke = (cmd, args) => {
+    calls.push({ cmd, args });
+    if (cmd === "render_page_preview" && args.maxWidth > DEFAULT_PREVIEW_RENDER_WIDTH) {
+      return hiRes.promise;
+    }
+    if (cmd === "render_cleaned_comparison_preview") {
+      return Promise.resolve({
+        pageNumber: args.outputPageNumber,
+        before: response(1, args.maxWidth),
+        after: { ...response(1, args.maxWidth), dataUrl: "after" },
+      });
+    }
+    return Promise.resolve(response(args.pageNumber ?? 1, args.maxWidth));
+  };
+  const controller = createPreviewController({
+    state,
+    invoke,
+    setTimeoutFn: scheduler.setTimeoutFn,
+    clearTimeoutFn: scheduler.clearTimeoutFn,
+    getDevicePixelRatio: () => 2,
+    callbacks: {
+      onBeforeRender: (res) => {
+        state.previewPageSize = {
+          widthPt: res.pageWidthPt,
+          heightPt: res.pageHeightPt,
+          hasPhysicalSize: true,
+        };
+      },
+      onHighResBefore: (res) => highResEvents.push(res),
+    },
+  });
+  await controller.loadCurrentPagePreview();
+  const initialBaseKey = state.previewBaseKey;
+  state.previewZoom = { ...state.previewZoom, mode: "manual", percent: 300 };
+  controller.schedulePreviewHighRes();
+  const highResRun = scheduler.pending()[0].fn();
+  await Promise.resolve();
+
+  state.previewMode = "compare";
+  state.previewZoom = { ...state.previewZoom, mode: "fit" };
+  await controller.loadCurrentPagePreview();
+  hiRes.resolve(response(1, 3200));
+  await highResRun;
+
+  assert.deepEqual(highResEvents, [], "stale Before high-res must not reach the callback");
+  const hiCall = calls.find(
+    (c) => c.cmd === "render_page_preview" && c.args.maxWidth > DEFAULT_PREVIEW_RENDER_WIDTH
+  );
+  assert.ok(hiCall);
+  assert.equal(
+    state.previewCache.has(`${initialBaseKey}::w${hiCall.args.maxWidth}`),
+    false,
+    "stale high-res must not write into the cache"
+  );
 });
 
 test("Compare preview failures report loading error and log without throwing", async () => {

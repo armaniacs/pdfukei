@@ -131,6 +131,16 @@ impl PageCleanModeOverride {
             Self::Off => "off",
         }
     }
+
+    /// Return `true` when this page mode override explicitly enables Layer 2.
+    pub(crate) fn enables_layer2(self) -> bool {
+        matches!(self, Self::Auto | Self::Gray | Self::Mono)
+    }
+
+    /// Return `true` when this page mode override explicitly disables Layer 2.
+    pub(crate) fn disables_layer2(self) -> bool {
+        matches!(self, Self::Off)
+    }
 }
 
 impl FromStr for PageCleanModeOverride {
@@ -217,6 +227,17 @@ pub struct PageCleanOverride {
     pub mode: Option<PageCleanModeOverride>,
     pub dewarp_mesh: Option<DewarpMesh>,
     pub dewarp_mode: Option<PageDewarpOverride>,
+}
+
+impl PageCleanOverride {
+    /// Return `true` when this override disables Layer 2 for the page
+    /// (`--no-clean-pages P` or `--clean-mode-pages P:off`).
+    pub(crate) fn skips_layer2(&self) -> bool {
+        self.no_clean
+            || self
+                .mode
+                .is_some_and(PageCleanModeOverride::disables_layer2)
+    }
 }
 
 /// Default strength for the opt-in Layer 2 ink darkening (`--ink-strength`).
@@ -325,7 +346,7 @@ impl CleanOptions {
     /// manual `--dewarp-mesh P:...` > auto `--dewarp` / `dewarp-pages P:auto`.
     pub fn effective_dewarp_mode(&self, out_num: usize) -> DewarpMode {
         let ov = self.page_overrides.get(&out_num);
-        if ov.is_some_and(|o| o.no_clean || matches!(o.mode, Some(PageCleanModeOverride::Off))) {
+        if ov.is_some_and(PageCleanOverride::skips_layer2) {
             return DewarpMode::Off;
         }
         if ov.is_some_and(|o| matches!(o.dewarp_mode, Some(PageDewarpOverride::Off))) {
@@ -366,27 +387,23 @@ impl CleanOptions {
                 .any(|ov| ov.dewarp_mesh.is_some() || ov.dewarp_mode.is_some())
     }
 
-    /// Return `true` when page `out_num` (1-based) requires Layer 2 rasterization regardless of dewarp.
-    pub fn page_needs_layer2_without_dewarp(&self, out_num: usize) -> bool {
-        let ov = self.page_overrides.get(&out_num);
-        if ov.is_some_and(|o| o.no_clean || matches!(o.mode, Some(PageCleanModeOverride::Off))) {
-            return false;
-        }
+    /// Return `true` when any document-level non-dewarp Layer 2 feature is enabled.
+    fn layer2_document_features_enabled(&self) -> bool {
         self.whiten
             || self.darken_ink
             || (self.enhance_text && self.enhance_strength > 0.0)
             || self.despeckle
             || self.super_res
-            || ov.is_some_and(|o| {
-                matches!(
-                    o.mode,
-                    Some(
-                        PageCleanModeOverride::Auto
-                            | PageCleanModeOverride::Gray
-                            | PageCleanModeOverride::Mono
-                    )
-                )
-            })
+    }
+
+    /// Return `true` when page `out_num` (1-based) requires Layer 2 rasterization regardless of dewarp.
+    pub fn page_needs_layer2_without_dewarp(&self, out_num: usize) -> bool {
+        let ov = self.page_overrides.get(&out_num);
+        if ov.is_some_and(PageCleanOverride::skips_layer2) {
+            return false;
+        }
+        self.layer2_document_features_enabled()
+            || ov.is_some_and(|o| o.mode.is_some_and(PageCleanModeOverride::enables_layer2))
     }
 
     /// Return `true` when page `out_num` (1-based) is guaranteed to be replaced by Layer 2
@@ -415,22 +432,12 @@ impl CleanOptions {
 
     /// Return `true` when opt-in Layer 2 background whitening/ink darkening/despeckle/dewarp is active.
     pub fn is_layer2_enabled(&self) -> bool {
-        self.whiten
-            || self.darken_ink
-            || (self.enhance_text && self.enhance_strength > 0.0)
-            || self.despeckle
-            || self.super_res
+        self.layer2_document_features_enabled()
             || self.is_dewarp_enabled()
-            || self.page_overrides.values().any(|o| {
-                matches!(
-                    o.mode,
-                    Some(
-                        PageCleanModeOverride::Auto
-                            | PageCleanModeOverride::Gray
-                            | PageCleanModeOverride::Mono
-                    )
-                )
-            })
+            || self
+                .page_overrides
+                .values()
+                .any(|o| o.mode.is_some_and(PageCleanModeOverride::enables_layer2))
     }
 
     /// Return `true` when any clean feature (orientation, gutter, Layer 1, or Layer 2) is enabled.
@@ -1473,5 +1480,110 @@ mod tests {
         );
         assert!(with_skip.page_needs_layer2_without_dewarp(1));
         assert!(!with_skip.page_needs_layer2_without_dewarp(2));
+    }
+
+    fn legacy_is_layer2_enabled(o: &CleanOptions) -> bool {
+        o.whiten
+            || o.darken_ink
+            || (o.enhance_text && o.enhance_strength > 0.0)
+            || o.despeckle
+            || o.super_res
+            || o.is_dewarp_enabled()
+            || o.page_overrides.values().any(|o| {
+                matches!(
+                    o.mode,
+                    Some(
+                        PageCleanModeOverride::Auto
+                            | PageCleanModeOverride::Gray
+                            | PageCleanModeOverride::Mono
+                    )
+                )
+            })
+    }
+
+    fn legacy_page_needs_layer2_without_dewarp(o: &CleanOptions, out_num: usize) -> bool {
+        let ov = o.page_overrides.get(&out_num);
+        if ov.is_some_and(|o| o.no_clean || matches!(o.mode, Some(PageCleanModeOverride::Off))) {
+            return false;
+        }
+        o.whiten
+            || o.darken_ink
+            || (o.enhance_text && o.enhance_strength > 0.0)
+            || o.despeckle
+            || o.super_res
+            || ov.is_some_and(|o| {
+                matches!(
+                    o.mode,
+                    Some(
+                        PageCleanModeOverride::Auto
+                            | PageCleanModeOverride::Gray
+                            | PageCleanModeOverride::Mono
+                    )
+                )
+            })
+    }
+
+    #[test]
+    fn layer2_predicates_pin_legacy_behavior_across_option_matrix() {
+        let modes = [
+            None,
+            Some(PageCleanModeOverride::Auto),
+            Some(PageCleanModeOverride::Gray),
+            Some(PageCleanModeOverride::Mono),
+            Some(PageCleanModeOverride::Off),
+        ];
+        for bits in 0u8..64 {
+            let flag = |bit: u8| bits & (1 << bit) != 0;
+            for enhance_strength in [0.0, 0.5] {
+                for &mode1 in &modes {
+                    for &mode2 in &modes {
+                        for no_clean1 in [false, true] {
+                            for no_clean2 in [false, true] {
+                                let mut page_overrides = BTreeMap::new();
+                                page_overrides.insert(
+                                    1,
+                                    PageCleanOverride {
+                                        no_clean: no_clean1,
+                                        mode: mode1,
+                                        ..Default::default()
+                                    },
+                                );
+                                page_overrides.insert(
+                                    2,
+                                    PageCleanOverride {
+                                        no_clean: no_clean2,
+                                        mode: mode2,
+                                        ..Default::default()
+                                    },
+                                );
+                                let opts = CleanOptions {
+                                    whiten: flag(0),
+                                    darken_ink: flag(1),
+                                    enhance_text: flag(2),
+                                    enhance_strength,
+                                    despeckle: flag(3),
+                                    super_res: flag(4),
+                                    dewarp: flag(5),
+                                    page_overrides,
+                                    ..Default::default()
+                                };
+                                assert_eq!(
+                                    opts.is_layer2_enabled(),
+                                    legacy_is_layer2_enabled(&opts),
+                                    "is_layer2_enabled mismatch: {opts:?}"
+                                );
+                                for page in [1, 2, 3] {
+                                    assert_eq!(
+                                        opts.page_needs_layer2_without_dewarp(page),
+                                        legacy_page_needs_layer2_without_dewarp(&opts, page),
+                                        "page_needs_layer2_without_dewarp({page}) mismatch: {opts:?}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

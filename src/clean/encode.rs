@@ -6,7 +6,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 use crate::pdf_obj::as_i64;
 use crate::{PdfukeiError, Result};
 
-use super::compose::fmt_pdf_num;
+use super::compose::{PageGroupPolicy, fmt_pdf_num, rewrite_page_dict_for_replacement};
 
 /// JPEG quality used for Layer 2 grayscale/color re-encoding.
 const JPEG_QUALITY: u8 = 92;
@@ -179,28 +179,20 @@ pub(crate) fn replace_page_with_image(
     let page_mut = doc.get_dictionary_mut(page_id).map_err(|_| {
         PdfukeiError::PdfStructure(format!("Missing dictionary for page {page_id:?}"))
     })?;
-    let out_box = vec![
-        Object::Real(0.0),
-        Object::Real(0.0),
-        Object::Real(page_w_pt),
-        Object::Real(page_h_pt),
-    ];
-    page_mut.set("Contents", Object::Reference(content_id));
-    page_mut.set(
-        "Resources",
+    // Layer 2 replaces content with an image; `/Group` stays on the page
+    // unchanged (unlike Layer 1, which moves it to the Form XObject).
+    rewrite_page_dict_for_replacement(
+        page_mut,
+        content_id,
         dictionary! {
             "XObject" => dictionary! {
                 "Im0" => Object::Reference(image_id),
             },
         },
+        page_w_pt,
+        page_h_pt,
+        PageGroupPolicy::PreserveOnPage,
     );
-    page_mut.set("MediaBox", Object::Array(out_box.clone()));
-    page_mut.set("CropBox", Object::Array(out_box));
-    page_mut.set("Rotate", Object::Integer(0));
-    page_mut.remove(b"Thumb");
-    page_mut.remove(b"TrimBox");
-    page_mut.remove(b"BleedBox");
-    page_mut.remove(b"ArtBox");
     Ok(())
 }
 
@@ -321,6 +313,13 @@ mod tests {
             "MediaBox" => vec![0.into(), 0.0.into(), 100.into(), 200.into()],
             "Contents" => old_content,
             "Resources" => dictionary! {},
+            "Group" => dictionary! { "S" => "Transparency" },
+            "Thumb" => 1i64,
+            "TrimBox" => vec![0.into(), 0.into(), 100.into(), 200.into()],
+            "BleedBox" => vec![0.into(), 0.into(), 100.into(), 200.into()],
+            "ArtBox" => vec![0.into(), 0.into(), 100.into(), 200.into()],
+            "Trans" => dictionary! { "D" => 1i64 },
+            "Metadata" => 2i64,
         });
         doc.objects.insert(
             pages_id,
@@ -338,6 +337,34 @@ mod tests {
 
         let page = doc.get_dictionary(page_id).unwrap();
         assert_eq!(page.get(b"Rotate").unwrap().as_i64().unwrap(), 0);
+        assert_eq!(
+            page.get(b"Group")
+                .unwrap()
+                .as_dict()
+                .unwrap()
+                .get(b"S")
+                .unwrap()
+                .as_name()
+                .unwrap(),
+            b"Transparency",
+            "Layer 2 image replacement preserves /Group on the page"
+        );
+        for stale in [b"Thumb".as_slice(), b"TrimBox", b"BleedBox", b"ArtBox"] {
+            assert!(!page.has(stale), "stale key {:?} must be removed", stale);
+        }
+        assert!(page.has(b"Trans"), "/Trans must stay on the page");
+        assert!(page.has(b"Metadata"), "/Metadata must stay on the page");
+        let media_box = page.get(b"MediaBox").unwrap().as_array().unwrap();
+        assert_eq!(media_box.len(), 4);
+        let resources = page.get(b"Resources").unwrap().as_dict().unwrap();
+        assert!(
+            resources
+                .get(b"XObject")
+                .unwrap()
+                .as_dict()
+                .unwrap()
+                .has(b"Im0")
+        );
         let contents_id = page.get(b"Contents").unwrap().as_reference().unwrap();
         let content_stream = doc.get_object(contents_id).unwrap().as_stream().unwrap();
         let ops = Content::decode(&content_stream.content).unwrap().operations;

@@ -32,6 +32,7 @@ use lopdf::content::{Content, Operation};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
 use crate::geometry::PdfRect;
+use crate::pdf_obj::MAX_DECOMPRESSED_BYTES;
 use crate::{PdfukeiError, Result};
 
 pub(crate) use cleanup::reachable_objects;
@@ -63,9 +64,6 @@ fn redact_message(error: PdfukeiError) -> String {
         other => other.to_string(),
     }
 }
-
-/// Upper bound for decoded page/image streams during redaction (about 512 MiB).
-const MAX_DECOMPRESSED_BYTES: usize = 512 * 1024 * 1024;
 
 /// Redact hidden-side image data for every left-only/right-only page target.
 pub(crate) fn redact_pages(doc: &mut Document, targets: &[RedactPageTarget]) -> Result<()> {

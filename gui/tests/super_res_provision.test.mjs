@@ -79,9 +79,18 @@ test("preview and provisioning commands report super-resolution model progress",
   assert.match(backendPreviewRs, /fn super_res_model_progress_event\(/);
   assert.match(backendPreviewRs, /fn provision_super_res_model_impl\(/);
   assert.match(backendPreviewRs, /resolve_cached_backend\(model_dir, on_model\)/);
-  // Every preview rendering command emits progress when resolution downloads.
-  const emitCount = (backendRs.match(/app\.emit\(\s*SUPER_RES_MODEL_PROGRESS_EVENT/g) || []).length;
-  assert.ok(emitCount >= 4, `expected progress emissions in 3 preview + provision commands, got ${emitCount}`);
+  // Every preview rendering command and provisioning share one progress emitter.
+  assert.match(
+    backendRs,
+    /fn super_res_progress_handler\([\s\S]*?app\.emit\(\s*SUPER_RES_MODEL_PROGRESS_EVENT/
+  );
+  const handlerUses = (
+    backendRs.match(/super_res_progress_handler\(&app\)/g) || []
+  ).length;
+  assert.ok(
+    handlerUses >= 4,
+    `expected shared progress handler in 3 preview + provision commands, got ${handlerUses}`
+  );
   for (const call of [
     "render_cleaned_page_preview_impl_with_progress",
     "render_cleaned_pages_preview_impl_with_progress",

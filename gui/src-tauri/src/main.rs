@@ -420,31 +420,40 @@ fn list_ocr_engines() -> Vec<OcrEngineInfo> {
         .collect()
 }
 
+/// Shared AI provider/request settings flattened into both `GuiAiOptions` and
+/// `GuiSuggestOptions` so the JSON contract stays camelCase and flat.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GuiAiRequestOptions {
+    #[serde(default = "default_ai_provider")]
+    pub(crate) provider: String,
+    #[serde(default = "default_heuristic_refine")]
+    pub(crate) heuristic_refine: bool,
+    #[serde(default)]
+    pub(crate) ai_base_url: Option<String>,
+    #[serde(default)]
+    pub(crate) ai_model: Option<String>,
+    #[serde(default)]
+    pub(crate) ai_api_key_env: Option<String>,
+    /// Session-memory API key (never persisted; see `ai_metadata.js`).
+    #[serde(default)]
+    pub(crate) ai_key_session: Option<String>,
+    #[serde(default)]
+    pub(crate) ai_timeout_secs: Option<u64>,
+    #[serde(default)]
+    pub(crate) ai_comm_log: Option<String>,
+}
+
 /// AI metadata options for the GUI batch flow (`None` = no suggestions).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct GuiAiOptions {
-    #[serde(default = "default_ai_provider")]
-    provider: String,
-    #[serde(default = "default_heuristic_refine")]
-    heuristic_refine: bool,
+pub(crate) struct GuiAiOptions {
+    #[serde(flatten)]
+    pub(crate) ai: GuiAiRequestOptions,
     #[serde(default)]
-    apply_rename: bool,
+    pub(crate) apply_rename: bool,
     #[serde(default)]
-    rename_overrides: Option<BTreeMap<String, String>>,
-    #[serde(default)]
-    ai_base_url: Option<String>,
-    #[serde(default)]
-    ai_model: Option<String>,
-    #[serde(default)]
-    ai_api_key_env: Option<String>,
-    /// Session-memory API key (never persisted; see `ai_metadata.js`).
-    #[serde(default)]
-    ai_key_session: Option<String>,
-    #[serde(default)]
-    ai_timeout_secs: Option<u64>,
-    #[serde(default)]
-    ai_comm_log: Option<String>,
+    pub(crate) rename_overrides: Option<BTreeMap<String, String>>,
 }
 
 fn default_ai_provider() -> String {
@@ -720,8 +729,8 @@ impl GuiSplitOptions {
 /// read and one parse feed both the inspection DTO and the text-layer summary.
 fn inspect_pdf_impl(path: String, core_opts: &SplitOptions) -> Result<InspectResponseDto, String> {
     let p = PathBuf::from(&path);
-    let inspected =
-        inspect_pdf_file_with_text_layer(&p, core_opts).map_err(|e| format!("{e:#}"))?;
+    let inspected = inspect_pdf_file_with_text_layer(&p, core_opts)
+        .map_err(|e| format!("{:#}", format_gui_error(e)))?;
     Ok(InspectResponseDto::new(
         path,
         file_name_of(&p),
@@ -750,7 +759,7 @@ async fn render_page_preview(
     page_number: usize,
     max_width: Option<f32>,
 ) -> Result<preview::PreviewResponse, String> {
-    let target_w = max_width.unwrap_or(960.0);
+    let target_w = preview_target_width(max_width);
     tauri::async_runtime::spawn_blocking(move || {
         preview::render_page_preview_impl(Path::new(&path), page_number, target_w)
     })
@@ -795,7 +804,7 @@ fn schedule_speculative_impl(
     // AI provider settings are validated for parity but never used here:
     // speculative work is strictly local (no network / no model downloads).
     if let Some(ai_opts) = ai {
-        let _ = parse_gui_ai_provider(&ai_opts.provider)?;
+        let _ = parse_gui_ai_provider(&ai_opts.ai.provider)?;
     }
     let (core_opts, local_ocr) =
         build_speculative_inputs(options, page_overrides, clean_overrides, ocr)?;
@@ -899,6 +908,27 @@ fn cancel_speculative_job_all(speculative: State<'_, SpeculativeState>) {
 /// Event name for super-resolution model download/preparation progress.
 const SUPER_RES_MODEL_PROGRESS_EVENT: &str = "pdfukei://super-res-model-progress";
 
+/// Default preview width (px) shared by all preview commands.
+const DEFAULT_PREVIEW_MAX_WIDTH: f32 = 960.0;
+
+fn preview_target_width(max_width: Option<f32>) -> f32 {
+    max_width.unwrap_or(DEFAULT_PREVIEW_MAX_WIDTH)
+}
+
+/// Build the super-resolution model progress callback shared by preview
+/// commands so every preview path emits the same event shape.
+fn super_res_progress_handler(
+    app: &AppHandle,
+) -> impl Fn(&pdfukei::ocr::ModelDownloadProgress) + Send + 'static {
+    let app = app.clone();
+    move |p| {
+        let _ = app.emit(
+            SUPER_RES_MODEL_PROGRESS_EVENT,
+            preview::super_res_model_progress_event(p),
+        );
+    }
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn render_cleaned_page_preview(
@@ -911,15 +941,10 @@ async fn render_cleaned_page_preview(
     clean_overrides: Option<GuiCleanFileOverrides>,
     max_width: Option<f32>,
 ) -> Result<preview::PreviewResponse, String> {
-    let target_w = max_width.unwrap_or(960.0);
+    let target_w = preview_target_width(max_width);
     let manager = Arc::clone(&speculative.manager);
     tauri::async_runtime::spawn_blocking(move || {
-        let on_model = |p: &pdfukei::ocr::ModelDownloadProgress| {
-            let _ = app.emit(
-                SUPER_RES_MODEL_PROGRESS_EVENT,
-                preview::super_res_model_progress_event(p),
-            );
-        };
+        let on_model = super_res_progress_handler(&app);
         preview::render_cleaned_page_preview_impl_with_progress(
             &manager,
             Path::new(&path),
@@ -947,15 +972,10 @@ async fn render_cleaned_pages_preview(
     clean_overrides: Option<GuiCleanFileOverrides>,
     max_width: Option<f32>,
 ) -> Result<Vec<preview::PreviewResponse>, String> {
-    let target_w = max_width.unwrap_or(960.0);
+    let target_w = preview_target_width(max_width);
     let manager = Arc::clone(&speculative.manager);
     tauri::async_runtime::spawn_blocking(move || {
-        let on_model = |p: &pdfukei::ocr::ModelDownloadProgress| {
-            let _ = app.emit(
-                SUPER_RES_MODEL_PROGRESS_EVENT,
-                preview::super_res_model_progress_event(p),
-            );
-        };
+        let on_model = super_res_progress_handler(&app);
         preview::render_cleaned_pages_preview_impl_with_progress(
             &manager,
             Path::new(&path),
@@ -981,14 +1001,9 @@ async fn render_cleaned_comparison_preview(
     clean_overrides: Option<GuiCleanFileOverrides>,
     max_width: Option<f32>,
 ) -> Result<preview::ComparisonPreviewResponse, String> {
-    let target_w = max_width.unwrap_or(960.0);
+    let target_w = preview_target_width(max_width);
     tauri::async_runtime::spawn_blocking(move || {
-        let on_model = |p: &pdfukei::ocr::ModelDownloadProgress| {
-            let _ = app.emit(
-                SUPER_RES_MODEL_PROGRESS_EVENT,
-                preview::super_res_model_progress_event(p),
-            );
-        };
+        let on_model = super_res_progress_handler(&app);
         preview::render_cleaned_comparison_preview_impl_with_progress(
             Path::new(&path),
             output_page_number,
@@ -1018,9 +1033,7 @@ async fn provision_super_res_model(
             percent: 0,
             message: "超解像モデルの準備を確認しています…".to_string(),
         });
-        let on_model = |p: &pdfukei::ocr::ModelDownloadProgress| {
-            emit_progress(preview::super_res_model_progress_event(p));
-        };
+        let on_model = super_res_progress_handler(&app);
         let result = preview::provision_super_res_model_impl(
             model_dir.as_deref().map(Path::new),
             Some(&on_model),
@@ -1145,25 +1158,11 @@ async fn process_batch(
 /// Options for the single-file metadata preview (`suggest_metadata`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct GuiSuggestOptions {
+pub(crate) struct GuiSuggestOptions {
     #[serde(default)]
-    ocr: Option<GuiOcrOptions>,
-    #[serde(default = "default_ai_provider")]
-    provider: String,
-    #[serde(default = "default_heuristic_refine")]
-    heuristic_refine: bool,
-    #[serde(default)]
-    ai_base_url: Option<String>,
-    #[serde(default)]
-    ai_model: Option<String>,
-    #[serde(default)]
-    ai_api_key_env: Option<String>,
-    #[serde(default)]
-    ai_key_session: Option<String>,
-    #[serde(default)]
-    ai_timeout_secs: Option<u64>,
-    #[serde(default)]
-    ai_comm_log: Option<String>,
+    pub(crate) ocr: Option<GuiOcrOptions>,
+    #[serde(flatten)]
+    pub(crate) ai: GuiAiRequestOptions,
 }
 
 /// Preview a metadata suggestion for one file (no output is written).
@@ -1173,6 +1172,7 @@ async fn suggest_metadata(
     path: String,
     options: GuiSplitOptions,
     page_overrides: Option<BTreeMap<usize, String>>,
+    clean_overrides: Option<GuiCleanFileOverrides>,
     suggest: GuiSuggestOptions,
 ) -> Result<MetadataSuggestion, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -1201,6 +1201,7 @@ async fn suggest_metadata(
             &path,
             options,
             page_overrides,
+            clean_overrides,
             &suggest,
         );
         let stage = if result.is_ok() { "done" } else { "error" };
@@ -1798,16 +1799,19 @@ mod tests {
             input.to_str().unwrap(),
             default_gui_options(),
             None,
+            None,
             &GuiSuggestOptions {
                 ocr: None,
-                provider: "heuristic".to_string(),
-                heuristic_refine: true,
-                ai_base_url: None,
-                ai_model: None,
-                ai_api_key_env: None,
-                ai_key_session: None,
-                ai_timeout_secs: None,
-                ai_comm_log: None,
+                ai: GuiAiRequestOptions {
+                    provider: "heuristic".to_string(),
+                    heuristic_refine: true,
+                    ai_base_url: None,
+                    ai_model: None,
+                    ai_api_key_env: None,
+                    ai_key_session: None,
+                    ai_timeout_secs: None,
+                    ai_comm_log: None,
+                },
             },
         )
         .expect("heuristic suggestion");
@@ -1827,16 +1831,19 @@ mod tests {
             input.to_str().unwrap(),
             default_gui_options(),
             None,
+            None,
             &GuiSuggestOptions {
                 ocr: None,
-                provider: "heuristic".to_string(),
-                heuristic_refine: true,
-                ai_base_url: None,
-                ai_model: None,
-                ai_api_key_env: None,
-                ai_key_session: None,
-                ai_timeout_secs: None,
-                ai_comm_log: None,
+                ai: GuiAiRequestOptions {
+                    provider: "heuristic".to_string(),
+                    heuristic_refine: true,
+                    ai_base_url: None,
+                    ai_model: None,
+                    ai_api_key_env: None,
+                    ai_key_session: None,
+                    ai_timeout_secs: None,
+                    ai_comm_log: None,
+                },
             },
         )
         .expect("heuristic suggestion works without Tauri runtime");
@@ -1856,20 +1863,170 @@ mod tests {
             input.to_str().unwrap(),
             default_gui_options(),
             None,
+            None,
             &GuiSuggestOptions {
                 ocr: None,
-                provider: "gpt".to_string(),
-                heuristic_refine: true,
-                ai_base_url: None,
-                ai_model: None,
-                ai_api_key_env: None,
-                ai_key_session: None,
-                ai_timeout_secs: None,
-                ai_comm_log: None,
+                ai: GuiAiRequestOptions {
+                    provider: "gpt".to_string(),
+                    heuristic_refine: true,
+                    ai_base_url: None,
+                    ai_model: None,
+                    ai_api_key_env: None,
+                    ai_key_session: None,
+                    ai_timeout_secs: None,
+                    ai_comm_log: None,
+                },
             },
         )
         .expect_err("unknown provider must fail");
         assert!(err.contains("AIプロバイダ名が不正"), "unexpected: {err}");
+    }
+
+    #[test]
+    fn gui_ai_option_dtos_keep_flat_camel_case_json_contract() {
+        let suggest: GuiSuggestOptions = serde_json::from_value(serde_json::json!({
+            "ocr": null,
+            "provider": "openai-compat",
+            "heuristicRefine": false,
+            "aiBaseUrl": "https://x/v1",
+            "aiModel": "m",
+            "aiApiKeyEnv": "K",
+            "aiKeySession": "sk",
+            "aiTimeoutSecs": 45,
+            "aiCommLog": "/tmp/log"
+        }))
+        .expect("legacy flat suggest payload");
+        assert_eq!(suggest.ai.provider, "openai-compat");
+        assert!(!suggest.ai.heuristic_refine);
+        assert_eq!(suggest.ai.ai_base_url.as_deref(), Some("https://x/v1"));
+        assert_eq!(suggest.ai.ai_model.as_deref(), Some("m"));
+        assert_eq!(suggest.ai.ai_api_key_env.as_deref(), Some("K"));
+        assert_eq!(suggest.ai.ai_key_session.as_deref(), Some("sk"));
+        assert_eq!(suggest.ai.ai_timeout_secs, Some(45));
+        assert_eq!(suggest.ai.ai_comm_log.as_deref(), Some("/tmp/log"));
+
+        let batch: GuiAiOptions = serde_json::from_value(serde_json::json!({
+            "provider": "heuristic",
+            "applyRename": true,
+            "renameOverrides": { "/a.pdf": "x" },
+            "aiModel": "m2"
+        }))
+        .expect("legacy flat batch payload");
+        assert_eq!(batch.ai.provider, "heuristic");
+        assert!(batch.ai.heuristic_refine);
+        assert!(batch.apply_rename);
+        assert_eq!(batch.rename_overrides.as_ref().unwrap()["/a.pdf"], "x");
+        assert_eq!(batch.ai.ai_model.as_deref(), Some("m2"));
+
+        let defaults: GuiSuggestOptions =
+            serde_json::from_value(serde_json::json!({})).expect("defaults for empty payload");
+        assert_eq!(defaults.ai.provider, "auto");
+        assert!(defaults.ai.heuristic_refine);
+        assert!(defaults.ocr.is_none());
+    }
+
+    #[test]
+    fn gui_suggestion_request_builder_is_shared_by_single_and_batch_inputs() {
+        let openai = GuiAiRequestOptions {
+            provider: "openai-compat".to_string(),
+            heuristic_refine: false,
+            ai_base_url: Some("https://example.test/v1".to_string()),
+            ai_model: Some("m".to_string()),
+            ai_api_key_env: Some("MY_KEY".to_string()),
+            ai_key_session: Some("sk".to_string()),
+            ai_timeout_secs: Some(42),
+            ai_comm_log: Some("/tmp/ai.log".to_string()),
+        };
+        let sink: ai::NetworkSink = Arc::new(|_| {});
+        let request = ai::build_suggestion_request(&openai, Some(&sink), "a.pdf").unwrap();
+        assert_eq!(request.provider, AiProvider::OpenAiCompat);
+        assert!(!request.heuristic_refine);
+        let built = request.openai.as_ref().expect("openai request");
+        assert_eq!(built.base_url.as_deref(), Some("https://example.test/v1"));
+        assert_eq!(built.model.as_deref(), Some("m"));
+        assert_eq!(built.api_key_env, "MY_KEY");
+        assert_eq!(built.api_key_session.as_deref(), Some("sk"));
+        assert_eq!(built.timeout_secs, 42);
+        assert_eq!(built.comm_log.as_deref(), Some(Path::new("/tmp/ai.log")));
+        assert_eq!(built.file_name.as_deref(), Some("a.pdf"));
+
+        let heuristic = GuiAiRequestOptions {
+            provider: "heuristic".to_string(),
+            heuristic_refine: true,
+            ai_base_url: None,
+            ai_model: None,
+            ai_api_key_env: None,
+            ai_key_session: None,
+            ai_timeout_secs: None,
+            ai_comm_log: None,
+        };
+        let request = ai::build_suggestion_request(&heuristic, None, "b.pdf").unwrap();
+        assert_eq!(request.provider, AiProvider::Heuristic);
+        assert!(request.heuristic_refine);
+        assert!(request.openai.is_none());
+
+        let missing_sink = ai::build_suggestion_request(&openai, None, "a.pdf")
+            .err()
+            .expect("missing network sink must fail");
+        assert!(missing_sink.contains("アプリ本体が必要"), "{missing_sink}");
+        let bad = GuiAiRequestOptions {
+            provider: "gpt".to_string(),
+            ..openai
+        };
+        let err = ai::build_suggestion_request(&bad, Some(&sink), "a.pdf")
+            .err()
+            .expect("unknown provider must fail");
+        assert!(err.contains("AIプロバイダ名が不正"), "{err}");
+    }
+
+    #[test]
+    fn suggest_metadata_impl_applies_clean_overrides_and_keeps_legacy_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("scan.pdf");
+        write_text_pdf(&input, &["Seikyu-sho"]);
+        let suggest: GuiSuggestOptions =
+            serde_json::from_value(serde_json::json!({ "provider": "heuristic" })).unwrap();
+        let bad_clean: GuiCleanFileOverrides =
+            serde_json::from_value(serde_json::json!({ "rotatePages": { "1": 30 } })).unwrap();
+        let err = ai::suggest_metadata_impl(
+            &noop_suggest_progress,
+            None,
+            input.to_str().unwrap(),
+            default_gui_options(),
+            None,
+            Some(bad_clean),
+            &suggest,
+        )
+        .expect_err("invalid clean overrides must flow into split option resolution");
+        assert!(err.contains("回転"), "{err}");
+
+        let good_clean: GuiCleanFileOverrides = serde_json::from_value(serde_json::json!({
+            "rotatePages": { "1": 90 },
+            "pageOverrides": { "1": { "noClean": true } }
+        }))
+        .unwrap();
+        let with_clean = ai::suggest_metadata_impl(
+            &noop_suggest_progress,
+            None,
+            input.to_str().unwrap(),
+            default_gui_options(),
+            None,
+            Some(good_clean),
+            &suggest,
+        )
+        .expect("valid clean overrides still produce a suggestion");
+        assert_eq!(with_clean.provider_used, "heuristic");
+        let baseline = ai::suggest_metadata_impl(
+            &noop_suggest_progress,
+            None,
+            input.to_str().unwrap(),
+            default_gui_options(),
+            None,
+            None,
+            &suggest,
+        )
+        .expect("legacy payload without cleanOverrides still works");
+        assert_eq!(with_clean.suggested_filename, baseline.suggested_filename);
     }
 
     #[test]
@@ -2481,17 +2638,21 @@ mod tests {
     }
 
     #[test]
-    fn inspect_single_parse_keeps_legacy_error_formatting() {
+    fn inspect_single_parse_uses_shared_gui_error_formatting() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("missing.pdf");
         let opts = default_gui_options()
             .to_core(BTreeMap::new())
             .expect("valid GUI defaults");
         let expected = pdfukei::preview::inspect_pdf_file(&missing, &opts)
-            .map_err(|e| format!("{e:#}"))
+            .map_err(|e| format!("{:#}", format_gui_error(e)))
             .unwrap_err();
         let actual = inspect_pdf_impl(missing.to_string_lossy().to_string(), &opts).unwrap_err();
         assert_eq!(actual, expected);
+        assert!(
+            actual.contains("PDF '") && actual.contains("を読み込めませんでした"),
+            "GUI boundary must return the shared Japanese error: {actual}"
+        );
         assert!(actual.contains("missing.pdf"), "{actual}");
     }
 
@@ -3445,11 +3606,13 @@ mod tests {
         assert!(before.data_url.starts_with("data:image/png;base64,"));
         assert!(before.page_width_pt > 0.0 && before.page_height_pt > 0.0);
         let expected_zero = pdfukei::preview::render_page_preview_png(&input, 0, 480.0)
-            .map_err(|e| format!("{e:#}"))
+            .map_err(|e| format!("{:#}", format_gui_error(e)))
             .unwrap_err();
-        assert_eq!(
-            preview::render_page_preview_impl(&input, 0, 480.0).unwrap_err(),
-            expected_zero
+        let actual_zero = preview::render_page_preview_impl(&input, 0, 480.0).unwrap_err();
+        assert_eq!(actual_zero, expected_zero);
+        assert!(
+            actual_zero.contains("ページ番号は 1 以上で指定してください"),
+            "preview must surface the shared Japanese error: {actual_zero}"
         );
 
         let manager = SpeculativeManager::new();
@@ -3629,16 +3792,18 @@ mod tests {
         ));
 
         let ai = GuiAiOptions {
-            provider: "openai-compat".to_string(),
-            heuristic_refine: true,
+            ai: GuiAiRequestOptions {
+                provider: "openai-compat".to_string(),
+                heuristic_refine: true,
+                ai_base_url: Some(format!("http://{addr}/v1/")),
+                ai_model: Some("mock".to_string()),
+                ai_api_key_env: None,
+                ai_key_session: Some("dummy".to_string()),
+                ai_timeout_secs: Some(2),
+                ai_comm_log: None,
+            },
             apply_rename: false,
             rename_overrides: None,
-            ai_base_url: Some(format!("http://{addr}/v1/")),
-            ai_model: Some("mock".to_string()),
-            ai_api_key_env: None,
-            ai_key_session: Some("dummy".to_string()),
-            ai_timeout_secs: Some(2),
-            ai_comm_log: None,
         };
         ocr_with_missing.no_split = false;
         let path_str = input.to_string_lossy().to_string();
@@ -3827,6 +3992,37 @@ mod tests {
         let json = serde_json::to_value(&event).unwrap();
         assert_eq!(json["percent"], 0);
         assert!(json["message"].as_str().unwrap().contains("超解像モデル"));
+    }
+
+    #[test]
+    fn preview_width_default_and_super_res_progress_handler_are_single_sourced() {
+        assert_eq!(preview_target_width(None), 960.0);
+        assert_eq!(preview_target_width(Some(480.0)), 480.0);
+        assert_eq!(
+            SUPER_RES_MODEL_PROGRESS_EVENT,
+            "pdfukei://super-res-model-progress"
+        );
+
+        let source = include_str!("main.rs").replace("\r\n", "\n");
+        let source = source
+            .split("#[cfg(test)]")
+            .next()
+            .expect("test module marker");
+        assert_eq!(
+            source
+                .matches("let on_model = super_res_progress_handler(&app);")
+                .count(),
+            4,
+            "preview/provision commands must share super_res_progress_handler"
+        );
+        assert!(
+            !source.contains("let on_model = |p: &pdfukei::ocr::ModelDownloadProgress|"),
+            "inline super-res progress closures must stay deduplicated"
+        );
+        assert!(
+            !source.contains("max_width.unwrap_or(960.0)"),
+            "preview width defaults must use preview_target_width"
+        );
     }
 
     #[test]

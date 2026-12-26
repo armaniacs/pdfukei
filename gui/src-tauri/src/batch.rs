@@ -12,7 +12,6 @@ use std::sync::Mutex;
 
 use pdfukei::PdfukeiError;
 use pdfukei::ai::MetadataSuggestion;
-use pdfukei::ai::{AiProvider, SuggestionRequest};
 use pdfukei::cli::{
     ensure_writable_output, file_name_of, find_duplicate_input, resolve_batch_output_path,
 };
@@ -312,7 +311,7 @@ pub(crate) fn process_batch_impl(
         let _ = ocr_opts.to_core()?;
     }
     if let Some(ref ai_opts) = ai {
-        let _ = parse_gui_ai_provider(&ai_opts.provider)?;
+        let _ = parse_gui_ai_provider(&ai_opts.ai.provider)?;
     }
     validate_batch_inputs(&files)?;
     let force = force.unwrap_or(false);
@@ -639,7 +638,7 @@ pub(crate) fn process_single_file(
     let mut metadata: Option<FileMetadata> = None;
     if let Some(ai_opts) = ai {
         let ai_result: Result<FileMetadata, String> = (|| {
-            let provider = parse_gui_ai_provider(&ai_opts.provider)?;
+            let request = ai::build_suggestion_request(&ai_opts.ai, network_sink, file_name)?;
             let pages = metadata_pages(ocr_result.as_ref(), &doc);
             progress.emit_progress(
                 idx,
@@ -649,27 +648,6 @@ pub(crate) fn process_single_file(
                 "ai",
                 format!("AI提案を生成中: {file_name}"),
             );
-            let openai = if matches!(provider, AiProvider::OpenAiCompat) {
-                let sink = network_sink
-                    .ok_or_else(|| "AIプロバイダの通信にはアプリ本体が必要です".to_string())?;
-                Some(ai::build_openai_request(
-                    sink,
-                    ai_opts.ai_base_url.clone(),
-                    ai_opts.ai_model.clone(),
-                    ai_opts.ai_api_key_env.clone(),
-                    ai_opts.ai_key_session.clone(),
-                    ai_opts.ai_timeout_secs,
-                    ai_opts.ai_comm_log.clone(),
-                    file_name,
-                ))
-            } else {
-                None
-            };
-            let request = SuggestionRequest {
-                provider,
-                heuristic_refine: ai_opts.heuristic_refine,
-                openai,
-            };
             let suggestion =
                 suggest_metadata_for_pages(&pages, &request).map_err(format_gui_error)?;
             let rename_override = ai_opts
