@@ -352,6 +352,45 @@ mod tests {
     }
 
     #[test]
+    fn local_availability_is_strict_and_verifies_cache_digest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let explicit_bad = tmp.path().join("explicit_bad");
+        std::fs::create_dir_all(&explicit_bad).unwrap();
+        let bundled = tmp.path().join("bundled");
+        populate(&bundled.join(SUPER_RES_SUBDIR), b"bundled");
+        let cache_hashes = populate(&tmp.path().join("cache").join(SUPER_RES_SUBDIR), b"cache");
+
+        let mut c = ctx(tmp.path());
+        c.explicit_dir = Some(explicit_bad);
+        c.bundled_dirs = vec![bundled];
+        c.expected_hashes_override = Some(cache_hashes.clone());
+        assert!(!is_super_res_model_available_locally(&c));
+        assert!(resolve_super_res_model_dir(&c).is_err());
+
+        c.explicit_dir = None;
+        assert!(is_super_res_model_available_locally(&c));
+        c.bundled_dirs = vec![tmp.path().join("no_bundled")];
+        // A cache populated with non-pinned test payloads only counts with the
+        // matching test override; tampered or empty cached files never count.
+        assert!(is_super_res_model_available_locally(&c));
+        c.expected_hashes_override = None;
+        assert!(!is_super_res_model_available_locally(&c));
+        c.expected_hashes_override = Some(cache_hashes);
+        let cached_file = tmp
+            .path()
+            .join("cache")
+            .join(SUPER_RES_SUBDIR)
+            .join(SUPER_RES_FILE_NAME);
+        let cached = std::fs::read(&cached_file).unwrap();
+        std::fs::write(&cached_file, b"tampered").unwrap();
+        assert!(!is_super_res_model_available_locally(&c));
+        std::fs::write(&cached_file, b"").unwrap();
+        assert!(!is_super_res_model_available_locally(&c));
+        std::fs::write(&cached_file, cached).unwrap();
+        assert!(is_super_res_model_available_locally(&c));
+    }
+
+    #[test]
     fn download_verifies_sha256_purges_on_mismatch_then_succeeds_and_caches_silently() {
         let tmp = tempfile::tempdir().unwrap();
         let server_root = tmp.path().join("server");

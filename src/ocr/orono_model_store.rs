@@ -402,6 +402,80 @@ mod tests {
         handle.join().expect("test HTTP server thread panicked");
     }
 
+    #[test]
+    fn local_availability_matches_resolver_rules_and_keeps_explicit_env_strict() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut c = ctx(tmp.path());
+        assert!(!is_orono_model_available_locally(&c));
+
+        // Valid explicit dir wins.
+        let explicit = tmp.path().join("explicit");
+        populate(&explicit, b"explicit");
+        c.explicit_dir = Some(explicit);
+        assert!(is_orono_model_available_locally(&c));
+        assert!(resolve_orono_model_dir(&c).is_ok());
+
+        // Invalid explicit dir must NOT fall through to bundled or cache.
+        let broken = tmp.path().join("broken");
+        std::fs::create_dir_all(&broken).unwrap();
+        std::fs::write(broken.join("vocab.json"), b"{}").unwrap();
+        let bundled = tmp.path().join("bundled");
+        populate(&bundled.join(ORONO_SUBDIR), b"bundled");
+        let cache_hashes = populate(&tmp.path().join("cache").join(ORONO_SUBDIR), b"cache");
+        c.explicit_dir = Some(broken.clone());
+        c.bundled_dirs = vec![bundled.clone()];
+        c.env_dir = Some(tmp.path().join("env"));
+        c.expected_hashes_override = Some(cache_hashes.clone());
+        assert!(!is_orono_model_available_locally(&c));
+        assert!(resolve_orono_model_dir(&c).is_err());
+
+        // Invalid env dir is strict too (never falls back to bundled/cache).
+        c.explicit_dir = None;
+        assert!(!is_orono_model_available_locally(&c));
+        let env = tmp.path().join("env");
+        c.env_dir = Some(env);
+        assert!(!is_orono_model_available_locally(&c));
+
+        // Bundled candidate works, but empty files or a bad manifest invalidate it.
+        c.env_dir = None;
+        let cache_dir = c.cache_dir.take();
+        assert!(is_orono_model_available_locally(&c));
+        let bundled_model = bundled.join(ORONO_SUBDIR);
+        let first = bundled_model.join(ORONO_ASSETS[0].file_name);
+        let original = std::fs::read(&first).unwrap();
+        std::fs::write(&first, b"").unwrap();
+        assert!(!is_orono_model_available_locally(&c));
+        std::fs::write(&first, &original).unwrap();
+        std::fs::write(
+            bundled_model.join("SHA256SUMS"),
+            "0000000000000000000000000000000000000000000000000000000000000000  vocab.json\n",
+        )
+        .unwrap();
+        assert!(!is_orono_model_available_locally(&c));
+        std::fs::remove_file(bundled_model.join("SHA256SUMS")).unwrap();
+        assert!(is_orono_model_available_locally(&c));
+
+        // Cache requires every asset to match the expected SHA-256 (or test override).
+        c.cache_dir = cache_dir;
+        c.bundled_dirs = vec![tmp.path().join("no_bundled")];
+        assert!(is_orono_model_available_locally(&c));
+        c.expected_hashes_override = None;
+        assert!(!is_orono_model_available_locally(&c));
+        c.expected_hashes_override = Some(cache_hashes);
+        let cache_file = tmp
+            .path()
+            .join("cache")
+            .join(ORONO_SUBDIR)
+            .join(ORONO_ASSETS[0].file_name);
+        let cached = std::fs::read(&cache_file).unwrap();
+        std::fs::write(&cache_file, b"tampered").unwrap();
+        assert!(!is_orono_model_available_locally(&c));
+        std::fs::write(&cache_file, b"").unwrap();
+        assert!(!is_orono_model_available_locally(&c));
+        std::fs::write(&cache_file, cached).unwrap();
+        assert!(is_orono_model_available_locally(&c));
+    }
+
     /// Guards against the digests above drifting from those the pinned crate verifies.
     #[test]
     fn pinned_crate_rejects_files_with_unexpected_digest_using_our_detector_digest() {

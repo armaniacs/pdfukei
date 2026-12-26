@@ -43,7 +43,8 @@ GUI ファイル（`app.js` / `index.html` / `main.rs`）を共有する PBI-14 
 ## 実行結果
 
 - PBI-14: DONE・アーカイブ済み。3モード切替（Before / 比較 / After）、清書前後スライダー、共通ジオメトリの Before 派生、Before/After 寸法一致検証、比較キャッシュ・180ms 高解像度差し替え、閲覧専用ガード、清書変更時の自動切替、日英ガイド・README・CHANGELOG 更新を実装。`RUSTC_WRAPPER="" make ci` green（746 tests passed / 0 failed）、`make e2e-app` green。
-- 残り（01〜05）は進行中。
+- 01: DONE・アーカイブ済み。`is_pinned_store_available_locally` を解決規則（explicit/env 厳格・非空・SHA-256・任意マニフェスト）へ統一し、`is_pp_ocr_model_available_locally` の env フォールバックを修正。空ファイル・改ざんキャッシュ・壊れた env/explicit の回帰テストを追加。`make ci` green（749 tests passed / 0 failed）。
+- 残り（02〜05）は進行中。
 
 ## 積み残しセクション
 

@@ -794,6 +794,35 @@ impl PinnedStoreSpec {
         Ok(dir)
     }
 
+    /// Whether `root` is acceptable as a bundled (non-strict) candidate: layout,
+    /// non-empty files, and any optional checksum manifest must validate.
+    fn bundled_root_is_valid(self, root: &Path) -> bool {
+        let Some(dir) = self.find_layout(root) else {
+            return false;
+        };
+        self.validate_files(&dir).is_ok() && verify_optional_sha256_manifest(&dir).is_ok()
+    }
+
+    /// Whether the OS cache already holds every pinned asset with its expected SHA-256.
+    fn cached_assets_are_verified(self, ctx: &PinnedStoreContext) -> bool {
+        let Some(root) = ctx.cache_dir.as_deref() else {
+            return false;
+        };
+        let dir = root.join(self.subdir);
+        if self.validate_files(&dir).is_err() {
+            return false;
+        }
+        self.assets.iter().all(|asset| {
+            compute_file_sha256_hex(&asset.target_path(&dir))
+                .map(|actual| {
+                    actual.eq_ignore_ascii_case(
+                        asset.expected_sha256(ctx.expected_hashes_override.as_ref()),
+                    )
+                })
+                .unwrap_or(false)
+        })
+    }
+
     fn ensure_cached(
         self,
         cache_root: &Path,
@@ -851,23 +880,35 @@ pub(crate) fn resolve_pinned_store(
 }
 
 /// Whether a pinned model is already present locally without downloading.
+///
+/// Mirrors [`resolve_pinned_store`] precedence and validation exactly: explicit
+/// and env directories are strict (an invalid one never falls back), bundled
+/// candidates are skipped when invalid, and the cache must hold every pinned
+/// asset with its expected SHA-256.
 pub(crate) fn is_pinned_store_available_locally(
     ctx: &PinnedStoreContext,
     spec: PinnedStoreSpec,
 ) -> bool {
-    let layout_ok = |root: &Path| spec.find_layout(root).is_some();
     if ctx.explicit_dir.is_some() {
-        return ctx.explicit_dir.as_deref().is_some_and(layout_ok);
+        return ctx
+            .explicit_dir
+            .as_deref()
+            .is_some_and(|root| spec.validate_explicit_or_env_dir(root, spec.flag).is_ok());
     }
-    if ctx.env_dir.as_deref().is_some_and(layout_ok) {
+    if ctx.env_dir.is_some() {
+        return ctx.env_dir.as_deref().is_some_and(|root| {
+            spec.validate_explicit_or_env_dir(root, spec.env_dir)
+                .is_ok()
+        });
+    }
+    if ctx
+        .bundled_dirs
+        .iter()
+        .any(|root| spec.bundled_root_is_valid(root))
+    {
         return true;
     }
-    if ctx.bundled_dirs.iter().any(|d| layout_ok(d)) {
-        return true;
-    }
-    ctx.cache_dir
-        .as_deref()
-        .is_some_and(|root| spec.has_all_assets(&root.join(spec.subdir)))
+    spec.cached_assets_are_verified(ctx)
 }
 
 /// Resolve PP-OCRv6 `det` and `rec` model directories following the strict 3-tier order.
@@ -1012,12 +1053,11 @@ pub(crate) fn is_pp_ocr_model_available_locally(
             .as_deref()
             .is_some_and(|root| root_ok(root, true));
     }
-    if ctx
-        .env_dir
-        .as_deref()
-        .is_some_and(|root| root_ok(root, true))
-    {
-        return true;
+    if ctx.env_dir.is_some() {
+        return ctx
+            .env_dir
+            .as_deref()
+            .is_some_and(|root| root_ok(root, true));
     }
     if ctx.bundled_dirs.iter().any(|root| root_ok(root, false)) {
         return true;
@@ -1534,6 +1574,90 @@ mod tests {
         let r3 = resolve_model_paths(OcrModelVariant::Small, &ctx3).unwrap();
         assert_eq!(r3.source, OcrModelSource::Cache);
         assert!(r3.det_dir.starts_with(&cache));
+    }
+
+    #[test]
+    fn pp_ocr_local_availability_keeps_explicit_and_env_strict_and_rejects_empty_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let explicit = tmp.path().join("explicit");
+        let bundled = tmp.path().join("bundled");
+        let cache = tmp.path().join("cache");
+        populate_official_layout(&explicit, OcrModelVariant::Small, b"explicit");
+        populate_official_layout(&bundled, OcrModelVariant::Small, b"bundled");
+        let cache_hashes = populate_official_layout(&cache, OcrModelVariant::Small, b"cache");
+
+        let mut ctx = ModelStoreContext {
+            explicit_dir: Some(explicit),
+            env_dir: None,
+            bundled_dirs: vec![bundled.clone()],
+            cache_dir: Some(cache.clone()),
+            download_base_url: "http://127.0.0.1:9".to_string(),
+            allow_download: false,
+            expected_hashes_override: Some(cache_hashes),
+        };
+        assert!(is_pp_ocr_model_available_locally(
+            OcrModelVariant::Small,
+            &ctx
+        ));
+
+        let broken_explicit = tmp.path().join("broken_explicit");
+        std::fs::create_dir_all(broken_explicit.join("det")).unwrap();
+        ctx.explicit_dir = Some(broken_explicit);
+        assert!(!is_pp_ocr_model_available_locally(
+            OcrModelVariant::Small,
+            &ctx
+        ));
+        assert!(resolve_model_paths(OcrModelVariant::Small, &ctx).is_err());
+
+        let broken_env = tmp.path().join("broken_env");
+        std::fs::create_dir_all(&broken_env).unwrap();
+        ctx.explicit_dir = None;
+        ctx.env_dir = Some(broken_env);
+        assert!(!is_pp_ocr_model_available_locally(
+            OcrModelVariant::Small,
+            &ctx
+        ));
+        assert!(resolve_model_paths(OcrModelVariant::Small, &ctx).is_err());
+
+        ctx.env_dir = None;
+        let cache_dir = ctx.cache_dir.take();
+        assert!(is_pp_ocr_model_available_locally(
+            OcrModelVariant::Small,
+            &ctx
+        ));
+        let empty_file = bundled
+            .join("PP-OCRv6_small_det_onnx")
+            .join("inference.onnx");
+        let original = std::fs::read(&empty_file).unwrap();
+        std::fs::write(&empty_file, b"").unwrap();
+        assert!(!is_pp_ocr_model_available_locally(
+            OcrModelVariant::Small,
+            &ctx
+        ));
+        std::fs::write(&empty_file, original).unwrap();
+        assert!(is_pp_ocr_model_available_locally(
+            OcrModelVariant::Small,
+            &ctx
+        ));
+
+        ctx.cache_dir = cache_dir;
+        ctx.bundled_dirs = vec![tmp.path().join("no_bundled")];
+        assert!(is_pp_ocr_model_available_locally(
+            OcrModelVariant::Small,
+            &ctx
+        ));
+        let cached_file = cache.join("PP-OCRv6_small_det_onnx").join("inference.onnx");
+        let cached = std::fs::read(&cached_file).unwrap();
+        std::fs::write(&cached_file, b"").unwrap();
+        assert!(!is_pp_ocr_model_available_locally(
+            OcrModelVariant::Small,
+            &ctx
+        ));
+        std::fs::write(&cached_file, cached).unwrap();
+        assert!(is_pp_ocr_model_available_locally(
+            OcrModelVariant::Small,
+            &ctx
+        ));
     }
 
     #[test]
