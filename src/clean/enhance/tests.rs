@@ -1,6 +1,8 @@
 use super::filters::*;
 use super::raster::*;
 use super::*;
+use crate::clean::ColorClass;
+use crate::clean::protect::FigureProtectionMap;
 
 fn naive_extreme(src: &[f32], radius: usize, take_max: bool) -> Vec<f32> {
     let n = src.len();
@@ -1139,4 +1141,398 @@ fn super_res_input_dpi_budget_halves_output_and_caps_long_side() {
     assert!((huge - expected_cap).abs() < 1e-9, "got {huge}");
     let scale = render_scale_with_max_long_side(huge, 2000.0, MAX_SUPER_RES_INPUT_LONG_SIDE_PX);
     assert!((f64::from(scale) * 2000.0) <= MAX_SUPER_RES_INPUT_LONG_SIDE_PX + 1e-3);
+}
+
+// --- Layer 2 job/session behavior pin (added before refactor) ---
+
+fn layer2_golden_doc() -> lopdf::Document {
+    use lopdf::{Document, Object, Stream, dictionary};
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let content = b"q 0.95 g 0 0 72 72 re f Q\nq 0.2 g 10 10 20 20 re f Q\n".to_vec();
+    let content_id = doc.add_object(Stream::new(dictionary! {}, content));
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 72.into(), 72.into()],
+        "Contents" => content_id,
+        "Resources" => dictionary! {},
+    });
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(page_id)],
+            "Count" => 1,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog_id);
+    doc
+}
+
+fn layer2_golden_layout() -> crate::splitter::OutputPageLayout {
+    crate::splitter::OutputPageLayout {
+        output_page_number: 1,
+        source_input_page: 1,
+        crop_box: crate::geometry::PdfRect::new(0.0, 0.0, 72.0, 72.0),
+        rotation: crate::geometry::Rotation::Deg0,
+    }
+}
+
+fn layer2_first_image_sha(doc: &lopdf::Document) -> String {
+    use sha2::{Digest, Sha256};
+    let page_id = *doc.get_pages().values().next().unwrap();
+    let page_dict = doc.get_dictionary(page_id).unwrap();
+    let resources = match page_dict.get(b"Resources").unwrap() {
+        lopdf::Object::Reference(id) => doc.get_dictionary(*id).unwrap(),
+        lopdf::Object::Dictionary(d) => d,
+        other => panic!("unexpected Resources: {other:?}"),
+    };
+    let xobjects = resources.get(b"XObject").unwrap().as_dict().unwrap();
+    let (_, first_ref) = xobjects.iter().next().unwrap();
+    let stream = doc
+        .get_object(first_ref.as_reference().unwrap())
+        .unwrap()
+        .as_stream()
+        .unwrap();
+    let digest = Sha256::digest(&stream.content);
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[test]
+fn golden_layer2_whiten_darken_output_and_report_pin() {
+    let mut doc = layer2_golden_doc();
+    let mut layout = vec![layer2_golden_layout()];
+    let clean = CleanOptions {
+        whiten: true,
+        whiten_strength: 0.7,
+        darken_ink: true,
+        ink_strength: 0.6,
+        dpi: 72.0,
+        ..Default::default()
+    };
+    let single_kept = vec![true];
+    let resolved_dewarp = std::collections::BTreeMap::new();
+    let progress = std::cell::RefCell::new(Vec::new());
+    let cb = |done: usize, total: usize| progress.borrow_mut().push((done, total));
+    let report = apply_layer2_whiten_with_super_res(
+        &mut doc,
+        &mut layout,
+        &clean,
+        &single_kept,
+        &resolved_dewarp,
+        None,
+        None,
+        Some(&cb),
+    )
+    .unwrap();
+    assert_eq!(*progress.borrow(), vec![(1, 1)]);
+    assert_eq!(
+        layer2_first_image_sha(&doc),
+        "a9c4344e8b3380c7cb61b3159dea69e3577d82eb719bc2dea692608881507142"
+    );
+    assert_eq!(
+        serde_json::to_string(&report.summary.to_json()).unwrap(),
+        "{\"layer1_enabled\":false,\"layer2_enabled\":true,\"pages\":[{\"content_box\":null,\"detected_color_space\":\"gray\",\"effective_clean_mode\":\"gray\",\"figure_protected_ratio\":0.0741,\"ink_applied\":true,\"ink_black_point\":54,\"output_page_number\":1,\"skew_deg\":0.0,\"skipped_reason\":null,\"source_input_page\":1}]}"
+    );
+    assert_eq!(report.warnings, Vec::<String>::new());
+    assert_eq!(
+        layout[0].crop_box,
+        crate::geometry::PdfRect::new(0.0, 0.0, 72.0, 72.0)
+    );
+    assert_eq!(layout[0].rotation, crate::geometry::Rotation::Deg0);
+}
+
+#[test]
+fn golden_layer2_preview_output_matches_production_pin() {
+    let mut doc = layer2_golden_doc();
+    let mut layout = vec![layer2_golden_layout()];
+    let clean = CleanOptions {
+        whiten: true,
+        whiten_strength: 0.7,
+        darken_ink: true,
+        ink_strength: 0.6,
+        dpi: 72.0,
+        ..Default::default()
+    };
+    let single_kept = vec![true];
+    let resolved_dewarp = std::collections::BTreeMap::new();
+    apply_layer2_preview_pages_with_progress(
+        &mut doc,
+        &mut layout,
+        &[0],
+        &single_kept,
+        &clean,
+        &resolved_dewarp,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        layer2_first_image_sha(&doc),
+        "a9c4344e8b3380c7cb61b3159dea69e3577d82eb719bc2dea692608881507142"
+    );
+}
+
+#[test]
+fn layer2_render_plan_pins_dpi_bounds_and_super_res_branch() {
+    // Non-super-res branch matches effective_target_dpi + long-side cap.
+    let plain = Layer2RenderPlan::compute(300.0, Some(300.0), 842.0, false);
+    assert_eq!(plain.max_in_long_side, MAX_RENDER_LONG_SIDE_PX);
+    assert!((plain.target_dpi - 300.0).abs() < 1e-9);
+    assert!((f64::from(plain.render_scale) - 300.0 / 72.0).abs() < 1e-5);
+
+    // Native DPI threshold is inclusive at 150 and strict below it.
+    let at_threshold = Layer2RenderPlan::compute(600.0, Some(150.0), 100.0, false);
+    assert!((at_threshold.target_dpi - 172.5).abs() < 1e-9);
+    assert!((f64::from(at_threshold.render_scale) - 172.5 / 72.0).abs() < 1e-5);
+    let below_threshold = Layer2RenderPlan::compute(600.0, Some(149.999), 100.0, false);
+    assert!((below_threshold.target_dpi - 600.0).abs() < 1e-9);
+    assert!((f64::from(below_threshold.render_scale) - 600.0 / 72.0).abs() < 1e-5);
+
+    // Lower/upper DPI bounds: floor 18 DPI (base scale 0.25), cap 600 DPI scale.
+    let floor = Layer2RenderPlan::compute(1.0, None, 100.0, false);
+    assert_eq!(floor.target_dpi, 18.0);
+    assert_eq!(floor.render_scale, 0.25);
+    let ceiling = Layer2RenderPlan::compute(1000.0, None, 100.0, false);
+    assert!((ceiling.target_dpi - 1000.0).abs() < 1e-9);
+    assert!((f64::from(ceiling.render_scale) - 600.0 / 72.0).abs() < 1e-5);
+
+    // Long-side cap and zero/NaN page dimensions.
+    let huge = Layer2RenderPlan::compute(300.0, None, 4200.0, false);
+    assert!((huge.target_dpi - 72.0).abs() < 1e-9);
+    assert!((f64::from(huge.render_scale) - 1.0).abs() < 1e-6);
+    let zero = Layer2RenderPlan::compute(300.0, None, 0.0, false);
+    assert!((zero.target_dpi - 300.0).abs() < 1e-9);
+    assert!((f64::from(zero.render_scale) - 300.0 / 72.0).abs() < 1e-5);
+    let nan = Layer2RenderPlan::compute(300.0, None, f64::NAN, false);
+    assert!((nan.target_dpi - 300.0).abs() < 1e-9);
+    assert!((f64::from(nan.render_scale) - 300.0 / 72.0).abs() < 1e-5);
+
+    // Super-res branch halves requested DPI, floors at 36, and caps input to 2100px.
+    let sr = Layer2RenderPlan::compute(300.0, None, 842.0, true);
+    assert_eq!(sr.max_in_long_side, MAX_SUPER_RES_INPUT_LONG_SIDE_PX);
+    assert!((sr.target_dpi - 150.0).abs() < 1e-9);
+    assert!((f64::from(sr.render_scale) - 150.0 / 72.0).abs() < 1e-5);
+
+    let sr_native = Layer2RenderPlan::compute(300.0, Some(100.0), 842.0, true);
+    assert!((sr_native.target_dpi - 115.0).abs() < 1e-9);
+    let sr_floor = Layer2RenderPlan::compute(300.0, Some(20.0), 842.0, true);
+    assert!((sr_floor.target_dpi - 36.0).abs() < 1e-9);
+    assert!((f64::from(sr_floor.render_scale) - 0.5).abs() < 1e-5);
+    // Zero/non-positive native DPI falls through to requested half-DPI.
+    let sr_zero = Layer2RenderPlan::compute(300.0, Some(0.0), 842.0, true);
+    assert!((sr_zero.target_dpi - 150.0).abs() < 1e-9);
+
+    let sr_huge = Layer2RenderPlan::compute(600.0, None, 2000.0, true);
+    let expected = MAX_SUPER_RES_INPUT_LONG_SIDE_PX / 2000.0 * 72.0;
+    assert!((sr_huge.target_dpi - expected).abs() < 1e-9);
+    let expected_scale =
+        render_scale_with_max_long_side(expected, 2000.0, MAX_SUPER_RES_INPUT_LONG_SIDE_PX);
+    assert_eq!(sr_huge.render_scale, expected_scale);
+    assert!((f64::from(sr_huge.render_scale) * 2000.0) <= MAX_SUPER_RES_INPUT_LONG_SIDE_PX + 1e-3);
+}
+
+#[test]
+fn layer2_prevalidation_errors_pin_variants_messages_and_cancel_order() {
+    use std::collections::BTreeMap;
+    use std::sync::atomic::AtomicBool;
+
+    let mut doc = layer2_golden_doc();
+    let mut layout = vec![layer2_golden_layout()];
+    let clean = CleanOptions {
+        whiten: true,
+        ..Default::default()
+    };
+    let empty = BTreeMap::new();
+    let single = [true];
+
+    // Preview rejects out-of-range indices before touching the document.
+    let err = apply_layer2_preview_pages_with_progress(
+        &mut doc,
+        &mut layout,
+        &[1],
+        &single,
+        &clean,
+        &empty,
+        None,
+        None,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, PdfukeiError::PageOutOfRange { page: 2, total: 1 }),
+        "{err:?}"
+    );
+    assert_eq!(err.to_string(), "Page 2 out of range (total 1)");
+
+    // Empty preview indices short-circuit to Ok even with mismatched layout.
+    let mut empty_layout: Vec<crate::splitter::OutputPageLayout> = Vec::new();
+    apply_layer2_preview_pages_with_progress(
+        &mut doc,
+        &mut empty_layout,
+        &[],
+        &[],
+        &clean,
+        &empty,
+        None,
+        None,
+    )
+    .unwrap();
+
+    // Page count mismatch.
+    let layout_two = vec![
+        layer2_golden_layout(),
+        crate::splitter::OutputPageLayout {
+            output_page_number: 2,
+            source_input_page: 2,
+            ..layer2_golden_layout()
+        },
+    ];
+    let mut layout_two_mut = layout_two.clone();
+    let err = apply_layer2_whiten_with_super_res(
+        &mut doc,
+        &mut layout_two_mut,
+        &clean,
+        &[true, true],
+        &empty,
+        None,
+        None,
+        None,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&err, PdfukeiError::PdfStructure(msg) if msg == "Layer 2 page count mismatch (doc=1, layout=2)"),
+        "{err:?}"
+    );
+    assert_eq!(
+        err.to_string(),
+        "Layer 2 page count mismatch (doc=1, layout=2)"
+    );
+
+    // Single-page flag count mismatch.
+    let err = apply_layer2_whiten_with_super_res(
+        &mut doc,
+        &mut layout,
+        &clean,
+        &[],
+        &empty,
+        None,
+        None,
+        None,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&err, PdfukeiError::PdfStructure(msg) if msg == "Layer 2 single-page flag count mismatch (flags=0, layout=1)"),
+        "{err:?}"
+    );
+    assert_eq!(
+        err.to_string(),
+        "Layer 2 single-page flag count mismatch (flags=0, layout=1)"
+    );
+
+    // Cancellation is checked before structural page-count validation.
+    let cancelled = AtomicBool::new(true);
+    let mut layout_two_mut = layout_two;
+    let err = apply_layer2_whiten_with_super_res(
+        &mut doc,
+        &mut layout_two_mut,
+        &clean,
+        &[],
+        &empty,
+        Some(&cancelled),
+        None,
+        None,
+    )
+    .unwrap_err();
+    assert!(matches!(err, PdfukeiError::CleanCancelled), "{err:?}");
+    assert_eq!(err.to_string(), "Scan cleanup was cancelled");
+}
+
+#[test]
+fn layer2_skip_fast_path_avoids_super_res_backend_resolution() {
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    let mut doc = layer2_golden_doc();
+    let page_id = *doc.get_pages().values().next().unwrap();
+    doc.get_dictionary_mut(page_id)
+        .unwrap()
+        .set("Annots", lopdf::Object::Array(vec![lopdf::Object::Null]));
+    let mut layout = vec![layer2_golden_layout()];
+    let clean = CleanOptions {
+        super_res: true,
+        super_res_model_dir: Some(PathBuf::from(
+            "/nonexistent/pdfukei-layer2-fast-path-model-dir",
+        )),
+        ..Default::default()
+    };
+    let report = apply_layer2_whiten_with_super_res(
+        &mut doc,
+        &mut layout,
+        &clean,
+        &[true],
+        &BTreeMap::new(),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(report.summary.layer2_enabled);
+    assert_eq!(report.summary.pages.len(), 1);
+    assert_eq!(
+        report.summary.pages[0].skipped_reason,
+        Some(CleanSkipReason::Annotations)
+    );
+    assert_eq!(
+        report.warnings,
+        vec![
+            "Warning: output page 1 (from input page 1) contains /Annots; skipped background whitening"
+                .to_string()
+        ]
+    );
+}
+
+#[test]
+fn layer2_pass_through_fast_path_preserves_doc_and_layout() {
+    use std::collections::BTreeMap;
+
+    let mut doc = layer2_golden_doc();
+    let mut layout = vec![layer2_golden_layout()];
+    let mut page_overrides = BTreeMap::new();
+    page_overrides.insert(
+        2,
+        crate::clean::PageCleanOverride {
+            mode: Some(crate::clean::PageCleanModeOverride::Gray),
+            ..Default::default()
+        },
+    );
+    let clean = CleanOptions {
+        page_overrides,
+        ..Default::default()
+    };
+    let mut before = Vec::new();
+    doc.save_to(&mut before).unwrap();
+    let report = apply_layer2_whiten_with_super_res(
+        &mut doc,
+        &mut layout,
+        &clean,
+        &[true],
+        &BTreeMap::new(),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(report.summary.pages.len(), 1);
+    assert_eq!(report.summary.pages[0].skipped_reason, None);
+    assert_eq!(report.summary.pages[0].detected_color_space, None);
+    assert_eq!(report.warnings, Vec::<String>::new());
+    assert_eq!(layout[0], layer2_golden_layout());
+    let mut after = Vec::new();
+    doc.save_to(&mut after).unwrap();
+    assert_eq!(
+        before, after,
+        "pass-through fast path must not touch the PDF"
+    );
 }

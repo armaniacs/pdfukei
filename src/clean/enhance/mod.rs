@@ -1,52 +1,29 @@
-//! Layer 2 opt-in background whitening: page orchestration, preview wrappers,
-//! and DPI planning. Pure pixel filters live in [`filters`], raster helpers in
-//! [`raster`], and post-dewarp Layer 1 adaptation in [`post_dewarp`].
+//! Layer 2 opt-in background whitening: public wrappers, page planning, skip /
+//! pass-through DTO assembly, and facade resolution. Per-page rendering and PDF
+//! replacement live in [`apply`]; pure pixel filters in [`filters`], raster
+//! helpers in [`raster`], and post-dewarp Layer 1 adaptation in [`post_dewarp`].
 
 use std::collections::{BTreeMap, HashSet};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use hayro::hayro_interpret::InterpreterSettings;
-use hayro::hayro_syntax::Pdf;
-use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 use lopdf::{Document, Object, ObjectId};
 
-use crate::geometry::{PdfRect, Rotation};
 use crate::ocr::model_store::ModelProgressFn;
-use crate::ocr::render::rgba_premul_to_rgb_on_white;
 use crate::pdf_obj::deref_object;
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
 
-use super::compose::unified_target_size_for_layout;
-use super::dewarp::{
-    CylindricalDewarpModel, DewarpStatus, ResolvedPageDewarp, dewarp_rgb_catmull_rom,
-};
-use super::encode::{
-    EncodedPageImage, dict_image_dimension, encode_ccitt_g4, encode_jpeg_gray, encode_jpeg_rgb,
-    replace_page_with_image,
-};
+use super::dewarp::{DewarpStatus, ResolvedPageDewarp};
+use super::encode::dict_image_dimension;
 use super::plan::decide_page_for_doc;
-use super::protect::{
-    FigureProtectionEstimator, FigureProtectionMap, SignalFigureProtectionEstimator,
-};
-use super::{
-    CleanMode, CleanOptions, CleanPageDto, CleanReport, CleanSkipReason, CleanSummaryDto,
-    ColorClass, PageCleanModeOverride,
-};
+use super::{CleanOptions, CleanPageDto, CleanReport, CleanSkipReason, CleanSummaryDto};
 
+mod apply;
 mod filters;
 mod post_dewarp;
 mod raster;
 
-use self::filters::{
-    classify_color, darken_ink_rgb_impl, darken_ink_rgb_in_place,
-    darken_ink_rgb_in_place_with_protection, despeckle_rgb_in_place, enhance_text_rgb_impl,
-    enhance_text_rgb_in_place, rgb_to_luma, sauvola_dark_mask, whiten_and_darken_ink_rgb_in_place,
-    whiten_and_darken_ink_rgb_in_place_with_protection, whiten_rgb_in_place,
-    whiten_rgb_in_place_with_protection,
-};
-use self::post_dewarp::apply_post_dewarp_layer1_rgb;
+use self::apply::{Layer2Job, apply_layer2_pages};
 
 /// Maximum rendered long side for Layer 2 rasterization (memory bound).
 const MAX_RENDER_LONG_SIDE_PX: f64 = 4200.0;
@@ -119,6 +96,8 @@ pub(crate) struct InkContrastOutcome {
 
 /// Apply opt-in Layer 2 background whitening/despeckle/dewarp/super-resolution across output pages,
 /// accepting a pre-resolved super-resolution backend and page progress callback.
+// The 8-arg `pub(crate)` signature is the external caller contract (splitter/preview);
+// the body immediately bundles it into [`Layer2Job`] so internal helpers stay small.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_layer2_whiten_with_super_res(
     doc: &mut Document,
@@ -131,24 +110,24 @@ pub(crate) fn apply_layer2_whiten_with_super_res(
     on_page: Option<&dyn Fn(usize, usize)>,
 ) -> Result<CleanReport> {
     let indices: Vec<usize> = (0..output_layout.len()).collect();
-    run_layer2_pages(
-        doc,
-        output_layout,
-        &indices,
+    let job = Layer2Job {
+        indices: &indices,
         clean,
         single_kept,
         resolved_dewarp,
         cancel,
         super_res_backend,
         on_page,
-        None,
-    )
+    };
+    run_layer2_pages(doc, output_layout, &job, None)
 }
 
 /// Apply Layer 2 processing to selected output pages for previews without
 /// encoding any other page in the document, forwarding optional
 /// super-resolution model download progress to the shared resolver when the
 /// preview needs to fetch a missing model on first use.
+// The 8-arg `pub(crate)` signature is the external caller contract (preview);
+// the body immediately bundles it into [`Layer2Job`] so internal helpers stay small.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_layer2_preview_pages_with_progress(
     doc: &mut Document,
@@ -171,18 +150,16 @@ pub(crate) fn apply_layer2_preview_pages_with_progress(
             });
         }
     }
-    run_layer2_pages(
-        doc,
-        output_layout,
+    let job = Layer2Job {
         indices,
         clean,
         single_kept,
         resolved_dewarp,
-        None,
+        cancel: None,
         super_res_backend,
-        None,
-        model_progress,
-    )?;
+        on_page: None,
+    };
+    run_layer2_pages(doc, output_layout, &job, model_progress)?;
     Ok(())
 }
 
@@ -202,13 +179,13 @@ enum Layer2Preparation {
 fn prepare_layer2_pages(
     doc: &Document,
     output_layout: &[OutputPageLayout],
-    indices: &[usize],
-    clean: &CleanOptions,
-    single_kept: &[bool],
-    resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
-    cancel: Option<&AtomicBool>,
+    job: &Layer2Job<'_>,
 ) -> Result<Layer2Preparation> {
-    check_layer2_cancel(cancel)?;
+    let indices = job.indices;
+    let clean = job.clean;
+    let single_kept = job.single_kept;
+    let resolved_dewarp = job.resolved_dewarp;
+    check_layer2_cancel(job.cancel)?;
     let ordered_page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
     if ordered_page_ids.len() != output_layout.len() {
         return Err(PdfukeiError::PdfStructure(format!(
@@ -229,7 +206,7 @@ fn prepare_layer2_pages(
     let mut any_raster = false;
     let mut total_raster_pages = 0usize;
     for &idx in indices {
-        check_layer2_cancel(cancel)?;
+        check_layer2_cancel(job.cancel)?;
         let out_num = output_layout[idx].output_page_number;
         let skip = decide_page_for_doc(doc, ordered_page_ids[idx], clean, out_num)?.layer2_skip;
         let resolved = resolved_dewarp.get(&out_num);
@@ -274,55 +251,38 @@ fn prepare_layer2_pages(
 
 /// Resolve a missing super-resolution backend only after planning proved that
 /// at least one page needs rasterization, then run the page loop.
-#[allow(clippy::too_many_arguments)]
 fn run_layer2_pages(
     doc: &mut Document,
     output_layout: &mut [OutputPageLayout],
-    indices: &[usize],
-    clean: &CleanOptions,
-    single_kept: &[bool],
-    resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
-    cancel: Option<&AtomicBool>,
-    super_res_backend: Option<&dyn super::super_res::SuperResBackend>,
-    on_page: Option<&dyn Fn(usize, usize)>,
+    job: &Layer2Job<'_>,
     model_progress: Option<ModelProgressFn<'_>>,
 ) -> Result<CleanReport> {
-    match prepare_layer2_pages(
-        doc,
-        output_layout,
-        indices,
-        clean,
-        single_kept,
-        resolved_dewarp,
-        cancel,
-    )? {
+    match prepare_layer2_pages(doc, output_layout, job)? {
         Layer2Preparation::Complete(report) => Ok(report),
         Layer2Preparation::Raster(plan) => {
-            let owned_super_res = if clean.super_res && super_res_backend.is_none() {
+            let owned_super_res = if job.clean.super_res && job.super_res_backend.is_none() {
                 Some(super::super_res::resolve_cached_backend(
-                    clean.super_res_model_dir.as_deref(),
+                    job.clean.super_res_model_dir.as_deref(),
                     model_progress,
                 )?)
             } else {
                 None
             };
-            let active_super_res = super_res_backend.or_else(|| {
+            let active_super_res = job.super_res_backend.or_else(|| {
                 owned_super_res
                     .as_deref()
                     .map(|b| b as &dyn super::super_res::SuperResBackend)
             });
-            apply_layer2_pages(
-                doc,
-                output_layout,
-                indices,
-                plan,
-                clean,
-                single_kept,
-                resolved_dewarp,
-                cancel,
-                active_super_res,
-                on_page,
-            )
+            let active_job = Layer2Job {
+                indices: job.indices,
+                clean: job.clean,
+                single_kept: job.single_kept,
+                resolved_dewarp: job.resolved_dewarp,
+                cancel: job.cancel,
+                super_res_backend: active_super_res,
+                on_page: job.on_page,
+            };
+            apply_layer2_pages(doc, output_layout, plan, &active_job)
         }
     }
 }
@@ -392,447 +352,39 @@ fn push_pass_through_layer2_dto(
     });
 }
 
-struct EncodedLayer2Page {
-    encoded: EncodedPageImage,
-    effective_mode: CleanMode,
-    color_class: ColorClass,
-    ink_black_point: Option<u8>,
-    ink_applied: Option<bool>,
-    figure_protected_ratio: Option<f64>,
+/// Pure per-page Layer 2 rasterization plan (requested DPI, native DPI, page size,
+/// and super-resolution mode resolved into concrete target DPI / hayro scale / pixel cap).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Layer2RenderPlan {
+    pub target_dpi: f64,
+    pub render_scale: f32,
+    pub max_in_long_side: f64,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn apply_dewarp_to_rgb(
-    rgb: &mut Vec<u8>,
-    width: &mut u32,
-    height: &mut u32,
-    disp_w: &mut f64,
-    disp_h: &mut f64,
-    resolved: Option<&ResolvedPageDewarp>,
-    dewarp_applied: bool,
-    max_in_long_side: f64,
-    cancel: Option<&AtomicBool>,
-) -> Result<Option<DewarpStatus>> {
-    let mut status = resolved.map(|d| d.status);
-    if dewarp_applied && let Some(mesh) = resolved.and_then(|d| d.mesh.as_ref()) {
-        let model = CylindricalDewarpModel::new(mesh, *width, *height)?;
-        let mut dw_f = (f64::from(*height) * model.out_aspect_wh).max(1.0);
-        let mut dh_f = f64::from(*height).max(1.0);
-        let long_side = dw_f.max(dh_f);
-        if long_side > max_in_long_side {
-            let cap_scale = max_in_long_side / long_side;
-            dw_f *= cap_scale;
-            dh_f *= cap_scale;
-        }
-        let dw = dw_f.round().clamp(1.0, max_in_long_side) as u32;
-        let dh = dh_f.round().clamp(1.0, max_in_long_side) as u32;
-        let warped = dewarp_rgb_catmull_rom(
-            rgb,
-            *width as usize,
-            *height as usize,
-            dw as usize,
-            dh as usize,
-            &model,
-            cancel,
-        )?;
-        *rgb = warped;
-        *width = dw;
-        *height = dh;
-        *disp_w = *disp_h * (f64::from(*width) / f64::from(*height).max(1.0));
-        status = Some(DewarpStatus::Applied);
-    }
-    Ok(status)
-}
-
-fn apply_super_res_to_page(
-    rgb: Vec<u8>,
-    width: &mut u32,
-    height: &mut u32,
-    clean: &CleanOptions,
-    backend: &dyn super::super_res::SuperResBackend,
-    cancel: Option<&AtomicBool>,
-) -> Result<Vec<u8>> {
-    check_layer2_cancel(cancel)?;
-    let in_w = *width as usize;
-    let in_h = *height as usize;
-    let (out_rgb, out_w, out_h) =
-        backend.upscale_2x_rgb(&rgb, in_w, in_h, clean.protect_figures)?;
-    super::super_res::validate_upscaled_dimensions(in_w, in_h, out_w, out_h)?;
-    let expected_bytes = out_w
-        .checked_mul(out_h)
-        .and_then(|px| px.checked_mul(3))
-        .ok_or_else(|| {
-            PdfukeiError::SuperResInference(format!(
-                "Super-resolution output dimensions overflow: {out_w}x{out_h}"
-            ))
-        })?;
-    if out_rgb.len() != expected_bytes {
-        return Err(PdfukeiError::SuperResInference(format!(
-            "Super-resolution RGB buffer mismatch for {out_w}x{out_h} (got {} bytes, expected {expected_bytes})",
-            out_rgb.len()
-        )));
-    }
-    *width = u32::try_from(out_w).map_err(|_| {
-        PdfukeiError::SuperResInference(format!("Output width exceeds u32: {out_w}"))
-    })?;
-    *height = u32::try_from(out_h).map_err(|_| {
-        PdfukeiError::SuperResInference(format!("Output height exceeds u32: {out_h}"))
-    })?;
-    Ok(out_rgb)
-}
-
-fn encode_layer2_page(
-    rgb: &mut [u8],
-    width: u32,
-    height: u32,
-    clean: &CleanOptions,
-    out_num: usize,
-    target_dpi: f64,
-) -> Result<EncodedLayer2Page> {
-    let effective_dpi = if clean.super_res {
-        target_dpi * 2.0
-    } else {
-        target_dpi
-    };
-    // `doc-restoration 0.3.0` defaults to `BackgroundPolicy::WhitenPaper`; skip `whiten_rgb_*`
-    // when super-resolution is active to prevent double whitening.
-    let effective_whiten = clean.whiten && !clean.super_res;
-    let enhancement_active = clean.enhance_text && clean.enhance_strength > 0.0;
-    let protection: Option<FigureProtectionMap> =
-        if clean.protect_figures && (effective_whiten || clean.darken_ink || enhancement_active) {
-            Some(SignalFigureProtectionEstimator.estimate(
-                rgb,
-                width as usize,
-                height as usize,
-                effective_dpi,
-            ))
-        } else {
-            None
-        };
-    let protect = protection.as_ref();
-    let ink_outcome = if clean.darken_ink {
-        if enhancement_active {
-            // Suppress PBI-11's dark-side 3x3 USM when --enhance-text is active:
-            // the multi-scale enhancement below replaces it in the same Layer 2
-            // RGB pass (no double unsharp mask, single rasterize/encode).
-            Some(darken_ink_rgb_impl(
-                rgb,
-                width as usize,
-                height as usize,
-                effective_whiten,
-                clean.whiten_strength,
-                clean.ink_strength,
-                protect,
-                true,
-            ))
-        } else if effective_whiten {
-            Some(if let Some(map) = protect {
-                whiten_and_darken_ink_rgb_in_place_with_protection(
-                    rgb,
-                    width as usize,
-                    height as usize,
-                    clean.whiten_strength,
-                    clean.ink_strength,
-                    map,
-                )
-            } else {
-                whiten_and_darken_ink_rgb_in_place(
-                    rgb,
-                    width as usize,
-                    height as usize,
-                    clean.whiten_strength,
-                    clean.ink_strength,
-                )
-            })
-        } else if let Some(map) = protect {
-            Some(darken_ink_rgb_in_place_with_protection(
-                rgb,
-                width as usize,
-                height as usize,
-                clean.ink_strength,
-                map,
-            ))
-        } else {
-            Some(darken_ink_rgb_in_place(
-                rgb,
-                width as usize,
-                height as usize,
-                clean.ink_strength,
-            ))
-        }
-    } else {
-        if effective_whiten {
-            if let Some(map) = protect {
-                whiten_rgb_in_place_with_protection(
-                    rgb,
-                    width as usize,
-                    height as usize,
-                    clean.whiten_strength,
-                    map,
-                );
-            } else {
-                whiten_rgb_in_place(rgb, width as usize, height as usize, clean.whiten_strength);
-            }
-        }
-        None
-    };
-    if enhancement_active {
-        if clean.darken_ink {
-            enhance_text_rgb_impl(
-                rgb,
-                width as usize,
-                height as usize,
-                clean.enhance_strength,
-                ENHANCE_INTEGRATED_DARK_GAIN_SCALE,
-                protect,
-            );
-        } else {
-            enhance_text_rgb_in_place(
-                rgb,
-                width as usize,
-                height as usize,
-                clean.enhance_strength,
-                protect,
-            );
-        }
-    }
-    if clean.despeckle {
-        despeckle_rgb_in_place(rgb, width as usize, height as usize, effective_dpi);
-    }
-
-    let color_class = classify_color(rgb);
-    let mode = effective_mode_for_page(clean, out_num);
-    let (encoded, effective_mode): (EncodedPageImage, CleanMode) = match mode {
-        CleanMode::Auto => match color_class {
-            ColorClass::Gray => (
-                encode_jpeg_gray(&rgb_to_luma(rgb), width, height)?,
-                CleanMode::Gray,
-            ),
-            ColorClass::Color => (encode_jpeg_rgb(rgb, width, height)?, CleanMode::Auto),
-        },
-        CleanMode::Gray => (
-            encode_jpeg_gray(&rgb_to_luma(rgb), width, height)?,
-            CleanMode::Gray,
-        ),
-        CleanMode::Mono => {
-            let dark = sauvola_dark_mask(rgb, width as usize, height as usize, effective_dpi);
-            (encode_ccitt_g4(&dark, width, height)?, CleanMode::Mono)
-        }
-    };
-    Ok(EncodedLayer2Page {
-        encoded,
-        effective_mode,
-        color_class,
-        ink_black_point: ink_outcome.map(|o| o.black_point),
-        ink_applied: ink_outcome.map(|o| o.applied),
-        figure_protected_ratio: protection
-            .as_ref()
-            .map(|m| (m.protected_ratio() * 10_000.0).round() / 10_000.0),
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
-fn apply_layer2_pages(
-    doc: &mut Document,
-    output_layout: &mut [OutputPageLayout],
-    indices: &[usize],
-    plan: Layer2RasterPlan,
-    clean: &CleanOptions,
-    single_kept: &[bool],
-    resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
-    cancel: Option<&AtomicBool>,
-    super_res_backend: Option<&dyn super::super_res::SuperResBackend>,
-    on_page: Option<&dyn Fn(usize, usize)>,
-) -> Result<CleanReport> {
-    let Layer2RasterPlan {
-        ordered_page_ids,
-        skip_reasons,
-        total_raster_pages,
-    } = plan;
-    let mut dto_pages = Vec::with_capacity(indices.len());
-    let mut warnings = Vec::new();
-    let unified_canvas = if clean.is_layer1_enabled() && clean.unify_margins {
-        Some(unified_target_size_for_layout(
-            doc,
-            output_layout,
-            &ordered_page_ids,
-            single_kept,
-            clean,
-        )?)
-    } else {
-        None
-    };
-
-    let reachable_before = crate::redact::reachable_objects(doc);
-
-    let mut pdf_bytes = Vec::new();
-    doc.save_to(&mut pdf_bytes).map_err(|e| {
-        PdfukeiError::VisualRender(format!(
-            "Failed to serialize split PDF for Layer 2 whitening: {e}"
-        ))
-    })?;
-    let pdf = Pdf::new(Arc::new(pdf_bytes)).map_err(|e| {
-        PdfukeiError::VisualRender(format!(
-            "Failed to parse split PDF with hayro for Layer 2 whitening: {e:?}"
-        ))
-    })?;
-
-    let pages = pdf.pages();
-    let cache = RenderCache::new();
-    let interpreter = InterpreterSettings::default();
-    let render_settings = RenderSettings::default();
-    let mut any_replaced = false;
-    let mut processed_raster_pages = 0usize;
-
-    for (&idx, &skip) in indices.iter().zip(skip_reasons.iter()) {
-        check_layer2_cancel(cancel)?;
-        let layout = &mut output_layout[idx];
-        let out_num = layout.output_page_number;
-        let page_id = ordered_page_ids[idx];
-        let resolved = resolved_dewarp.get(&out_num);
-        let dewarp_applied =
-            resolved.is_some_and(|d| d.status == DewarpStatus::Applied && d.mesh.is_some());
-
-        if let Some(reason) = skip {
-            push_skipped_layer2_dto(&mut dto_pages, &mut warnings, layout, reason, resolved);
-            continue;
-        }
-        if !dewarp_applied && !clean.page_needs_layer2_without_dewarp(out_num) {
-            push_pass_through_layer2_dto(&mut dto_pages, layout, resolved);
-            continue;
-        }
-
-        let (mut disp_w, mut disp_h) = layout.crop_box.display_size(layout.rotation);
-        let max_side_pt = disp_w.max(disp_h);
-        let native_dpi = estimate_native_dpi(doc, page_id, max_side_pt);
-        let max_in_long_side = if clean.super_res {
+impl Layer2RenderPlan {
+    pub(crate) fn compute(
+        requested_dpi: f64,
+        native_dpi: Option<f64>,
+        max_side_pt: f64,
+        super_res: bool,
+    ) -> Self {
+        let max_in_long_side = if super_res {
             MAX_SUPER_RES_INPUT_LONG_SIDE_PX
         } else {
             MAX_RENDER_LONG_SIDE_PX
         };
-        let target_dpi = if clean.super_res {
-            effective_super_res_input_dpi(f64::from(clean.dpi), native_dpi, max_side_pt)
+        let target_dpi = if super_res {
+            effective_super_res_input_dpi(requested_dpi, native_dpi, max_side_pt)
         } else {
-            effective_target_dpi(f64::from(clean.dpi), native_dpi, max_side_pt)
+            effective_target_dpi(requested_dpi, native_dpi, max_side_pt)
         };
-        let scale = render_scale_with_max_long_side(target_dpi, max_side_pt, max_in_long_side);
-
-        let page = pages.get(idx).ok_or(PdfukeiError::PageOutOfRange {
-            page: idx + 1,
-            total: pages.len(),
-        })?;
-        let pixmap = render(
-            page,
-            &cache,
-            &interpreter,
-            &render_settings,
-            &PixmapSettings {
-                x_scale: scale,
-                y_scale: scale,
-                ..Default::default()
-            },
-        );
-        let mut width = u32::from(pixmap.width());
-        let mut height = u32::from(pixmap.height());
-        if width == 0 || height == 0 {
-            return Err(PdfukeiError::CleanEncode(format!(
-                "output page {out_num} rendered to an empty image"
-            )));
-        }
-        let mut rgb =
-            rgba_premul_to_rgb_on_white(pixmap.data_as_u8_slice(), width, height).into_raw();
-        drop(pixmap);
-
-        let dewarp_status = apply_dewarp_to_rgb(
-            &mut rgb,
-            &mut width,
-            &mut height,
-            &mut disp_w,
-            &mut disp_h,
-            resolved,
-            dewarp_applied,
+        let render_scale =
+            render_scale_with_max_long_side(target_dpi, max_side_pt, max_in_long_side);
+        Self {
+            target_dpi,
+            render_scale,
             max_in_long_side,
-            cancel,
-        )?;
-
-        let (skew_deg, content_box) =
-            if dewarp_status == Some(DewarpStatus::Applied) && clean.is_layer1_enabled() {
-                apply_post_dewarp_layer1_rgb(
-                    &mut rgb,
-                    &mut width,
-                    &mut height,
-                    &mut disp_w,
-                    &mut disp_h,
-                    target_dpi,
-                    clean,
-                    out_num,
-                    single_kept[idx],
-                    unified_canvas,
-                )
-            } else {
-                (0.0, None)
-            };
-
-        if clean.super_res
-            && let Some(backend) = super_res_backend
-        {
-            rgb = apply_super_res_to_page(rgb, &mut width, &mut height, clean, backend, cancel)?;
         }
-        let encoded = encode_layer2_page(&mut rgb, width, height, clean, out_num, target_dpi)?;
-
-        check_layer2_cancel(cancel)?;
-        replace_page_with_image(doc, page_id, disp_w, disp_h, &encoded.encoded)?;
-        layout.crop_box = PdfRect::new(0.0, 0.0, disp_w, disp_h);
-        layout.rotation = Rotation::Deg0;
-        any_replaced = true;
-        processed_raster_pages += 1;
-        if let Some(cb) = on_page {
-            cb(processed_raster_pages, total_raster_pages);
-        }
-
-        dto_pages.push(CleanPageDto {
-            output_page_number: out_num,
-            source_input_page: layout.source_input_page,
-            skew_deg,
-            content_box,
-            detected_color_space: Some(encoded.color_class),
-            effective_clean_mode: Some(encoded.effective_mode),
-            skipped_reason: None,
-            dewarp_status,
-            dewarp_curvature: resolved.and_then(|d| d.curvature),
-            dewarp_mesh: resolved.and_then(|d| d.mesh.clone()),
-            ink_black_point: encoded.ink_black_point,
-            ink_applied: encoded.ink_applied,
-            figure_protected_ratio: encoded.figure_protected_ratio,
-        });
-    }
-
-    drop(cache);
-    drop(pdf);
-
-    if any_replaced {
-        let reachable_after = crate::redact::reachable_objects(doc);
-        for id in reachable_before.difference(&reachable_after) {
-            doc.objects.remove(id);
-        }
-    }
-
-    Ok(CleanReport {
-        summary: CleanSummaryDto {
-            layer1_enabled: false,
-            layer2_enabled: true,
-            pages: dto_pages,
-        },
-        warnings,
-    })
-}
-
-fn effective_mode_for_page(clean: &CleanOptions, out_num: usize) -> CleanMode {
-    match clean.page_overrides.get(&out_num).and_then(|o| o.mode) {
-        Some(PageCleanModeOverride::Auto) => CleanMode::Auto,
-        Some(PageCleanModeOverride::Gray) => CleanMode::Gray,
-        Some(PageCleanModeOverride::Mono) => CleanMode::Mono,
-        Some(PageCleanModeOverride::Off) | None => clean.mode,
     }
 }
 
