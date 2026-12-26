@@ -115,4 +115,4 @@ grep -rn "apply_layer2\|Layer2RasterPlan" tests/ --include='*.rs'
 - [x] `cargo clippy --workspace --all-targets -- -D warnings` と `cargo fmt --all -- --check` が green
 - [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [x] コードレビュー・動作パリティの確認（出力 PDF/PNG バイトの既存ピン一致）
-- [ ] 完了後 `pbi/archive/` へアーカイブし `pbi/2026-12-05-00-backlog.md` を更新
+- [x] 完了後 `pbi/archive/` へアーカイブし `pbi/2026-12-05-00-backlog.md` を更新
