@@ -8,6 +8,7 @@ const distDir = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
 const html = readFileSync(join(distDir, "index.html"), "utf8");
 const css = readFileSync(join(distDir, "styles.css"), "utf8");
 const appJs = readFileSync(join(distDir, "app.js"), "utf8");
+const previewLayoutJs = readFileSync(join(distDir, "preview_layout.js"), "utf8");
 const controllerJs = readFileSync(join(distDir, "preview_controller.js"), "utf8");
 
 test("preview zoom bar is a floating toolbar inside the preview stage", () => {
@@ -41,31 +42,43 @@ test("preview image fills the explicitly sized page box without distortion", () 
 test("app.js wires pure zoom layout, wheel and hand pan; controller owns high-res caching", () => {
   const importMatch = appJs.match(/from "\.\/preview_view\.js"/);
   assert.ok(importMatch, "app.js must import preview_view.js");
+  assert.match(appJs, /from "\.\/preview_layout\.js"/);
+  assert.match(appJs, /const previewLayout = createPreviewLayout\(\{/);
+  assert.match(appJs, /bindPreviewEvents\(\{ selectedCleanContext \}\);/);
+  assert.match(previewLayoutJs, /from "\.\/preview_view\.js"/);
   for (const fn of [
     "computeFitScale",
     "pageCssSize",
     "stepPreviewZoom",
     "setActualSizeZoom",
     "setFitZoom",
-    "previewResolutionBucket",
     "resolvePreviewPageSize",
     "shiftWheelHorizontalDelta",
     "panScrollOffset",
+    "clampComparisonPercent",
+    "computeSpreadFitScale",
+    "computeSpreadLayout",
   ]) {
-    assert.ok(appJs.includes(fn), `app.js must use ${fn}`);
+    assert.ok(previewLayoutJs.includes(fn), `preview_layout.js must use ${fn}`);
   }
+  assert.ok(
+    appJs.includes("DEFAULT_PREVIEW_RENDER_WIDTH") ||
+      previewLayoutJs.includes("DEFAULT_PREVIEW_RENDER_WIDTH"),
+    "preview render bucket default must stay wired"
+  );
   assert.match(appJs, /previewZoom:\s*\{/);
-  assert.match(appJs, /pageWidthPt/);
-  assert.match(appJs, /pageHeightPt/);
-  assert.match(appJs, /ResizeObserver|window\.addEventListener\("resize"/);
+  assert.match(appJs, /previewPageSize:\s*\{\s*widthPt: 0,\s*heightPt: 0/);
+  assert.match(previewLayoutJs, /pageWidthPt/);
+  assert.match(previewLayoutJs, /pageHeightPt/);
+  assert.match(previewLayoutJs, /ResizeObserver|window\.addEventListener\("resize"/);
   assert.match(appJs, /from "\.\/preview_controller\.js"/);
   assert.match(controllerJs, /previewResolutionBucket\(/);
   assert.match(controllerJs, /\}\s*,\s*180\)/);
   assert.match(controllerJs, /render_page_preview/);
   assert.match(controllerJs, /render_cleaned_pages_preview/);
-  assert.match(appJs, /event\.shiftKey/);
-  assert.match(appJs, /passive:\s*false/);
-  assert.match(appJs, /event\.key === " "|e\.key === " "/);
-  assert.match(appJs, /addEventListener\("blur"/);
-  assert.match(appJs, /panScrollOffset\(/);
+  assert.match(previewLayoutJs, /event\.shiftKey/);
+  assert.match(previewLayoutJs, /passive:\s*false/);
+  assert.match(previewLayoutJs, /event\.key === " "|e\.key === " "/);
+  assert.match(previewLayoutJs, /addEventListener\("blur"/);
+  assert.match(previewLayoutJs, /panScrollOffset\(/);
 });

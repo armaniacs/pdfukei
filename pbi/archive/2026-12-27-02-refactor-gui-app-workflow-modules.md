@@ -1,6 +1,6 @@
 # PBI: app.js の主要ワークフローを機能別 ES モジュールへ段階抽出する
 
-> ステータス: **READY**（2026-12-27 次ラウンド候補・挙動不変リファクタリング）
+> ステータス: **DONE**（2026-12-27 実装・検証完了・挙動不変リファクタリング）
 
 ## ユーザーストーリー
 GUI フロントエンドの保守担当として、`gui/dist/app.js`（約2,930行）に同居するレポート/課題報告ダイアログ、湾曲メッシュ SVG エディタ、プレビューのズーム/パン・レイアウト計算を機能別の DOM 非依存寄り ES モジュールへ分離し、`app.js` を初期化・状態保持・イベント配線の薄い入口にしたい、なぜなら1ファイルに複数ワークフローが混在すると変更の影響範囲が読みにくく、Node テストで検証できる範囲も狭いから
@@ -39,17 +39,17 @@ Scenario: モジュール分割後も既存の契約テストが検査力を失�
 ```
 
 ## 受け入れ基準
-- [ ] 少なくとも次の3責務を独立した ES モジュールへ抽出する（既存 `report.js` の拡張でもよい）:
-  - レポート/課題報告ダイアログのワークフロー（現在 `app.js` 2730行付近の `collectReportVerdict` / `buildReportBody` / `openReportDialog` / `submitReport` / `copyReportToClipboard` 等）
-  - 湾曲メッシュ SVG オーバーレイと編集（現在 `app.js` 1201〜1352行付近の `dewarpHalfFor` / `drawDewarpOverlay` / `refreshDewarpOverlay` とドラッグ処理）
-  - プレビューのズーム/パン・スプレッドレイアウト（現在 `app.js` 1431〜1836行付近の `applyPreviewLayout` / `showPreviewResponse` / `showAfterSpreadResponse` / `showComparisonResponse` 等）
-- [ ] `gui/dist/app.js` は DOM 参照の初期化、状態定義、モジュール生成、イベント配線（`wireEvents`）、起動処理を中心に縮小し、抽出した機能の本体ロジックを持たない
-- [ ] 新モジュールは `gui/dist/` 配下のゼロビルド ES Module（`import`/`export` のみ、npm・バンドラ・ビルド工程なし）で、DOM 依存は注入または明確な初期化関数に分離し Node から import 可能な部分を増やす
-- [ ] 既存の DOM ID/class、IPC コマンド名・ペイロード、設定 JSON キー、イベント名、イベントリスナー登録、キーボード/ポインター操作、日本語メッセージを一切変更しない
-- [ ] `gui/tests/*.test.mjs` のソース文字列依存テストは、抽出後も**検査力を落とさず**新モジュールファイルを読むか振る舞い検証へ移行する（単純削除・緩和は禁止）
-- [ ] 新モジュールの振る舞いテスト（レポート本文/URL、湾曲オーバーレイ計算、ズーム/レイアウト計算の純粋部分と主要分岐）を追加する
-- [ ] `node --test gui/tests/*.test.mjs`（既存 193 件以上）と `node --check gui/dist/*.js` が全緑
-- [ ] `RUSTC_WRAPPER="" make ci` と `make e2e-app` が全緑
+- [x] 少なくとも次の3責務を独立した ES モジュールへ抽出する（既存 `report.js` の拡張でもよい）:
+  - レポート/課題報告ダイアログのワークフロー（現在 `app.js` 2730行付近の `collectReportVerdict` / `buildReportBody` / `openReportDialog` / `submitReport` / `copyReportToClipboard` 等）→ `gui/dist/report_dialog.js`
+  - 湾曲メッシュ SVG オーバーレイと編集（現在 `app.js` 1201〜1352行付近の `dewarpHalfFor` / `drawDewarpOverlay` / `refreshDewarpOverlay` とドラッグ処理）→ `gui/dist/dewarp_overlay.js`
+  - プレビューのズーム/パン・スプレッドレイアウト（現在 `app.js` 1431〜1836行付近の `applyPreviewLayout` / `showPreviewResponse` / `showAfterSpreadResponse` / `showComparisonResponse` 等）→ `gui/dist/preview_layout.js`
+- [x] `gui/dist/app.js` は DOM 参照の初期化、状態定義、モジュール生成、イベント配線（`wireEvents`）、起動処理を中心に縮小し、抽出した機能の本体ロジックを持たない（2,931 行 → 2,088 行、抽出 3 モジュールは注入ファクトリ＋純粋関数）
+- [x] 新モジュールは `gui/dist/` 配下のゼロビルド ES Module（`import`/`export` のみ、npm・バンドラ・ビルド工程なし）で、DOM 依存は注入または明確な初期化関数に分離し Node から import 可能な部分を増やす
+- [x] 既存の DOM ID/class、IPC コマンド名・ペイロード、設定 JSON キー、イベント名、イベントリスナー登録、キーボード/ポインター操作、日本語メッセージを一切変更しない
+- [x] `gui/tests/*.test.mjs` のソース文字列依存テストは、抽出後も**検査力を落とさず**新モジュールファイルを読むか振る舞い検証へ移行する（単純削除・緩和は禁止）
+- [x] 新モジュールの振る舞いテスト（レポート本文/URL、湾曲オーバーレイ計算、ズーム/レイアウト計算の純粋部分と主要分岐）を追加する
+- [x] `node --test gui/tests/*.test.mjs`（既存 193 件以上）と `node --check gui/dist/*.js` が全緑（240 件 pass / 0 fail）
+- [x] `RUSTC_WRAPPER="" make ci` と `make e2e-app` が全緑
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -114,9 +114,16 @@ grep -rn "readFileSync.*app\\.js" gui/tests | head -40
 - 設定保存キー・`state` のプロパティ名は `settings.js` / `app.js` テストや Rust 側 JSON 契約と直結しているため変更しない
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 3責務が独立モジュールへ抽出され、`app.js` は入口・配線中心になっている
-- [ ] 既存 Node テストと新規モジュールテストが全緑・`node --check` 全緑
-- [ ] `RUSTC_WRAPPER="" make ci` と `make e2e-app` が全緑
-- [ ] コードレビュー・ゼロビルド制約の確認
-- [ ] 完了後 `pbi/archive/` へアーカイブし `pbi/2026-12-05-00-backlog.md` を更新
+- [x] 全 BDD シナリオが自動テストとして実装されパスする（`report_dialog.test.mjs` / `dewarp_overlay.test.mjs` / `preview_layout.test.mjs` / `app_module_boundaries.test.mjs` と既存契約テスト更新）
+- [x] 3責務が独立モジュールへ抽出され、`app.js` は入口・配線中心になっている
+- [x] 既存 Node テストと新規モジュールテストが全緑・`node --check` 全緑（240 pass / 0 fail）
+- [x] `RUSTC_WRAPPER="" make ci` と `make e2e-app` が全緑（Rust/nextest 780 tests pass、scripts 20 tests pass、`.app` バンドル検証 pass）
+- [x] コードレビュー・ゼロビルド制約の確認（相対 `.js` import のみ・`require` なしを `app_module_boundaries.test.mjs` で固定）
+- [x] 完了後 `pbi/archive/` へアーカイブ（`pbi/2026-12-05-00-backlog.md` の更新はコーディネーター側で実施）
+
+## 完了サマリー（2026-12-27）
+- 抽出モジュール: `gui/dist/report_dialog.js`（186行）、`gui/dist/dewarp_overlay.js`（336行）、`gui/dist/preview_layout.js`（703行）
+- テスト移行: `after_spread_preview` / `preview_compare` / `preview_zoom_dom` / `speculative` のソース文字列契約テストを新モジュール参照へ更新し、既存アサーションは維持・一部強化
+- 新規テスト: `report_dialog.test.mjs` / `dewarp_overlay.test.mjs` / `preview_layout.test.mjs` / `app_module_boundaries.test.mjs`（44 + 3 件追加、合計 240 件）
+- 検証結果: `node --test gui/tests/*.test.mjs` 240 pass / 0 fail、`node --check gui/dist/*.js` 全緑、`make ci` 全緑（Rust 780 pass、scripts 20 pass）、`make e2e-app` 全緑
+- 未実施の手動確認: GUI 実ウィンドウでの目視操作確認（リリース前確認として残す。自動ゲートは Node 契約/振る舞いテスト＋Tauri ビルドで担保）
