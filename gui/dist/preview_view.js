@@ -15,6 +15,19 @@ function finiteOr(value, fallback) {
   return Number.isFinite(n) ? n : fallback;
 }
 
+/** Clamp a Before/After comparison slider percentage into 0..100. */
+export function clampComparisonPercent(value, fallback = 50) {
+  if (
+    (typeof value !== "number" && (typeof value !== "string" || value.trim() === "")) ||
+    (typeof value === "number" && !Number.isFinite(value))
+  ) {
+    return fallback;
+  }
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(100, n));
+}
+
 /** CSS pixel size of a page at a percentage of its physical PDF size. */
 export function pageCssSize(pageWidthPt, pageHeightPt, zoomPercent) {
   if (!positiveFinite(pageWidthPt) || !positiveFinite(pageHeightPt)) {

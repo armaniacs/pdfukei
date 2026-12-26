@@ -7,6 +7,7 @@ import {
   PREVIEW_SPREAD_GAP_PX,
   PREVIEW_ZOOM_PRESETS,
   canStepPreviewZoom,
+  clampComparisonPercent,
   computeFitScale,
   computeSpreadFitScale,
   computeSpreadLayout,
@@ -262,4 +263,26 @@ test("spread fit and layout handle row, column, unequal sizes, gap deduction, an
   });
   assert.equal(invalid.items.length, 0);
   assert.equal(invalid.width, 0);
+});
+
+test("clampComparisonPercent clamps range values and falls back for invalid input", () => {
+  assert.equal(clampComparisonPercent(0), 0);
+  assert.equal(clampComparisonPercent(50), 50);
+  assert.equal(clampComparisonPercent(100), 100);
+  assert.equal(clampComparisonPercent(-10), 0);
+  assert.equal(clampComparisonPercent(150), 100);
+  assert.equal(clampComparisonPercent("25"), 25);
+  assert.equal(clampComparisonPercent(" 75 "), 75);
+  assert.equal(clampComparisonPercent(null), 50);
+  assert.equal(clampComparisonPercent(undefined), 50);
+  assert.equal(clampComparisonPercent(""), 50);
+  assert.equal(clampComparisonPercent("   "), 50);
+  assert.equal(clampComparisonPercent(NaN), 50);
+  assert.equal(clampComparisonPercent(Infinity), 50);
+  assert.equal(clampComparisonPercent(-Infinity), 50);
+  assert.equal(clampComparisonPercent("abc"), 50);
+  assert.equal(clampComparisonPercent("Infinity"), 50);
+  assert.equal(clampComparisonPercent(undefined, 30), 30);
+  assert.equal(clampComparisonPercent("bad", 70), 70);
+  assert.equal(clampComparisonPercent(200, 30), 100);
 });

@@ -72,6 +72,7 @@ import {
   DEFAULT_PREVIEW_RENDER_WIDTH,
   PREVIEW_SPREAD_GAP_PX,
   canStepPreviewZoom,
+  clampComparisonPercent,
   computeFitScale,
   computeSpreadFitScale,
   computeSpreadLayout,
@@ -130,8 +131,10 @@ const state = {
   recentErrors: [],
   /** Cache rendered PNG data URLs by `${path}::${pageNumber}::${mode}...` */
   previewCache: new Map(),
-  /** Preview comparison mode: "before" (original input page) or "after" (cleaned output page). */
+  /** Preview display mode: "before" (editable input page), "compare" (read-only slider), or "after" (cleaned output page). */
   previewMode: "before",
+  /** Before/After comparison slider position (0..100). Session-only; reset to 50 on file change/clear. */
+  previewComparePos: 50,
   /** Per-file scan-cleanup page overrides (pure state module `clean_controls.js`). */
   cleanControls: createCleanState(),
   /** Per-input-page selected output page for After preview (`${path}::${inputPage}`). */
@@ -306,6 +309,11 @@ const el = {
   previewCanvasWrap: document.getElementById("preview-canvas-wrap"),
   previewImg: document.getElementById("preview-img"),
   afterSpreadWrap: document.getElementById("after-spread-wrap"),
+  comparisonWrap: document.getElementById("comparison-wrap"),
+  comparisonBefore: document.getElementById("comparison-before"),
+  comparisonAfter: document.getElementById("comparison-after"),
+  comparisonRange: document.getElementById("comparison-range"),
+  comparisonDivider: document.getElementById("comparison-divider"),
   previewZoomBar: document.getElementById("preview-zoom-bar"),
   btnPreviewZoomOut: document.getElementById("btn-preview-zoom-out"),
   btnPreviewActualSize: document.getElementById("btn-preview-actual-size"),
@@ -402,6 +410,10 @@ const previewController = createPreviewController({
       showAfterSpreadResponse(responses, slotSpec, item, pageInfo, { resetScroll: true });
       finishPreviewPan();
     },
+    onCompareRender: (res, item, pageInfo) => {
+      showComparisonResponse(res, item, pageInfo, { resetScroll: true });
+      finishPreviewPan();
+    },
     onLoading: () => {
       attachCleanOverlaysToTarget(el.previewCanvasWrap);
       el.previewCanvasWrap.hidden = true;
@@ -412,6 +424,7 @@ const previewController = createPreviewController({
     onLoadingError: () => {
       el.previewLoading.hidden = true;
       el.previewEmpty.hidden = false;
+      hideComparisonStage();
       updateCleanBoxOverlay(null, null);
       updatePreviewZoomControls();
     },
@@ -421,6 +434,9 @@ const previewController = createPreviewController({
     },
     onHighResAfter: (responses, baseKey, bucket) => {
       applyAfterHighResResponses(responses, baseKey, bucket);
+    },
+    onCompareHighRes: (res, baseKey, bucket) => {
+      applyComparisonHighRes(res, baseKey, bucket);
     },
     isPreviewVisible: () => Boolean(el.previewCanvasWrap && !el.previewCanvasWrap.hidden),
   },
@@ -513,11 +529,11 @@ function persistSettings() {
   });
 }
 
-function ensureAfterPreviewForCleanEdit() {
-  if (state.previewMode === "after") return;
-  state.previewMode = "after";
+function ensureComparisonPreviewForCleanEdit() {
+  if (state.previewMode === "compare") return;
+  state.previewMode = "compare";
   const radio = el.previewModeGroup?.querySelector(
-    'input[name="preview-mode"][value="after"]'
+    'input[name="preview-mode"][value="compare"]'
   );
   if (radio) radio.checked = true;
 }
@@ -773,6 +789,9 @@ function clearPreview() {
   previewController.resetPreviewState();
   finishPreviewPan();
   attachCleanOverlaysToTarget(el.previewCanvasWrap);
+  state.previewComparePos = 50;
+  hideComparisonStage();
+  updateComparisonPosition(50);
   if (el.afterSpreadWrap) {
     el.afterSpreadWrap.hidden = true;
     el.afterSpreadWrap.replaceChildren();
@@ -799,6 +818,7 @@ function clearPreview() {
 }
 
 async function selectFile(path) {
+  if (state.selectedPath !== path) state.previewComparePos = 50;
   state.selectedPath = path;
   state.currentPage = 1;
   renderQueue();
@@ -1040,7 +1060,7 @@ function updateSplitOverlay(item, pageInfo) {
   const view = overlayState(pageInfo, state.options, {
     effectiveRtl: getEffectiveRtl(item, state.options.directionMode),
   });
-  if (state.previewMode === "after" || view.hidden) {
+  if (state.previewMode !== "before" || view.hidden) {
     el.splitOverlay.hidden = true;
     return;
   }
@@ -1179,6 +1199,10 @@ function hideDewarpOverlay() {
 }
 
 function drawDewarpOverlay(item, pageInfo, outputPage, mesh) {
+  if (state.previewMode === "compare") {
+    hideDewarpOverlay();
+    return;
+  }
   if (!el.dewarpOverlay || !el.dewarpGridLines || !el.dewarpHandles || !mesh) {
     hideDewarpOverlay();
     return;
@@ -1237,7 +1261,7 @@ function drawDewarpOverlay(item, pageInfo, outputPage, mesh) {
  */
 async function refreshDewarpOverlay(item, pageInfo) {
   if (!el.dewarpOverlay) return;
-  if (!item || !pageInfo || el.previewCanvasWrap.hidden) {
+  if (!item || !pageInfo || el.previewCanvasWrap.hidden || state.previewMode === "compare") {
     hideDewarpOverlay();
     return;
   }
@@ -1378,8 +1402,10 @@ function updatePreviewZoomControls() {
       z.mode === "manual" && Math.abs(z.percent - 100) < 1e-6
     );
   }
-  const handActive = z.handTool === true || z.spaceHeld === true;
+  const compareMode = state.previewMode === "compare";
+  const handActive = !compareMode && (z.handTool === true || z.spaceHeld === true);
   if (el.btnPreviewHandTool) {
+    el.btnPreviewHandTool.disabled = compareMode;
     el.btnPreviewHandTool.setAttribute("aria-pressed", String(handActive));
     el.btnPreviewHandTool.classList.toggle("is-active", handActive);
   }
@@ -1564,6 +1590,7 @@ function showPreviewResponse(res, item, pageInfo, { resetScroll = false } = {}) 
     el.afterSpreadWrap.hidden = true;
     el.afterSpreadWrap.replaceChildren();
   }
+  hideComparisonStage();
   el.previewImg.hidden = false;
   el.previewLoading.hidden = true;
   el.previewCanvasWrap.hidden = false;
@@ -1637,6 +1664,7 @@ function showAfterSpreadResponse(slotResponses, slotSpec, item, pageInfo, { rese
     return card;
   });
 
+  hideComparisonStage();
   el.previewLoading.hidden = true;
   el.previewImg.hidden = true;
   el.splitOverlay.hidden = true;
@@ -1650,6 +1678,77 @@ function showAfterSpreadResponse(slotResponses, slotSpec, item, pageInfo, { rese
   applyPreviewLayout({ resetScroll, preserveCenter: !resetScroll });
   updateCleanPageControls(item, pageInfo);
   updatePreviewZoomControls();
+}
+
+function hideComparisonStage(clearImages = true) {
+  if (el.comparisonWrap) el.comparisonWrap.hidden = true;
+  if (clearImages) {
+    el.comparisonBefore?.removeAttribute("src");
+    el.comparisonAfter?.removeAttribute("src");
+  }
+}
+
+function updateComparisonPosition(percent) {
+  const pos = clampComparisonPercent(percent);
+  state.previewComparePos = pos;
+  if (el.comparisonWrap) el.comparisonWrap.style.setProperty("--compare-pos", `${pos}%`);
+  if (el.comparisonRange && el.comparisonRange.value !== String(pos)) {
+    el.comparisonRange.value = String(pos);
+  }
+}
+
+function showComparisonResponse(res, item, pageInfo, { resetScroll = false } = {}) {
+  const size = resolvePreviewPageSize({
+    pageWidthPt: res.after.pageWidthPt,
+    pageHeightPt: res.after.pageHeightPt,
+    renderedWidth: res.after.width,
+    renderedHeight: res.after.height,
+  });
+  state.previewAfterState = null;
+  state.previewPageSize = size;
+  attachCleanOverlaysToTarget(el.previewCanvasWrap);
+  el.previewCanvasWrap.classList.remove("is-after-spread");
+  if (el.afterSpreadWrap) {
+    el.afterSpreadWrap.hidden = true;
+    el.afterSpreadWrap.replaceChildren();
+  }
+  el.previewImg.hidden = true;
+  el.splitOverlay.hidden = true;
+  if (el.comparisonBefore) el.comparisonBefore.src = res.before.dataUrl;
+  if (el.comparisonAfter) el.comparisonAfter.src = res.after.dataUrl;
+  if (el.comparisonWrap) el.comparisonWrap.hidden = false;
+  el.previewLoading.hidden = true;
+  el.previewCanvasWrap.hidden = false;
+  updateComparisonPosition(state.previewComparePos);
+  applyPreviewLayout({ resetScroll, preserveCenter: !resetScroll });
+  updateCleanPageControls(item, pageInfo);
+  updatePreviewZoomControls();
+}
+
+function applyComparisonHighRes(res, baseKey, bucket) {
+  if (
+    state.previewBaseKey !== baseKey ||
+    state.previewMode !== "compare" ||
+    el.previewCanvasWrap.hidden ||
+    !res?.before ||
+    !res?.after
+  ) {
+    return false;
+  }
+  if (bucket < state.previewRenderBucket) return false;
+  const size = resolvePreviewPageSize({
+    pageWidthPt: res.after.pageWidthPt,
+    pageHeightPt: res.after.pageHeightPt,
+    renderedWidth: res.after.width,
+    renderedHeight: res.after.height,
+  });
+  if (size.widthPt > 0 && size.heightPt > 0) state.previewPageSize = size;
+  if (el.comparisonBefore) el.comparisonBefore.src = res.before.dataUrl;
+  if (el.comparisonAfter) el.comparisonAfter.src = res.after.dataUrl;
+  state.previewRenderBucket = bucket;
+  applyPreviewLayout({ preserveCenter: true });
+  updateComparisonPosition(state.previewComparePos);
+  return true;
 }
 
 function applyHighResPreview(res, baseKey, bucket) {
@@ -1823,7 +1922,7 @@ function wireEvents() {
   const onCleanOptionChange = () => {
     state.options.clean = readCleanOptionsFromDom();
     applyCleanOptionsToDom();
-    ensureAfterPreviewForCleanEdit();
+    ensureComparisonPreviewForCleanEdit();
     syncOptionLabels();
     persistSettings();
     scheduleReinspect();
@@ -1865,7 +1964,7 @@ function wireEvents() {
         state.options.clean.whitenStrength
       ).toFixed(2);
     }
-    ensureAfterPreviewForCleanEdit();
+    ensureComparisonPreviewForCleanEdit();
     persistSettings();
     scheduleReinspect();
   });
@@ -1877,7 +1976,7 @@ function wireEvents() {
         state.options.clean.inkStrength
       ).toFixed(2);
     }
-    ensureAfterPreviewForCleanEdit();
+    ensureComparisonPreviewForCleanEdit();
     persistSettings();
     scheduleReinspect();
   });
@@ -1889,7 +1988,7 @@ function wireEvents() {
         state.options.clean.enhanceStrength
       ).toFixed(2);
     }
-    ensureAfterPreviewForCleanEdit();
+    ensureComparisonPreviewForCleanEdit();
     persistSettings();
     scheduleReinspect();
   });
@@ -1901,6 +2000,7 @@ function wireEvents() {
         state.options.clean.dewarpDepth
       ).toFixed(1);
     }
+    ensureComparisonPreviewForCleanEdit();
     persistSettings();
     scheduleReinspect();
   });
@@ -1911,7 +2011,7 @@ function wireEvents() {
     state.options.clean = { ...DEFAULT_CLEAN_OPTIONS };
     state.cleanControls = createCleanState();
     applyCleanOptionsToDom();
-    ensureAfterPreviewForCleanEdit();
+    ensureComparisonPreviewForCleanEdit();
     persistSettings();
     scheduleReinspect();
   });
@@ -2151,10 +2251,16 @@ function wireEvents() {
 
   el.previewModeGroup?.addEventListener("change", (e) => {
     if (e.target instanceof HTMLInputElement && e.target.name === "preview-mode") {
-      state.previewMode = e.target.value === "after" ? "after" : "before";
+      const value = e.target.value;
+      state.previewMode = value === "compare" || value === "after" ? value : "before";
+      if (state.previewMode === "compare") finishPreviewPan();
       updatePreviewControls();
       loadCurrentPagePreview();
     }
+  });
+
+  el.comparisonRange?.addEventListener("input", () => {
+    updateComparisonPosition(el.comparisonRange.value);
   });
 
   el.btnPreviewZoomOut?.addEventListener("click", () => {
@@ -2195,6 +2301,7 @@ function wireEvents() {
 
   el.previewCanvasWrap?.addEventListener("pointerdown", (event) => {
     previewPanMoved = false;
+    if (state.previewMode === "compare") return;
     if (event.button !== 0) return;
     if (!(state.previewZoom.handTool === true || state.previewZoom.spaceHeld === true)) return;
     if (event.target instanceof Element && event.target.closest(".clean-box-handle, .dewarp-handle")) return;
@@ -2238,6 +2345,7 @@ function wireEvents() {
     if (!isSpaceKey(event) || event.repeat) return;
     if (isTextEditingTarget(event.target)) return;
     if (!el.previewCanvasWrap || el.previewCanvasWrap.hidden) return;
+    if (state.previewMode === "compare") return;
     if (state.previewZoom.spaceHeld) return;
     state.previewZoom = { ...state.previewZoom, spaceHeld: true };
     updatePreviewZoomControls();

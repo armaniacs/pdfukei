@@ -950,6 +950,30 @@ async fn render_cleaned_pages_preview(
     .map_err(|e| format!("Task join error: {e}"))?
 }
 
+#[tauri::command]
+async fn render_cleaned_comparison_preview(
+    path: String,
+    output_page_number: usize,
+    options: GuiSplitOptions,
+    page_overrides: Option<BTreeMap<usize, String>>,
+    clean_overrides: Option<GuiCleanFileOverrides>,
+    max_width: Option<f32>,
+) -> Result<preview::ComparisonPreviewResponse, String> {
+    let target_w = max_width.unwrap_or(960.0);
+    tauri::async_runtime::spawn_blocking(move || {
+        preview::render_cleaned_comparison_preview_impl(
+            Path::new(&path),
+            output_page_number,
+            options,
+            page_overrides,
+            clean_overrides,
+            target_w,
+        )
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
 /// One-page dewarp mesh/curvature estimate for the GUI mesh editor.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1235,6 +1259,7 @@ fn main() {
             render_page_preview,
             render_cleaned_page_preview,
             render_cleaned_pages_preview,
+            render_cleaned_comparison_preview,
             estimate_dewarp_mesh,
             schedule_speculative_job,
             get_speculative_status,
@@ -3409,6 +3434,98 @@ mod tests {
             .unwrap_err(),
             expected_clean_99
         );
+    }
+
+    #[test]
+    fn comparison_preview_service_serializes_camel_case_and_validates_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("comparison.pdf");
+        write_inspect_parity_pdf(&input, false);
+        let options = GuiSplitOptions {
+            clean: GuiCleanOptions {
+                whiten: true,
+                clean_dpi: 72.0,
+                ..GuiCleanOptions::default()
+            },
+            ..default_gui_options()
+        };
+        let page_overrides = Some(BTreeMap::from([(1usize, "split".to_string())]));
+        let res = preview::render_cleaned_comparison_preview_impl(
+            &input,
+            1,
+            options.clone(),
+            page_overrides.clone(),
+            None,
+            320.0,
+        )
+        .unwrap();
+        let json = serde_json::to_value(&res).unwrap();
+        assert_eq!(json["pageNumber"], 1);
+        assert_eq!(json["before"]["pageNumber"], 1);
+        assert_eq!(json["after"]["pageNumber"], 1);
+        assert!(
+            json["before"]["dataUrl"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/png;base64,")
+        );
+        assert!(
+            json["after"]["dataUrl"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/png;base64,")
+        );
+        assert_eq!(json["before"]["width"], json["after"]["width"]);
+        assert_eq!(json["before"]["height"], json["after"]["height"]);
+        assert_eq!(json["before"]["pageWidthPt"], json["after"]["pageWidthPt"]);
+        assert_eq!(
+            json["before"]["pageHeightPt"],
+            json["after"]["pageHeightPt"]
+        );
+        assert_ne!(json["before"]["dataUrl"], json["after"]["dataUrl"]);
+
+        let core_opts =
+            resolve_gui_split_options(&options, page_overrides.clone(), None, None).unwrap();
+        let expected_zero = pdfukei::preview::render_cleaned_comparison_page_preview_png(
+            &input, 0, &core_opts, 320.0,
+        )
+        .map_err(|e| format!("{:#}", format_gui_error(e)))
+        .unwrap_err();
+        assert_eq!(
+            preview::render_cleaned_comparison_preview_impl(
+                &input,
+                0,
+                options.clone(),
+                page_overrides.clone(),
+                None,
+                320.0
+            )
+            .unwrap_err(),
+            expected_zero
+        );
+        let expected_out = pdfukei::preview::render_cleaned_comparison_page_preview_png(
+            &input, 99, &core_opts, 320.0,
+        )
+        .map_err(|e| format!("{:#}", format_gui_error(e)))
+        .unwrap_err();
+        assert_eq!(
+            preview::render_cleaned_comparison_preview_impl(
+                &input,
+                99,
+                options.clone(),
+                page_overrides,
+                None,
+                320.0
+            )
+            .unwrap_err(),
+            expected_out
+        );
+        let mut bad = options;
+        bad.clean.whiten_strength = 2.0;
+        let err =
+            preview::render_cleaned_comparison_preview_impl(&input, 1, bad, None, None, 320.0)
+                .unwrap_err();
+        assert!(err.contains("0.0〜1.0"), "{err}");
     }
 
     #[test]

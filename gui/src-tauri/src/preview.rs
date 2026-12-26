@@ -26,6 +26,15 @@ pub(crate) struct PreviewResponse {
     pub(crate) data_url: String,
 }
 
+/// Rendered comparison pair returned to the frontend (`camelCase`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ComparisonPreviewResponse {
+    pub(crate) page_number: usize,
+    pub(crate) before: PreviewResponse,
+    pub(crate) after: PreviewResponse,
+}
+
 pub(crate) fn preview_response_from_rendered(
     output_page_number: usize,
     rendered: pdfukei::preview::RenderedPreview,
@@ -121,4 +130,30 @@ pub(crate) fn render_cleaned_page_preview_impl(
     responses
         .pop()
         .ok_or_else(|| "Preview rendering returned no page".to_string())
+}
+
+/// Before/After comparison preview for one output page. Bypasses the
+/// speculative cache; the frontend caches comparison pairs itself.
+pub(crate) fn render_cleaned_comparison_preview_impl(
+    path: &Path,
+    output_page_number: usize,
+    options: GuiSplitOptions,
+    page_overrides: Option<BTreeMap<usize, String>>,
+    clean_overrides: Option<GuiCleanFileOverrides>,
+    max_width: f32,
+) -> Result<ComparisonPreviewResponse, String> {
+    let core_opts =
+        resolve_gui_split_options(&options, page_overrides, clean_overrides.as_ref(), None)?;
+    let rendered = pdfukei::preview::render_cleaned_comparison_page_preview_png(
+        path,
+        output_page_number,
+        &core_opts,
+        max_width,
+    )
+    .map_err(|e| format!("{:#}", format_gui_error(e)))?;
+    Ok(ComparisonPreviewResponse {
+        page_number: output_page_number,
+        before: preview_response_from_rendered(output_page_number, rendered.before),
+        after: preview_response_from_rendered(output_page_number, rendered.after),
+    })
 }

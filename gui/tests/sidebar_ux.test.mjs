@@ -64,19 +64,19 @@ test("app.js toggles advancedOptionsBadge when fine-tuning values differ from de
   );
 });
 
-test("clean setting edits switch the preview to After so sliders update visibly", () => {
-  assert.match(appJs, /function ensureAfterPreviewForCleanEdit\(\)/);
+test("clean setting edits switch the preview to Compare so sliders update visibly", () => {
+  assert.match(appJs, /function ensureComparisonPreviewForCleanEdit\(\)/);
   assert.match(
     appJs,
-    /function ensureAfterPreviewForCleanEdit\(\) \{[\s\S]*?state\.previewMode = "after";[\s\S]*?input\[name="preview-mode"\]\[value="after"\]/
+    /function ensureComparisonPreviewForCleanEdit\(\) \{[\s\S]*?state\.previewMode = "compare";[\s\S]*?input\[name="preview-mode"\]\[value="compare"\]/
   );
   assert.match(
     appJs,
-    /const onCleanOptionChange = \(\) => \{[\s\S]*?ensureAfterPreviewForCleanEdit\(\)/
+    /const onCleanOptionChange = \(\) => \{[\s\S]*?ensureComparisonPreviewForCleanEdit\(\)/
   );
   assert.match(
     appJs,
-    /el\.optCleanInkStrength\?\.addEventListener\("input",[\s\S]*?ensureAfterPreviewForCleanEdit\(\)[\s\S]*?scheduleReinspect\(\)/
+    /el\.optCleanInkStrength\?\.addEventListener\("input",[\s\S]*?ensureComparisonPreviewForCleanEdit\(\)[\s\S]*?scheduleReinspect\(\)/
   );
 });
 
@@ -100,7 +100,7 @@ test("clean advanced settings include enhance text checkbox, slider, and wiring"
   );
   assert.match(
     appJs,
-    /el\.optCleanEnhanceStrength\?\.addEventListener\("input",[\s\S]*?ensureAfterPreviewForCleanEdit\(\)[\s\S]*?scheduleReinspect\(\)/
+    /el\.optCleanEnhanceStrength\?\.addEventListener\("input",[\s\S]*?ensureComparisonPreviewForCleanEdit\(\)[\s\S]*?scheduleReinspect\(\)/
   );
   const enhanceField = CLEAN_OPTION_FIELDS.find((field) => field.key === "enhanceText");
   assert.equal(enhanceField?.domId, "opt-clean-enhance-text");

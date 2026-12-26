@@ -1,6 +1,6 @@
 # PBI: GUI プレビューの清書前後スライダー比較（Before / 比較 / After の3モード）
 
-> ステータス: **READY・実装は `pdfukei` 0.10.0 以降**（2026-12-20 に main の PBI として復活。0.9.9 では未実装）
+> ステータス: **DONE**（2026-12-26 大局的コード改善ラウンドで実装・`RUSTC_WRAPPER="" make ci` 746 tests green・`make e2e-app` green）
 
 ## ユーザーストーリー
 デスクトップアプリでスキャン PDF の清書結果を調整したい利用者として、選択中出力ページの清書前後を1枚のステージ上に重ね、ドラッグ可能なスライダーで左右に開示して見比べたい、なぜなら白地化・文字濃化・写真/図版保護の効き目を Before と After の往復なしで同じ位置のまま確認でき、調整の手間と見落としを減らせるから
@@ -57,38 +57,38 @@ Scenario: Layer2が無効なページ・エラー時でも安全に表示が維�
 ```
 
 ## 受け入れ基準
-- [ ] **比較対象のレイヤ境界（Rustコア `src/preview.rs`）**:
+- [x] **比較対象のレイヤ境界（Rustコア `src/preview.rs`）**:
   - `pre_layer2_comparison_options(&SplitOptions) -> SplitOptions` を追加し、元のオプションを変更しない
   - Before 用では `clean.whiten` / `clean.darken_ink` / `clean.despeckle` / `clean.enhance_text` を `false`、`clean.mode` を `CleanMode::Auto` にし、`clean.page_overrides[*].mode` が `Auto | Gray | Mono` のときのみ `None` に戻す
   - 分割に関わる `SplitOptions` 全般、`clean.auto_rotate` / `adaptive_gutter` / `rotate_pages` / `deskew` / `crop_border` / `unify_margins` / `margin_mode` / `dewarp` / `dewarp_depth`、ページ別の `content_box` / `dewarp_mesh` / `dewarp_mode` / `no_clean` / `Off` は保持する（`is_layer2_enabled()` が dewarp を含むため、Before でも湾曲補正のジオメトリを適用する）。`enhance_strength` / `whiten_strength` / `ink_strength` は保持してよい（`enhance_text = false` により未適用）
-- [ ] **比較プレビューAPI（Rustコア）**:
+- [x] **比較プレビューAPI（Rustコア）**:
   - `RenderedComparisonPreview { before: RenderedPreview, after: RenderedPreview }` を追加
   - `render_cleaned_comparison_page_preview_png` と `_png_bytes` を追加し、`0` ページは `ZeroPageNumber`、範囲外は `PageOutOfRange`、`options.validate()` 適用、既存の `render_cleaned_page_preview_png_bytes` を Before/After で再利用する
   - Before / After の `width` / `height` / `width_pt` / `height_pt` が一致しない場合は `PdfukeiError::VisualRender` でエラーにする
   - 既存の `render_cleaned_page_preview_png` / `render_cleaned_pages_preview_png` 等の出力・挙動は変更しない
-- [ ] **Tauriバックエンド**:
+- [x] **Tauriバックエンド**:
   - `ComparisonPreviewResponse { page_number, before: PreviewResponse, after: PreviewResponse }`（camelCase）と `render_cleaned_comparison_preview` コマンドを追加し、`generate_handler!` に登録する
   - 既存の `GuiSplitOptions` / `page_overrides` / `GuiCleanFileOverrides` 変換とエラー日本語化を再利用し、`spawn_blocking` で実行する
   - 既存の `render_cleaned_page_preview` / `render_cleaned_pages_preview` の契約は不変
-- [ ] **DOM非依存ヘルパー（ゼロビルドGUI `I4` 維持）**:
+- [x] **DOM非依存ヘルパー（ゼロビルドGUI `I4` 維持）**:
   - `gui/dist/preview_view.js` に `clampComparisonPercent(value, fallback = 50)` を追加し、`null` / `undefined` / 空文字 / `NaN` / `Infinity` は `fallback`、範囲外は 0〜100 にクランプする
-- [ ] **3モードUIと比較ステージ（`gui/dist/index.html` / `styles.css` / `app.js`）**:
+- [x] **3モードUIと比較ステージ（`gui/dist/index.html` / `styles.css` / `app.js`）**:
   - `#preview-mode-group` を `Before | 比較 | After` の3択に拡張し、既定は `Before` のまま
   - `#comparison-wrap`（`#comparison-before` / `#comparison-after` / Before・Afterバッジ / `#comparison-range` / `#comparison-divider`）を `#preview-canvas-wrap` 内に追加し、比較モード時のみ表示する
   - `#comparison-range` は `min=0 max=100 step=1 value=50`、`aria-label="Before/After 比較スライダー"` を持ち、ドラッグ・キーボードで `--compare-pos` と画像の `clip-path: inset(0 0 0 var(--compare-pos))` を更新する
   - 比較中は分割オーバーレイ・削除マスク・版面枠・湾曲ハンドルを非表示にし、手のひらパンと Space 一時パンを無効化する。ズームボタン・フィット・ホイールスクロールは維持する
   - `Before` の編集機能と `After` の2ページカード・カード選択・読み取り専用オーバーレイは既存どおり動作する
-- [ ] **比較の取得・キャッシュ・高解像度・競合制御**:
+- [x] **比較の取得・キャッシュ・高解像度・競合制御**:
   - 比較キャッシュキーにパス・入力ページ・出力ページ・清書署名・解像度バケットを含め、`state.previewCache` の既存 `${path}::` クリアと整合させる
   - `loadCurrentPagePreview` の比較分岐でキャッシュヒットは即表示、未命中は `render_cleaned_comparison_preview` を呼び、`previewRequestSeq`・選択パス・ページ・モード照合で古い応答を破棄する
   - 手動ズームの高解像度化は比較用コマンドを 180ms デバウンスで呼び、Before / After 両画像・ページ寸法を更新する
   - 比較位置（`state.previewComparePos`、既定50）は同一ファイル内のページ・出力ページ・モード切替では保持し、新規ファイル選択・クリア時は50へリセットする
   - `ensureAfterPreviewForCleanEdit` を `ensureComparisonPreviewForCleanEdit` に置き換え、清書オプション変更・強さスライダー・清書初期化時に比較モードへ自動切替する
-- [ ] **エラー・境界**:
+- [x] **エラー・境界**:
   - Layer2無効ページで Before / After が同一でも正常表示する
   - 選択中出力ページが無い・削除ページ時は既存の Before フォールバックに従う
   - 比較描画失敗時は既存のプレビューエラー表示・ログへフォールバックし、比較用画像を残さない
-- [ ] **ドキュメント・品質ゲート**:
+- [x] **ドキュメント・品質ゲート**:
   - `README.md`（主な GUI 機能）・`docs/guide.html` / `docs/en/guide.html`（日英ID一致維持）・`CHANGELOG.md` を更新する
   - `make ci` と `make e2e-app` がすべて緑で通る（環境上 e2e-app が実行不能な場合は理由を記録）
 
@@ -170,8 +170,8 @@ cargo run -- --help | grep -i "preview\|compare\|比較" || true
 - **ドキュメントの日英ID一致**: `docs/guide.html` と `docs/en/guide.html` は `id` 属性一覧が完全一致する必要がある（`tests/guards/docs_site.rs`）
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが Rust 単体／統合テストおよび Node 単体／DOM 契約テストとして実装されパスする
-- [ ] `RUSTC_WRAPPER="" make ci` および `make e2e-app` が全緑で通る
-- [ ] `README.md`・`docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` 更新済み
-- [ ] コードレビュー・リファクタリング完了（グリーン後）
-- [ ] 実装は `pdfukei` 0.10.0 以降の別ブランチ・別PRで行い、本 PBI と設計書のレビュー後に着手する（0.9.9 では未実装のまま）
+- [x] 全 BDD シナリオが Rust 単体／統合テストおよび Node 単体／DOM 契約テストとして実装されパスする
+- [x] `RUSTC_WRAPPER="" make ci` および `make e2e-app` が全緑で通る
+- [x] `README.md`・`docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` 更新済み
+- [x] コードレビュー・リファクタリング完了（グリーン後）
+- [x] 実装は `pdfukei` 0.10.0 以降の別ブランチ・別PRで行い、本 PBI と設計書のレビュー後に着手する（0.9.9 では未実装のまま）

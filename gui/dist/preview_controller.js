@@ -5,7 +5,11 @@
 // in app.js via injected callbacks.
 
 import { getEffectiveRtl, getFilteredPages } from "./queue.js";
-import { outputPagesForInputPage, toCleanBackendPayload } from "./clean_controls.js";
+import {
+  normalizeSelectedOutputPage,
+  outputPagesForInputPage,
+  toCleanBackendPayload,
+} from "./clean_controls.js";
 import { afterPreviewSlots } from "./split_controls.js";
 import {
   DEFAULT_PREVIEW_RENDER_WIDTH,
@@ -31,6 +35,20 @@ export function afterSlotBaseKeyForState(state, item, inputPageNumber, outputPag
   )}`;
 }
 
+export function comparisonBaseKeyForState(state, item, inputPageNumber, outputPageNumber) {
+  return `${item.path}::${inputPageNumber}::compare::${outputPageNumber}::${cleanPreviewSignatureForState(
+    state,
+    item,
+    outputPageNumber
+  )}`;
+}
+
+function selectedOutputPageForState(state, item, pageInfo) {
+  const pages = outputPagesForInputPage(item.inspection, pageInfo.pageNumber);
+  const key = `${item.path}::${pageInfo.pageNumber}`;
+  return normalizeSelectedOutputPage(pages, state.selectedOutputPages?.[key]);
+}
+
 const noop = () => {};
 
 export function createPreviewController({
@@ -50,6 +68,8 @@ export function createPreviewController({
     onLog: noop,
     onHighResBefore: noop,
     onHighResAfter: noop,
+    onCompareRender: noop,
+    onCompareHighRes: noop,
     isPreviewVisible: () => true,
     ...callbacks,
   };
@@ -139,6 +159,45 @@ export function createPreviewController({
       return;
     }
 
+    if (ctx.effectiveMode === "compare") {
+      if (state.previewMode !== "compare") return;
+      const needed = previewResolutionBucket({
+        pageWidthPt: state.previewPageSize.widthPt,
+        zoomPercent: z.percent,
+        mode: z.mode,
+        devicePixelRatio: getDevicePixelRatio(),
+      });
+      if (needed <= state.previewRenderBucket) return;
+
+      previewHighResTimer = setTimeoutFn(async () => {
+        previewHighResTimer = null;
+        if (!invoke || state.previewBaseKey !== baseKey || !cb.isPreviewVisible()) return;
+        if (state.previewMode !== "compare") return;
+        const bucketKey = `${baseKey}::w${needed}`;
+        if (state.previewCache.has(bucketKey)) {
+          cb.onCompareHighRes(state.previewCache.get(bucketKey), baseKey, needed);
+          return;
+        }
+        try {
+          const res = await invoke("render_cleaned_comparison_preview", {
+            path: ctx.path,
+            outputPageNumber: ctx.outputPageNumber,
+            options: ctx.options,
+            pageOverrides: ctx.pageOverrides,
+            cleanOverrides: ctx.cleanOverrides,
+            maxWidth: needed,
+          });
+          state.previewCache.set(bucketKey, res);
+          if (state.previewBaseKey === baseKey && state.previewMode === "compare") {
+            cb.onCompareHighRes(res, baseKey, needed);
+          }
+        } catch (err) {
+          cb.onLog(`[プレビュー高解像度化失敗] ${ctx.path}: ${err}`, "error");
+        }
+      }, 180);
+      return;
+    }
+
     const needed = previewResolutionBucket({
       pageWidthPt: state.previewPageSize.widthPt,
       zoomPercent: z.percent,
@@ -184,13 +243,20 @@ export function createPreviewController({
       effectiveRtl: getEffectiveRtl(item, state.options.directionMode),
     });
     const modeAtRequest = state.previewMode;
+    const compareOutputPage =
+      modeAtRequest === "compare" ? selectedOutputPageForState(state, item, pageInfo) : null;
     const effectiveMode =
-      modeAtRequest === "after" && slotSpec.slots.length > 0 ? "after" : "before";
+      modeAtRequest === "compare" && compareOutputPage != null
+        ? "compare"
+        : modeAtRequest === "after" && slotSpec.slots.length > 0
+          ? "after"
+          : "before";
     const initialBucket = DEFAULT_PREVIEW_RENDER_WIDTH;
     const requestContext = {
       path: item.path,
       pageNumber: pageInfo.pageNumber,
       effectiveMode,
+      outputPageNumber: compareOutputPage,
       options: structuredClone(state.options),
       pageOverrides: { ...item.overrides },
       cleanOverrides: toCleanBackendPayload(state.cleanControls, item.path),
@@ -248,6 +314,57 @@ export function createPreviewController({
         ) {
           setActivePreview(baseKey, requestContext, initialBucket);
           cb.onAfterRender(responses, slotSpec, item, pageInfo);
+          schedulePreviewHighRes();
+        }
+      } catch (err) {
+        if (requestSeq === previewRequestSeq && state.selectedPath === requestedPath) {
+          cb.onLoadingError(item, pageInfo);
+        }
+        cb.onLog(`[プレビュー失敗] ${item.name} P.${requestedPage}: ${err}`, "error");
+      }
+      return;
+    }
+
+    if (effectiveMode === "compare") {
+      const baseKey = comparisonBaseKeyForState(
+        state,
+        item,
+        pageInfo.pageNumber,
+        compareOutputPage
+      );
+      const cacheKey = `${baseKey}::w${initialBucket}`;
+      requestContext.baseKey = baseKey;
+
+      if (state.previewCache.has(cacheKey)) {
+        setActivePreview(baseKey, requestContext, initialBucket);
+        cb.onCompareRender(state.previewCache.get(cacheKey), item, pageInfo);
+        schedulePreviewHighRes();
+        return;
+      }
+
+      clearActivePreview();
+      cb.onLoading(item, pageInfo);
+      const requestedPath = item.path;
+      const requestedPage = pageInfo.pageNumber;
+      try {
+        const res = await invoke("render_cleaned_comparison_preview", {
+          path: requestContext.path,
+          outputPageNumber: compareOutputPage,
+          options: requestContext.options,
+          pageOverrides: requestContext.pageOverrides,
+          cleanOverrides: requestContext.cleanOverrides,
+          maxWidth: initialBucket,
+        });
+        state.previewCache.set(cacheKey, res);
+        if (
+          requestSeq === previewRequestSeq &&
+          state.selectedPath === requestedPath &&
+          state.currentPage === requestedPage &&
+          state.previewMode === modeAtRequest &&
+          selectedOutputPageForState(state, item, pageInfo) === compareOutputPage
+        ) {
+          setActivePreview(baseKey, requestContext, initialBucket);
+          cb.onCompareRender(res, item, pageInfo);
           schedulePreviewHighRes();
         }
       } catch (err) {
@@ -341,6 +458,9 @@ export function createPreviewController({
     },
     afterSlotBaseKey(item, inputPageNumber, outputPageNumber) {
       return afterSlotBaseKeyForState(state, item, inputPageNumber, outputPageNumber);
+    },
+    comparisonBaseKey(item, inputPageNumber, outputPageNumber) {
+      return comparisonBaseKeyForState(state, item, inputPageNumber, outputPageNumber);
     },
   };
 }

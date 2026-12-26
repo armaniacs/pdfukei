@@ -42,7 +42,8 @@ GUI ファイル（`app.js` / `index.html` / `main.rs`）を共有する PBI-14 
 
 ## 実行結果
 
-- 進行中（本台帳はラウンド完了時に更新する）。
+- PBI-14: DONE・アーカイブ済み。3モード切替（Before / 比較 / After）、清書前後スライダー、共通ジオメトリの Before 派生、Before/After 寸法一致検証、比較キャッシュ・180ms 高解像度差し替え、閲覧専用ガード、清書変更時の自動切替、日英ガイド・README・CHANGELOG 更新を実装。`RUSTC_WRAPPER="" make ci` green（746 tests passed / 0 failed）、`make e2e-app` green。
+- 残り（01〜05）は進行中。
 
 ## 積み残しセクション
 

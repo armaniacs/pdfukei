@@ -4,6 +4,7 @@ import test from "node:test";
 import { createCleanState } from "../dist/clean_controls.js";
 import {
   afterSlotBaseKeyForState,
+  comparisonBaseKeyForState,
   createPreviewController,
 } from "../dist/preview_controller.js";
 import { DEFAULT_PREVIEW_RENDER_WIDTH } from "../dist/preview_view.js";
@@ -429,4 +430,192 @@ test("controller ignores missing queue items, non-matching pages, and missing in
     invoke: undefined,
   });
   await noInvoke.loadCurrentPagePreview();
+});
+
+
+test("Compare preview fetches Before/After pair, caches per output page/signature, and falls back to Before", async () => {
+  const state = createState({ previewMode: "compare" });
+  const item = createItem("/tmp/spread.pdf", ["split", "keep"]);
+  state.queue = [item];
+  state.selectedPath = item.path;
+  const calls = [];
+  const rendered = [];
+  const invoke = async (cmd, args) => {
+    calls.push({ cmd, args });
+    return {
+      pageNumber: args.outputPageNumber,
+      before: response(args.outputPageNumber),
+      after: { ...response(args.outputPageNumber), dataUrl: `after-${args.outputPageNumber}` },
+    };
+  };
+  const controller = createPreviewController({
+    state,
+    invoke,
+    callbacks: {
+      onCompareRender: (res, _item, _pageInfo) => rendered.push(res),
+    },
+  });
+  await controller.loadCurrentPagePreview();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].cmd, "render_cleaned_comparison_preview");
+  assert.equal(calls[0].args.outputPageNumber, 1);
+  assert.equal(calls[0].args.maxWidth, DEFAULT_PREVIEW_RENDER_WIDTH);
+  assert.equal(rendered.length, 1);
+  assert.equal(state.previewBaseKey, comparisonBaseKeyForState(state, item, 1, 1));
+  assert.equal(state.previewContext.effectiveMode, "compare");
+  assert.equal(state.previewCache.size, 1);
+
+  await controller.loadCurrentPagePreview();
+  assert.equal(calls.length, 1, "cached comparison pair must not refetch");
+  assert.equal(rendered.length, 2);
+
+  state.selectedOutputPages[`${item.path}::1`] = 2;
+  await controller.loadCurrentPagePreview();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].args.outputPageNumber, 2);
+  assert.match(state.previewBaseKey, /::compare::2::/);
+  assert.equal(rendered.length, 3);
+
+  state.selectedOutputPages[`${item.path}::1`] = 1;
+  await controller.loadCurrentPagePreview();
+  assert.equal(calls.length, 2, "previous output page pair stays cached");
+  assert.equal(rendered.length, 4);
+
+  state.cleanControls = {
+    ...createCleanState(),
+    cleanModePages: { [item.path]: { 1: "mono" } },
+  };
+  await controller.loadCurrentPagePreview();
+  assert.equal(calls.length, 3, "clean option change invalidates comparison signature");
+
+  const dropped = createItem("/tmp/drop.pdf", ["drop"]);
+  state.queue.push(dropped);
+  state.selectedPath = dropped.path;
+  await controller.loadCurrentPagePreview();
+  assert.equal(calls.at(-1).cmd, "render_page_preview");
+});
+
+test("Compare preview discards stale output-page responses and debounces high-res pair fetches", async () => {
+  const state = createState({ previewMode: "compare" });
+  const item = createItem("/tmp/spread.pdf", ["split", "keep"]);
+  state.queue = [item];
+  state.selectedPath = item.path;
+  const first = createDeferred();
+  const second = createDeferred();
+  let call = 0;
+  const calls = [];
+  const invoke = (cmd, args) => {
+    calls.push({ cmd, args });
+    call += 1;
+    return call === 1 ? first.promise : second.promise;
+  };
+  const rendered = [];
+  const controller = createPreviewController({
+    state,
+    invoke,
+    callbacks: {
+      onCompareRender: (res) => {
+        rendered.push(res.pageNumber);
+        state.previewPageSize = {
+          widthPt: res.after.pageWidthPt,
+          heightPt: res.after.pageHeightPt,
+          hasPhysicalSize: true,
+        };
+      },
+    },
+  });
+  const pendingFirst = controller.loadCurrentPagePreview();
+  state.selectedOutputPages[`${item.path}::1`] = 2;
+  const pendingSecond = controller.loadCurrentPagePreview();
+  second.resolve({
+    pageNumber: 2,
+    before: response(2),
+    after: { ...response(2), dataUrl: "after-2" },
+  });
+  await pendingSecond;
+  first.resolve({
+    pageNumber: 1,
+    before: response(1),
+    after: { ...response(1), dataUrl: "after-1" },
+  });
+  await pendingFirst;
+  assert.deepEqual(rendered, [2], "only the latest comparison response may render");
+  assert.equal(calls[0].args.outputPageNumber, 1);
+  assert.equal(calls[1].args.outputPageNumber, 2);
+
+  const scheduler = createScheduler();
+  const timerCalls = [];
+  const highRes = [];
+  const hiController = createPreviewController({
+    state,
+    invoke: async (cmd, args) => {
+      timerCalls.push({ cmd, args });
+      return {
+        pageNumber: args.outputPageNumber,
+        before: response(args.outputPageNumber, args.maxWidth),
+        after: {
+          ...response(args.outputPageNumber, args.maxWidth),
+          dataUrl: `hi-${args.maxWidth}`,
+        },
+      };
+    },
+    setTimeoutFn: scheduler.setTimeoutFn,
+    clearTimeoutFn: scheduler.clearTimeoutFn,
+    callbacks: {
+      onCompareRender: () => {},
+      onCompareHighRes: (res, baseKey, bucket) => {
+        highRes.push({ res, baseKey, bucket });
+        state.previewRenderBucket = bucket;
+      },
+    },
+  });
+  const baseKey = state.previewBaseKey;
+  state.previewZoom = { ...state.previewZoom, mode: "manual", percent: 300 };
+  state.previewPageSize = { widthPt: 400, heightPt: 600, hasPhysicalSize: true };
+  state.previewRenderBucket = DEFAULT_PREVIEW_RENDER_WIDTH;
+  assert.equal(state.previewMode, "compare");
+  assert.equal(state.previewContext.effectiveMode, "compare");
+  hiController.schedulePreviewHighRes();
+  assert.equal(scheduler.pending().length, 1);
+  await scheduler.runPending();
+  assert.equal(timerCalls.length, 1);
+  assert.equal(timerCalls[0].cmd, "render_cleaned_comparison_preview");
+  assert.equal(timerCalls[0].args.outputPageNumber, 2);
+  assert.equal(timerCalls[0].args.maxWidth, 1600);
+  assert.equal(highRes.length, 1);
+  assert.equal(highRes[0].baseKey, baseKey);
+  assert.equal(highRes[0].bucket, 1600);
+  assert.equal(state.previewCache.has(`${baseKey}::w1600`), true);
+
+  // Cached high-res response is reused without another IPC.
+  state.previewRenderBucket = DEFAULT_PREVIEW_RENDER_WIDTH;
+  hiController.schedulePreviewHighRes();
+  await scheduler.runPending();
+  assert.equal(timerCalls.length, 1);
+  assert.equal(highRes.length, 2);
+  assert.equal(highRes[1].bucket, 1600);
+});
+
+test("Compare preview failures report loading error and log without throwing", async () => {
+  const state = createState({ previewMode: "compare" });
+  const item = createItem("/tmp/spread.pdf", ["split", "keep"]);
+  state.queue = [item];
+  state.selectedPath = item.path;
+  const errors = [];
+  const logs = [];
+  const controller = createPreviewController({
+    state,
+    invoke: async () => {
+      throw new Error("compare boom");
+    },
+    callbacks: {
+      onLoadingError: () => errors.push("error"),
+      onLog: (message, level) => logs.push({ message, level }),
+    },
+  });
+  await controller.loadCurrentPagePreview();
+  assert.deepEqual(errors, ["error"]);
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].level, "error");
+  assert.match(logs[0].message, /^\[プレビュー失敗\] scan\.pdf P\.1: Error: compare boom$/);
 });

@@ -487,6 +487,10 @@
                 <span>Before</span>
               </label>
               <label>
+                <input type="radio" name="preview-mode" value="compare" />
+                <span>比較</span>
+              </label>
+              <label>
                 <input type="radio" name="preview-mode" value="after" />
                 <span>After</span>
               </label>
@@ -603,6 +607,16 @@
             <div id="preview-canvas-wrap" class="preview-canvas-wrap" hidden>
               <img id="preview-img" alt="PDFページプレビュー" draggable="false" />
               <div id="after-spread-wrap" class="after-spread-wrap" hidden></div>
+              <div id="comparison-wrap" class="comparison-wrap" hidden>
+                <img id="comparison-before" class="comparison-img comparison-img-before" alt="清書前プレビュー" draggable="false" />
+                <img id="comparison-after" class="comparison-img comparison-img-after" alt="清書後プレビュー" draggable="false" />
+                <span class="comparison-badge comparison-badge-before">Before</span>
+                <span class="comparison-badge comparison-badge-after">After</span>
+                <input type="range" id="comparison-range" class="comparison-range" min="0" max="100" step="1" value="50" aria-label="Before/After 比較スライダー" />
+                <div id="comparison-divider" class="comparison-divider" aria-hidden="true">
+                  <span class="comparison-handle"></span>
+                </div>
+              </div>
               <div id="split-overlay" class="split-overlay" hidden>
                 <div id="overlap-band" class="overlap-band"></div>
                 <div id="drop-mask" class="drop-mask" hidden></div>

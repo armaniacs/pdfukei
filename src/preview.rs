@@ -66,6 +66,14 @@ pub struct RenderedPreview {
     pub height_pt: f64,
 }
 
+/// Before (Layer 2 tone disabled, shared geometry) and After (full clean)
+/// previews of the same 1-based output page.
+#[derive(Debug, Clone)]
+pub struct RenderedComparisonPreview {
+    pub before: RenderedPreview,
+    pub after: RenderedPreview,
+}
+
 /// Inspection result paired with the GUI text-layer summary, generated from a
 /// single file read and a single `load_and_analyze` pass.
 #[derive(Debug, Clone)]
@@ -309,6 +317,105 @@ pub fn render_cleaned_pages_preview_png(
         source,
     })?;
     render_cleaned_pages_preview_png_bytes(raw_bytes, output_page_numbers, options, max_width)
+}
+
+/// Derive the Before options for the comparison slider: disable only the
+/// Layer 2 tone/output settings while preserving split geometry, Layer 1,
+/// dewarp and per-page disabling overrides.
+pub(crate) fn pre_layer2_comparison_options(options: &SplitOptions) -> SplitOptions {
+    let mut before = options.clone();
+    before.clean.whiten = false;
+    before.clean.darken_ink = false;
+    before.clean.despeckle = false;
+    before.clean.enhance_text = false;
+    before.clean.mode = crate::clean::CleanMode::Auto;
+    for ov in before.clean.page_overrides.values_mut() {
+        if matches!(
+            ov.mode,
+            Some(
+                crate::clean::PageCleanModeOverride::Auto
+                    | crate::clean::PageCleanModeOverride::Gray
+                    | crate::clean::PageCleanModeOverride::Mono
+            )
+        ) {
+            ov.mode = None;
+        }
+    }
+    before
+}
+
+fn ensure_comparison_dimensions_match(
+    before: &RenderedPreview,
+    after: &RenderedPreview,
+) -> Result<()> {
+    let raster_match = before.width == after.width && before.height == after.height;
+    let pt_match = (before.width_pt - after.width_pt).abs() < 1e-6
+        && (before.height_pt - after.height_pt).abs() < 1e-6;
+    if !raster_match || !pt_match {
+        return Err(PdfukeiError::VisualRender(format!(
+            "Comparison preview dimensions mismatch: before {}x{} ({}x{}pt) vs after {}x{} ({}x{}pt)",
+            before.width,
+            before.height,
+            before.width_pt,
+            before.height_pt,
+            after.width,
+            after.height,
+            after.width_pt,
+            after.height_pt
+        )));
+    }
+    Ok(())
+}
+
+/// Render the Before/After comparison pair for one 1-based output page.
+pub fn render_cleaned_comparison_page_preview_png(
+    input: &Path,
+    output_page_number: usize,
+    options: &SplitOptions,
+    max_width: f32,
+) -> Result<RenderedComparisonPreview> {
+    if output_page_number == 0 {
+        return Err(PdfukeiError::ZeroPageNumber {
+            flag: "output_page_number",
+        });
+    }
+    options.validate()?;
+    let raw_bytes = std::fs::read(input).map_err(|source| PdfukeiError::Io {
+        path: input.to_path_buf(),
+        source,
+    })?;
+    render_cleaned_comparison_page_preview_png_bytes(
+        raw_bytes,
+        output_page_number,
+        options,
+        max_width,
+    )
+}
+
+/// In-memory variant of [`render_cleaned_comparison_page_preview_png`].
+pub fn render_cleaned_comparison_page_preview_png_bytes(
+    raw_bytes: Vec<u8>,
+    output_page_number: usize,
+    options: &SplitOptions,
+    max_width: f32,
+) -> Result<RenderedComparisonPreview> {
+    if output_page_number == 0 {
+        return Err(PdfukeiError::ZeroPageNumber {
+            flag: "output_page_number",
+        });
+    }
+    options.validate()?;
+    let before_options = pre_layer2_comparison_options(options);
+    let before = render_cleaned_page_preview_png_bytes(
+        raw_bytes.clone(),
+        output_page_number,
+        &before_options,
+        max_width,
+    )?;
+    let after =
+        render_cleaned_page_preview_png_bytes(raw_bytes, output_page_number, options, max_width)?;
+    ensure_comparison_dimensions_match(&before, &after)?;
+    Ok(RenderedComparisonPreview { before, after })
 }
 
 /// In-memory variant of [`render_cleaned_page_preview_png`].
@@ -1293,5 +1400,408 @@ mod tests {
         assert!(!base.clean.whiten);
         assert!(!base.clean.super_res);
         assert!(base.clean.page_overrides.is_empty());
+    }
+
+    fn build_tone_spread_pdf() -> Vec<u8> {
+        use lopdf::content::{Content, Operation};
+        use lopdf::{Document, Object, Stream, dictionary};
+
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let ops = vec![
+            // Light gray paper background with two darker halves for tone/geometry tests.
+            Operation::new("g", vec![Object::Real(0.85)]),
+            Operation::new(
+                "re",
+                vec![
+                    Object::Real(0.0),
+                    Object::Real(0.0),
+                    Object::Real(800.0),
+                    Object::Real(500.0),
+                ],
+            ),
+            Operation::new("f", vec![]),
+            Operation::new("g", vec![Object::Real(0.15)]),
+            Operation::new(
+                "re",
+                vec![
+                    Object::Real(40.0),
+                    Object::Real(40.0),
+                    Object::Real(240.0),
+                    Object::Real(420.0),
+                ],
+            ),
+            Operation::new("f", vec![]),
+            Operation::new("g", vec![Object::Real(0.4)]),
+            Operation::new(
+                "re",
+                vec![
+                    Object::Real(460.0),
+                    Object::Real(60.0),
+                    Object::Real(300.0),
+                    Object::Real(380.0),
+                ],
+            ),
+            Operation::new("f", vec![]),
+        ];
+        let content_id = doc.add_object(Stream::new(
+            dictionary! {},
+            Content { operations: ops }.encode().unwrap(),
+        ));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 800.into(), 500.into()],
+            "Contents" => content_id,
+            "Resources" => dictionary! {},
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![Object::Reference(page_id)],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", catalog_id);
+        let mut buf = Vec::new();
+        doc.save_to(&mut buf).unwrap();
+        buf
+    }
+
+    fn tone_comparison_options() -> SplitOptions {
+        use crate::clean::{CleanMode, NormalizedRect, PageCleanOverride};
+        use crate::detector::{PageOverride, SplitAxisMode, VerticalOrder};
+
+        let mut opts = SplitOptions {
+            no_visual: true,
+            split_axis: SplitAxisMode::LeftRight,
+            vertical_order: VerticalOrder::TopToBottom,
+            ..SplitOptions::default()
+        };
+        opts.page_overrides.insert(1, PageOverride::ForceSplit);
+        opts.clean.deskew = true;
+        opts.clean.crop_border = true;
+        opts.clean.whiten = true;
+        opts.clean.darken_ink = true;
+        opts.clean.despeckle = true;
+        opts.clean.enhance_text = true;
+        opts.clean.mode = CleanMode::Gray;
+        opts.clean.dpi = 150.0;
+        opts.clean.page_overrides.insert(
+            1,
+            PageCleanOverride {
+                content_box: Some(NormalizedRect {
+                    x0: 0.05,
+                    y0: 0.05,
+                    x1: 0.95,
+                    y1: 0.95,
+                }),
+                ..Default::default()
+            },
+        );
+        opts
+    }
+
+    #[test]
+    fn pre_layer2_comparison_options_disable_only_layer2_tone_and_mode_overrides() {
+        use crate::clean::{
+            CleanMode, DewarpMesh, MarginMode, NormalizedRect, PageCleanModeOverride,
+            PageCleanOverride, PageDewarpOverride,
+        };
+        use crate::detector::{DirectionMode, PageOverride, SplitAxisMode, VerticalOrder};
+        use crate::geometry::Rotation;
+
+        let mut opts = SplitOptions {
+            rtl: true,
+            direction_mode: DirectionMode::Rtl,
+            ratio: 1.3,
+            overlap: 0.02,
+            no_visual: true,
+            no_split: true,
+            gutter_threshold: 21.0,
+            drop_blank_pages: true,
+            prune_dropped_pages: true,
+            redact_hidden: true,
+            page_overrides: std::collections::BTreeMap::from([(2, PageOverride::ForceSplit)]),
+            split_axis: SplitAxisMode::TopBottom,
+            vertical_order: VerticalOrder::BottomToTop,
+            ..SplitOptions::default()
+        };
+        opts.clean.auto_rotate = true;
+        opts.clean.adaptive_gutter = true;
+        opts.clean.deskew = true;
+        opts.clean.crop_border = true;
+        opts.clean.unify_margins = true;
+        opts.clean.margin_mode = MarginMode::A4;
+        opts.clean.whiten = true;
+        opts.clean.whiten_strength = 0.8;
+        opts.clean.darken_ink = true;
+        opts.clean.ink_strength = 0.7;
+        opts.clean.enhance_text = true;
+        opts.clean.enhance_strength = 0.6;
+        opts.clean.protect_figures = false;
+        opts.clean.despeckle = true;
+        opts.clean.mode = CleanMode::Mono;
+        opts.clean.dpi = 400.0;
+        opts.clean.dewarp = true;
+        opts.clean.dewarp_depth = 3.0;
+        opts.clean.super_res = true;
+        opts.clean.super_res_model_dir = Some(std::path::PathBuf::from("/tmp/models"));
+        opts.clean
+            .rotate_pages
+            .insert(2, Rotation::from_degrees(90));
+        let rect = NormalizedRect {
+            x0: 0.1,
+            y0: 0.2,
+            x1: 0.9,
+            y1: 0.8,
+        };
+        let mesh = DewarpMesh::identity();
+        opts.clean.page_overrides.insert(
+            1,
+            PageCleanOverride {
+                mode: Some(PageCleanModeOverride::Auto),
+                ..Default::default()
+            },
+        );
+        opts.clean.page_overrides.insert(
+            2,
+            PageCleanOverride {
+                mode: Some(PageCleanModeOverride::Gray),
+                ..Default::default()
+            },
+        );
+        opts.clean.page_overrides.insert(
+            3,
+            PageCleanOverride {
+                mode: Some(PageCleanModeOverride::Mono),
+                ..Default::default()
+            },
+        );
+        opts.clean.page_overrides.insert(
+            4,
+            PageCleanOverride {
+                mode: Some(PageCleanModeOverride::Off),
+                no_clean: true,
+                content_box: Some(rect),
+                dewarp_mesh: Some(mesh.clone()),
+                dewarp_mode: Some(PageDewarpOverride::Auto),
+            },
+        );
+        opts.clean.page_overrides.insert(
+            5,
+            PageCleanOverride {
+                mode: None,
+                no_clean: true,
+                content_box: Some(rect),
+                dewarp_mesh: Some(mesh.clone()),
+                dewarp_mode: Some(PageDewarpOverride::Off),
+            },
+        );
+
+        let original = opts.clone();
+        let before = pre_layer2_comparison_options(&opts);
+
+        // Disabled Layer 2 tone/output switches and page mode overrides.
+        assert!(!before.clean.whiten);
+        assert!(!before.clean.darken_ink);
+        assert!(!before.clean.despeckle);
+        assert!(!before.clean.enhance_text);
+        assert_eq!(before.clean.mode, CleanMode::Auto);
+        assert_eq!(before.clean.page_overrides[&1].mode, None);
+        assert_eq!(before.clean.page_overrides[&2].mode, None);
+        assert_eq!(before.clean.page_overrides[&3].mode, None);
+
+        // Non-tone strengths are retained (not applied for enhance_text=false).
+        assert_eq!(before.clean.whiten_strength, 0.8);
+        assert_eq!(before.clean.ink_strength, 0.7);
+        assert_eq!(before.clean.enhance_strength, 0.6);
+        assert!(!before.clean.protect_figures);
+
+        // Split options and shared geometry/disable overrides are preserved.
+        assert!(before.rtl);
+        assert_eq!(before.direction_mode, DirectionMode::Rtl);
+        assert_eq!(before.ratio, 1.3);
+        assert_eq!(before.overlap, 0.02);
+        assert!(before.no_visual && before.no_split);
+        assert_eq!(before.gutter_threshold, 21.0);
+        assert!(before.drop_blank_pages && before.prune_dropped_pages && before.redact_hidden);
+        assert_eq!(before.page_overrides[&2], PageOverride::ForceSplit);
+        assert_eq!(before.split_axis, SplitAxisMode::TopBottom);
+        assert_eq!(before.vertical_order, VerticalOrder::BottomToTop);
+        assert!(before.clean.auto_rotate && before.clean.adaptive_gutter);
+        assert!(before.clean.deskew && before.clean.crop_border && before.clean.unify_margins);
+        assert_eq!(before.clean.margin_mode, MarginMode::A4);
+        assert_eq!(before.clean.dpi, 400.0);
+        assert!(before.clean.dewarp);
+        assert_eq!(before.clean.dewarp_depth, 3.0);
+        assert!(before.clean.super_res);
+        assert_eq!(
+            before.clean.super_res_model_dir,
+            Some(std::path::PathBuf::from("/tmp/models"))
+        );
+        assert_eq!(before.clean.rotate_pages[&2], Rotation::from_degrees(90));
+        assert_eq!(
+            before.clean.page_overrides[&4].mode,
+            Some(PageCleanModeOverride::Off)
+        );
+        assert!(before.clean.page_overrides[&4].no_clean);
+        assert_eq!(before.clean.page_overrides[&4].content_box, Some(rect));
+        assert_eq!(
+            before.clean.page_overrides[&4].dewarp_mesh,
+            Some(mesh.clone())
+        );
+        assert_eq!(
+            before.clean.page_overrides[&4].dewarp_mode,
+            Some(PageDewarpOverride::Auto)
+        );
+        assert!(before.clean.page_overrides[&5].no_clean);
+        assert_eq!(before.clean.page_overrides[&5].content_box, Some(rect));
+        assert_eq!(before.clean.page_overrides[&5].dewarp_mesh, Some(mesh));
+        assert_eq!(
+            before.clean.page_overrides[&5].dewarp_mode,
+            Some(PageDewarpOverride::Off)
+        );
+
+        // The source options are never modified.
+        assert!(opts.clean.whiten);
+        assert!(opts.clean.darken_ink);
+        assert!(opts.clean.despeckle);
+        assert!(opts.clean.enhance_text);
+        assert_eq!(opts.clean.mode, CleanMode::Mono);
+        assert_eq!(
+            opts.clean.page_overrides[&1].mode,
+            Some(PageCleanModeOverride::Auto)
+        );
+        assert_eq!(
+            opts.clean.page_overrides[&2].mode,
+            Some(PageCleanModeOverride::Gray)
+        );
+        assert_eq!(
+            opts.clean.page_overrides[&3].mode,
+            Some(PageCleanModeOverride::Mono)
+        );
+        assert_eq!(
+            original.clean.page_overrides[&4],
+            opts.clean.page_overrides[&4]
+        );
+    }
+
+    #[test]
+    fn comparison_preview_pair_matches_dimensions_and_differs_on_tone_pages() {
+        let pdf = build_tone_spread_pdf();
+        let opts = tone_comparison_options();
+
+        let pair = render_cleaned_comparison_page_preview_png_bytes(pdf.clone(), 1, &opts, 320.0)
+            .expect("comparison preview");
+        assert_eq!(pair.before.width, pair.after.width);
+        assert_eq!(pair.before.height, pair.after.height);
+        assert_eq!(pair.before.width_pt, pair.after.width_pt);
+        assert_eq!(pair.before.height_pt, pair.after.height_pt);
+        assert_ne!(
+            pair.before.png_bytes, pair.after.png_bytes,
+            "Before (Layer2 tone off) must differ from After on a tone page"
+        );
+
+        // Output page 1 and 2 are both geometrically valid and target distinct halves.
+        let pair2 = render_cleaned_comparison_page_preview_png_bytes(pdf, 2, &opts, 320.0)
+            .expect("comparison preview page 2");
+        assert_eq!(pair2.before.width, pair2.after.width);
+        assert_eq!(pair2.before.height, pair2.after.height);
+        assert_ne!(pair2.before.png_bytes, pair2.after.png_bytes);
+        assert_ne!(pair.before.png_bytes, pair2.before.png_bytes);
+    }
+
+    #[test]
+    fn comparison_preview_matches_individual_before_and_after_renders() {
+        let pdf = build_tone_spread_pdf();
+        let opts = tone_comparison_options();
+        let before_opts = pre_layer2_comparison_options(&opts);
+        for output_page in [1usize, 2] {
+            let pair = render_cleaned_comparison_page_preview_png_bytes(
+                pdf.clone(),
+                output_page,
+                &opts,
+                320.0,
+            )
+            .unwrap();
+            let expected_before = render_cleaned_page_preview_png_bytes(
+                pdf.clone(),
+                output_page,
+                &before_opts,
+                320.0,
+            )
+            .unwrap();
+            let expected_after =
+                render_cleaned_page_preview_png_bytes(pdf.clone(), output_page, &opts, 320.0)
+                    .unwrap();
+            assert_eq!(pair.before.png_bytes, expected_before.png_bytes);
+            assert_eq!(pair.after.png_bytes, expected_after.png_bytes);
+        }
+    }
+
+    #[test]
+    fn comparison_preview_is_identical_when_layer2_tone_is_disabled() {
+        let pdf = build_tone_spread_pdf();
+        let mut opts = SplitOptions {
+            no_visual: true,
+            ..SplitOptions::default()
+        };
+        opts.page_overrides
+            .insert(1, crate::detector::PageOverride::ForceSplit);
+        opts.clean.deskew = true;
+
+        let pair = render_cleaned_comparison_page_preview_png_bytes(pdf, 1, &opts, 320.0).unwrap();
+        assert_eq!(pair.before.png_bytes, pair.after.png_bytes);
+        assert_eq!(pair.before.width, pair.after.width);
+        assert_eq!(pair.before.height, pair.after.height);
+    }
+
+    #[test]
+    fn comparison_preview_rejects_zero_out_of_range_and_invalid_options() {
+        let pdf = build_tone_spread_pdf();
+        let opts = tone_comparison_options();
+        assert!(matches!(
+            render_cleaned_comparison_page_preview_png_bytes(pdf.clone(), 0, &opts, 320.0),
+            Err(PdfukeiError::ZeroPageNumber {
+                flag: "output_page_number"
+            })
+        ));
+        assert!(matches!(
+            render_cleaned_comparison_page_preview_png_bytes(pdf.clone(), 99, &opts, 320.0),
+            Err(PdfukeiError::PageOutOfRange { page: 99, total: 2 })
+        ));
+        let mut bad = opts;
+        bad.clean.whiten_strength = 2.0;
+        assert!(matches!(
+            render_cleaned_comparison_page_preview_png_bytes(pdf, 1, &bad, 320.0),
+            Err(PdfukeiError::InvalidWhitenStrength(_))
+        ));
+    }
+
+    #[test]
+    fn comparison_dimension_mismatch_is_rejected() {
+        let base = RenderedPreview {
+            png_bytes: vec![1],
+            width: 100,
+            height: 200,
+            width_pt: 400.0,
+            height_pt: 600.0,
+        };
+        assert!(ensure_comparison_dimensions_match(&base, &base).is_ok());
+        let mut bad_raster = base.clone();
+        bad_raster.width = 101;
+        assert!(matches!(
+            ensure_comparison_dimensions_match(&base, &bad_raster),
+            Err(PdfukeiError::VisualRender(_))
+        ));
+        let mut bad_pt = base.clone();
+        bad_pt.height_pt = 601.0;
+        assert!(matches!(
+            ensure_comparison_dimensions_match(&base, &bad_pt),
+            Err(PdfukeiError::VisualRender(_))
+        ));
     }
 }
