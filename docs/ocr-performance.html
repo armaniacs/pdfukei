@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="color-scheme" content="light dark" />
-<meta name="description" content="pdfukei のオンデバイス OCR 速度が、v0.9.4 から現在までにどう変わり、なぜ速くなり、あるいは遅くなったのかを実測とともに解説します。" />
+<meta name="description" content="pdfukei のオンデバイス OCR 速度が v0.9.4 から v0.10.0 までにどう変わったか、さらに GUI の投機実行（バックグラウンド先読み）で実行ボタン押下後の体感待ち時間がどう短縮されたかを実測とともに解説します。" />
 <title>pdfukei | OCR 性能の変遷</title>
 <link rel="icon" type="image/png" href="assets/icon.png" />
 <link rel="stylesheet" href="styles.css" />
@@ -43,14 +43,16 @@
 </li>
 <li><a href="#history">3. バージョンごとの歴史</a>
 </li>
-<li><a href="#tradeoffs">4. 速さとメモリの引き換え</a>
+<li><a href="#speculative">4. GUI の投機実行で体感待ち時間を減らす</a>
 </li>
-<li><a href="#tracking">5. これからの追跡方法</a>
+<li><a href="#tradeoffs">5. 速さとメモリの引き換え</a>
+</li>
+<li><a href="#tracking">6. これからの追跡方法</a>
 </li>
 </ul></aside>
 <article class="guide-article">
 <h1>OCR の速度はなぜ変わったか</h1>
-<p class="guide-lead">同じ PDF でも、エンジンや推論の仕組み、ページの処理方法が変われば処理時間は大きく上下します。2026-12-16 の実測をもとに、v0.9.4 でオンデバイス OCR が入ってから現在に至る変化を、技術的な理由と背景からたどります。</p>
+<p class="guide-lead">同じ PDF でも、エンジンや推論の仕組み、ページの処理方法が変われば処理時間は大きく上下します。2026-12-16 と 2026-12-26 の実測で、9 ページ（16 出力ページ）の OCR は v0.9.5 の 50.1 秒から v0.10.0 の 9.2 秒へ短縮されました。さらに GUI では、プレビュー確認中に裏側で分割・清書・ローカル OCR を先読みする「投機実行」により、「分割を実行」を押してからの体感待ち時間がさらに短くなっています。</p>
 
 <div class="perf-metrics-grid" role="list" aria-label="主要な計測結果">
 <div class="perf-metric" role="listitem">
@@ -62,15 +64,15 @@
 <p class="perf-metric-label">v0.9.6（orono-tiny 0.2.0）で同じ 16 ページを処理した中央値。v0.9.5 の 1.52 倍速</p>
 </div>
 <div class="perf-metric" role="listitem">
-<p class="perf-metric-value">8.6<span>秒</span></p>
-<p class="perf-metric-label">v0.9.7（orono-tiny 0.2.4）の同じ 16 ページ。v0.9.5 の 5.82 倍速、v0.9.6 の 3.82 倍速</p>
+<p class="perf-metric-value">9.2<span>秒</span></p>
+<p class="perf-metric-label">v0.10.0（orono-tiny 0.2.6）の同じ 16 ページ。v0.9.5 の 5.44 倍速、v0.9.6 の 3.57 倍速</p>
 </div>
 <div class="perf-metric" role="listitem">
 <p class="perf-metric-value">3811<span>MiB</span></p>
-<p class="perf-metric-label">v0.9.5 のピーク RSS。v0.9.7 では 1139 MiB まで下がり、メモリも約 3.3 分の 1 に</p>
+<p class="perf-metric-label">v0.9.5 のピーク RSS。v0.10.0 では 1066 MiB まで下がり、メモリも約 3.6 分の 1 に</p>
 </div>
 </div>
-<p class="perf-note">計測環境: Apple M1 / macOS / release ビルド。データセットはリポジトリ外の実スキャン 2 件です。v0.9.6 と v0.9.7 は同じセッションで続けて測り、v0.9.5 は同じ日に別セッションで測った値です。数値は同じマシン上での相対比較として読んでください。</p>
+<p class="perf-note">計測環境: Apple M1 / macOS / 16 GiB / release ビルド。データセットはリポジトリ外の実スキャン 2 件です。v0.9.5・v0.9.6 は 2026-12-16（<code>--repeat 3</code>）、v0.9.7・v0.9.8・v0.10.0 は 2026-12-26 の同一セッション（<code>--repeat 5</code>）で再測定した値です。数値は同じマシン上での相対比較として読んでください。</p>
 
 <section id="overview" class="guide-section">
 <h2>1. なぜ速さが変わるのか</h2>
@@ -81,16 +83,16 @@
 <li><strong>固定費と 1 ページ単価</strong>: プロセス起動、モデルの読み込み、ウォームアップ、推論計画（plan）の構築は、文書ごとに 1 回かかります。1 ページだけの文書ではこの固定費が大きく、v0.9.6 のように固定費が増える変更は遅く見えます。逆にページ数が多い文書では、1 ページの処理時間と並列化が効いてきます。</li>
 <li><strong>メモリとの引き換え</strong>: 固定形状の推論 plan をキャッシュしたり、複数ページを同時に処理したりすると速くなりますが、ピーク RSS は増えやすくなります。精度を上げるための高解像度化や検出設定も、速度と引き換えの選択です。</li>
 </ul>
-<p>そのため「どのバージョンが速いか」は文書の大きさで逆転し得ます。下の実測でも、v0.9.6 は 9 ページでは v0.9.5 より速い一方、1 ページでは遅くなっています。</p>
+<p>そのため「どのバージョンが速いか」は文書の大きさで逆転し得ます。下の実測でも、v0.9.6 は 9 ページでは v0.9.5 より速い一方、1 ページでは遅くなっています。また、このページのベンチマークは CLI の純粋な計算時間を測っていますが、GUI では確認操作の裏で計算を重ねる投機実行が働くため、体感の待ち時間はさらに短くなります（<a href="#speculative">4 節</a>）。</p>
 </section>
 
 <section id="measurements" class="guide-section">
 <h2>2. 実測データ</h2>
-<p>2026-12-16 に、v0.9.5、v0.9.6、v0.9.7 を同じ PDF で計測しました。v0.9.6 と v0.9.7 は同じ計測セッションで並べて測り（<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 の計測記録</a>）、v0.9.5 は同じ日に同じ手順で先に測った記録（<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/2026-12-16-v0.9.5-v0.9.6-main.md">v0.9.5・v0.9.6 の計測記録</a>）の値です。各構成で 1 回ウォームアップした後 3 回実行し、OCR 有効時の実行時間中央値を比べています。分割のみの処理は全構成で 0.04〜0.09 秒程度で、差のほとんどは OCR によるものです。</p>
+<p>2026-12-16 に計測した v0.9.5（<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/2026-12-16-v0.9.5-v0.9.6-main.md">v0.9.5・v0.9.6 の計測記録</a>）と v0.9.6（<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 の計測記録</a>）に加え、2026-12-26 に v0.9.7・v0.9.8・v0.10.0 を同一セッション・<code>--repeat 5</code> で同じ固定 PDF 上で再測定しました（<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.0.md">v0.10.0 の計測記録</a>）。各構成で 1 回ウォームアップを破棄した後、中央値を比べています。分割のみの処理は全構成で 0.04〜0.11 秒程度で、差のほとんどは OCR によるものです。</p>
 
 <div class="spec-table-wrap" role="region" aria-labelledby="measurements-caption" tabindex="0">
 <table class="spec-table">
-<caption id="measurements-caption" class="sr-only">2026-12-16 の OCR 速度とピーク RSS の実測結果</caption>
+<caption id="measurements-caption" class="sr-only">2026-12-16 および 2026-12-26 の OCR 速度とピーク RSS の実測結果</caption>
 <thead>
 <tr>
 <th scope="col">サンプル</th>
@@ -103,49 +105,78 @@
 <tbody>
 <tr>
 <th scope="row">shakai_p9.pdf<br />1 入力ページ</th>
-<td>v0.9.5（pp-ocrv6 / medium）</td>
+<td>v0.9.5（pp-ocrv6 / medium）*</td>
 <td>2</td>
 <td>3.43 秒</td>
 <td>1792 MiB</td>
 </tr>
 <tr>
 <th scope="row">shakai_p9.pdf<br />1 入力ページ</th>
-<td>v0.9.6（orono-tiny 0.2.0）</td>
+<td>v0.9.6（orono-tiny 0.2.0）*</td>
 <td>2</td>
 <td>5.35 秒</td>
 <td>660 MiB</td>
 </tr>
 <tr>
 <th scope="row">shakai_p9.pdf<br />1 入力ページ</th>
-<td>v0.9.7（orono-tiny 0.2.4）</td>
+<td>v0.9.7（orono-tiny 0.2.4）†</td>
 <td>1</td>
-<td>1.13 秒</td>
-<td>520 MiB</td>
+<td>1.16 秒</td>
+<td>515 MiB</td>
+</tr>
+<tr>
+<th scope="row">shakai_p9.pdf<br />1 入力ページ</th>
+<td>v0.9.8（orono-tiny 0.2.6）†</td>
+<td>1</td>
+<td>1.26 秒</td>
+<td>513 MiB</td>
+</tr>
+<tr>
+<th scope="row">shakai_p9.pdf<br />1 入力ページ</th>
+<td>v0.10.0（orono-tiny 0.2.6）†</td>
+<td>1</td>
+<td>1.23 秒</td>
+<td>518 MiB</td>
 </tr>
 <tr>
 <th scope="row">kokugo.pdf<br />9 入力ページ</th>
-<td>v0.9.5（pp-ocrv6 / medium）</td>
+<td>v0.9.5（pp-ocrv6 / medium）*</td>
 <td>16</td>
 <td>50.06 秒</td>
 <td>3811 MiB</td>
 </tr>
 <tr>
 <th scope="row">kokugo.pdf<br />9 入力ページ</th>
-<td>v0.9.6（orono-tiny 0.2.0）</td>
+<td>v0.9.6（orono-tiny 0.2.0）*</td>
 <td>16</td>
 <td>32.84 秒</td>
 <td>1354 MiB</td>
 </tr>
 <tr>
 <th scope="row">kokugo.pdf<br />9 入力ページ</th>
-<td>v0.9.7（orono-tiny 0.2.4）</td>
+<td>v0.9.7（orono-tiny 0.2.4）†</td>
 <td>16</td>
-<td>8.60 秒</td>
-<td>1139 MiB</td>
+<td>9.39 秒</td>
+<td>1028 MiB</td>
+</tr>
+<tr>
+<th scope="row">kokugo.pdf<br />9 入力ページ</th>
+<td>v0.9.8（orono-tiny 0.2.6）†</td>
+<td>16</td>
+<td>9.47 秒</td>
+<td>1065 MiB</td>
+</tr>
+<tr>
+<th scope="row">kokugo.pdf<br />9 入力ページ</th>
+<td>v0.10.0（orono-tiny 0.2.6）†</td>
+<td>16</td>
+<td>9.21 秒</td>
+<td>1066 MiB</td>
 </tr>
 </tbody>
 </table>
 </div>
+<p class="perf-note">* 2026-12-16 計測（<code>--repeat 3</code>）、† 2026-12-26 同一セッション再測定（<code>--repeat 5</code>）。</p>
 
 <h3 id="chart-kokugo-time">9 ページ（16 出力ページ）の OCR 時間</h3>
 <div class="perf-chart-grid">
@@ -162,13 +193,23 @@
 </div>
 <div class="perf-bar-row">
 <span class="perf-bar-label">v0.9.7 <small>orono-tiny 0.2.4</small></span>
-<div class="perf-bar-track"><div class="perf-bar-fill is-main" style="--w: 17%"></div></div>
-<span class="perf-bar-value">8.60 秒</span>
+<div class="perf-bar-track"><div class="perf-bar-fill is-prev" style="--w: 19%"></div></div>
+<span class="perf-bar-value">9.39 秒</span>
+</div>
+<div class="perf-bar-row">
+<span class="perf-bar-label">v0.9.8 <small>orono-tiny 0.2.6</small></span>
+<div class="perf-bar-track"><div class="perf-bar-fill is-prev" style="--w: 19%"></div></div>
+<span class="perf-bar-value">9.47 秒</span>
+</div>
+<div class="perf-bar-row">
+<span class="perf-bar-label">v0.10.0 <small>orono-tiny 0.2.6</small></span>
+<div class="perf-bar-track"><div class="perf-bar-fill is-main" style="--w: 18%"></div></div>
+<span class="perf-bar-value">9.21 秒</span>
 </div>
 </div>
 </div>
 
-<h3 id="chart-shakai-time">1 ページの OCR 時間（v0.9.5・v0.9.6 は 2 出力ページ、v0.9.7 は 1 出力ページ）</h3>
+<h3 id="chart-shakai-time">1 ページの OCR 時間（v0.9.5・v0.9.6 は 2 出力ページ、v0.9.7 以降は 1 出力ページ）</h3>
 <div class="perf-chart-grid">
 <div class="perf-chart" aria-hidden="true">
 <div class="perf-bar-row">
@@ -183,12 +224,22 @@
 </div>
 <div class="perf-bar-row">
 <span class="perf-bar-label">v0.9.7 <small>orono-tiny 0.2.4</small></span>
-<div class="perf-bar-track"><div class="perf-bar-fill is-main" style="--w: 21%"></div></div>
-<span class="perf-bar-value">1.13 秒</span>
+<div class="perf-bar-track"><div class="perf-bar-fill is-prev" style="--w: 22%"></div></div>
+<span class="perf-bar-value">1.16 秒</span>
+</div>
+<div class="perf-bar-row">
+<span class="perf-bar-label">v0.9.8 <small>orono-tiny 0.2.6</small></span>
+<div class="perf-bar-track"><div class="perf-bar-fill is-prev" style="--w: 23%"></div></div>
+<span class="perf-bar-value">1.26 秒</span>
+</div>
+<div class="perf-bar-row">
+<span class="perf-bar-label">v0.10.0 <small>orono-tiny 0.2.6</small></span>
+<div class="perf-bar-track"><div class="perf-bar-fill is-main" style="--w: 23%"></div></div>
+<span class="perf-bar-value">1.23 秒</span>
 </div>
 </div>
 </div>
-<p class="perf-note">バーの長さは各グラフ内の最長値に対する割合です。1 ページのグラフでは v0.9.6 が最も長く、エンジンの切り替えだけで常に速くなるわけではないことを示しています。v0.9.7 の shakai_p9.pdf は解答用紙の単ページ維持により 1 出力ページ（v0.9.5・v0.9.6 は 2 出力ページ）になっており、短縮には処理ページ数の差も含みます。</p>
+<p class="perf-note">バーの長さは各グラフ内の最長値に対する割合です。1 ページのグラフでは v0.9.6 が最も長く、エンジンの切り替えだけで常に速くなるわけではないことを示しています。v0.9.7 以降の shakai_p9.pdf は解答用紙の単ページ維持により 1 出力ページ（v0.9.5・v0.9.6 は 2 出力ページ）になっており、短縮には処理ページ数の差も含みます。</p>
 
 <h3 id="chart-kokugo-memory">9 ページ処理時のピーク RSS</h3>
 <div class="perf-chart-grid">
@@ -205,13 +256,23 @@
 </div>
 <div class="perf-bar-row">
 <span class="perf-bar-label">v0.9.7 <small>orono-tiny 0.2.4</small></span>
-<div class="perf-bar-track"><div class="perf-bar-fill is-main" style="--w: 30%"></div></div>
-<span class="perf-bar-value">1139 MiB</span>
+<div class="perf-bar-track"><div class="perf-bar-fill is-prev" style="--w: 27%"></div></div>
+<span class="perf-bar-value">1028 MiB</span>
+</div>
+<div class="perf-bar-row">
+<span class="perf-bar-label">v0.9.8 <small>orono-tiny 0.2.6</small></span>
+<div class="perf-bar-track"><div class="perf-bar-fill is-prev" style="--w: 28%"></div></div>
+<span class="perf-bar-value">1065 MiB</span>
+</div>
+<div class="perf-bar-row">
+<span class="perf-bar-label">v0.10.0 <small>orono-tiny 0.2.6</small></span>
+<div class="perf-bar-track"><div class="perf-bar-fill is-main" style="--w: 28%"></div></div>
+<span class="perf-bar-value">1066 MiB</span>
 </div>
 </div>
 </div>
 
-<p>データセットは個人情報や著作権を含み得るためリポジトリに含めていません。正解テキストを用意していないので CER（文字誤り率）は測っていません。行数や平均信頼度はエンジンごとに意味が異なるため、ここでは速度とメモリだけを比較しています。生データは <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 の計測記録</a>・<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 の計測記録</a>・<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/2026-12-16-v0.9.5-v0.9.6-main.md">v0.9.5・v0.9.6 の計測記録</a>（GitHub）にあります。</p>
+<p>データセットは個人情報や著作権を含み得るためリポジトリに含めていません。正解テキストを用意していないので CER（文字誤り率）は測っていません。行数や平均信頼度はエンジンごとに意味が異なるため、ここでは速度とメモリだけを比較しています。生データは <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.0.md">v0.10.0 の計測記録</a>・<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 の計測記録</a>・<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 の計測記録</a>・<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/2026-12-16-v0.9.5-v0.9.6-main.md">v0.9.5・v0.9.6 の計測記録</a>（GitHub）にあります。</p>
 </section>
 
 <section id="history" class="guide-section">
@@ -243,27 +304,51 @@
 <h3 class="perf-version-tag">v0.9.7</h3>
 <span class="perf-version-date">2026-12-16</span>
 </div>
-<p><strong>orono-tiny 0.2.4 と複数ページ並列 OCR、解答用紙判定の刷新。</strong>pdfukei 側では、複数ページをまとめて渡す <code>OcrBackend::recognize_images</code> 経路を追加し、orono-tiny のページ並列 API（<code>PagesOptions</code> の既定 concurrency 2）を使うようにしました。結果は入力順に並べ直し、進捗は完了順に通知します。上流の 0.2.1〜0.2.3 では、検出器の <code>ReduceMax</code> 書き換えと専用スレッドプール、DyReLU の行列積分割による大量のスライスコピー除去、ReLU の単項演算化、モデル読み込みの並列化と plan の事前構築、<code>ReduceMaxAxis2</code> などの最適化が入り、0.2.4 では aarch64 向け検出器 <code>ReduceMax</code> の NEON 化と内部のエラー処理・ページ並列判定の修正が入りました。固定形状 plan のキャッシュは既定で無効（容量 0）になり、メモリを大幅に下げる代わりに、同じ形が繰り返し現れるページや行数の多いページでは認識が相対的に遅くなるトレードオフがあります。実測では 9 ページ（16 出力ページ）が 8.60 秒（v0.9.5 比 5.82 倍、v0.9.6 比 3.82 倍）、ピーク RSS 1139 MiB になりました。1 ページの <code>shakai_p9.pdf</code> は 1.13 秒でしたが、解答用紙のグリッド判定を刷新したことで出力が 2 ページから 1 ページに変わっており、短縮には処理ページ数の減少も含みます。このリリースでは <code>hayro</code> 0.10 / <code>lopdf</code> 0.48 などの依存ライブラリ更新も行っています。</p>
+<p><strong>orono-tiny 0.2.4 と複数ページ並列 OCR、解答用紙判定の刷新。</strong>pdfukei 側では、複数ページをまとめて渡す <code>OcrBackend::recognize_images</code> 経路を追加し、orono-tiny のページ並列 API（<code>PagesOptions</code> の既定 concurrency 2）を使うようにしました。結果は入力順に並べ直し、進捗は完了順に通知します。上流の 0.2.1〜0.2.3 では、検出器の <code>ReduceMax</code> 書き換えと専用スレッドプール、DyReLU の行列積分割による大量のスライスコピー除去、ReLU の単項演算化、モデル読み込みの並列化と plan の事前構築、<code>ReduceMaxAxis2</code> などの最適化が入り、0.2.4 では aarch64 向け検出器 <code>ReduceMax</code> の NEON 化と内部のエラー処理・ページ並列判定の修正が入りました。固定形状 plan のキャッシュは既定で無効（容量 0）になり、メモリを大幅に下げる代わりに、同じ形が繰り返し現れるページや行数の多いページでは認識が相対的に遅くなるトレードオフがあります。初回（2026-12-16）の実測では 9 ページが 8.60 秒・1139 MiB、2026-12-26 の再測定（<code>--repeat 5</code>）では 9.39 秒・1028 MiB でした。1 ページの <code>shakai_p9.pdf</code> は解答用紙のグリッド判定を刷新したことで出力が 2 ページから 1 ページに変わっており、短縮には処理ページ数の減少も含みます。このリリースでは <code>hayro</code> 0.10 / <code>lopdf</code> 0.48 などの依存ライブラリ更新も行っています。</p>
 </li>
 <li class="perf-version">
 <div class="perf-version-head">
 <h3 class="perf-version-tag">v0.9.8</h3>
 <span class="perf-version-date">2026-12-17</span>
 </div>
-<p><strong>orono-tiny 0.2.6 と堅牢性の更新。</strong><code>orono-tiny</code> を 0.2.4 から 0.2.5・0.2.6 へ更新しました。RGB ページからの行 crop 直接サンプリング、推論ロジットのフルコピー廃止、letterbox リサイズの行ストリーミング化による速度・メモリ改善と、入力サイズ上限・panic から <code>OronoError</code> への変換・ダウンロード一時ファイルの安全化を取り込み、固定モデルのリビジョンと SHA-256 は 0.2.5 と同一です。あわせて <code>fax</code> 0.3.0 と推移的依存を更新しました。2026-12-17 の <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 計測記録</a>では、v0.9.7 と比べて shakai_p9.pdf の OCR が 1.155 → 1.401 秒、kokugo.pdf が 9.329 → 10.835 秒でした。分割のみの処理も 0.07〜0.12 秒程度で揺れており、短時間サンプルとホスト負荷のノイズを含むため、上流の改善傾向は同一条件での追加計測で確認する必要があります。<code>--ocr-sidecar</code> はこの版の段階では未追加で、OCR 以外の redaction・堅牢性修正が中心でした。</p>
+<p><strong>orono-tiny 0.2.6 と堅牢性の更新。</strong><code>orono-tiny</code> を 0.2.4 から 0.2.5・0.2.6 へ更新しました。RGB ページからの行 crop 直接サンプリング、推論ロジットのフルコピー廃止、letterbox リサイズの行ストリーミング化による速度・メモリ改善と、入力サイズ上限・panic から <code>OronoError</code> への変換・ダウンロード一時ファイルの安全化を取り込み、固定モデルのリビジョンと SHA-256 は 0.2.5 と同一です。あわせて <code>fax</code> 0.3.0 と推移的依存を更新しました。2026-12-17 の初回計測（<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 計測記録</a>、<code>--repeat 3</code>）では <code>kokugo.pdf</code> が 9.329 → 10.835 秒と遅く出ましたが、2026-12-26 の <code>--repeat 5</code> 同一セッション再測定（<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.0.md">v0.10.0 計測記録</a>）では <strong>9.392 → 9.466 秒（0.99x）</strong>とほぼ同等になり、初回の差はホスト負荷ノイズだったことが確認できました。<code>shakai_p9.pdf</code> は 1.158 → 1.255 秒（0.92x）、ピーク RSS は 513 MiB（kokugo.pdf は 1065 MiB）でした。</p>
 </li>
 <li class="perf-version">
 <div class="perf-version-head">
 <h3 class="perf-version-tag">v0.9.9</h3>
 <span class="perf-version-date">2026-12-20</span>
 </div>
-<p><strong>OCR 結果の構造化出力と計測の安定化。</strong>OCR の推論エンジンと既定モデル（<code>orono-tiny</code> 0.2.6）は v0.9.8 から変わっていません。代わりに、既存 OCR 結果から Markdown / HTML の補助テキストを出力する <code>--ocr-sidecar</code> と GUI の「OCR結果をMarkdown / HTMLでも保存」が加わりました。また、バッチ後の AI 提案プレビューで OCR を実行すると計測記録の件数が混ざる問題を修正し、直近のバッチ分だけを集計するようにしました。透明テキスト埋め込みの本番 <code>unwrap</code> も除去し、壊れた PDF で panic せずエラーを返します。OCR エンジン自体は v0.9.8 のままなので、この版の速度比較は未計測です。</p>
+<p><strong>OCR 結果の構造化出力、計測の安定化、そして GUI の投機実行。</strong>OCR の推論エンジンと既定モデル（<code>orono-tiny</code> 0.2.6）は v0.9.8 から変わっていません。既存 OCR 結果から Markdown / HTML の補助テキストを出力する <code>--ocr-sidecar</code> と GUI の「OCR結果をMarkdown / HTMLでも保存」に加え、GUI にバックグラウンド投機実行（協調キャンセル・途中合流・最大 2 ファイル / 推定 256 MiB LRU）が導入されました。取得済みモデルのローカル OCR もプレビュー確認中に先読みできるようになり、推論時間そのものだけでなく「分割を実行」押下後の体感待ち時間も大きく改善しています。また、バッチ後の AI 提案プレビューで OCR を実行すると計測記録の件数が混ざる問題を修正し、透明テキスト埋め込みの本番 <code>unwrap</code> も除去しました。</p>
+</li>
+<li class="perf-version">
+<div class="perf-version-head">
+<h3 class="perf-version-tag">v0.9.10</h3>
+<span class="perf-version-date">2026-12-21</span>
+</div>
+<p><strong>清書・redaction 判定の統一。</strong><code>--redact-hidden</code> と Layer 2 併用時に、非既定 <code>/UserUnit</code> ページで Step 2 redaction が省略されて非表示側画像が残る不具合を修正し、ページ単位の清書・redaction 判定を単一計画（<code>src/clean/plan.rs</code>）へ集約しました。OCR の推論エンジン・既定モデル（<code>orono-tiny</code> 0.2.6）は変更なしです。</p>
+</li>
+<li class="perf-version">
+<div class="perf-version-head">
+<h3 class="perf-version-tag">v0.10.0</h3>
+<span class="perf-version-date">2026-12-26</span>
+</div>
+<p><strong>超解像・比較スライダー追加と、既定 OCR 経路の退行ゼロ確認・投機実行の洗練。</strong>OCR 推論エンジンは <code>orono-tiny</code> 0.2.6 のまま、ピン留めモデルストアの共通化、ローカル可用性判定の解決規則との統一、GUI 投機実行の ON/OFF 切替・約 10 秒デバウンス・ローカルにモデルがある場合の超解像の投機対象化を行いました。推論の速さに加えて GUI の体感待ち時間までさらに洗練されています。2026-12-26 の <code>--repeat 5</code> 同一セッション計測では、<code>kokugo.pdf</code>（9 → 16 ページ）が <strong>9.205 秒・1066.4 MiB</strong>（v0.9.7 比 1.02x、v0.9.8 比 1.03x）、<code>shakai_p9.pdf</code>（1 → 1 ページ）が <strong>1.230 秒・518.4 MiB</strong>（v0.9.8 の 1.255 秒とほぼ同等）で、行数・平均信頼度も v0.9.8 と完全一致（kokugo: 288 行 / 0.980、shakai: 40 行 / 0.989）しました。なお新設の 2x 超解像（<code>--super-res</code>）はオプトインの Layer 2 処理であり、既定の <code>--ocr</code> 経路の速度・メモリには影響しません。</p>
 </li>
 </ol>
 </section>
 
+<section id="speculative" class="guide-section">
+<h2>4. GUI の投機実行で体感待ち時間を減らす</h2>
+<p>CLI の実測値（9 ページ・16 出力ページで 9.2 秒）は、コマンド起動から完了までの純粋な計算時間です。一方 GUI では、PDF をドロップしてから利用者が分割線・白紙削除・清書前後の比較を確認する時間が自然に生まれます。<strong>投機実行</strong>はその確認時間を使い、OCR を含む重いローカル処理を裏側で先に済ませておく仕組みです。推論そのものの高速化と重なることで、「分割を実行」を押した後の体感待ち時間をさらに短くできます。</p>
+<ul>
+<li><strong>設定停止から約 10 秒で自動先読み</strong>: 既定 ON です。操作が約 10 秒止まると、専用スレッドプール（論理コア数の半分、最低 1）で分割・清書・ローカルにモデルがある場合の 2x 超解像・モデル取得済みのローカル OCR をバックグラウンドで実行します。</li>
+<li><strong>キャッシュ即保存と途中合流</strong>: 確認後に「分割を実行」を押したとき、先読みが終わっていれば再計算せずそのまま書き出しへ進みます。まだ実行中であれば進行中のジョブへ合流するため、二重計算は発生しません。出力先フォルダ・上書き・AI プロバイダの変更ではキャッシュを破棄せず、After プレビューも先読みキャッシュを再利用します。</li>
+<li><strong>安全性とオフ切替</strong>: OpenAI 互換 API 通信や未取得 OCR／超解像モデルのダウンロードは一切投機実行せず、実行ボタンを押す前に出力先へファイルも作りません。設定変更・ページ上書き・削除時は即座に協調キャンセルし、キャッシュは最大 2 ファイル・推定 256 MiB の LRU で自動解放されます。「清書詳細設定」の「画像処理を投機的にバックグラウンドで実行する」からいつでも OFF にできます。</li>
+</ul>
+</section>
+
 <section id="tradeoffs" class="guide-section">
-<h2>4. 速さとメモリの引き換え</h2>
+<h2>5. 速さとメモリの引き換え</h2>
 <p>この期間の変更は、単純に「速くする」だけでなく、速度・メモリ・精度・オフライン性の間で選択をしてきた歴史でもあります。</p>
 <div class="spec-table-wrap" role="region" aria-labelledby="tradeoffs-caption" tabindex="0">
 <table class="spec-table">
@@ -301,6 +386,11 @@
 <td>1 ページあたりの検出時間が短くなる（上流の計測で検出 −25〜81%）</td>
 <td>ページの支配要因が認識に移ると効果は相対的に小さくなる</td>
 </tr>
+<tr>
+<th scope="row">GUI の投機実行（バックグラウンド先読み）</th>
+<td>プレビュー確認中に分割・清書・ローカル OCR を先読みし、「分割を実行」押下後の体感待ち時間を大幅に短縮（完了済みなら即保存、実行中なら途中合流）</td>
+<td>最大 2 ファイル・推定 256 MiB のキャッシュとバックグラウンド CPU（論理コア数の半分上限）を使用（詳細設定から OFF 可能）</td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -308,10 +398,10 @@
 </section>
 
 <section id="tracking" class="guide-section">
-<h2>5. これからの追跡方法</h2>
-<p>このページの数値は 2026-12-16 時点のスナップショットです。今後のリリースでは、前回リリースと今回リリースの release バイナリを同じ固定 PDF・同じマシンで測り、結果を <code>docs/release-metrics/</code> に Markdown と JSON で残す運用にしています。計測スクリプトは分割のみと OCR 有効の両方を測り、OCR のエンジン・モデル・行数・平均信頼度を記録します。正解テキストを用意したデータセットでは CER も記録し、速度だけでなく精度の退行も追えるようにします。</p>
+<h2>6. これからの追跡方法</h2>
+<p>このページの数値は 2026-12-26 時点のスナップショットです。今後のリリースでは、前回リリースと今回リリースの release バイナリを同じ固定 PDF・同じマシンで測り、結果を <code>docs/release-metrics/</code> に Markdown と JSON で残す運用にしています。計測スクリプトは分割のみと OCR 有効の両方を測り、OCR のエンジン・モデル・行数・平均信頼度を記録します。正解テキストを用意したデータセットでは CER も記録し、速度だけでなく精度の退行も追えるようにします。</p>
 <p>既定エンジンの切り替えが速さに与えた影響と、同じエンジン内の最適化の影響を分けて見たいときは、CLI の <code>--ocr-engine</code> と <code>--ocr-model</code> を固定して比較します。数値はホストの負荷や熱状態でも揺れるため、絶対値よりも、同じ手順で測った新旧の差分と出力の一致を重視します。</p>
-<p><a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/README.md">計測手順と記録の一覧（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/scripts/benchmark-ocr-release.py">計測スクリプト（GitHub）</a></p>
+<p><a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/README.md">計測手順と記録の一覧（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.0.md">v0.10.0 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/scripts/benchmark-ocr-release.py">計測スクリプト（GitHub）</a></p>
 </section>
 </article></div>
 <footer class="site-footer">

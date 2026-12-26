@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="color-scheme" content="light dark" />
-<meta name="description" content="How on-device OCR speed in pdfukei changed from v0.9.4 to today: measured data, technical causes, and the history of changes that can make OCR faster or slower." />
+<meta name="description" content="How on-device OCR speed in pdfukei changed from v0.9.4 to v0.10.0, plus how GUI speculative execution (background pre-computation) cuts perceived wait time after clicking Run." />
 <title>pdfukei | OCR performance history</title>
 <link rel="icon" type="image/png" href="../assets/icon.png" />
 <link rel="stylesheet" href="../styles.css" />
@@ -43,14 +43,16 @@
 </li>
 <li><a href="#history">3. Version history</a>
 </li>
-<li><a href="#tradeoffs">4. Speed and memory trade-offs</a>
+<li><a href="#speculative">4. Cutting perceived wait time with GUI speculative execution</a>
 </li>
-<li><a href="#tracking">5. How we track it</a>
+<li><a href="#tradeoffs">5. Speed and memory trade-offs</a>
+</li>
+<li><a href="#tracking">6. How we track it</a>
 </li>
 </ul></aside>
 <article class="guide-article">
 <h1>Why OCR speed changed</h1>
-<p class="guide-lead">Even with the same PDF, processing time can rise or fall when the engine, inference implementation, or page scheduling changes. Based on measurements on 2026-12-16, this page traces the changes since on-device OCR arrived in v0.9.4, including the technical causes and background.</p>
+<p class="guide-lead">Even with the same PDF, processing time can rise or fall when the engine, inference implementation, or page scheduling changes. Measurements on 2026-12-16 and 2026-12-26 show OCR on 9 pages (16 output pages) dropping from 50.1 s in v0.9.5 to 9.2 s in v0.10.0. In the GUI, speculative execution pre-computes splitting, cleanup, and local OCR in the background while you inspect the preview—cutting perceived wait time after clicking Run even further.</p>
 
 <div class="perf-metrics-grid" role="list" aria-label="Key measurement results">
 <div class="perf-metric" role="listitem">
@@ -62,15 +64,15 @@
 <p class="perf-metric-label">Median in v0.9.6 (orono-tiny 0.2.0) for the same 16 pages: 1.52× faster than v0.9.5</p>
 </div>
 <div class="perf-metric" role="listitem">
-<p class="perf-metric-value">8.6<span>s</span></p>
-<p class="perf-metric-label">v0.9.7 (orono-tiny 0.2.4) for the same 16 pages: 5.82× faster than v0.9.5, 3.82× faster than v0.9.6</p>
+<p class="perf-metric-value">9.2<span>s</span></p>
+<p class="perf-metric-label">v0.10.0 (orono-tiny 0.2.6) for the same 16 pages: 5.44× faster than v0.9.5, 3.57× faster than v0.9.6</p>
 </div>
 <div class="perf-metric" role="listitem">
 <p class="perf-metric-value">3811<span>MiB</span></p>
-<p class="perf-metric-label">Peak RSS in v0.9.5. v0.9.7 drops it to 1139 MiB, about one third of the memory</p>
+<p class="perf-metric-label">Peak RSS in v0.9.5. v0.10.0 drops it to 1066 MiB, about one 3.6th of the memory</p>
 </div>
 </div>
-<p class="perf-note">Environment: Apple M1 / macOS / release build. The dataset is two real scans kept outside the repository. v0.9.6 and v0.9.7 were measured back-to-back in the same session, while v0.9.5 comes from a separate session on the same day. Treat the numbers as a relative comparison measured on the same machine.</p>
+<p class="perf-note">Environment: Apple M1 / macOS / 16 GiB / release build. The dataset is two real scans kept outside the repository. v0.9.5 and v0.9.6 were measured on 2026-12-16 (<code>--repeat 3</code>), while v0.9.7, v0.9.8, and v0.10.0 were re-measured back-to-back in a single session on 2026-12-26 (<code>--repeat 5</code>). Treat the numbers as a relative comparison on the same machine.</p>
 
 <section id="overview" class="guide-section">
 <h2>1. Why speed changes</h2>
@@ -81,16 +83,16 @@
 <li><strong>Fixed cost versus per-page cost</strong>: process startup, model loading, warm-up, and inference plan construction happen once per document. A one-page document is dominated by that fixed cost, so a change that increases it, as in v0.9.6, looks slower. In longer documents, per-page work and parallelism take over.</li>
 <li><strong>Memory trade-offs</strong>: caching fixed-shape inference plans or processing multiple pages at once makes things faster, but tends to raise peak RSS. Higher resolution and detector settings for accuracy also trade speed for quality.</li>
 </ul>
-<p>Because of this, “which version is faster” can flip with document size. In the measurements below, v0.9.6 is faster than v0.9.5 on 9 pages but slower on 1 page.</p>
+<p>Because of this, “which version is faster” can flip with document size. In the measurements below, v0.9.6 is faster than v0.9.5 on 9 pages but slower on 1 page. Also note that the benchmarks on this page measure pure CLI compute time; in the GUI, speculative execution overlaps work with preview review so the perceived wait feels even shorter (<a href="#speculative">section 4</a>).</p>
 </section>
 
 <section id="measurements" class="guide-section">
 <h2>2. Measurements</h2>
-<p>On 2026-12-16 we measured v0.9.5, v0.9.6, and v0.9.7 on the same PDFs. v0.9.6 and v0.9.7 were measured back-to-back in the same session (<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 record</a>), while v0.9.5 is the value from an earlier same-day session with the same procedure (<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/2026-12-16-v0.9.5-v0.9.6-main.md">v0.9.5/v0.9.6 record</a>). Each configuration ran one warm-up followed by three measured runs; the table shows the median wall time with OCR enabled. Split-only processing took about 0.04–0.09 seconds in every configuration, so almost all of the difference comes from OCR.</p>
+<p>Alongside the 2026-12-16 measurements for v0.9.5 (<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/2026-12-16-v0.9.5-v0.9.6-main.md">v0.9.5/v0.9.6 record</a>) and v0.9.6 (<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 record</a>), we re-measured v0.9.7, v0.9.8, and v0.10.0 back-to-back in a single session on 2026-12-26 with <code>--repeat 5</code> on the same fixed PDFs (<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.0.md">v0.10.0 record</a>). Each configuration discarded one warm-up run and compared median wall time. Split-only processing took about 0.04–0.11 seconds across all configurations, so almost all of the difference comes from OCR.</p>
 
 <div class="spec-table-wrap" role="region" aria-labelledby="measurements-caption" tabindex="0">
 <table class="spec-table">
-<caption id="measurements-caption" class="sr-only">Measured OCR wall time and peak RSS on 2026-12-16</caption>
+<caption id="measurements-caption" class="sr-only">Measured OCR wall time and peak RSS on 2026-12-16 and 2026-12-26</caption>
 <thead>
 <tr>
 <th scope="col">Sample</th>
@@ -103,49 +105,78 @@
 <tbody>
 <tr>
 <th scope="row">shakai_p9.pdf<br />1 input page</th>
-<td>v0.9.5 (pp-ocrv6 / medium)</td>
+<td>v0.9.5 (pp-ocrv6 / medium)*</td>
 <td>2</td>
 <td>3.43 s</td>
 <td>1792 MiB</td>
 </tr>
 <tr>
 <th scope="row">shakai_p9.pdf<br />1 input page</th>
-<td>v0.9.6 (orono-tiny 0.2.0)</td>
+<td>v0.9.6 (orono-tiny 0.2.0)*</td>
 <td>2</td>
 <td>5.35 s</td>
 <td>660 MiB</td>
 </tr>
 <tr>
 <th scope="row">shakai_p9.pdf<br />1 input page</th>
-<td>v0.9.7 (orono-tiny 0.2.4)</td>
+<td>v0.9.7 (orono-tiny 0.2.4)†</td>
 <td>1</td>
-<td>1.13 s</td>
-<td>520 MiB</td>
+<td>1.16 s</td>
+<td>515 MiB</td>
+</tr>
+<tr>
+<th scope="row">shakai_p9.pdf<br />1 input page</th>
+<td>v0.9.8 (orono-tiny 0.2.6)†</td>
+<td>1</td>
+<td>1.26 s</td>
+<td>513 MiB</td>
+</tr>
+<tr>
+<th scope="row">shakai_p9.pdf<br />1 input page</th>
+<td>v0.10.0 (orono-tiny 0.2.6)†</td>
+<td>1</td>
+<td>1.23 s</td>
+<td>518 MiB</td>
 </tr>
 <tr>
 <th scope="row">kokugo.pdf<br />9 input pages</th>
-<td>v0.9.5 (pp-ocrv6 / medium)</td>
+<td>v0.9.5 (pp-ocrv6 / medium)*</td>
 <td>16</td>
 <td>50.06 s</td>
 <td>3811 MiB</td>
 </tr>
 <tr>
 <th scope="row">kokugo.pdf<br />9 input pages</th>
-<td>v0.9.6 (orono-tiny 0.2.0)</td>
+<td>v0.9.6 (orono-tiny 0.2.0)*</td>
 <td>16</td>
 <td>32.84 s</td>
 <td>1354 MiB</td>
 </tr>
 <tr>
 <th scope="row">kokugo.pdf<br />9 input pages</th>
-<td>v0.9.7 (orono-tiny 0.2.4)</td>
+<td>v0.9.7 (orono-tiny 0.2.4)†</td>
 <td>16</td>
-<td>8.60 s</td>
-<td>1139 MiB</td>
+<td>9.39 s</td>
+<td>1028 MiB</td>
+</tr>
+<tr>
+<th scope="row">kokugo.pdf<br />9 input pages</th>
+<td>v0.9.8 (orono-tiny 0.2.6)†</td>
+<td>16</td>
+<td>9.47 s</td>
+<td>1065 MiB</td>
+</tr>
+<tr>
+<th scope="row">kokugo.pdf<br />9 input pages</th>
+<td>v0.10.0 (orono-tiny 0.2.6)†</td>
+<td>16</td>
+<td>9.21 s</td>
+<td>1066 MiB</td>
 </tr>
 </tbody>
 </table>
 </div>
+<p class="perf-note">* Measured 2026-12-16 (<code>--repeat 3</code>); † re-measured 2026-12-26 in one session (<code>--repeat 5</code>).</p>
 
 <h3 id="chart-kokugo-time">OCR time for 9 pages (16 output pages)</h3>
 <div class="perf-chart-grid">
@@ -162,13 +193,23 @@
 </div>
 <div class="perf-bar-row">
 <span class="perf-bar-label">v0.9.7 <small>orono-tiny 0.2.4</small></span>
-<div class="perf-bar-track"><div class="perf-bar-fill is-main" style="--w: 17%"></div></div>
-<span class="perf-bar-value">8.60 s</span>
+<div class="perf-bar-track"><div class="perf-bar-fill is-prev" style="--w: 19%"></div></div>
+<span class="perf-bar-value">9.39 s</span>
+</div>
+<div class="perf-bar-row">
+<span class="perf-bar-label">v0.9.8 <small>orono-tiny 0.2.6</small></span>
+<div class="perf-bar-track"><div class="perf-bar-fill is-prev" style="--w: 19%"></div></div>
+<span class="perf-bar-value">9.47 s</span>
+</div>
+<div class="perf-bar-row">
+<span class="perf-bar-label">v0.10.0 <small>orono-tiny 0.2.6</small></span>
+<div class="perf-bar-track"><div class="perf-bar-fill is-main" style="--w: 18%"></div></div>
+<span class="perf-bar-value">9.21 s</span>
 </div>
 </div>
 </div>
 
-<h3 id="chart-shakai-time">OCR time for 1 page (2 output pages in v0.9.5/v0.9.6, 1 output page in v0.9.7)</h3>
+<h3 id="chart-shakai-time">OCR time for 1 page (2 output pages in v0.9.5/v0.9.6, 1 output page from v0.9.7 onward)</h3>
 <div class="perf-chart-grid">
 <div class="perf-chart" aria-hidden="true">
 <div class="perf-bar-row">
@@ -183,12 +224,22 @@
 </div>
 <div class="perf-bar-row">
 <span class="perf-bar-label">v0.9.7 <small>orono-tiny 0.2.4</small></span>
-<div class="perf-bar-track"><div class="perf-bar-fill is-main" style="--w: 21%"></div></div>
-<span class="perf-bar-value">1.13 s</span>
+<div class="perf-bar-track"><div class="perf-bar-fill is-prev" style="--w: 22%"></div></div>
+<span class="perf-bar-value">1.16 s</span>
+</div>
+<div class="perf-bar-row">
+<span class="perf-bar-label">v0.9.8 <small>orono-tiny 0.2.6</small></span>
+<div class="perf-bar-track"><div class="perf-bar-fill is-prev" style="--w: 23%"></div></div>
+<span class="perf-bar-value">1.26 s</span>
+</div>
+<div class="perf-bar-row">
+<span class="perf-bar-label">v0.10.0 <small>orono-tiny 0.2.6</small></span>
+<div class="perf-bar-track"><div class="perf-bar-fill is-main" style="--w: 23%"></div></div>
+<span class="perf-bar-value">1.23 s</span>
 </div>
 </div>
 </div>
-<p class="perf-note">Bar lengths are relative to the slowest value within each chart. In the one-page chart v0.9.6 is the longest bar, showing that switching engines does not automatically make every document faster. For v0.9.7, shakai_p9.pdf is kept as one output page by the answer-sheet handling (it was two output pages in v0.9.5 and v0.9.6), so its shorter time also includes processing one fewer page.</p>
+<p class="perf-note">Bar lengths are relative to the slowest value within each chart. In the one-page chart v0.9.6 is the longest bar, showing that switching engines does not automatically make every document faster. From v0.9.7 onward, shakai_p9.pdf is kept as one output page by the answer-sheet handling (it was two output pages in v0.9.5 and v0.9.6), so its shorter time also includes processing one fewer page.</p>
 
 <h3 id="chart-kokugo-memory">Peak RSS while processing 9 pages</h3>
 <div class="perf-chart-grid">
@@ -205,13 +256,23 @@
 </div>
 <div class="perf-bar-row">
 <span class="perf-bar-label">v0.9.7 <small>orono-tiny 0.2.4</small></span>
-<div class="perf-bar-track"><div class="perf-bar-fill is-main" style="--w: 30%"></div></div>
-<span class="perf-bar-value">1139 MiB</span>
+<div class="perf-bar-track"><div class="perf-bar-fill is-prev" style="--w: 27%"></div></div>
+<span class="perf-bar-value">1028 MiB</span>
+</div>
+<div class="perf-bar-row">
+<span class="perf-bar-label">v0.9.8 <small>orono-tiny 0.2.6</small></span>
+<div class="perf-bar-track"><div class="perf-bar-fill is-prev" style="--w: 28%"></div></div>
+<span class="perf-bar-value">1065 MiB</span>
+</div>
+<div class="perf-bar-row">
+<span class="perf-bar-label">v0.10.0 <small>orono-tiny 0.2.6</small></span>
+<div class="perf-bar-track"><div class="perf-bar-fill is-main" style="--w: 28%"></div></div>
+<span class="perf-bar-value">1066 MiB</span>
 </div>
 </div>
 </div>
 
-<p>The scans may contain personal or copyrighted material, so the dataset is not in the repository. There is no ground-truth transcription, so CER (character error rate) is not reported here. Line counts and mean confidence mean different things across engines, so this page compares speed and memory only. The raw data is in the <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 record</a>, the <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 record</a>, and the <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/2026-12-16-v0.9.5-v0.9.6-main.md">v0.9.5/v0.9.6 record</a> on GitHub.</p>
+<p>The scans may contain personal or copyrighted material, so the dataset is not in the repository. There is no ground-truth transcription, so CER (character error rate) is not reported here. Line counts and mean confidence mean different things across engines, so this page compares speed and memory only. The raw data is in the <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.0.md">v0.10.0 record</a>, the <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 record</a>, the <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 record</a>, and the <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/2026-12-16-v0.9.5-v0.9.6-main.md">v0.9.5/v0.9.6 record</a> on GitHub.</p>
 </section>
 
 <section id="history" class="guide-section">
@@ -222,48 +283,72 @@
 <h3 class="perf-version-tag">v0.9.4</h3>
 <span class="perf-version-date">2026-12-11</span>
 </div>
-<p><strong>On-device OCR arrives (PP-OCRv6).</strong>Processing used PP-OCRv6 for detection and recognition, rasterized split pages, and embedded a transparent text layer. Accuracy came first: the default changed to the <code>medium</code> model, with the model-config detector post-processing, <code>det_limit_side_len=1536</code>, and 250 DPI (up to 4096 px) enabled. Reading-order fixes, tiny furigana filtering, and Simplified-to-Shinjitai normalization arrived around the same time. High-resolution rendering and the large model set the baseline cost for everything that followed.</p>
+<p><strong>On-device OCR arrives (PP-OCRv6).</strong> Processing used PP-OCRv6 for detection and recognition, rasterized split pages, and embedded a transparent text layer. Accuracy came first: the default changed to the <code>medium</code> model, with the model-config detector post-processing, <code>det_limit_side_len=1536</code>, and 250 DPI (up to 4096 px) enabled. Reading-order fixes, tiny furigana filtering, and Simplified-to-Shinjitai normalization arrived around the same time. High-resolution rendering and the large model set the baseline cost for everything that followed.</p>
 </li>
 <li class="perf-version">
 <div class="perf-version-head">
 <h3 class="perf-version-tag">v0.9.5</h3>
 <span class="perf-version-date">2026-12-12</span>
 </div>
-<p><strong>Groundwork for engine selection.</strong>The <code>--ocr-engine</code> flag and an engine registry made future engines pluggable, but the default remained PP-OCRv6 <code>medium</code>. Measured with this version, the 9-page scan (16 output pages) took 50.06 seconds at 3811 MiB peak RSS, and the 1-page scan (2 output pages) took 3.43 seconds at 1792 MiB. It exploited multiple CPU cores on each page, but per-page inference and intermediate buffers occupied a large amount of memory.</p>
+<p><strong>Groundwork for engine selection.</strong> The <code>--ocr-engine</code> flag and an engine registry made future engines pluggable, but the default remained PP-OCRv6 <code>medium</code>. Measured with this version, the 9-page scan (16 output pages) took 50.06 seconds at 3811 MiB peak RSS, and the 1-page scan (2 output pages) took 3.43 seconds at 1792 MiB. It exploited multiple CPU cores on each page, but per-page inference and intermediate buffers occupied a large amount of memory.</p>
 </li>
 <li class="perf-version">
 <div class="perf-version-head">
 <h3 class="perf-version-tag">v0.9.6</h3>
 <span class="perf-version-date">2026-12-14</span>
 </div>
-<p><strong>Default engine switches to orono-tiny 0.2.0.</strong>A lightweight Japanese OCR aimed at mixed vertical and horizontal text became the default, with about 22 MB of models bundled into the app so the first run works fully offline. Inference runs on pure-Rust <code>tract</code>. On 9 pages it was 1.52× faster than v0.9.5 (32.84 seconds) and peak RSS fell to about 36% of v0.9.5 (1354 MiB). On 1 page it was slower than v0.9.5 at 5.35 seconds: model loading and warm-up dominate that sample, 0.2.0 processed pages sequentially, and the detector accounted for most of each page's time. Version 0.2.0 also cached up to 32 fixed-shape recognizer plans, each on the order of a dozen to a couple dozen MiB, which could push memory up. This release also added <code>--ocr-report</code>, making time and memory easier to measure.</p>
+<p><strong>Default engine switches to orono-tiny 0.2.0.</strong> A lightweight Japanese OCR aimed at mixed vertical and horizontal text became the default, with about 22 MB of models bundled into the app so the first run works fully offline. Inference runs on pure-Rust <code>tract</code>. On 9 pages it was 1.52× faster than v0.9.5 (32.84 seconds) and peak RSS fell to about 36% of v0.9.5 (1354 MiB). On 1 page it was slower than v0.9.5 at 5.35 seconds: model loading and warm-up dominate that sample, 0.2.0 processed pages sequentially, and the detector accounted for most of each page's time. Version 0.2.0 also cached up to 32 fixed-shape recognizer plans, each on the order of a dozen to a couple dozen MiB, which could push memory up. This release also added <code>--ocr-report</code>, making time and memory easier to measure.</p>
 </li>
 <li class="perf-version">
 <div class="perf-version-head">
 <h3 class="perf-version-tag">v0.9.7</h3>
 <span class="perf-version-date">2026-12-16</span>
 </div>
-<p><strong>orono-tiny 0.2.4, concurrent page OCR, and refreshed answer-sheet detection.</strong>pdfukei added an <code>OcrBackend::recognize_images</code> path that hands all pages to orono-tiny's concurrent page API (<code>PagesOptions</code>, default concurrency 2). Results are reassembled in input order and progress is reported in completion order. Upstream 0.2.1–0.2.3 brought a detector <code>ReduceMax</code> rewrite and private thread pool, DyReLU matmul splitting that removes many large slice copies, ReLU converted to a unary op, parallel model loading with eager symbolic plan construction, and <code>ReduceMaxAxis2</code>; 0.2.4 added aarch64 NEON detection <code>ReduceMax</code> plus internal error-handling and page-concurrency fixes. The default fixed-shape plan cache became disabled (capacity 0), greatly reducing memory but making recognition relatively slower on pages where shapes repeat or line counts are high. In our measurement the 9-page scan (16 output pages) took 8.60 seconds (5.82× faster than v0.9.5, 3.82× faster than v0.9.6) at 1139 MiB peak RSS. The 1-page shakai_p9.pdf scan took 1.13 seconds, but the refreshed answer-sheet grid detection changed its output from two pages to one page, so the shorter time also includes processing one fewer page. This release also updated dependencies including <code>hayro</code> 0.10 and <code>lopdf</code> 0.48.</p>
+<p><strong>orono-tiny 0.2.4, concurrent page OCR, and refreshed answer-sheet detection.</strong> pdfukei added an <code>OcrBackend::recognize_images</code> path that hands all pages to orono-tiny's concurrent page API (<code>PagesOptions</code>, default concurrency 2). Results are reassembled in input order and progress is reported in completion order. Upstream 0.2.1–0.2.3 brought a detector <code>ReduceMax</code> rewrite and private thread pool, DyReLU matmul splitting that removes many large slice copies, ReLU converted to a unary op, parallel model loading with eager symbolic plan construction, and <code>ReduceMaxAxis2</code>; 0.2.4 added aarch64 NEON detection <code>ReduceMax</code> plus internal error-handling and page-concurrency fixes. The default fixed-shape plan cache became disabled (capacity 0), greatly reducing memory but making recognition relatively slower on pages where shapes repeat or line counts are high. On 2026-12-16 the 9-page scan measured 8.60 seconds at 1139 MiB; in the 2026-12-26 re-measurement (<code>--repeat 5</code>) it measured 9.39 seconds at 1028 MiB. The 1-page shakai_p9.pdf scan switched from two output pages to one because of the refreshed answer-sheet grid detection, so the shorter time also includes processing one fewer page. This release also updated dependencies including <code>hayro</code> 0.10 and <code>lopdf</code> 0.48.</p>
 </li>
 <li class="perf-version">
 <div class="perf-version-head">
 <h3 class="perf-version-tag">v0.9.8</h3>
 <span class="perf-version-date">2026-12-17</span>
 </div>
-<p><strong>orono-tiny 0.2.6 and robustness updates.</strong> <code>orono-tiny</code> was updated from 0.2.4 to 0.2.5 and 0.2.6. It brought direct line-crop sampling from RGB pages, removal of full logit copies, streaming line crops through letterbox resizing for speed and memory savings, input size limits, panic-to-<code>OronoError</code> conversion, and safer temporary download files. The pinned model revision and SHA-256 remain the same as 0.2.5. <code>fax</code> was updated to 0.3.0 and transitive dependencies were refreshed. In the <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 measurement record</a> on 2026-12-17, OCR took 1.155 → 1.401 s for shakai_p9.pdf and 9.329 → 10.835 s for kokugo.pdf compared with v0.9.7. Split-only processing also varied from about 0.07 to 0.12 s, so these short samples include host-load noise; the upstream improvement trend needs confirmation with further same-condition measurements. <code>--ocr-sidecar</code> was not in this version yet; the focus was redaction and robustness fixes outside OCR.</p>
+<p><strong>orono-tiny 0.2.6 and robustness updates.</strong> <code>orono-tiny</code> was updated from 0.2.4 to 0.2.5 and 0.2.6. It brought direct line-crop sampling from RGB pages, removal of full logit copies, streaming line crops through letterbox resizing for speed and memory savings, input size limits, panic-to-<code>OronoError</code> conversion, and safer temporary download files. The pinned model revision and SHA-256 remain the same as 0.2.5. <code>fax</code> was updated to 0.3.0 and transitive dependencies were refreshed. In the initial 2026-12-17 run (<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 record</a>, <code>--repeat 3</code>), <code>kokugo.pdf</code> looked slower at 9.329 → 10.835 s; when re-measured on 2026-12-26 in the same session with <code>--repeat 5</code> (<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.0.md">v0.10.0 record</a>), it was <strong>9.392 → 9.466 s (0.99×)</strong>, confirming the earlier gap was host-load noise. <code>shakai_p9.pdf</code> measured 1.158 → 1.255 s (0.92×) with 513 MiB peak RSS (1065 MiB for kokugo.pdf).</p>
 </li>
 <li class="perf-version">
 <div class="perf-version-head">
 <h3 class="perf-version-tag">v0.9.9</h3>
 <span class="perf-version-date">2026-12-20</span>
 </div>
-<p><strong>Structured OCR output and more stable measurement.</strong> The OCR inference engine and default model (<code>orono-tiny</code> 0.2.6) are unchanged from v0.9.8. Instead, this release adds <code>--ocr-sidecar</code> to write supplementary Markdown / HTML text from existing OCR output, plus the GUI option 「OCR結果をMarkdown / HTMLでも保存」. It also fixes OCR measurement counts mixing together when AI proposal preview ran OCR after a batch, so only the latest batch is aggregated. A production <code>unwrap</code> was removed from transparent-text embedding so broken PDFs return an error instead of panicking. Because the OCR engine is the same as v0.9.8, no new speed comparison was measured for this release.</p>
+<p><strong>Structured OCR output, more stable measurement, and GUI speculative execution.</strong> The OCR inference engine and default model (<code>orono-tiny</code> 0.2.6) are unchanged from v0.9.8. Alongside <code>--ocr-sidecar</code> for supplementary Markdown / HTML text and the GUI option 「OCR結果をMarkdown / HTMLでも保存」, the GUI gained background speculative execution with cooperative cancellation, join-in-progress, and a 2-file / ~256 MiB LRU cache. Local OCR (when models are already available) can now run ahead while you review previews, shortening perceived wait time after clicking Run—not just raw inference speed. This release also fixed OCR measurement counts mixing together during post-batch AI proposal previews and removed a production <code>unwrap</code> from transparent-text embedding.</p>
+</li>
+<li class="perf-version">
+<div class="perf-version-head">
+<h3 class="perf-version-tag">v0.9.10</h3>
+<span class="perf-version-date">2026-12-21</span>
+</div>
+<p><strong>Unified cleanup and redaction planning.</strong> Fixed hidden-side image data remaining when <code>--redact-hidden</code> was combined with Layer 2 on pages with a non-default <code>/UserUnit</code>, and consolidated per-page cleanup and redaction decisions into a single plan (<code>src/clean/plan.rs</code>). The OCR inference engine and default model (<code>orono-tiny</code> 0.2.6) were unchanged.</p>
+</li>
+<li class="perf-version">
+<div class="perf-version-head">
+<h3 class="perf-version-tag">v0.10.0</h3>
+<span class="perf-version-date">2026-12-26</span>
+</div>
+<p><strong>Super-resolution, comparison slider, zero regression on the default OCR path, and refined speculative execution.</strong> The OCR engine stays on <code>orono-tiny</code> 0.2.6 while pinned model stores were consolidated, local availability checks were aligned with resolver rules, and GUI speculative execution gained an ON/OFF toggle, a ~10-second debounce, and speculative support for super-resolution when its model is locally available—refining perceived GUI wait time alongside raw inference speed. In the 2026-12-26 <code>--repeat 5</code> single-session benchmark, <code>kokugo.pdf</code> (9 → 16 pages) ran in <strong>9.205 s at 1066.4 MiB</strong> (1.02× vs v0.9.7, 1.03× vs v0.9.8) and <code>shakai_p9.pdf</code> (1 → 1 page) ran in <strong>1.230 s at 518.4 MiB</strong> (matching v0.9.8's 1.255 s), with identical line counts and mean confidence to v0.9.8 (kokugo: 288 lines / 0.980; shakai: 40 lines / 0.989). The new 2x super-resolution feature (<code>--super-res</code>) is an opt-in Layer 2 pass and does not affect the default <code>--ocr</code> path.</p>
 </li>
 </ol>
 </section>
 
+<section id="speculative" class="guide-section">
+<h2>4. Cutting perceived wait time with GUI speculative execution</h2>
+<p>The CLI benchmark (9.2 s for 9 input / 16 output pages) measures pure compute time from launch to finish. In the GUI, you naturally spend a few seconds checking split lines, blank drops, and before/after cleanup previews after dropping a PDF. <strong>Speculative execution</strong> uses that review time to pre-compute heavy local work—including OCR—in the background. Layered on top of faster inference, it shrinks the wait time you actually feel after clicking Run.</p>
+<ul>
+<li><strong>Starts ~10 seconds after interaction stops</strong>: Enabled by default. When settings are idle for about 10 seconds, a dedicated thread pool (half of logical CPU cores, minimum 1) runs splitting, cleanup, 2x super-resolution (when its model is already local), and local OCR (when its model is already downloaded) in the background.</li>
+<li><strong>Instant save or join-in-progress</strong>: When you click Run (「分割を実行」), a finished cache entry skips recomputation and goes straight to writing the output file. If work is still running, Run joins the in-progress job instead of computing twice. Changing the output folder, overwrite flag, or AI provider does not invalidate the cache, and After previews reuse it too.</li>
+<li><strong>Safe and toggleable</strong>: OpenAI-compatible API requests and missing OCR or super-resolution model downloads never run speculatively, and no file is written to the output folder before you click Run. Changing settings, page overrides, or removing a file cancels work cooperatively right away, and the cache is capped at 2 files / ~256 MiB LRU. You can turn it off anytime under Detailed cleanup settings (「画像処理を投機的にバックグラウンドで実行する」).</li>
+</ul>
+</section>
+
 <section id="tradeoffs" class="guide-section">
-<h2>4. Speed and memory trade-offs</h2>
+<h2>5. Speed and memory trade-offs</h2>
 <p>The history of these changes is not just about making things faster; it is a series of choices among speed, memory, accuracy, and offline operation.</p>
 <div class="spec-table-wrap" role="region" aria-labelledby="tradeoffs-caption" tabindex="0">
 <table class="spec-table">
@@ -301,6 +386,11 @@
 <td>Per-page detection gets shorter (upstream: detection −25–81%)</td>
 <td>When recognition becomes the bottleneck, overall gains get smaller</td>
 </tr>
+<tr>
+<th scope="row">GUI speculative execution (background pre-compute)</th>
+<td>Pre-computes split, cleanup, and local OCR during preview review to cut perceived wait after clicking Run (instant save when ready, join-in-progress when running)</td>
+<td>Uses up to 2 cached files / ~256 MiB LRU and background CPU capped at half of logical cores (can be turned off in settings)</td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -308,10 +398,10 @@
 </section>
 
 <section id="tracking" class="guide-section">
-<h2>5. How we track it</h2>
-<p>The numbers on this page are a snapshot as of 2026-12-16. For future releases, we measure the previous and new release binaries on the same fixed PDFs on the same machine and store the results as Markdown and JSON under <code>docs/release-metrics/</code>. The benchmark script measures both split-only and OCR-enabled runs and records the engine, model, line count, and mean confidence. When a dataset has ground-truth text, it also records CER so accuracy regressions can be tracked alongside speed.</p>
+<h2>6. How we track it</h2>
+<p>The numbers on this page are a snapshot as of 2026-12-26. For future releases, we measure the previous and new release binaries on the same fixed PDFs on the same machine and store the results as Markdown and JSON under <code>docs/release-metrics/</code>. The benchmark script measures both split-only and OCR-enabled runs and records the engine, model, line count, and mean confidence. When a dataset has ground-truth text, it also records CER so accuracy regressions can be tracked alongside speed.</p>
 <p>To separate the effect of changing the default engine from optimizations within one engine, pin <code>--ocr-engine</code> and <code>--ocr-model</code> in the comparison. Because numbers vary with host load and thermal state, we value the same-procedure old-versus-new difference and output parity over absolute values.</p>
-<p><a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/README.md">Procedure and records (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/scripts/benchmark-ocr-release.py">Benchmark script (GitHub)</a></p>
+<p><a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/README.md">Procedure and records (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.0.md">v0.10.0 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/scripts/benchmark-ocr-release.py">Benchmark script (GitHub)</a></p>
 </section>
 </article></div>
 <footer class="site-footer">
