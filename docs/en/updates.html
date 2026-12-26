@@ -4,8 +4,8 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="color-scheme" content="light dark" />
-<meta name="description" content="What's new in pdfukei v0.9.9: scan cleanup, top-bottom splitting, dewarping, preview navigation, OCR sidecars, and safety improvements since v0.9.7." />
-<title>pdfukei | What's new in v0.9.9 (changes since v0.9.7)</title>
+<meta name="description" content="What's new in pdfukei v0.10.0: 2x super-resolution with paper whitening, the GUI Before / Compare / After slider, speculative execution ON/OFF, explicit model provisioning with progress, and the v0.9.10 fix." />
+<title>pdfukei | What's new in v0.10.0 (changes since v0.9.9)</title>
 <link rel="icon" type="image/png" href="../assets/icon.png" />
 <link rel="stylesheet" href="../styles.css" />
 </head>
@@ -39,252 +39,133 @@
 <ul>
 <li><a href="#summary">1. Key points at a glance</a>
 </li>
-<li><a href="#scan-cleanup">2. Scan cleanup (Layer 1 / Layer 2)</a>
+<li><a href="#super-res">2. 2x super-resolution and paper whitening</a>
 </li>
-<li><a href="#dewarp">3. Dewarping</a>
+<li><a href="#super-res-gui">3. GUI super-resolution settings, model provisioning, and speculative execution</a>
 </li>
-<li><a href="#split-pages">4. Top-bottom splitting and page handling</a>
+<li><a href="#gui-compare">4. Before / Compare / After slider</a>
 </li>
-<li><a href="#gui-preview">5. GUI preview and speculative execution</a>
+<li><a href="#safety">5. Existing features and the v0.9.10 fix</a>
 </li>
-<li><a href="#ocr-ai">6. OCR sidecars and OCR/AI improvements</a>
+<li><a href="#cli-options">6. New CLI options</a>
 </li>
-<li><a href="#safety">7. Safety, robustness, and privacy</a>
-</li>
-<li><a href="#cli-options">8. New CLI options</a>
-</li>
-<li><a href="#compatibility">9. Compatibility and notes</a>
+<li><a href="#compatibility">7. Compatibility and notes</a>
 </li>
 </ul></aside>
 <article class="guide-article">
-<h1>What's new in v0.9.9: changes since v0.9.7</h1>
-<p class="guide-lead">This article covers everything changed between v0.9.7 on 2026-12-16, v0.9.8 on 2026-12-17, and v0.9.9 on 2026-12-20. The default lossless spread split is unchanged. Opt-in features were added for scan cleanup, top-bottom splitting, dewarping, preview navigation, and OCR sidecars, together with safety and robustness fixes.</p>
+<h1>What's new in v0.10.0: changes since v0.9.9</h1>
+<p class="guide-lead">This article covers everything changed between v0.9.9 on 2026-12-20, v0.9.10 on 2026-12-21, and v0.10.0 on 2026-12-26. The default lossless split is unchanged. Opt-in features were added for 2x super-resolution with paper whitening, a before/after comparison slider, explicit model provisioning with progress, and a speculative-execution ON/OFF switch.</p>
 
 <section id="summary" class="guide-section">
 <h2>1. Key points at a glance</h2>
-<p>The main themes since v0.9.7 are <strong>scan cleanup that makes split pages more readable</strong>, <strong>top-bottom splitting and spine-curvature correction</strong>, <strong>easier preview and editing in the GUI</strong>, and <strong>structured text output from existing OCR</strong>. v0.9.8 focused on an OCR engine and dependency update plus redaction, robustness, and privacy fixes. v0.9.9 centers on new cleanup, top-bottom split, dewarp, preview, and OCR sidecar features, along with cleaner integration and accuracy fixes for scan cleanup.</p>
+<p>The main themes of v0.10.0 are <strong>2x super-resolution that makes scanned text crisper</strong>, <strong>a comparison slider for inspecting before and after cleanup at the same position</strong>, <strong>explicit model provisioning with progress</strong>, and <strong>a speculative-execution ON/OFF switch</strong>. v0.9.10 fixed hidden-side data leaks when <code>--redact-hidden</code> was combined with Layer 2.</p>
 
 <div class="spec-table-wrap"><table class="spec-table"><thead><tr>
 <th>Area</th>
-<th>Added or improved since v0.9.7</th>
+<th>Added or improved since v0.9.9</th>
 </tr></thead><tbody>
-<tr><td>Scan cleanup Layer 1</td><td>Lossless border removal, deskew, and margin unification (<code>--clean</code> and friends), auto page orientation and manual rotation, adaptive gutter refinement, and a fix that keeps single-page keeps at their original size</td></tr>
-<tr><td>Scan cleanup Layer 2</td><td>Background whitening <code>--whiten</code>, ink darkening <code>--darken-ink</code>, classical text enhancement <code>--enhance-text</code>, automatic photo/figure protection with <code>--no-protect-figures</code>, monochrome CCITT G4, isolated-dust removal <code>--despeckle</code>, DPI control, and per-page mode overrides</td></tr>
-<tr><td>Top-bottom split</td><td>Safe automatic detection for horizontal spreads via <code>--split-axis</code>, manual controls <code>--split-tb-pages</code> / <code>--top-pages</code> / <code>--bottom-pages</code>, output order <code>--vertical-order</code>, and the GUI left/right vs. top/bottom toggle</td></tr>
-<tr><td>Dewarping</td><td>Automatic estimation <code>--dewarp</code> / <code>--dewarp-pages</code>, manual meshes <code>--dewarp-mesh</code> / <code>--dewarp-depth</code>, blue mesh editing in the GUI, and lossless fallback for flat pages</td></tr>
-<tr><td>GUI preview</td><td>Two-card After view, output page selection, zoom / actual size / presets / fit / hand pan / high-resolution replacement, mesh editing, and background pre-computation (speculative execution)</td></tr>
-<tr><td>OCR and AI</td><td>Structured Markdown / HTML sidecars via <code>--ocr-sidecar</code> with a GUI checkbox, <code>orono-tiny</code> 0.2.6, a fix for mixed OCR measurement reports, mandatory HTTPS, and model/panic fixes</td></tr>
-<tr><td>Hidden-side removal</td><td><code>--redact-hidden</code> removes the hidden side on one-sided outputs, plus <code>/Thumb</code> and <code>/Metadata</code>, and fails closed on unsupported layouts and formats</td></tr>
-<tr><td>Safety and robustness</td><td>PDF expansion and dimension limits, atomic temporary files, permission restrictions on comm logs, cancellation propagation, OCR/AI panic fixes, and Japanese GUI error messages</td></tr>
+<tr><td>2x super-resolution (Layer 2)</td><td><code>--super-res</code> / <code>--super-res-model-dir</code> applies 2x super-resolution and printer-friendly paper whitening with pure-Rust <code>doc-restoration = "=0.2.0"</code> (<code>MIT OR Apache-2.0</code>) and the official <code>text-first-2x-t128-v0.1.0</code> model (about 567 KB), keeping physical page dimensions</td></tr>
+<tr><td>GUI cleanup and model provisioning</td><td>The 「超解像で文字をくっきりさせる（2x・背景白化）」 toggle, a duration note, the 「超解像モデルを取得」 button, status text, and an inline progress bar. Automatic first-use acquisition during preview is kept and now reports progress; offline and failure cases show Japanese errors</td></tr>
+<tr><td>Comparison slider</td><td>The preview toolbar now has Before / Compare / After. Before and after views of the selected output page are overlaid on one stage and revealed with the drag or keyboard slider. Compare mode is read-only while zoom and high-resolution replacement keep working</td></tr>
+<tr><td>Speculative execution</td><td>Added 「画像処理を投機的にバックグラウンドで実行する」 (ON by default). About 10 seconds after a settings change with no interaction, local splitting and cleanup are pre-computed. Missing model downloads and external communication never run speculatively</td></tr>
+<tr><td>v0.9.10 fix</td><td>When <code>--redact-hidden</code> was combined with Layer 2, pages with a non-default <code>/UserUnit</code> skipped Layer 2 but also skipped Step 2 redaction, leaving hidden-side image data. Per-page cleanup and redaction decisions now share a single plan</td></tr>
+<tr><td>Quality and safety</td><td>Local model availability checks now match resolver rules, GUI-only settings are separated from the core clean-option schema, the speculative scheduler was extracted into a DOM-free module, and the dewarp trace implementation was split by stage</td></tr>
 </tbody></table></div>
 
-<p class="cta-note">When no new option is specified, output stays the same as before. The default lossless crop split, transparent-text OCR, and existing cleanup contracts are preserved.</p>
+<p class="cta-note">When no new option is specified, output stays the same as before. The default lossless crop split, transparent-text OCR, existing cleanup contracts, and existing CLI/JSON keys are preserved.</p>
 
-<pre class="cmd-block"><code># Example of new features since v0.9.7 (cleanup + OCR sidecar)
-pdfukei --clean --whiten --darken-ink --enhance-text --ocr --ocr-sidecar sidecars scan.pdf -o scan_clean.pdf</code></pre>
+<pre class="cmd-block"><code># Try 2x super-resolution with paper whitening from the CLI
+pdfukei --clean --super-res scan.pdf -o scan_super_res.pdf</code></pre>
 </section>
 
-<section id="scan-cleanup" class="guide-section">
-<h2>2. Scan cleanup (Layer 1 / Layer 2)</h2>
-<p>Scan cleanup is opt-in. It addresses dark scanner borders, skew, uneven margins, vignetting, spine shadows, gray paper, faint print, and light blur. Layer 1 avoids recompressing the original image stream; Layer 2 re-encodes the page image to improve tone and readability.</p>
-<figure class="guide-shot">
-  <img src="../assets/shot-cleanup.png" alt="Detailed scan cleanup settings beside a two-card After preview" loading="lazy" width="2360" height="1560" />
-  <figcaption>Detailed cleanup settings beside the After preview showing two page cards</figcaption>
-</figure>
-
-<h3>Layer 1: lossless cleanup without recompressing images</h3>
+<section id="super-res" class="guide-section">
+<h2>2. 2x super-resolution and paper whitening (Layer 2)</h2>
+<p>This opt-in Layer 2 pass upsamples scanned text and makes the paper background easier to read in print. Like the existing split, cleanup, and OCR pipeline, it runs only when enabled.</p>
 <ul>
-<li><code>--clean</code> is shorthand for <code>--deskew</code>, <code>--crop-border</code>, and <code>--unify-margins</code>. It uses Form XObjects, transformation matrices, and clip paths to correct skew, remove outer scanner borders, protect answer-sheet frames, and unify page margins without recompressing the original image stream.</li>
-<li><code>--margin-mode &lt;keep-size|trim|a4|b5&gt;</code> chooses the margin unification basis. With the default <code>keep-size</code>, pages kept as single pages (<code>KeepSingle</code>) such as answer sheets retain their original page size; only pages split from spreads are aligned to the median size (fixed in v0.9.8).</li>
-<li><code>--content-box &lt;P:X0,Y0,X1,Y1&gt;</code> sets a content rectangle per output page in normalized top-left coordinates (<code>0..1</code>), and <code>--no-clean-pages &lt;PAGES&gt;</code> skips cleanup for selected pages.</li>
-<li><code>--auto-rotate</code> straightens isolated 90°/270° sideways pages to the majority orientation and text direction. <code>--rotate-pages &lt;P:DEG,...&gt;</code> adds clockwise rotation to an existing <code>/Rotate</code>. <code>--adaptive-gutter</code> refines the split position to the minimum-variance gutter within the center ±5% band.</li>
-<li>Orientation and cleanup analysis supports cooperative cancellation. Pages with <code>/Annots</code> or a non-default <code>/UserUnit</code> are skipped safely, and the median calculation for <code>--unify-margins</code> excludes skipped pages containing <code>/Annots</code>, pages skipped via <code>--no-clean-pages</code>, and pages with a non-default <code>/UserUnit</code>. When Layer 1 wraps a page in a Form XObject, the page <code>/Group</code> is moved so transparency is applied exactly once.</li>
-</ul>
-
-<h3>Layer 2: whitening, ink darkening, and text enhancement</h3>
-<ul>
-<li><strong>Background whitening</strong> <code>--whiten</code> / <code>--whiten-strength &lt;0.0..=1.0&gt;</code> (default 0.5): estimates the illumination surface from a 1/8-scale image and pushes vignetting, spine shadows, and pale gray paper toward pure white while preserving the hue and tones of red text and midtones. It skips high-luminance chromatic areas, full-page photos, and large color maps to avoid blowing them out. On ordinary paper pages it skips repeated surface-fit iterations for speed.</li>
-<li><strong>Text darkening</strong> <code>--darken-ink</code> / <code>--ink-strength &lt;0.0..=1.0&gt;</code>: estimates a black point per page and lowers only the luminance of the illumination-normalized image to make faint text more readable. Hue is preserved, and already-dark pages are left alone. <code>--dry-run --format json</code> adds <code>ink_black_point</code> and <code>ink_applied</code> to <code>clean.pages[]</code>.</li>
-<li><strong>Classical text enhancement</strong> <code>--enhance-text</code> / <code>--enhance-strength &lt;0.0..=1.0&gt;</code> (default 0.5): for light defocus, faint print, and low contrast, applies an asymmetric multi-scale unsharp mask (3×3 and 7×7 combined local means, fixed dead zone 3.0, dark-side gain 1.4, light-side gain 1.0) to illumination-normalized luminance. The output is strictly clamped to the estimated paper background, so it creates no white halo beyond the paper. It preserves hue and shares the figure-protection map and chroma gate.</li>
-<li>When <code>--whiten</code>, <code>--darken-ink</code>, and <code>--enhance-text</code> are combined, they run in one Layer 2 RGB pass. The existing dark-side 3×3 USM is skipped to avoid double USM and over-darkening. v0.9.9 adds a wide power gamma with a soft decay tail, a chroma attenuation gate for small legends and color marks, and high-luminance chromatic protection to preserve warm paper, bright yellow, and faint bleed-through tones. It also raises JPEG quality from 85 to 92 and lowers the <code>auto</code> color threshold from 0.1% to 0.05% so small colored elements such as a thin red line on a map stay in color.</li>
-<li>The added processing is pure Rust O(W×H), using at most three full-resolution <code>f32</code> buffers at once. <code>--enhance-text --enhance-strength 0.0</code> alone skips Layer 2 and keeps the original image XObject SHA-256 unchanged; strength 0 alongside other Layer 2 features is an exact no-op.</li>
-</ul>
-
-<h3>Automatic photo and figure protection</h3>
-<p>Whenever whitening, text darkening, or text enhancement is active, a pure-Rust continuous protection map (<code>SignalFigureProtectionEstimator</code>) is enabled by default to preserve tones and colors in natural photos, halftone photos, pale-gray filled diagrams, and high-luminance color figures. <code>--no-protect-figures</code> or the GUI <strong>写真・図を保護する</strong> (Protect photos &amp; figures) checkbox turns it off. <code>--dry-run --format json</code> adds <code>figure_protected_ratio</code> to <code>clean.pages[]</code>. Because <code>mono</code> ends in 1-bit encoding and loses tonal gradation, <code>auto</code> / <code>gray</code> is recommended for pages with photos.</p>
-
-<h3>Monochrome binarization, despeckling, page overrides, and DPI</h3>
-<ul>
-<li><code>--clean-mode &lt;auto|gray|mono&gt;</code>: <code>auto</code> encodes colorless pages as grayscale JPEG and pages with color elements as RGB JPEG; <code>gray</code> encodes every page as grayscale JPEG. <code>mono</code> uses Sauvola local adaptive binarization and CCITT Group 4 (<code>/CCITTFaxDecode</code>, 1-bit).</li>
-<li><code>--despeckle</code>: removes only completely isolated black specks up to 3×3 px at 300 DPI. Punctuation, dakuten, and ruby are protected because nearby glyph strokes exist. Fixes also cover dark paper corners turning into solid black and a panic in the CCITT G4 encoder on zero width or height.</li>
-<li><code>--clean-dpi &lt;72..=600&gt;</code> (default 300): upper bound on Layer 2 rasterization DPI, with a 4200 px long-side cap. v0.9.8 fixed a bug that pinned rendering at 288 DPI so the requested DPI is honored.</li>
-<li><code>--clean-mode-pages &lt;P:MODE,...&gt;</code>: overrides <code>auto</code> / <code>gray</code> / <code>mono</code> / <code>off</code> per 1-based output page. An <code>off</code> page skips Layer 2 and remains protected as a Step 2 redaction target when <code>--redact-hidden</code> is combined.</li>
-<li>In the GUI, <strong>清書詳細設定</strong> (Detailed cleanup settings) exposes orientation, margins, color mode, despeckling, whitening strength, ink darkening, text enhancement, figure protection, DPI, and dewarp depth. When a feature is off, its strength slider is disabled. Changing details shows the <strong>変更あり</strong> (Modified) badge and updates the After preview and speculative execution.</li>
+<li><strong>CLI</strong>: enable with <code>--super-res</code> and optionally point at a model directory with <code>--super-res-model-dir &lt;DIR&gt;</code>. The physical page <code>MediaBox</code> size and dimensions in points are preserved. The input target DPI is planned from <code>--clean-dpi</code> divided by 2, a native DPI × 1.15 cap, and a 2100 px long-side cap. The 2x output stays within 4200 px on the long side.</li>
+<li><strong>Model</strong>: uses the independently published crate <code>doc-restoration = "=0.2.0"</code> (exact pin, default pure-Rust <code>tract</code> feature only, <code>MIT OR Apache-2.0</code>) and the official text-first 2x model <code>text-first-2x-t128-v0.1.0</code> (ONNX, about 567 KB). Paper whitening is on by default, and combining it with <code>--whiten</code> avoids double whitening.</li>
+<li><strong>Photo and figure protection</strong>: the default 「写真・図を保護する」 setting also applies when super-resolution is on, and <code>--no-protect-figures</code> turns it off. With super-resolution the protection region switches to the full page. Because <code>--clean-mode mono</code> ends in 1-bit encoding and loses tonal gradation, <code>auto</code> or <code>gray</code> is recommended for pages with photos.</li>
+<li><strong>Four-tier model resolution</strong>: (1) explicit <code>--super-res-model-dir</code> (directly or under <code>doc-restoration/</code>; invalid paths fail immediately without fallback), (2) the <code>PDFUKEI_SUPER_RES_MODEL_DIR</code> environment variable (equally strict), (3) the bundled <code>restoration-models/doc-restoration</code> beside the executable, and (4) the OS cache <code>restoration-models/doc-restoration</code> (downloads the official asset and verifies its SHA-256).</li>
+<li><strong>Offline and verification</strong>: set <code>PDFUKEI_SUPER_RES_OFFLINE=1</code> to disable automatic downloads. Explicit directories and the cache both reject empty files, SHA-256 or <code>SHA256SUMS</code> mismatches, and manifests that point outside the model directory. Validation runs before processing, including under <code>--dry-run</code>. <code>PDFUKEI_SUPER_RES_MODEL_BASE_URL</code> can point at a mirror.</li>
+<li><strong>Distribution</strong>: macOS <code>.app</code> bundles and Windows GUI packages include the model, so the GUI works offline from the first run. CLI archives and the crates.io tarball do not bundle the model. For CLI use, either let the first run fetch it into the OS cache, or provide a model with <code>--super-res-model-dir</code> or the environment variable.</li>
+<li><strong>Compatibility</strong>: existing <code>CleanSummaryDto</code> / <code>CleanPageDto</code> / <code>--dry-run --format json</code> keys are unchanged, and output bytes remain identical when the feature is not enabled.</li>
 </ul>
 </section>
 
-<section id="dewarp" class="guide-section">
-<h2>3. Dewarping</h2>
-<p>This feature flattens spine curvature and camera distortion using a pure-Rust cylindrical surface model.</p>
+<section id="super-res-gui" class="guide-section">
+<h2>3. GUI super-resolution settings, model provisioning, and speculative execution</h2>
+<h3>Super-resolution toggle and After preview</h3>
 <ul>
-<li><strong>Automatic estimation</strong> <code>--dewarp</code> / <code>--dewarp-pages &lt;P:auto|off&gt;</code>: from a 150 DPI analysis image (long-edge limit 2048 px), it tracks page top/bottom edges and vertical/horizontal Japanese text-line curves, then fits a robust surface. Flat pages, rigid skew, answer-sheet outer frames, and blank pages are kept losslessly as <code>DewarpStatus::FlatSkipped</code> without re-encoding.</li>
-<li><strong>Manual mesh</strong> <code>--dewarp-mesh &lt;P:SPEC&gt;</code> / <code>--dewarp-depth &lt;0.5..=5.0&gt;</code> (default 2.0): supply top and bottom control points per output page to define the cylindrical surface directly. A manual mesh takes priority over auto estimation, and <code>--dewarp-pages P:off</code> skips dewarping only for that page. Internally it uses natural cubic splines, a four-point projection homography, a 256-step arc-length LUT, and Catmull-Rom interpolation to warp only the targeted page in one pass.</li>
-<li><code>--dry-run --format json</code> adds <code>dewarp_status</code>, <code>dewarp_curvature</code>, and <code>dewarp_mesh</code> to <code>clean.pages[]</code> so estimation can be checked before running. It combines with <code>--clean</code> options, <code>--rotate-pages</code>, <code>--redact-hidden</code>, and <code>--ocr</code>.</li>
-<li>In the GUI, turning on <strong>湾曲を補正する（ノド湾曲・撮影歪み）</strong> (Correct curvature) overlays a blue grid mesh with draggable red control points (top/bottom curves and four corners). While dragging, only the grid redraws at 60 fps; on release, the After preview and speculative cache update once. Each output page can be set to Auto / Manual mesh / Off, split pages keep independent left/right meshes, <strong>湾曲メッシュをリセット</strong> restores the estimate, and the depth slider (0.5–5.0) controls strength.</li>
+<li>A new top-level 「超解像で文字をくっきりさせる（2x・背景白化）」 checkbox (default OFF) appears under 「スキャン清書」. A note directly below warns that 超解像処理は時間がかかります (super-resolution processing takes time).</li>
+<li>The After preview renders only the displayed target page on demand. Subsequent pages reuse the process-cached model without reloading. Batch runs report <code>stage: "model"</code> for the initial model acquisition and <code>stage: "processing"</code> per page, and failures return Japanese errors without leaving partial outputs.</li>
+<li>「写真・図を保護する」 stays linked when super-resolution is on. Changes to cleanup toggles, strength sliders, and the protection toggle flow to the After preview and speculative execution.</li>
+</ul>
+
+<h3>「超解像モデルを取得」 and progress display</h3>
+<ul>
+<li>A 「超解像モデルを取得」 button, status text (<code>role="status"</code> / <code>aria-live="polite"</code>), and an inline progress bar sit beside the toggle. Clicking the button runs the Tauri command <code>provision_super_res_model</code>, which resolves, verifies, and warms up the model.</li>
+<li>During acquisition, <code>pdfukei://super-res-model-progress</code> events show 「超解像モデルを取得中」 with the file name, byte count, and percentage. On completion the UI shows 「超解像モデルの準備が完了しました」; offline or failure cases show a Japanese error reason and log it.</li>
+<li>Automatic first-use model acquisition during preview is retained, and both the After preview and comparison preview paths emit the same progress events. Cache hits stay silent.</li>
+</ul>
+
+<h3>Speculative execution ON/OFF</h3>
+<ul>
+<li>「清書詳細設定」 now includes 「画像処理を投機的にバックグラウンドで実行する」 (ON by default). When enabled, about 10 seconds after a settings change with no interaction, local splitting and cleanup (super-resolution when its model is available locally, plus local OCR when its model is already available) are pre-computed and cached.</li>
+<li>When disabled, no speculative job is scheduled and any running job is cancelled. Changing settings, page overrides, or removing a file from the queue cancels the job immediately and reschedules after the ~10-second debounce.</li>
+<li>External communication (OpenAI-compatible APIs and downloads of missing OCR or super-resolution models) is never speculated, and no files are created in the output folder before you press 「分割を実行」 (Split).</li>
+<li>In saved GUI settings JSON, the legacy <code>options.clean.speculativeBackground</code> is migrated automatically to top-level <code>guiPreferences.speculativeBackground</code>. No manual setting change is needed.</li>
 </ul>
 </section>
 
-<section id="split-pages" class="guide-section">
-<h2>4. Top-bottom splitting and page handling</h2>
-<h3>Safe automatic detection of horizontal spreads (<code>--split-axis</code>)</h3>
-<p>Top-bound booklets and tall scans with two pages stacked vertically can now be split at the horizontal gutter. The page is transposed 90° and checked with the same gutter detection used for left-right splits (answer-sheet grid protection, center-spanning figure protection, adaptive gutter, and per-side blank detection).</p>
+<section id="gui-compare" class="guide-section">
+<h2>4. Before / Compare / After slider</h2>
 <ul>
-<li>With the default <code>--split-axis &lt;auto|lr|tb&gt;</code> = <code>auto</code>, landscape pages are split left-right. A portrait page is checked for a horizontal gutter only if it is large-format (short side ≥ 680 pt and long side ≥ 950 pt), a half-size page exists in the same file (±15%), or its height/width ratio is ≥ 1.85. Ordinary portrait single pages such as A4, B5, Letter, and US Legal are not split. With <code>--no-visual</code>, <code>auto</code> does not split portrait pages; <code>lr</code> checks left-right only, and <code>tb</code> checks every page not overridden in top-bottom mode.</li>
-<li>Results are treated as <code>split_tb</code>; a blank half is <code>top</code> / <code>bottom</code>. <code>--dry-run --format json</code> adds <code>splitAxis</code> (<code>lr</code> / <code>tb</code>), <code>splitFrac</code>, <code>topHalfBlank</code>, and <code>bottomHalfBlank</code> per page.</li>
-</ul>
-
-<h3>Manual controls and output order</h3>
-<ul>
-<li><code>--split-tb-pages &lt;PAGES&gt;</code> splits the listed pages into top and bottom; <code>--top-pages &lt;PAGES&gt;</code> / <code>--bottom-pages &lt;PAGES&gt;</code> keep only the top or bottom half. <code>--vertical-order &lt;ttb|btt&gt;</code> (default <code>ttb</code>) chooses top-to-bottom or bottom-to-top order. It supports <code>/Rotate</code> 0/90/180/270° and splits by changing only <code>CropBox</code>, without recompression.</li>
-<li>It combines with <code>--overlap</code>, <code>--adaptive-gutter</code> (horizontal gutter position), and <code>--redact-hidden</code> (removing the hidden-side image data for top-only or bottom-only output). Because <code>--top-pages</code> / <code>--bottom-pages</code> only rewrite <code>CropBox</code>, <code>--redact-hidden</code> is required to remove the hidden data from the file.</li>
-<li>In the GUI, the verdict bar now has a <strong>左右 | 上下</strong> (left-right | top-bottom) toggle that changes the six choices to top-bottom split / top only / bottom only. The preview shows a red horizontal dashed line, edge markers, a dropped-side mask, and labels such as <strong>出力 1・上</strong> / <strong>出力 2・下</strong> / <strong>削除・上</strong>, following the detected <code>splitFrac</code> (50% when unknown). The sidebar's advanced settings expose <strong>分割方向</strong> (Split direction) and <strong>上下分割の出力順</strong> (Vertical output order), and the "Split only" filter includes top-bottom splits.</li>
-<li>The existing <code>--prune-dropped-pages</code> (added in v0.9.7) physically removes pages dropped by <code>--drop-pages</code> / <code>--drop-blank</code> from the output PDF. It is separate from <code>--redact-hidden</code>, which removes hidden-side image data from one-sided outputs.</li>
-</ul>
-
-<h3>Hidden-side image data removal (<code>--redact-hidden</code>, default off)</h3>
-<ul>
-<li>In addition to <code>--left-pages</code> / <code>--right-pages</code> and blank-half auto-removal, it removes the hidden-side image data for <code>--top-pages</code> / <code>--bottom-pages</code>. In the GUI this is the option for removing the hidden side of left/right/top/bottom one-sided output.</li>
-<li>Supported encodings: Flate family (Gray/RGB/CMYK/Indexed/ICCBased, 1/2/4/8/16 bit), CCITT G4, and JPEG baseline (page-sized single image with SMask/Mask). JPEG is decoded and re-encoded, but most blocks are copied and only boundary blocks are re-encoded lossily, so image quality can change near those boundaries.</li>
-<li>Page <code>/Thumb</code> and <code>/Metadata</code> are also removed, and unreachable old metadata objects are cleaned up by reachability scanning. It handles partial drawing, off-page overflow, multiple images, tiles, CCITT stencils, mirrored/90° placement, and inline Flate images; shared XObjects are cloned per page.</li>
-<li>Unsupported formats (progressive JPEG, 4-component CMYK JPEG, JPEG 2000, JBIG2, CCITT G3), unsupported placement, unextractable inline images, existing text layers (including OCR transparent text), and annotations fail closed with a reason instead of silently succeeding. v0.9.8 fixed CCITT crop bugs and removal leaks, and added checks so extreme image dimensions, non-finite values, and arithmetic overflow do not cause panics or excessive memory allocation.</li>
-</ul>
-</section>
-
-<section id="gui-preview" class="guide-section">
-<h2>5. GUI preview and speculative execution</h2>
-<h3>Two-card After view and per-page editing</h3>
-<ul>
-<li>For left-right splits (LTR/RTL) and top-bottom splits (<code>ttb</code>/<code>btt</code>), the After preview now shows two page cards at once in the same spatial layout as Before (LTR: first on the left, second on the right; RTL: reversed; top-bottom: stacked). One-sided output and single-page keeps show only the remaining card; dropped pages fall back to Before.</li>
-<li>Clicking the card you want to edit moves the selection outline immediately without re-rendering. The selected card can be rotated 90° left/right (<code>--rotate-pages</code>), reshaped by dragging its four content-box edges (<code>content_box</code>, top-left normalized coordinates, minimum size 0.05; <code>--content-box</code>), excluded from lossless cleanup (<code>--no-clean-pages</code>), or given a whitening-mode override (default / auto / gray / mono / off; <code>--clean-mode-pages</code>). The <strong>出力ページ</strong> (Output page) selector stays synchronized with card selection and shows directional labels such as <strong>出力 4・左</strong> / <strong>出力 5・右</strong>.</li>
-<li>The After preview follows cleanup and OCR setting changes and protection toggles, and the same settings are applied when you press <strong>分割を実行</strong> (Split). Preview caches are separated per page, and speculative cache entries can be reused even when OCR is enabled.</li>
-</ul>
-
-<h3>Zoom, pan, and high-resolution preview</h3>
-<ul>
-<li>The preview uses the real PDF aspect ratio and initially fits the pane. The floating zoom bar at the upper right offers zoom out, actual size (1pt = 96/72 CSS px at 100%), zoom in (25–400% presets), fit, and the hand tool.</li>
-<li>Two-finger scrolling scrolls natively in both directions, and Shift + wheel scrolls horizontally. Turn on the hand tool or hold Space to drag the page around.</li>
-<li>At high magnification the preview is replaced with a higher-resolution render (960 / 1600 / 2400 px) after a debounce. Responses include the physical page dimensions (<code>pageWidthPt</code> / <code>pageHeightPt</code>) so layout and scroll position are preserved.</li>
-</ul>
-
-<h3>Background pre-computation (speculative execution)</h3>
-<ul>
-<li>About 300ms after PDF inspection, while settings remain unchanged, the app pre-computes local split and cleanup (and local OCR when its model is already available) in the background and caches the result. Pressing <strong>分割を実行</strong> reuses a ready cache entry for an immediate atomic save, or joins an in-progress job to avoid computing twice.</li>
-<li>Changing settings, page overrides, removing a file from the queue, or closing the window cancels and discards the job immediately, then reschedules after the debounce. External communication (OpenAI-compatible API, first-time OCR model downloads) is never speculated, and no files are created in the output folder before you press Run. The cache is LRU-limited to 2 files / about 256 MB.</li>
-<li>v0.9.8 fixed rapid A→B→A setting changes leaving a cancelled job that blocked the new job, a panic inside a speculative job that could hang the join, and documents over 64 pages always being evicted by a flat memory estimate. Memory estimation now uses actual stream sizes, and a shared result slot returns results to joined callers even when a single result cannot fit in the cache or after LRU eviction. Retry cache restoration and a zero-page panic guard were added as well.</li>
-</ul>
-
-<h3>Error messages and UI fixes</h3>
-<ul>
-<li>GUI PDF inspection no longer reads and parses the same file twice. Error messages that remained in English (I/O, PDF parsing, saving, OCR engine/model, duplicate inputs, etc.) are now in Japanese.</li>
-<li>A bug where OCR measurement counts mixed together when AI proposal preview ran OCR after a batch was fixed so only the latest batch is aggregated.</li>
-<li>Detailed cleanup parameters are collapsible and show a <strong>変更あり</strong> (Modified) badge when any value differs from the default. Strength sliders such as text darkening and text enhancement are disabled when their feature is off.</li>
-</ul>
-</section>
-
-<section id="ocr-ai" class="guide-section">
-<h2>6. OCR sidecars and OCR/AI improvements</h2>
-<h3>Structured Markdown / HTML sidecars (<code>--ocr-sidecar &lt;DIR&gt;</code> / GUI)</h3>
-<ul>
-<li>Using only existing offline OCR output (<code>lines</code> with text, confidence, <code>vertical</code>, <code>quad</code>, and <code>vertical_layout</code>), it writes deterministic pure-Rust supplementary text to <code>&lt;DIR&gt;/&lt;input-stem&gt;.md</code> and <code>.html</code>.</li>
-<li>It preserves headings, paragraphs/line breaks, and reading order; vertical text is marked in HTML with <code>data-writing-mode="vertical-rl"</code>. HTML uses <code>lang="ja"</code>, escapes all text, and contains no <code>&lt;script&gt;</code> or external references. Markdown neutralizes external URLs and absolute links.</li>
-<li>A conservative fallback omits lines below 0.85 confidence, table regions forming numeric cell grids of at least 3×3, and lines containing ASCII math, brackets, or backslashes (except pure numeric equations with confidence 0.95 or higher). Omission counts are shown in Markdown quotes or HTML <code>&lt;aside class="ocr-uncertain"&gt;</code>. Ruby, colors, and figures are never fabricated, and a note states that the original PDF is authoritative.</li>
-<li>CLI requires <code>--ocr</code>. <code>--dry-run</code> generates nothing; an invalid destination or existing sidecar is rejected before processing unless <code>--force</code> is given. PDF saving and sidecar publication are staged with rollback so a failure leaves no partial outputs. The input PDF, existing OCR JSON, embedded transparent text, and the output PDF from <code>--ocr</code> alone remain unchanged.</li>
-<li>The GUI adds <strong>OCR結果をMarkdown / HTMLでも保存（出力先フォルダ）</strong> (Also save OCR results as Markdown / HTML in the output folder), default off. It saves into the output folder (or beside the input PDF when no output folder is set) and logs the paths.</li>
-</ul>
-
-<h3>OCR engine and runtime updates</h3>
-<ul>
-<li>v0.9.8 updated <code>orono-tiny</code> from 0.2.4 to 0.2.5 and 0.2.6. 0.2.5 shared page RGB conversion, consolidated runtime capability definitions, and fixed tract plan cache capacity limits. 0.2.6 included direct line-crop sampling from RGB pages, removal of full logit copies, streaming line crops through letterbox resizing for speed and memory savings, input size limits, conversion of panics to <code>OronoError</code>, and safer temporary download files. The pinned model revision and SHA-256 are the same as 0.2.5.</li>
-<li><code>fax</code> was updated to 0.3.0, and transitive dependencies were updated (<code>brotli</code>, <code>ctor</code>, <code>inventory</code>, <code>jobserver</code>, <code>link-section</code>, <code>zune-jpeg</code>, and others). The default OCR engine remains <code>orono-tiny</code>; <code>pp-ocrv6</code> remains selectable via <code>--ocr-engine</code>.</li>
-<li>v0.9.9 removed a production <code>unwrap</code> from OCR transparent-text embedding so broken PDFs return an error instead of panicking. It also fixed a memory leak in an Apple Intelligence bridge error path.</li>
-</ul>
-
-<h3>AI metadata communication and model integrity</h3>
-<ul>
-<li>The OpenAI-compatible <code>--ai-base-url</code> now requires <code>https://</code>; <code>http://</code> is allowed only for local development (<code>localhost</code> / <code>127.0.0.1</code> / <code>[::1]</code>). URLs containing userinfo, query, or fragment are rejected, and credentials are kept out of comm logs and debug output. API keys live only in a memory-only field or an environment variable name and are never saved.</li>
-<li>v0.9.8 fixed a panic when an OpenAI-compatible HTTPS request ran without a rustls crypto provider, and a panic in AI metadata JSON extraction when closing and opening braces appeared in the opposite order.</li>
-<li>A model directory <code>SHA256SUMS</code> that points outside the directory is rejected, mismatch errors no longer include the actual file hash, and model downloads now have a size limit.</li>
-<li>OCR measurement reports now aggregate only the latest batch, contain no recognized text, file names, or paths, and are never sent automatically.</li>
+<li><strong>Three modes</strong>: the preview toolbar toggle now offers <code>Before</code>, <code>比較</code> (Compare), and <code>After</code> (default Before). Before editing and the After two-card view, card selection, and read-only overlays work as before.</li>
+<li><strong>Comparison stage</strong>: the selected output page's before view (Layer 2 whitening, ink darkening, text enhancement, despeckle, and output mode disabled; split, rotation, dewarp, and Layer 1 geometry shared) is overlaid with its after view on one stage. Before appears on the left and After on the right, with a center divider and round handle plus Before / After badges.</li>
+<li><strong>Slider controls</strong>: the initial position is 50%. Drag the full-stage native range input (0–100%) or use the keyboard (arrow keys, PageUp / PageDown, Home, End). Values are clamped to 0–100; <code>null</code>, empty strings, <code>NaN</code>, and <code>Infinity</code> fall back to 50. The handle shows a focus ring when focused.</li>
+<li><strong>Split pages</strong>: the Output page selector chooses which side is compared. Changing it refetches the pair while keeping the slider position.</li>
+<li><strong>Position persistence</strong>: the comparison position is kept across page, output-page, mode, and cleanup setting changes within the same file, and resets to 50% on selecting a new file or clearing. It is not saved to localStorage.</li>
+<li><strong>Read-only guard</strong>: compare mode hides split lines, drop masks, content-box handles, and dewarp handles, and disables the hand tool and Space temporary panning. Zoom buttons (fit, actual size, 25–400%), wheel scrolling, and high-resolution replacement remain available.</li>
+<li><strong>Automatic switch</strong>: changing cleanup options or strength sliders in the sidebar (or resetting cleanup) automatically switches to Compare. If already in Compare, the mode stays and the comparison pair updates.</li>
+<li><strong>Cache and request coordination</strong>: the comparison cache key includes path, input page, output page, cleanup signature, and resolution bucket. High-resolution upgrades debounce for 180 ms and update both Before and After images; stale responses are discarded when page, output page, mode, or options changed during a request. Comparison render failures are logged and fall back to the existing preview error state.</li>
+<li><strong>No CLI impact</strong>: comparison is GUI-only; there are no new CLI options and no changes to existing JSON contracts.</li>
 </ul>
 </section>
 
 <section id="safety" class="guide-section">
-<h2>7. Safety, robustness, and privacy</h2>
+<h2>5. Existing features and the v0.9.10 fix</h2>
 <ul>
-<li><strong>Resilience to broken PDFs</strong>: cleanup and preview PDF processing caps decompressed <code>/Contents</code> streams at 512 MiB to prevent memory exhaustion from compression bombs. Extreme <code>/MediaBox</code> values, zero-width pages, and non-finite page dimensions are validated before rendering or analysis, and long sides are capped (2048 px for detection, 2048 px for Layer 1 analysis, 4200 px for Layer 2). Broken PDFs return an error or limited output instead of causing OOM or panics.</li>
-<li><strong>Atomic file creation and permissions</strong>: PDF split temporary files, comm logs, and model download <code>.part</code> files are created safely with <code>create_new</code> and unique names; Unix comm logs are created with mode <code>0600</code>.</li>
-<li><strong>Cancellation and consistency</strong>: cooperative cancellation is propagated through input analysis (orientation correction and <code>analyze_document</code>) and the <code>--redact-hidden</code> page loop, returning <code>CleanCancelled</code> at page boundaries. The preview text-layer summary now uses the same condition as the splitter for skipping Step 2 redaction on pages physically replaced by Layer 2.</li>
-<li><strong>Fail closed</strong>: <code>--redact-hidden</code> errors on unsupported formats, placement, existing text layers, and annotations instead of silently treating them as success. Deterministic tests also confirm that an explicit <code>apple</code> provider never silently falls back to another provider, and that <code>auto</code> falls back to the built-in rules offline on unsupported systems.</li>
-<li><strong>External network boundary</strong>: traffic goes to the specified base URL only when the OpenAI-compatible provider is explicitly selected. OCR, cleanup, preview, and splitting run locally; external model downloads are limited to the opt-in acquisition path. Speculative execution never performs external communication or downloads a missing model.</li>
-<li><strong>Internal quality</strong>: output pages, CropBox, RTL order, and redaction targets are now planned by <code>splitter::plan_output_pages</code>, shared by the preview text-layer summary and the actual split. One-file processing was unified into a common pipeline, option fingerprints use exhaustive destructuring, OCR local-readiness detection moved into <code>EngineDescriptor</code>, and GUI rotation/page-override conversion was centralized.</li>
-<li><strong>Testing</strong>: real Apple Intelligence E2E tests moved to the opt-in <code>PDFUKEI_TEST_REAL_APPLE=1</code> and are excluded from normal <code>make test</code> / <code>make ci</code>. Provider resolution has an injection seam, and <code>make e2e-real-apple</code> runs the real-device check.</li>
+<li><strong>v0.9.10 fix</strong>: when <code>--redact-hidden</code> was combined with Layer 2 (for example <code>--whiten</code>), a page with a non-default <code>/UserUnit</code> skipped Layer 2 but also skipped Step 2 redaction, leaving hidden-side image data. Per-page cleanup and redaction decisions are now centralized in a single plan in <code>src/clean/plan.rs</code>, unifying skip reasons and replacement decisions across Layer 1, Layer 2, dewarp estimation, splitting, and previews.</li>
+<li><strong>Stricter model availability</strong>: local model availability checks now follow the same rules as resolution. Invalid explicit or environment directories never fall back to lower tiers, and empty files, SHA-256 mismatches, or invalid manifests are not treated as available. This prevents speculative execution and previews from assuming a model that is not actually usable.</li>
+<li><strong>GUI/core option boundary</strong>: the GUI-only speculative setting is separated from <code>CLEAN_OPTION_FIELDS</code> and <code>state.options.clean</code> so it is never sent in backend cleanup DTOs. Rust DTOs reject unknown fields, and tests lock the JS/Rust cleanup field sets together.</li>
+<li><strong>Internal organization</strong>: the speculative 10-second debounce, cancel, and enable/disable state machine moved to <code>gui/dist/speculative_scheduler.js</code> with behavioral tests, and the automatic dewarp estimator <code>src/clean/dewarp/trace.rs</code> was split into stage modules. Public APIs, thresholds, output meshes, and CLI/JSON contracts are unchanged.</li>
+<li><strong>Existing features continue</strong>: scan cleanup (Layer 1 / Layer 2), top-bottom splitting, dewarping with GUI mesh editing, preview zoom/pan, OCR sidecars, AI metadata assistance, and <code>--redact-hidden</code> from v0.9.7–v0.9.9 all remain available. See the <a href="guide.html">User Guide</a> and <a href="cli.html#options">CLI option reference</a> for details.</li>
 </ul>
 </section>
 
 <section id="cli-options" class="guide-section">
-<h2>8. New CLI options</h2>
-<p>The main CLI options added since v0.9.7 are listed below (excluding options that already existed in v0.9.7). See the <a href="cli.html#options">CLI option reference</a> for exact types, defaults, and interactions.</p>
+<h2>6. New CLI options</h2>
+<p>These CLI options were added since v0.9.9. The comparison slider and model provisioning button are GUI-only and add no CLI options. See the <a href="cli.html#options">CLI option reference</a> for exact types, defaults, and interactions of existing options.</p>
 <div class="spec-table-wrap"><table class="spec-table"><thead><tr>
 <th>Area</th>
 <th>Option</th>
 <th>Summary</th>
 </tr></thead><tbody>
-<tr><td rowspan="7">Layer 1 cleanup</td><td><code>--clean</code></td><td>Shorthand for <code>--deskew</code> + <code>--crop-border</code> + <code>--unify-margins</code></td></tr>
-<tr><td><code>--deskew</code></td><td>Detects skew from a 150 DPI analysis and corrects it losslessly via a Form XObject CTM</td></tr>
-<tr><td><code>--crop-border</code></td><td>Losslessly clips outer dark scanner borders and gutter streaks while protecting answer-sheet grids</td></tr>
-<tr><td><code>--unify-margins</code></td><td>Unifies margins and centers content at 1:1 physical size</td></tr>
-<tr><td><code>--margin-mode &lt;MODE&gt;</code></td><td><code>keep-size</code> / <code>trim</code> / <code>a4</code> / <code>b5</code></td></tr>
-<tr><td><code>--content-box &lt;P:X0,Y0,X1,Y1&gt;</code></td><td>Sets a content rectangle for an output page in normalized coordinates</td></tr>
-<tr><td><code>--no-clean-pages &lt;PAGES&gt;</code></td><td>Skips cleanup for the listed output pages</td></tr>
-<tr><td rowspan="3">Orientation and gutter</td><td><code>--auto-rotate</code></td><td>Aligns sideways 90°/270° pages with the majority orientation and text direction</td></tr>
-<tr><td><code>--rotate-pages &lt;P:DEG,...&gt;</code></td><td>Adds clockwise rotation to an existing <code>/Rotate</code></td></tr>
-<tr><td><code>--adaptive-gutter</code></td><td>Refines the split position to the lowest-variance gutter within center ±5%</td></tr>
-<tr><td rowspan="11">Layer 2 cleanup</td><td><code>--whiten</code></td><td>Background whitening (vignetting, spine shadows, and gray paper toward pure white)</td></tr>
-<tr><td><code>--whiten-strength &lt;FLOAT&gt;</code></td><td>Whitening strength (0.0..=1.0, default 0.5)</td></tr>
-<tr><td><code>--darken-ink</code></td><td>Ink density correction by estimating a black point per page</td></tr>
-<tr><td><code>--ink-strength &lt;FLOAT&gt;</code></td><td>Ink darkening strength (0.0..=1.0, default 0.5)</td></tr>
-<tr><td><code>--enhance-text</code></td><td>Classical text enhancement for light blur and faint print</td></tr>
-<tr><td><code>--enhance-strength &lt;FLOAT&gt;</code></td><td>Enhancement strength (0.0..=1.0, default 0.5)</td></tr>
-<tr><td><code>--no-protect-figures</code></td><td>Disables automatic photo/figure protection</td></tr>
-<tr><td><code>--clean-mode &lt;MODE&gt;</code></td><td><code>auto</code> / <code>gray</code> / <code>mono</code> (Sauvola + CCITT G4)</td></tr>
-<tr><td><code>--clean-dpi &lt;DPI&gt;</code></td><td>Layer 2 rasterization DPI (72..=600, default 300)</td></tr>
-<tr><td><code>--despeckle</code></td><td>Removes isolated black specks up to 3×3 px at 300 DPI</td></tr>
-<tr><td><code>--clean-mode-pages &lt;P:MODE,...&gt;</code></td><td>Per-output-page <code>auto</code> / <code>gray</code> / <code>mono</code> / <code>off</code> override</td></tr>
-<tr><td rowspan="4">Dewarping</td><td><code>--dewarp</code></td><td>Automatically estimates and corrects spine curvature and camera distortion from 150 DPI analysis</td></tr>
-<tr><td><code>--dewarp-pages &lt;P:MODE,...&gt;</code></td><td>Per-output-page <code>auto</code> / <code>off</code> override</td></tr>
-<tr><td><code>--dewarp-mesh &lt;P:SPEC&gt;</code></td><td>Manual cylindrical surface mesh per output page</td></tr>
-<tr><td><code>--dewarp-depth &lt;FLOAT&gt;</code></td><td>Curvature depth factor (0.5..=5.0, default 2.0)</td></tr>
-<tr><td rowspan="5">Splitting and hidden removal</td><td><code>--split-axis &lt;AXIS&gt;</code></td><td>Split axis: <code>auto</code> / <code>lr</code> / <code>tb</code></td></tr>
-<tr><td><code>--split-tb-pages &lt;PAGES&gt;</code></td><td>Splits the listed pages top and bottom</td></tr>
-<tr><td><code>--top-pages &lt;PAGES&gt;</code></td><td>Keeps only the top half (combine <code>--redact-hidden</code> to remove hidden data)</td></tr>
-<tr><td><code>--bottom-pages &lt;PAGES&gt;</code></td><td>Keeps only the bottom half (combine <code>--redact-hidden</code> to remove hidden data)</td></tr>
-<tr><td><code>--vertical-order &lt;ORDER&gt;</code></td><td>Top-bottom output order: <code>ttb</code> / <code>btt</code></td></tr>
-<tr><td rowspan="2">Hidden removal and OCR</td><td><code>--redact-hidden</code></td><td>Removes hidden-side image data from one-sided outputs (fail closed)</td></tr>
-<tr><td><code>--ocr-sidecar &lt;DIR&gt;</code></td><td>Requires <code>--ocr</code>; writes structured Markdown / HTML sidecars</td></tr>
+<tr><td rowspan="2">2x super-resolution (Layer 2)</td><td><code>--super-res</code></td><td>Applies 2x super-resolution and printer-friendly paper whitening while preserving physical page dimensions (default OFF; <code>doc-restoration = "=0.2.0"</code> with the official <code>text-first-2x-t128-v0.1.0</code> model)</td></tr>
+<tr><td><code>--super-res-model-dir &lt;DIR&gt;</code></td><td>Explicit directory containing <code>doc-restoration-2x-textfirst-t128-v0.1.0.onnx</code> (directly or under <code>doc-restoration/</code>; invalid paths fail immediately without fallback)</td></tr>
 </tbody></table></div>
-<p><code>--prune-dropped-pages</code> existed in v0.9.7 and physically removes pages dropped from the PDF. v0.9.8–v0.9.9 strengthened related safety, rollback, and cancellation handling.</p>
+<p><code>PDFUKEI_SUPER_RES_MODEL_DIR</code> (model directory), <code>PDFUKEI_SUPER_RES_OFFLINE</code> (disable automatic downloads), and <code>PDFUKEI_SUPER_RES_MODEL_BASE_URL</code> (download mirror) are also available. Options from v0.9.9 and earlier are unchanged.</p>
 </section>
 
 <section id="compatibility" class="guide-section">
-<h2>9. Compatibility and notes</h2>
+<h2>7. Compatibility and notes</h2>
 <ul>
-<li><strong>Default behavior is unchanged</strong>: when new options are omitted, splitting, transparent-text OCR, and existing cleanup contracts stay the same. <code>--enhance-text --enhance-strength 0.0</code> alone skips Layer 2 and keeps the original image XObject losslessly; strength 0 alongside other Layer 2 features is an exact no-op.</li>
-<li><strong><code>--redact-hidden</code> caveats</strong>: it re-encodes and can change image quality, and unsupported formats, placement, existing text layers, or annotations produce an error. Always inspect the output PDF if using it for confidentiality. It is off by default.</li>
-<li><strong><code>mono</code> and photos</strong>: <code>mono</code> ends in 1-bit encoding and loses tonal gradation, so <code>auto</code> / <code>gray</code> is recommended for pages with photos. Photo/figure protection is enabled by default for whitening, text darkening, and text enhancement.</li>
-<li><strong>Scope of text enhancement</strong>: <code>--enhance-text</code> is a deterministic classical method for light blur, faint print, and low contrast. It is not a learned restoration model for strong blur or low resolution, and it never fabricates glyphs.</li>
-<li><strong>Sidecars are supplementary text</strong>: low-confidence lines, tables, and math are omitted; ruby, colors, and figures are not included. The original PDF is authoritative—always check it for important content.</li>
-<li><strong>OCR and AI are beta</strong>: review recognition results and proposals. External AI communication happens only when the OpenAI-compatible provider is explicitly selected, and API keys are never saved.</li>
-<li><strong>Not included in this release</strong>: the GUI Before / Compare / After slider comparison (planned for v0.10.0 or later) and integration of the independent document-restoration library <code>doc-restoration</code> (also planned for v0.10.0 or later) are not part of v0.9.9.</li>
+<li><strong>Default behavior is unchanged</strong>: when no new option is specified, splitting, transparent-text OCR, existing cleanup contracts, and output PDF bytes stay the same. The comparison slider is GUI-only and existing CLI arguments and JSON contracts are unchanged.</li>
+<li><strong>Super-resolution time and models</strong>: super-resolution takes time depending on page count, resolution, and device performance. GUI packages bundle the ~567 KB model, but CLI archives and the crates.io tarball do not. For first-time CLI use, allow the automatic OS-cache download or provide a model with <code>--super-res-model-dir</code> / <code>PDFUKEI_SUPER_RES_MODEL_DIR</code>. For offline use, place the model ahead of time and set <code>PDFUKEI_SUPER_RES_OFFLINE=1</code>.</li>
+<li><strong>Check super-resolution output</strong>: 2x super-resolution and paper whitening are inference-based processing. Inspect the output PDF and adjust <code>--no-protect-figures</code> or <code>--clean-mode</code> as needed. Because <code>--clean-mode mono</code> loses tonal gradation, <code>auto</code> / <code>gray</code> is recommended for pages with photos.</li>
+<li><strong>Compare mode limits</strong>: compare mode is read-only, so split lines, drop masks, content-box handles, dewarp handles, and hand-tool panning are unavailable there. Edit in Before and select cards in After. The comparison position is kept for the session only and resets to 50% on a new file or clearing.</li>
+<li><strong>GUI settings migration</strong>: legacy <code>options.clean.speculativeBackground</code> in saved settings JSON is migrated automatically to <code>guiPreferences.speculativeBackground</code>. Other existing settings JSON keeps backward compatibility through default fill-in.</li>
+<li><strong>OCR and AI are beta</strong>: always review recognition results and proposals. External AI communication happens only when an OpenAI-compatible provider is explicitly selected, and API keys are never saved.</li>
 <li><strong>How to get it</strong>: install from <a href="https://github.com/armaniacs/pdfukei/releases/latest">GitHub Releases</a>, Homebrew, Scoop, or <code>cargo install pdfukei</code>. See the <a href="guide.html">User Guide</a> and the <a href="cli.html">CLI page</a> for usage.</li>
 </ul>
 </section>

@@ -5,7 +5,7 @@
 - 概要とダウンロード: https://armaniacs.github.io/pdfukei/
 - アプリの利用ガイド: https://armaniacs.github.io/pdfukei/guide.html
 - CLI の説明: https://armaniacs.github.io/pdfukei/cli.html
-- v0.9.7 からの変更点: https://armaniacs.github.io/pdfukei/updates.html
+- 更新情報（v0.10.0）: https://armaniacs.github.io/pdfukei/updates.html
 
 名前は日本神話の「誓約（うけい）」に由来します。1つのページを受け取り、見開きか単ページかを見極めて分割し、新たな単ページ群を生み出します。
 

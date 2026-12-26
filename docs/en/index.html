@@ -40,7 +40,7 @@
 <div class="hero-actions">
 <a href="https://github.com/armaniacs/pdfukei/releases/latest" class="btn-primary">Download the latest release</a>
 <a href="guide.html" class="btn-secondary">Read the user guide</a>
-<a href="updates.html" class="btn-secondary">What's new in v0.9.9</a>
+<a href="updates.html" class="btn-secondary">What's new in v0.10.0</a>
 </div>
 <div class="stage-showcase"><div class="mac-frame">
 <img src="../assets/shot-spread.png" alt="A scanned two-page spread with the split line and output order" width="2360" height="1560" />
@@ -82,35 +82,35 @@
 </div>
 </div></section>
 <section id="whats-new" class="band"><div class="band-inner">
-<h2>New in v0.9.9: make scans easier to read</h2>
-<p class="band-intro">Since v0.9.7, pdfukei has added scan cleanup after splitting, top-bottom splitting, curvature correction, better preview navigation and editing, and structured OCR sidecars. Every feature is opt-in, and the default lossless split is unchanged.</p>
+<h2>New in v0.10.0: 2x super-resolution and the comparison slider</h2>
+<p class="band-intro">Since v0.9.9, pdfukei has added 2x super-resolution with paper whitening, a comparison slider that overlays before and after cleanup, a speculative-execution ON/OFF switch, and explicit model provisioning with progress. Every feature is opt-in, and the default lossless split plus existing cleanup and OCR contracts are unchanged.</p>
 <div class="principles-grid">
 <div class="principle">
-<h3>Scan cleanup</h3>
-<p>Layer 1 corrects borders, skew, and margins without recompressing images. Layer 2 whitens the background, darkens faint ink, and applies classical text enhancement. Photos and figures are protected automatically, with monochrome CCITT G4 and isolated-dust removal also available.</p>
+<h3>2x super-resolution and paper whitening</h3>
+<p><code>--super-res</code> applies pure-Rust <code>doc-restoration</code> 2x super-resolution and printer-friendly paper whitening while preserving physical page dimensions. Photo/figure protection and avoidance of double whitening with <code>--whiten</code> are included.</p>
 </div>
 <div class="principle">
-<h3>Top-bottom splitting</h3>
-<p>Top-bound booklets and tall two-up scans are split safely at the horizontal gutter. Ordinary portrait single pages are not split by mistake, and each page can switch between left/right and top/bottom with its own output order.</p>
+<h3>Before / Compare / After slider</h3>
+<p>Overlay the before and after views of the selected output page on one stage, then drag the center slider or use the keyboard to reveal each side. Compare mode is read-only, while zoom and high-resolution replacement keep working.</p>
 </div>
 <div class="principle">
-<h3>Dewarping and mesh editing</h3>
-<p>Spine curvature and camera distortion are estimated in pure Rust and flattened. Flat pages stay lossless. In the GUI, drag the blue mesh and red control points to fine-tune each page.</p>
+<h3>Super-resolution model provisioning</h3>
+<p>The GUI button 「超解像モデルを取得」 prepares the model in advance and shows status with a progress bar. First-use automatic model acquisition during preview also reports progress, with Japanese error messages for offline or failure cases.</p>
 </div>
 <div class="principle">
-<h3>Before / After and zoom</h3>
-<p>Both output pages can be shown side by side as cards, and clicking one lets you rotate it, adjust its content box, or override its whitening mode. Aspect-correct fit, 25–400% zoom, hand panning, high-resolution replacement, and background pre-computation speed up reviewing and running.</p>
+<h3>Speculative execution ON/OFF</h3>
+<p>Toggle 「画像処理を投機的にバックグラウンドで実行する」 (ON by default) under Detailed cleanup settings. About 10 seconds after a settings change with no interaction, local splitting and cleanup are pre-computed; external communication and missing-model downloads never run speculatively.</p>
 </div>
 <div class="principle">
-<h3>OCR sidecars</h3>
-<p>Save supplementary Markdown / HTML text from OCR. Low-confidence lines, tables, and math are omitted with warnings, and ruby or colors are never fabricated. The original PDF stays authoritative while you gain searchable, copyable, LLM-ready text.</p>
+<h3>Existing cleanup, OCR, and AI remain</h3>
+<p>Lossless Layer 1 borders/skew/margins, Layer 2 whitening/ink darkening/text enhancement, top-bottom splitting, dewarping with mesh editing, OCR sidecars, and AI metadata assistance all stay available.</p>
 </div>
 <div class="principle">
-<h3>Hidden-data removal and robustness</h3>
-<p><code>--redact-hidden</code> removes hidden-side image data on one-sided outputs and fails with a reason on unsupported formats. Safety fixes include PDF expansion and dimension limits, atomic temporary files, and mandatory HTTPS for AI endpoints.</p>
+<h3>Robustness and safety improvements</h3>
+<p>v0.9.10 fixed hidden-side data leaks when <code>--redact-hidden</code> was combined with Layer 2 on pages with a non-default <code>/UserUnit</code>. Local model availability checks are stricter, the GUI/core option boundary is explicit, and the dewarp trace implementation is split by stage.</p>
 </div>
 </div>
-<p class="cta-note"><a href="updates.html">Read every change since v0.9.7 (Updates)</a></p>
+<p class="cta-note"><a href="updates.html">Read every change since v0.9.9 (Updates)</a></p>
 </div></section>
 <section id="steps" class="band band-surface"><div class="band-inner">
 <h2>Three steps</h2>

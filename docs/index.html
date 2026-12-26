@@ -40,7 +40,7 @@
 <div class="hero-actions">
 <a href="https://github.com/armaniacs/pdfukei/releases/latest" class="btn-primary">最新版をダウンロード</a>
 <a href="guide.html" class="btn-secondary">利用ガイドを見る</a>
-<a href="updates.html" class="btn-secondary">v0.9.9 の新機能</a>
+<a href="updates.html" class="btn-secondary">v0.10.0 の新機能</a>
 </div>
 <div class="stage-showcase"><div class="mac-frame">
 <img src="assets/shot-spread.png" alt="縦書き見開きページの分割プレビュー" width="2360" height="1560" />
@@ -82,35 +82,35 @@
 </div>
 </div></section>
 <section id="whats-new" class="band"><div class="band-inner">
-<h2>v0.9.9 の新機能 — スキャンを読みやすく整える</h2>
-<p class="band-intro">v0.9.7 から、分割したあとのページを整える清書機能、上下2分割、湾曲補正、プレビューの閲覧・編集、OCRの構造化 sidecar が加わりました。すべて必要なときだけ使うオプトインで、既定の無劣化分割は変わりません。</p>
+<h2>v0.10.0 の新機能 — 2x 超解像と比較スライダー</h2>
+<p class="band-intro">v0.9.9 から、2x 超解像＋紙地白化、清書前後を重ねて見比べる比較スライダー、投機実行の ON/OFF 切替、モデルの明示取得と進捗表示が加わりました。すべて必要なときだけ使うオプトインで、既定の無劣化分割と既存の清書・OCR契約は変わりません。</p>
 <div class="principles-grid">
 <div class="principle">
-<h3>スキャン清書</h3>
-<p>黒枠・傾き・余白を画像の再圧縮なしで整える Layer 1 と、背景白地化・文字濃度補正・古典的な文字明瞭化を行う Layer 2。写真・図版は自動で保護し、モノクロ CCITT G4 や孤立ゴミ除去にも対応します。</p>
+<h3>2x 超解像＋紙地白化</h3>
+<p><code>--super-res</code> で、物理ページサイズを維持したまま純Rustの <code>doc-restoration</code> による 2x 超解像と印刷向け紙地白化を適用します。写真・図版保護や <code>--whiten</code> 併用時の二重白化回避にも対応します。</p>
 </div>
 <div class="principle">
-<h3>上下2分割</h3>
-<p>上綴じ冊子や縦長2-upのスキャンを、安全な自動判定で上下に分割します。通常の縦長単ページは誤分割せず、ページごとに「左右 | 上下」の切替と出力順の指定ができます。</p>
+<h3>Before / 比較 / After スライダー</h3>
+<p>選択中出力ページの清書前と清書後を1枚のステージに重ね、中央のスライダーをドラッグまたはキーボード操作して左右に開示できます。比較中は閲覧専用で、ズーム・高解像度差し替えはそのまま使えます。</p>
 </div>
 <div class="principle">
-<h3>湾曲補正とメッシュ編集</h3>
-<p>ノド湾曲・撮影歪みを純Rustで自動推定して平面展開します。平坦ページは無劣化のまま保持。GUIでは青いメッシュと赤い制御点をドラッグしてページごとに微調整できます。</p>
+<h3>超解像モデルの取得と進捗</h3>
+<p>GUI の「超解像モデルを取得」ボタンで事前にモデルを準備でき、取得中は状態と進捗バーを表示します。プレビュー初回の自動取得も進捗付きで動作し、オフラインや失敗時は日本語で理由を表示します。</p>
 </div>
 <div class="principle">
-<h3>Before / After とズーム</h3>
-<p>分割ページを2枚カードで同時表示し、クリックした面だけ回転・版面調整・白地化モード切替が可能。縦横比どおりのフィット、25〜400%ズーム、手のひら移動、高解像度差し替え、バックグラウンド先読みで確認と実行が軽くなります。</p>
+<h3>投機実行の ON/OFF</h3>
+<p>「清書詳細設定」の「画像処理を投機的にバックグラウンドで実行する」（既定 ON）を切り替えられます。設定変更から約10秒操作がない場合にローカルな分割・清書を先読みし、外部通信や未取得モデルのダウンロードは行いません。</p>
 </div>
 <div class="principle">
-<h3>OCR sidecar</h3>
-<p>OCR結果から Markdown / HTML の補助テキストを保存します。低信頼度・表・数式は省略して警告し、ルビや色は捏造しません。原本PDFを正本としたまま、検索・コピー・要約入力に使えます。</p>
+<h3>既存の清書・OCR・AI を継続</h3>
+<p>黒枠・傾き・余白の無劣化 Layer 1、白地化・文字濃度・明瞭化の Layer 2、上下2分割、湾曲補正とメッシュ編集、OCR sidecar、AI メタデータ支援はそのまま利用できます。</p>
 </div>
 <div class="principle">
-<h3>非表示側のデータ除去と堅牢性</h3>
-<p>片面出力で外した側の画像データを <code>--redact-hidden</code> で除去し、未対応形式は理由つきで失敗します。PDFの展開サイズ・寸法上限、原子的な一時ファイル、HTTPS必須化など安全面の修正も入っています。</p>
+<h3>堅牢性と安全性の改善</h3>
+<p>v0.9.10 で <code>--redact-hidden</code> と Layer 2 併用時の非表示側データ漏れを修正しました。ローカルモデル可用性検証の厳格化、GUI とコアの設定境界整理、湾曲補正トレースの段階分割も行っています。</p>
 </div>
 </div>
-<p class="cta-note"><a href="updates.html">v0.9.7 からの変更点をすべて見る（更新情報）</a></p>
+<p class="cta-note"><a href="updates.html">v0.9.9 からの変更点をすべて見る（更新情報）</a></p>
 </div></section>
 <section id="steps" class="band band-surface"><div class="band-inner">
 <h2>使い方は3ステップ</h2>
