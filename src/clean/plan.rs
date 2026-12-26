@@ -10,7 +10,7 @@ use lopdf::{Document, Object, ObjectId};
 use crate::pdf_obj::deref_object;
 use crate::{PdfukeiError, Result};
 
-use super::{CleanOptions, CleanSkipReason, DewarpMode, PageCleanModeOverride};
+use super::{CleanOptions, CleanSkipReason, DewarpMode, PageCleanOverride};
 
 /// Facts read from a PDF page dictionary that influence cleanup decisions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -58,8 +58,7 @@ pub(crate) fn decide_page(
         None
     };
 
-    let layer2_override_skip =
-        override_skip || ov.is_some_and(|o| matches!(o.mode, Some(PageCleanModeOverride::Off)));
+    let layer2_override_skip = ov.is_some_and(PageCleanOverride::skips_layer2);
     let layer2_skip = if layer2_override_skip {
         Some(CleanSkipReason::UserOverride)
     } else if facts.has_non_empty_annots {
@@ -97,8 +96,8 @@ pub(crate) fn decide_page_for_doc(
     let layer1 = clean.is_layer1_enabled();
     let layer2 = clean.is_layer2_enabled();
     let override_skips_all = ov.is_some_and(|o| o.no_clean);
-    let override_skips_layer2_only =
-        !layer1 && ov.is_some_and(|o| matches!(o.mode, Some(PageCleanModeOverride::Off)));
+    let layer2_override_skip = ov.is_some_and(PageCleanOverride::skips_layer2);
+    let override_skips_layer2_only = !override_skips_all && layer2_override_skip && !layer1;
     let facts_needed = !override_skips_all && (layer1 || layer2) && !override_skips_layer2_only;
     let facts = if facts_needed {
         read_page_facts(doc, page_id)?
@@ -161,7 +160,7 @@ pub(crate) fn page_has_non_empty_annots(doc: &Document, page_id: ObjectId) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clean::{DewarpMesh, PageCleanOverride, PageDewarpOverride};
+    use crate::clean::{DewarpMesh, PageCleanModeOverride, PageCleanOverride, PageDewarpOverride};
     use lopdf::dictionary;
 
     fn opts_with_layer1_and_layer2() -> CleanOptions {
@@ -400,5 +399,67 @@ mod tests {
         let facts = read_page_facts(&doc, page_id).unwrap();
         assert!(facts.has_non_empty_annots);
         assert!(!facts.has_non_default_user_unit);
+    }
+
+    #[test]
+    fn layer2_override_precedence_matches_effective_dewarp_mode_matrix() {
+        let modes = [
+            None,
+            Some(PageCleanModeOverride::Auto),
+            Some(PageCleanModeOverride::Gray),
+            Some(PageCleanModeOverride::Mono),
+            Some(PageCleanModeOverride::Off),
+        ];
+        let dewarp_modes = [
+            None,
+            Some(PageDewarpOverride::Auto),
+            Some(PageDewarpOverride::Off),
+        ];
+        for no_clean in [false, true] {
+            for mode in modes {
+                for dewarp in [false, true] {
+                    for dewarp_mode in dewarp_modes {
+                        for has_mesh in [false, true] {
+                            let mut clean = CleanOptions {
+                                deskew: true,
+                                whiten: true,
+                                dewarp,
+                                ..Default::default()
+                            };
+                            clean.page_overrides.insert(
+                                1,
+                                PageCleanOverride {
+                                    no_clean,
+                                    mode,
+                                    dewarp_mesh: has_mesh.then(DewarpMesh::identity),
+                                    dewarp_mode,
+                                    ..Default::default()
+                                },
+                            );
+                            let decision = decide_page(&clean, 1, PageFacts::default());
+                            let skipped =
+                                no_clean || matches!(mode, Some(PageCleanModeOverride::Off));
+                            assert_eq!(
+                                decision.dewarp_mode,
+                                clean.effective_dewarp_mode(1),
+                                "dewarp mode mismatch for {clean:?}"
+                            );
+                            if skipped {
+                                assert_eq!(decision.dewarp_mode, DewarpMode::Off);
+                            }
+                            assert_eq!(
+                                decision.layer2_skip,
+                                skipped.then_some(CleanSkipReason::UserOverride)
+                            );
+                            assert_eq!(decision.layer2_applied, !skipped);
+                            assert_eq!(
+                                decision.layer2_replaces_page,
+                                !skipped && clean.page_guaranteed_layer2(1)
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }

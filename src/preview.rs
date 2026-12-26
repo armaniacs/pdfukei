@@ -8,6 +8,7 @@ use hayro::hayro_syntax::Pdf;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 use serde::Serialize;
 
+use crate::clean::{CleanMode, CleanOptions, PageCleanOverride};
 use crate::detector::{DetectedDirection, PageOverride, SplitDecision};
 use crate::json_contract::snake_case_keys;
 use crate::ocr::model_store::ModelProgressFn;
@@ -369,26 +370,83 @@ pub fn render_cleaned_pages_preview_png_with_progress(
 
 /// Derive the Before options for the comparison slider: disable only the
 /// Layer 2 tone/output settings while preserving split geometry, Layer 1,
-/// dewarp and per-page disabling overrides.
+/// dewarp and per-page disabling overrides. Exhaustive destructuring makes a
+/// newly added `CleanOptions` field a compile error until projected here.
 pub(crate) fn pre_layer2_comparison_options(options: &SplitOptions) -> SplitOptions {
+    let CleanOptions {
+        auto_rotate,
+        adaptive_gutter,
+        deskew,
+        crop_border,
+        unify_margins,
+        margin_mode,
+        whiten: _,
+        whiten_strength,
+        darken_ink: _,
+        ink_strength,
+        enhance_text: _,
+        enhance_strength,
+        protect_figures,
+        despeckle: _,
+        mode: _,
+        dpi,
+        dewarp,
+        dewarp_depth,
+        super_res,
+        super_res_model_dir,
+        rotate_pages,
+        page_overrides,
+    } = &options.clean;
     let mut before = options.clone();
-    before.clean.whiten = false;
-    before.clean.darken_ink = false;
-    before.clean.despeckle = false;
-    before.clean.enhance_text = false;
-    before.clean.mode = crate::clean::CleanMode::Auto;
-    for ov in before.clean.page_overrides.values_mut() {
-        if matches!(
-            ov.mode,
-            Some(
-                crate::clean::PageCleanModeOverride::Auto
-                    | crate::clean::PageCleanModeOverride::Gray
-                    | crate::clean::PageCleanModeOverride::Mono
-            )
-        ) {
-            ov.mode = None;
-        }
-    }
+    before.clean = CleanOptions {
+        auto_rotate: *auto_rotate,
+        adaptive_gutter: *adaptive_gutter,
+        deskew: *deskew,
+        crop_border: *crop_border,
+        unify_margins: *unify_margins,
+        margin_mode: *margin_mode,
+        whiten: false,
+        whiten_strength: *whiten_strength,
+        darken_ink: false,
+        ink_strength: *ink_strength,
+        enhance_text: false,
+        enhance_strength: *enhance_strength,
+        protect_figures: *protect_figures,
+        despeckle: false,
+        mode: CleanMode::Auto,
+        dpi: *dpi,
+        dewarp: *dewarp,
+        dewarp_depth: *dewarp_depth,
+        super_res: *super_res,
+        super_res_model_dir: super_res_model_dir.clone(),
+        rotate_pages: rotate_pages.clone(),
+        page_overrides: page_overrides
+            .iter()
+            .map(|(&page, ov)| {
+                let PageCleanOverride {
+                    content_box,
+                    no_clean,
+                    mode,
+                    dewarp_mesh,
+                    dewarp_mode,
+                } = ov;
+                let projected_mode = match *mode {
+                    Some(mode) if mode.enables_layer2() => None,
+                    other => other,
+                };
+                (
+                    page,
+                    PageCleanOverride {
+                        content_box: *content_box,
+                        no_clean: *no_clean,
+                        mode: projected_mode,
+                        dewarp_mesh: dewarp_mesh.clone(),
+                        dewarp_mode: *dewarp_mode,
+                    },
+                )
+            })
+            .collect(),
+    };
     before
 }
 
@@ -544,12 +602,38 @@ pub fn render_cleaned_page_preview_png_bytes_with_progress(
 }
 
 /// Split-stage options carrying only pre-layer flags (orientation/gutter and splitter overrides).
+/// Exhaustive destructuring makes a newly added `CleanOptions` field a compile
+/// error until its pre-layer projection is decided here.
 fn pre_layer_split_options(options: &SplitOptions) -> SplitOptions {
+    let CleanOptions {
+        auto_rotate,
+        adaptive_gutter,
+        deskew: _,
+        crop_border: _,
+        unify_margins: _,
+        margin_mode: _,
+        whiten: _,
+        whiten_strength: _,
+        darken_ink: _,
+        ink_strength: _,
+        enhance_text: _,
+        enhance_strength: _,
+        protect_figures: _,
+        despeckle: _,
+        mode: _,
+        dpi: _,
+        dewarp: _,
+        dewarp_depth: _,
+        super_res: _,
+        super_res_model_dir: _,
+        rotate_pages,
+        page_overrides: _,
+    } = &options.clean;
     let mut base_opts = options.clone();
-    base_opts.clean = crate::clean::CleanOptions {
-        auto_rotate: options.clean.auto_rotate,
-        adaptive_gutter: options.clean.adaptive_gutter,
-        rotate_pages: options.clean.rotate_pages.clone(),
+    base_opts.clean = CleanOptions {
+        auto_rotate: *auto_rotate,
+        adaptive_gutter: *adaptive_gutter,
+        rotate_pages: rotate_pages.clone(),
         ..Default::default()
     };
     base_opts.redact_hidden = false;
@@ -1952,5 +2036,219 @@ mod tests {
             ensure_comparison_dimensions_match(&base, &bad_pt),
             Err(PdfukeiError::VisualRender(_))
         ));
+    }
+
+    #[test]
+    fn pre_layer_split_options_full_clean_projection_is_pinned() {
+        use crate::clean::CleanOptions;
+        use crate::geometry::Rotation;
+        use std::collections::BTreeMap;
+
+        let options = SplitOptions {
+            rtl: true,
+            ratio: 1.4,
+            no_visual: true,
+            redact_hidden: true,
+            page_overrides: BTreeMap::from([(1, PageOverride::ForceSplit)]),
+            clean: CleanOptions {
+                auto_rotate: true,
+                adaptive_gutter: true,
+                deskew: true,
+                crop_border: true,
+                unify_margins: true,
+                whiten: true,
+                mode: crate::clean::CleanMode::Gray,
+                dpi: 150.0,
+                dewarp: true,
+                super_res: true,
+                rotate_pages: BTreeMap::from([(2, Rotation::from_degrees(270))]),
+                page_overrides: BTreeMap::from([(
+                    1,
+                    crate::clean::PageCleanOverride {
+                        no_clean: true,
+                        ..Default::default()
+                    },
+                )]),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let source_before = options.clone();
+        let base = pre_layer_split_options(&options);
+        assert_eq!(
+            base.clean,
+            CleanOptions {
+                auto_rotate: true,
+                adaptive_gutter: true,
+                rotate_pages: BTreeMap::from([(2, Rotation::from_degrees(270))]),
+                ..Default::default()
+            }
+        );
+        assert!(base.rtl);
+        assert_eq!(base.ratio, 1.4);
+        assert!(base.no_visual);
+        assert_eq!(base.page_overrides, options.page_overrides);
+        assert!(!base.redact_hidden);
+        assert_eq!(options.clean, source_before.clean);
+    }
+
+    #[test]
+    fn pre_layer2_comparison_options_full_clean_projection_is_pinned() {
+        use crate::clean::{
+            CleanMode, CleanOptions, DewarpMesh, MarginMode, NormalizedRect, PageCleanModeOverride,
+            PageCleanOverride, PageDewarpOverride,
+        };
+        use crate::geometry::Rotation;
+        use std::collections::BTreeMap;
+        use std::path::PathBuf;
+
+        let rect = NormalizedRect {
+            x0: 0.1,
+            y0: 0.2,
+            x1: 0.9,
+            y1: 0.8,
+        };
+        let mesh = DewarpMesh::identity();
+        let options = SplitOptions {
+            redact_hidden: true,
+            clean: CleanOptions {
+                auto_rotate: true,
+                adaptive_gutter: true,
+                deskew: true,
+                crop_border: true,
+                unify_margins: true,
+                margin_mode: MarginMode::B5,
+                whiten: true,
+                whiten_strength: 0.75,
+                darken_ink: true,
+                ink_strength: 0.35,
+                enhance_text: true,
+                enhance_strength: 0.65,
+                protect_figures: false,
+                despeckle: true,
+                mode: CleanMode::Mono,
+                dpi: 240.0,
+                dewarp: true,
+                dewarp_depth: 2.75,
+                super_res: true,
+                super_res_model_dir: Some(PathBuf::from("/models/x")),
+                rotate_pages: BTreeMap::from([(2, Rotation::from_degrees(90))]),
+                page_overrides: BTreeMap::from([
+                    (
+                        1,
+                        PageCleanOverride {
+                            mode: Some(PageCleanModeOverride::Auto),
+                            ..Default::default()
+                        },
+                    ),
+                    (
+                        2,
+                        PageCleanOverride {
+                            mode: Some(PageCleanModeOverride::Gray),
+                            ..Default::default()
+                        },
+                    ),
+                    (
+                        3,
+                        PageCleanOverride {
+                            mode: Some(PageCleanModeOverride::Mono),
+                            ..Default::default()
+                        },
+                    ),
+                    (
+                        4,
+                        PageCleanOverride {
+                            content_box: Some(rect),
+                            no_clean: false,
+                            mode: Some(PageCleanModeOverride::Off),
+                            dewarp_mesh: Some(mesh.clone()),
+                            dewarp_mode: Some(PageDewarpOverride::Off),
+                        },
+                    ),
+                    (
+                        5,
+                        PageCleanOverride {
+                            content_box: None,
+                            no_clean: true,
+                            mode: None,
+                            dewarp_mesh: None,
+                            dewarp_mode: Some(PageDewarpOverride::Auto),
+                        },
+                    ),
+                ]),
+            },
+            ..SplitOptions::default()
+        };
+        let source_before = options.clone();
+        let before = pre_layer2_comparison_options(&options);
+        let expected_clean = CleanOptions {
+            auto_rotate: true,
+            adaptive_gutter: true,
+            deskew: true,
+            crop_border: true,
+            unify_margins: true,
+            margin_mode: MarginMode::B5,
+            whiten: false,
+            whiten_strength: 0.75,
+            darken_ink: false,
+            ink_strength: 0.35,
+            enhance_text: false,
+            enhance_strength: 0.65,
+            protect_figures: false,
+            despeckle: false,
+            mode: CleanMode::Auto,
+            dpi: 240.0,
+            dewarp: true,
+            dewarp_depth: 2.75,
+            super_res: true,
+            super_res_model_dir: Some(PathBuf::from("/models/x")),
+            rotate_pages: BTreeMap::from([(2, Rotation::from_degrees(90))]),
+            page_overrides: BTreeMap::from([
+                (
+                    1,
+                    PageCleanOverride {
+                        mode: None,
+                        ..Default::default()
+                    },
+                ),
+                (
+                    2,
+                    PageCleanOverride {
+                        mode: None,
+                        ..Default::default()
+                    },
+                ),
+                (
+                    3,
+                    PageCleanOverride {
+                        mode: None,
+                        ..Default::default()
+                    },
+                ),
+                (
+                    4,
+                    PageCleanOverride {
+                        content_box: Some(rect),
+                        no_clean: false,
+                        mode: Some(PageCleanModeOverride::Off),
+                        dewarp_mesh: Some(mesh.clone()),
+                        dewarp_mode: Some(PageDewarpOverride::Off),
+                    },
+                ),
+                (
+                    5,
+                    PageCleanOverride {
+                        content_box: None,
+                        no_clean: true,
+                        mode: None,
+                        dewarp_mesh: None,
+                        dewarp_mode: Some(PageDewarpOverride::Auto),
+                    },
+                ),
+            ]),
+        };
+        assert_eq!(before.clean, expected_clean);
+        assert!(before.redact_hidden);
+        assert_eq!(options.clean, source_before.clean);
     }
 }
