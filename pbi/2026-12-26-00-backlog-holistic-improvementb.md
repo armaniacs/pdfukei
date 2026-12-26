@@ -79,6 +79,7 @@
 - 13: DONE・アーカイブ済み。Layer 2 有効化判定を `layer2_document_features_enabled` と `PageCleanModeOverride` ヘルパーへ集約し、`effective_dewarp_mode` / `plan.rs` の `no_clean`/`Off` 優先順位を共通化。`pre_layer2_comparison_options` / `pre_layer_split_options` を `CleanOptions` 網羅的分解へ変更。clean 136・preview 19・parity/guard green。
 - 15: DONE・アーカイブ済み。`process_env_defaults` 共有化、ドメイン中立 `SharedStoreError` への変換一元化、`is_pp_ocr_model_available_locally` のレイアウト探索・マニフェスト/SHA-256 検証を解決処理と共通化。model_store 50・orono 14・super_res 10・guard 4 passed。
 - 14: DONE・アーカイブ済み。共有 `plan_layer1_pages` / `Layer1Plan` を抽出し本番/プレビュー計画と `single_kept` 検証を統一。`rewrite_page_dict_for_replacement` と明示的 `PageGroupPolicy` で共通フィールドリセットを統一し、`Stream::compress()` 失敗をエラー伝播。正常時の出力 PDF バイトとプレビュー PNG バイトは不変。clean 141・preview 23・parity/guard green。
+- 最終ゲート: `RUSTC_WRAPPER="" make ci` green（780 tests passed / 0 failed、テストサマリ 33.968s）、`make e2e-app` green（macOS `.app` リリースビルド・Info.plist / 同梱 OCR・超解像モデル検証）。全 10 件 DONE・アーカイブ済み。
 
 ## 積み残しセクション
 
