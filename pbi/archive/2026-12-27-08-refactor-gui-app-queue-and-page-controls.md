@@ -1,6 +1,6 @@
 # PBI: `gui/dist/app.js` からキュー操作とページ判定・清書ページ操作を抽出し `wireEvents` を整理する
 
-> ステータス: **IMPLEMENTED**（2026-12-27 実装・自動検証完了。アーカイブ・台帳同期・実ウィンドウ手動 QA は後続工程待ち）
+> ステータス: **DONE**（2026-12-27 実装・PR #153 マージ済み・挙動不変リファクタリング。実ウィンドウ手動 QA は未実施）
 
 ## ユーザーストーリー
 GUI フロントエンドの保守担当として、`2026-12-27-02` での 3 モジュール抽出後も本番 2,003 行（単一ファイル本番行数でリポジトリ最大）残る `gui/dist/app.js` から、キュー一覧/ファイル操作（669〜940 行）を `queue_view.js` へ、判定バナー/分割上書き/オーバーレイ/清書ページ操作（941〜1286 行）を `page_controls.js` へ抽出し、580 行の `wireEvents`（1340〜1919 行）を領域別の登録関数へ分解したい、なぜなら 1 ファイルに状態・DOM 参照・複数 UI ワークフロー・全イベント配線が残っていると変更影響の把握が困難で、Node テストの検証粒度も粗くなるから
@@ -11,7 +11,7 @@ GUI フロントエンドの保守担当として、`2026-12-27-02` での 3 モ
 - 利用者向けの DOM 構造・画面表示・操作感・IPC 呼び出し・設定互換は完全に不変（測定方法: `node --test gui/tests/*.test.mjs`・`RUSTC_WRAPPER="" make ci`・`make e2e-app` の全緑）
 
 ## 優先度
-- 順位: 5 / 7（ラウンド台帳: [2026-12-27-00-backlog-graphify-structural-refactor.md](2026-12-27-00-backlog-graphify-structural-refactor.md)）
+- 順位: 5 / 7（ラウンド台帳: [2026-12-27-00-backlog-graphify-structural-refactor.md](../2026-12-27-00-backlog-graphify-structural-refactor.md)）
 - RICE スコア: **2.72**（Reach=8 / Impact=2 / Confidence=0.85 / Effort=5.0 SP）
 - 根拠: 本番コード単独ではリポジトリ最大の 2,003 行で保守効果が大きいが、13 本の契約テスト移行と `make e2e-app` が必要なため 5 SP となり Batch 2 先頭に配置
 - 依存関係: なし（`2026-12-27-02` 適用後の状態を前提。実行バッチ: **Batch 2**・09/10 と並列可）
@@ -114,7 +114,7 @@ git grep -n "app\.js" gui/tests/
 - [x] `node --check gui/dist/*.js` と `node --test gui/tests/*.test.mjs` が全緑（252 passed / 0 failed）
 - [x] `RUSTC_WRAPPER="" make ci` と `make e2e-app` が全緑（Python 20 passed / Rust nextest 797 passed, 0 skipped / `dist/pdfukei.app` 検証 OK）
 - [x] コードレビュー完了（I4 ゼロビルド制約・DOM/IPC/設定キー・`state` プロパティ・全イベント配線不変を機械比較で確認）
-- [ ] 完了後 `pbi/archive/` へアーカイブし、`pbi/2026-12-05-00-backlog.md` と `pbi/2026-12-27-00-backlog-graphify-structural-refactor.md` を更新する
+- [x] 完了後 `pbi/archive/` へアーカイブし、`pbi/2026-12-05-00-backlog.md` と `pbi/2026-12-27-00-backlog-graphify-structural-refactor.md` を更新する
 
 ### 実装結果メモ（2026-12-27）
 - `gui/dist/app.js`: 2,003 行 → 1,202 行（-801 行 / -40.0%）。`wireEvents` を `registerAppChromeEvents` / `registerSplitOptionEvents` / `registerCleanOptionEvents` / `registerAiEvents` / `registerPageAndPreviewEvents` / `registerReportEvents` / `registerTauriEvents` へ分解し、クリーン設定の 4 スライダーを `bindCleanRangeSlider` へ集約。

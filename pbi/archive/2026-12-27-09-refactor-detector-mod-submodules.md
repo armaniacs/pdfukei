@@ -1,6 +1,6 @@
 # PBI: `src/detector/mod.rs` を設定・表示理由テーブル・並列判定へ分割する
 
-> ステータス: **IMPLEMENTED（PR待ち / レビュー・アーカイブ待ち）**（2026-12-27 分割実装・全CI検証完了）
+> ステータス: **DONE**（2026-12-27 実装・PR #151 マージ済み・挙動不変リファクタリング）
 
 ## ユーザーストーリー
 検出アルゴリズムの保守担当として、`src/detector/mod.rs`（総 1,452 行 / 本番 1,202 行 / テスト 250 行）を、設定 enum と `FromStr`（`options.rs`）・`SplitDecision` 表示理由テーブル（`decision.rs`）・並列描画とページ判定エンジン（`analyze.rs`）へ分割したい、なぜなら既存の `direction.rs` / `grid.rs` / `image.rs` と並んで `mod.rs` だけが肥大化しており、CLI オプション定義・文言テーブル・判定ロジックの変更理由が混在しているから
@@ -11,7 +11,7 @@
 - 検出結果・ログ文言・並列判定・キャンセル挙動は完全に不変（測定方法: `decision_display_parity` / `architecture_guard` / `load_analyze_parity` / `detector` テストの全緑）
 
 ## 優先度
-- 順位: 6 / 7（ラウンド台帳: [2026-12-27-00-backlog-graphify-structural-refactor.md](2026-12-27-00-backlog-graphify-structural-refactor.md)）
+- 順位: 6 / 7（ラウンド台帳: [2026-12-27-00-backlog-graphify-structural-refactor.md](../2026-12-27-00-backlog-graphify-structural-refactor.md)）
 - RICE スコア: **2.40**（Reach=8 / Impact=1 / Confidence=0.90 / Effort=3.0 SP）
 - 根拠: 本番 1,202 行で 114 nodes・557 edges を持つが、既存ガード（`decision_display_parity`）が手厚く安全に分割できる反面、緊急度・リスク低減は P0 群より低いため Batch 2
 - 依存関係: なし（実行バッチ: **Batch 2**・08/10 と並列可）
@@ -110,7 +110,7 @@ git grep -n "#\[cfg(test)\]" src/detector/mod.rs
 - [x] `cargo fmt --all -- --check` と `cargo clippy --workspace --all-targets -- -D warnings` が green
 - [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [ ] コードレビュー完了（表示理由テーブル完全一致・CLI 整合・並列順序を確認）
-- [ ] 完了後 `pbi/archive/` へアーカイブし、`pbi/2026-12-05-00-backlog.md` と `pbi/2026-12-27-00-backlog-graphify-structural-refactor.md` を更新する
+- [x] 完了後 `pbi/archive/` へアーカイブし、`pbi/2026-12-05-00-backlog.md` と `pbi/2026-12-27-00-backlog-graphify-structural-refactor.md` を更新する
 
 ## 実装結果メモ（2026-12-27）
 - `src/detector/mod.rs`（25 行）を再エクスポート専用の薄いファサードへ縮小し、`options.rs`（298 行）・`decision.rs`（381 行）・`analyze.rs`（856 行）へ分割した（`options.rs` と `decision.rs` は `hayro` / `rayon` 非依存）。
