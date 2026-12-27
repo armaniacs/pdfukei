@@ -1,6 +1,6 @@
 # PBI: `src/detector/mod.rs` を設定・表示理由テーブル・並列判定へ分割する
 
-> ステータス: **READY**（2026-12-27 作成・挙動不変リファクタリング）
+> ステータス: **IMPLEMENTED（PR待ち / レビュー・アーカイブ待ち）**（2026-12-27 分割実装・全CI検証完了）
 
 ## ユーザーストーリー
 検出アルゴリズムの保守担当として、`src/detector/mod.rs`（総 1,452 行 / 本番 1,202 行 / テスト 250 行）を、設定 enum と `FromStr`（`options.rs`）・`SplitDecision` 表示理由テーブル（`decision.rs`）・並列描画とページ判定エンジン（`analyze.rs`）へ分割したい、なぜなら既存の `direction.rs` / `grid.rs` / `image.rs` と並んで `mod.rs` だけが肥大化しており、CLI オプション定義・文言テーブル・判定ロジックの変更理由が混在しているから
@@ -36,16 +36,16 @@ Scenario: rayon 並列判定の順序維持とキャンセル処理が不変で�
 ```
 
 ## 受け入れ基準
-- [ ] `src/detector/mod.rs` を既存の `direction.rs` / `grid.rs` / `image.rs` と並置する以下の構成へ分割する:
+- [x] `src/detector/mod.rs` を既存の `direction.rs` / `grid.rs` / `image.rs` と並置する以下の構成へ分割する:
   - `src/detector/options.rs`: `BLANK_PAGE_STDDEV_THRESHOLD`, `DirectionMode`, `DetectedDirection`, `PageOverride`, `SplitAxisMode`, `VerticalOrder`, `DetectorConfig`（`FromStr` / `as_code` / `Default` 含む）
   - `src/detector/decision.rs`: `KeepReason`, `SplitReason`, `DropReason`, `HalfKeepReason`, `SplitDecision`（表示コード・理由文・ログ整形の単一テーブル）、`PageDetection`
   - `src/detector/analyze.rs`: `PageMetrics`, `is_portrait_split_candidate`, `transposed_to_top_bottom`, `DocumentAnalysis`, `OrientationVote`, `RegionBlankness`, `analyze_document`, `analyze_document_with_cancel`, `VisualRenderContext`, `blank_page_decision`, `analyze_spread_regions`, `analyze_single_page`, `refine_wide_page_decision`, `apply_manual_override`
   - `src/detector/mod.rs`: サブモジュール宣言と 100% 互換な `pub use` 再エクスポート
-- [ ] 3 か所に分散している `#[cfg(test)]` テストブロック（1203 / 1317 / 1422 行・計 7 件）を対応サブモジュール（または `tests.rs`）へ整理し、全件維持する
-- [ ] `tests/guards/decision_display_parity.rs` が 1 文字の変更もなく全緑である
-- [ ] `tests/guards/architecture_guard.rs::cli_flags_cover_every_page_override_action` と `tests/guards/load_analyze_parity.rs` が無変更で全緑である
-- [ ] `analyze_document_with_cancel` の `rayon` 並列実行・キャンセル時 `PdfukeiError::CleanCancelled` 返却・決定的ページ順序維持を崩さない
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑である
+- [x] 3 か所に分散している `#[cfg(test)]` テストブロック（1203 / 1317 / 1422 行・計 7 件）を対応サブモジュール（または `tests.rs`）へ整理し、全件維持する
+- [x] `tests/guards/decision_display_parity.rs` が 1 文字の変更もなく全緑である
+- [x] `tests/guards/architecture_guard.rs::cli_flags_cover_every_page_override_action` と `tests/guards/load_analyze_parity.rs` が無変更で全緑である
+- [x] `analyze_document_with_cancel` の `rayon` 並列実行・キャンセル時 `PdfukeiError::CleanCancelled` 返却・決定的ページ順序維持を崩さない
+- [x] `RUSTC_WRAPPER="" make ci` が全緑である
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -105,9 +105,15 @@ git grep -n "#\[cfg(test)\]" src/detector/mod.rs
 - `src/ocr/render.rs:156` の `#[cfg(test)]` から `crate::detector::DirectionMode` が参照されているため、`mod.rs` での再エクスポートを漏らさない
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たし、既存テストが変更なしで全緑
-- [ ] `cargo fmt --all -- --check` と `cargo clippy --workspace --all-targets -- -D warnings` が green
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たし、既存テストが変更なしで全緑
+- [x] `cargo fmt --all -- --check` と `cargo clippy --workspace --all-targets -- -D warnings` が green
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [ ] コードレビュー完了（表示理由テーブル完全一致・CLI 整合・並列順序を確認）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、`pbi/2026-12-05-00-backlog.md` と `pbi/2026-12-27-00-backlog-graphify-structural-refactor.md` を更新する
+
+## 実装結果メモ（2026-12-27）
+- `src/detector/mod.rs`（25 行）を再エクスポート専用の薄いファサードへ縮小し、`options.rs`（298 行）・`decision.rs`（381 行）・`analyze.rs`（856 行）へ分割した（`options.rs` と `decision.rs` は `hayro` / `rayon` 非依存）。
+- 既存 3 テストブロック（計 7 件）を `analyze.rs` へ移設し、`options.rs` へ `FromStr` / `as_code` ラウンドトリップ境界テスト 4 件を追加した。
+- 検証: `RUSTC_WRAPPER="" CARGO_TARGET_DIR=/Users/yaar/Playground/pdfukei/target make ci`（exit 0: `node --test` 240/240・Python unittest 20/20）、`cargo test --workspace -- --quiet`（exit 0: lib 447 / bin 2 / e2e 77 / guards 45 / integration 159 / gui 67 / doctests 9）。
+- `pbi/archive/` への移動および台帳更新は Coordinator 側の Post-Wave Sync で実施する。
