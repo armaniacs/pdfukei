@@ -1,6 +1,6 @@
 # PBI: `src/pdf_text/mod.rs` を ToUnicode CMap・抽出/除去・透明テキスト埋め込みへ分離する
 
-> ステータス: **READY**（2026-12-27 作成・挙動不変リファクタリング）
+> ステータス: **DONE**（2026-12-27 実装・挙動不変リファクタリング・アーカイブ済み）
 
 ## ユーザーストーリー
 透明テキスト層・テキスト抽出機能の保守担当として、`src/pdf_text/mod.rs`（総 1,732 行 / 本番 976 行 / テスト 756 行）を既存の `coords.rs` / `font.rs` と並べて、ToUnicode CMap 字句解析・パーサ（`cmap.rs`）・コンテンツ抽出/テキスト除去（`extract.rs`）・透明テキスト埋め込み（`embed.rs`）・テスト（`tests.rs`）へ分割したい、なぜなら低レベル CMap パーサと PDF 辞書書き換え・フォント埋め込みが 1 ファイルに同居しており、境界テストとストリーム上限確認の見通しが悪いから
@@ -11,7 +11,7 @@
 - テキスト抽出結果・除去結果・透明テキスト埋め込み PDF 構造は完全に不変（測定方法: `pdf_text_embed` / `e2e_transparent_text` / `e2e_ocr` / `pdf_text` 単体テストの全緑）
 
 ## 優先度
-- 順位: 7 / 7（ラウンド台帳: [2026-12-27-00-backlog-graphify-structural-refactor.md](2026-12-27-00-backlog-graphify-structural-refactor.md)）
+- 順位: 7 / 7（ラウンド台帳: [2026-12-27-00-backlog-graphify-structural-refactor.md](../2026-12-27-00-backlog-graphify-structural-refactor.md)）
 - RICE スコア: **1.80**（Reach=6 / Impact=1 / Confidence=0.90 / Effort=3.0 SP）
 - 根拠: 責務の境界は綺麗だが本番 976 行（テスト 756 行）と他候補より過密度がやや低く、影響範囲も局所的なため Batch 2 の最後に配置
 - 依存関係: なし（実行バッチ: **Batch 2**・08/09 と並列可）
@@ -36,16 +36,16 @@ Scenario: ストリーム展開上限とインライン Resources 非再利用�
 ```
 
 ## 受け入れ基準
-- [ ] `src/pdf_text/mod.rs` を既存の `coords.rs` / `font.rs` と並置する以下の構成へ分割する:
+- [x] `src/pdf_text/mod.rs` を既存の `coords.rs` / `font.rs` と並置する以下の構成へ分割する:
   - `src/pdf_text/cmap.rs`: `ToUnicodeMap`, `CmapToken`, `tokenize_cmap`, `hex_val`, `decode_utf16be_hex`, `bytes_to_code`, `parse_to_unicode_cmap`, `decode_text_with_cmap`, `decode_text_bytes`, `page_to_unicode_maps_with_limit`, `resolve_inherited_resources`
   - `src/pdf_text/extract.rs`: `page_content_ids`, `output_page_id`, `decode_content_stream_with_limit`, `decode_page_content_stream`, `has_existing_text_operations*`, `StrippedStats`, `strip_text_showing_operators*`, `extract_document_text*`, `TextLayerPage`, `page_text_presence`
   - `src/pdf_text/embed.rs`: `OVERLAY_FONT_RESOURCE_NAME`, `OVERLAY_BASE_FONT_NAME`, `EmbedSummary`, `TextEmbedMode`, `fmt_num`, `build_overlay_stream`, `rewrite_resources_with_overlay_font`, `embed_transparent_text_layer`
   - `src/pdf_text/mod.rs`: 既存公開 API を 100% 再エクスポートする薄いファサード
   - `src/pdf_text/tests.rs`: 既存 756 行（14 件）のテスト移設＋CMap 字句解析・境界値テスト追加
-- [ ] `2026-12-26-06` で統一した `pdf_obj::decode_stream_with_limit` / `MAX_DECOMPRESSED_BYTES`（512MiB）の上限適用を 4 箇所すべて維持する（Result 境界はエラー、best-effort の `extract_document_text` / `page_to_unicode_maps_with_limit` は安全スキップ）
-- [ ] `embed_transparent_text_layer` の `resources_cache` 制約（間接参照 `Object::Reference` の `/Resources` のみ再利用し、インライン辞書 `/Resources` は必ずページごとに書き換えて別ページの `/XObject` 画像を孤立させない）を厳守する
-- [ ] `tests/integration/pdf_text_embed.rs`・`tests/e2e/e2e_transparent_text.rs`・`tests/e2e/e2e_ocr.rs` が無変更で全緑である
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑である
+- [x] `2026-12-26-06` で統一した `pdf_obj::decode_stream_with_limit` / `MAX_DECOMPRESSED_BYTES`（512MiB）の上限適用を 4 箇所すべて維持する（Result 境界はエラー、best-effort の `extract_document_text` / `page_to_unicode_maps_with_limit` は安全スキップ）
+- [x] `embed_transparent_text_layer` の `resources_cache` 制約（間接参照 `Object::Reference` の `/Resources` のみ再利用し、インライン辞書 `/Resources` は必ずページごとに書き換えて別ページの `/XObject` 画像を孤立させない）を厳守する
+- [x] `tests/integration/pdf_text_embed.rs`・`tests/e2e/e2e_transparent_text.rs`・`tests/e2e/e2e_ocr.rs` が無変更で全緑である
+- [x] `RUSTC_WRAPPER="" make ci` が全緑である
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -106,9 +106,14 @@ git grep -n "^pub\|^fn \|^struct \|^enum \|^impl " src/pdf_text/mod.rs
 - `coords.rs` と `font.rs` の公開モジュールパス・関数は変更しない
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たし、既存テストが変更なしで全緑
-- [ ] `cargo fmt --all -- --check` と `cargo clippy --workspace --all-targets -- -D warnings` が green
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たし、既存テストが変更なしで全緑
+- [x] `cargo fmt --all -- --check` と `cargo clippy --workspace --all-targets -- -D warnings` が green
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [ ] コードレビュー完了（展開上限 4 箇所・インライン Resources 非再利用を確認）
-- [ ] 完了後 `pbi/archive/` へアーカイブし、`pbi/2026-12-05-00-backlog.md` と `pbi/2026-12-27-00-backlog-graphify-structural-refactor.md` を更新する
+- [x] 完了後 `pbi/archive/` へアーカイブし、`pbi/2026-12-05-00-backlog.md` と `pbi/2026-12-27-00-backlog-graphify-structural-refactor.md` を更新する
+
+## 実装結果メモ（2026-12-27）
+- `src/pdf_text/mod.rs`（1,732 行）をファサード（27 行）へ縮小し、`cmap.rs`・`extract.rs`・`embed.rs`・`tests.rs` へ分割した（`coords.rs`・`font.rs` は無変更）。
+- `pdf_obj::decode_stream_with_limit` / `MAX_DECOMPRESSED_BYTES`（512MiB）の上限適用 4 箇所（`extract.rs` 3 箇所＋`cmap.rs` 1 箇所）および `embed.rs` のインライン `/Resources` 非再利用ルールと元コメントをそのまま維持した。
+- 既存単体テスト 14 件を `tests.rs` へ移設し、`cmap_tokenizer_and_parser_handle_malformed_and_boundary_inputs`（空 CMap・コメント/奇数桁 16 進/非 16 進混入・奇数長 UTF-16BE・反転/不一致 `bfrange`）を追加した。

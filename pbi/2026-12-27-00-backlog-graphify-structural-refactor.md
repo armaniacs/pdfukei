@@ -65,17 +65,17 @@
 | 4 | [2026-12-27-07-refactor-splitter-pipeline-stages.md](archive/2026-12-27-07-refactor-splitter-pipeline-stages.md) | `src/splitter.rs` の `split_pdf_bytes` 後半を 3 ステージ関数・文脈へ分離 | 3 | 9 | 1 | 0.95 | 3.0 | **2.85** | なし | Batch 2（DONE） |
 | 5 | [2026-12-27-08-refactor-gui-app-queue-and-page-controls.md](archive/2026-12-27-08-refactor-gui-app-queue-and-page-controls.md) | `gui/dist/app.js` からキュー操作・判定/上書き/清書ページ操作を抽出 | 5 | 8 | 2 | 0.85 | 5.0 | **2.72** | なし | Batch 2（DONE） |
 | 6 | [2026-12-27-09-refactor-detector-mod-submodules.md](archive/2026-12-27-09-refactor-detector-mod-submodules.md) | `src/detector/mod.rs` を設定・表示理由テーブル・並列判定へ分離 | 3 | 8 | 1 | 0.90 | 3.0 | **2.40** | なし | Batch 2（DONE） |
-| 7 | [2026-12-27-10-refactor-pdf-text-cmap-and-embed-split.md](2026-12-27-10-refactor-pdf-text-cmap-and-embed-split.md) | `src/pdf_text/mod.rs` から ToUnicode CMap・抽出/除去・埋め込みを分離 | 3 | 6 | 1 | 0.90 | 3.0 | **1.80** | なし | Batch 2 |
+| 7 | [2026-12-27-10-refactor-pdf-text-cmap-and-embed-split.md](archive/2026-12-27-10-refactor-pdf-text-cmap-and-embed-split.md) | `src/pdf_text/mod.rs` から ToUnicode CMap・抽出/除去・埋め込みを分離 | 3 | 6 | 1 | 0.90 | 3.0 | **1.80** | なし | Batch 3（DONE） |
 
 純 RICE 順と実行順は一致（全件依存なし）。
 
 ## 実行順
 
-**04（DONE） → 05（DONE） → 06（DONE） → 07（DONE） → 08（DONE） → 09（DONE） → 10（READY）**
+**04（DONE） → 05（DONE） → 06（DONE） → 07（DONE） → 08（DONE） → 09（DONE） → 10（DONE）**
 
 - Batch 1（DONE）: 04 / 05 / 06
 - Batch 2（DONE）: 07 / 08 / 09
-- Batch 3（逐次）: 10
+- Batch 3（DONE）: 10
 
 ## 実行結果
 
@@ -87,6 +87,7 @@
 - 08: DONE・アーカイブ済み（PR #153、`db3bafc`）。`gui/dist/app.js`（2,003 → 1,202 行）から `queue_view.js`・`page_controls.js` を抽出し `wireEvents` を 7 領域登録関数へ分解。契約テスト維持・新規 2 ファイル追加（Node 252 passed / nextest 797 passed / Python 20 / `make e2e-app` OK。実ウィンドウ手動 QA は未実施）。
 - 09: DONE・アーカイブ済み（PR #151、`02dd60f`）。`src/detector/mod.rs`（1,452 → 25 行）を `options.rs`・`decision.rs`・`analyze.rs` へ分割し、`options.rs` に単体テスト 4 件追加（Rust 806 passed / `decision_display_parity` 1 文字一致）。
 - Wave 2 統合後 `main`（`db3bafc`）の `RUSTC_WRAPPER="" make ci` と `make e2e-app` は全緑（exit 0）。
+- 10: DONE・アーカイブ済み（Wave 3 逐次 PR）。`src/pdf_text/mod.rs`（1,732 → 27 行）を `cmap.rs`・`extract.rs`・`embed.rs`・`tests.rs` へ分割。512MiB 展開上限 4 箇所とインライン `/Resources` 非再利用を維持し、CMap 境界単体テスト 1 件を追加。全 7 件 DONE 完了。
 
 ## 台帳送りと再検討トリガー（今回 PBI 化しない P2 項目）
 
