@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-28
+
 ### Fixed
 - GUI 比較プレビューの Before 側で超解像（`super_res`）が無効化されておらず、前後とも同じ超解像＋白地化が掛かって差が見えなくなり ONNX 推論が 2 回走っていた不具合を修正した。Before 側では `super_res = false` かつバックエンド・進捗コールバック未接続で描画し、湾曲補正（`dewarp`）併用時のみ After と同一の湾曲前レンダリング予算を共有して前後寸法の一致を保つ
 - `--darken-ink`（文字を濃くする）と `--enhance-text`（ぼやけた文字を読みやすくする）の併用時に、濃い黒字を含むページ（推定黒点 32 以下）や `--ink-strength 0.0` などで文字濃化が未適用（`ink_applied = false`）になっても、`enhance_text` の暗側ゲインまで `0.0` に潰れて文字がわずかに薄くなっていた不具合を修正した（CLI / GUI バッチ / GUI After・比較プレビュー共通）。未適用時は暗側ゲインを `1.0` に戻し、適用時は実効補正量に応じて `0.25` まで連続減衰させることで淡字ページの二重 USM 過濃化防止を維持する
@@ -23,7 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - プレビュー上部のページ別清書・回転バー（`このページの個別設定`）を既定で折りたたまれた `<details>` に変更し、プレビュー表示領域を広く確保した。分割ページでは選択中の出力ページ名（例: `出力 11・左`）、ページ別上書きがあるときは `変更あり` バッジを `<summary>` に表示する（個別操作の項目・ID・設定挙動は不変）
 - 清書パイプラインの内部構造を整理した: Layer 2 を引数文脈 `Layer2Job`・`Layer2PageSession`・純粋な `Layer2RenderPlan` へ分離して `src/clean/enhance/apply.rs` を新設し、Layer 1 の本番/プレビュー計画を共通化、清書オプションの有効判定を SSOT 化してプレビュー変換を `CleanOptions` の網羅的分解へ変更した（CLI 引数・JSON・設定互換・出力 PDF/PNG バイト・エラー文言・進捗は不変）
-- GUI フロントエンドの `gui/dist/app.js` からレポート/課題報告ダイアログ、湾曲メッシュ SVG オーバーレイ、プレビューのズーム/パン・スプレッドレイアウトを機能別のゼロビルド ES モジュール（`report_dialog.js` / `dewarp_overlay.js` / `preview_layout.js`）へ抽出し、`app.js` を初期化・状態保持・イベント配線中心に縮小した（DOM・IPC・設定キー・操作挙動は不変）
+- GUI フロントエンドの `gui/dist/app.js` からレポート/課題報告ダイアログ、湾曲メッシュ SVG オーバーレイ、プレビューのズーム/パン・スプレッドレイアウト、キュー操作、判定/上書き/清書ページ操作を機能別のゼロビルド ES モジュール（`report_dialog.js` / `dewarp_overlay.js` / `preview_layout.js` / `queue_view.js` / `page_controls.js`）へ抽出し、`app.js` を初期化・状態保持・イベント配線中心に縮小した（DOM・IPC・設定キー・操作挙動は不変）
+- Graphify 構造解析に基づき、Rust 側の中核モジュール（`src/ocr/model_store/` 責務別分割・I7 厳格化、`src/ai/comm_log.rs` 監査ログ分離、`src/preview/` 内部要求文脈統一・分割、`src/splitter.rs` 後半 3 ステージ分離、`src/detector/` 設定・表示理由・並列判定分割）を分割し、上位ファイルの重複処理を簡素化した（公開 API・CLI/JSON 契約・出力は不変）
 - Tauri バックエンドの `gui/src-tauri/src/main.rs` から DTO と変換・検証を `dto.rs`、`format_gui_error` と表示契約テストを `error_format.rs`、単体テストを `tests.rs` へ分離し、`main.rs` を起動・コマンド登録・薄いハンドラ中心に縮小した（コマンド名・署名・JSON 契約・エラー文言は不変）
 
 ## [0.10.1] - 2026-12-26
