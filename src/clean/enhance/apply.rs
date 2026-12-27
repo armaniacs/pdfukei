@@ -53,6 +53,7 @@ pub(super) struct Layer2Job<'a> {
     pub(super) resolved_dewarp: &'a BTreeMap<usize, ResolvedPageDewarp>,
     pub(super) cancel: Option<&'a AtomicBool>,
     pub(super) super_res_backend: Option<&'a dyn SuperResBackend>,
+    pub(super) use_super_res_render_budget: bool,
     pub(super) on_page: Option<&'a dyn Fn(usize, usize)>,
 }
 
@@ -284,7 +285,7 @@ pub(super) fn apply_layer2_pages(
             f64::from(clean.dpi),
             native_dpi,
             max_side_pt,
-            clean.super_res,
+            job.use_super_res_render_budget,
         );
         let processed = session.process_page(
             job,
@@ -706,6 +707,7 @@ mod tests {
             resolved_dewarp: &resolved,
             cancel: None,
             super_res_backend: None,
+            use_super_res_render_budget: clean.super_res,
             on_page: None,
         };
         let plan = Layer2RenderPlan::compute(72.0, None, 72.0, false);
@@ -764,6 +766,7 @@ mod tests {
             resolved_dewarp: &resolved,
             cancel: None,
             super_res_backend: Some(&RecordingSuperRes::new()),
+            use_super_res_render_budget: clean.super_res,
             on_page: None,
         };
         let plan = Layer2RenderPlan::compute(72.0, None, 72.0, true);
@@ -784,6 +787,7 @@ mod tests {
             resolved_dewarp: &resolved,
             cancel: Some(&cancelled),
             super_res_backend: Some(&PanicSuperRes),
+            use_super_res_render_budget: clean.super_res,
             on_page: None,
         };
         let err = session
@@ -800,6 +804,7 @@ mod tests {
             resolved_dewarp: &resolved,
             cancel: None,
             super_res_backend: Some(&backend),
+            use_super_res_render_budget: clean.super_res,
             on_page: None,
         };
         let processed = session

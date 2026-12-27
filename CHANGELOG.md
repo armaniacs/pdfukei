@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- GUI 比較プレビューの Before 側で超解像（`super_res`）が無効化されておらず、前後とも同じ超解像＋白地化が掛かって差が見えなくなり ONNX 推論が 2 回走っていた不具合を修正した。Before 側では `super_res = false` かつバックエンド・進捗コールバック未接続で描画し、湾曲補正（`dewarp`）併用時のみ After と同一の湾曲前レンダリング予算を共有して前後寸法の一致を保つ
 - `--darken-ink`（文字を濃くする）と `--enhance-text`（ぼやけた文字を読みやすくする）の併用時に、濃い黒字を含むページ（推定黒点 32 以下）や `--ink-strength 0.0` などで文字濃化が未適用（`ink_applied = false`）になっても、`enhance_text` の暗側ゲインまで `0.0` に潰れて文字がわずかに薄くなっていた不具合を修正した（CLI / GUI バッチ / GUI After・比較プレビュー共通）。未適用時は暗側ゲインを `1.0` に戻し、適用時は実効補正量に応じて `0.25` まで連続減衰させることで淡字ページの二重 USM 過濃化防止を維持する
 - `--ocr-sidecar` の出力先検証を単一の純粋検証へ集約し、`StagedSidecar::stage` / `commit` を含む全公開経路で `出力 == 入力` ガード（`OutputSameAsInput`）を適用した。入力名が `*.md` / `*.html` で出力先が同じディレクトリの場合に入力ファイルを上書きし得る問題を防ぎ、既存 sidecar の強制上書き・原子的公開・エラー文言は維持する
 - GUI の PDF 検査リクエストに世代管理と in-flight 共有を導入し、オプション変更・ファイル切替を素早く行った際に古い検査結果が新しい表示を上書きしたり同じ PDF を二重検査したりする問題を修正した。再検査時に非選択項目が inspection なしの `ready`/`done` に残る不整合も解消し、未 await 非同期処理の拒否ハンドリングを追加した

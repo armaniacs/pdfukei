@@ -840,7 +840,8 @@ fn pre_layer2_comparison_options_disable_only_layer2_tone_and_mode_overrides() {
     assert_eq!(before.clean.dpi, 400.0);
     assert!(before.clean.dewarp);
     assert_eq!(before.clean.dewarp_depth, 3.0);
-    assert!(before.clean.super_res);
+    assert!(!before.clean.super_res);
+    assert!(opts.clean.super_res);
     assert_eq!(
         before.clean.super_res_model_dir,
         Some(std::path::PathBuf::from("/tmp/models"))
@@ -1165,7 +1166,7 @@ fn pre_layer2_comparison_options_full_clean_projection_is_pinned() {
         dpi: 240.0,
         dewarp: true,
         dewarp_depth: 2.75,
-        super_res: true,
+        super_res: false,
         super_res_model_dir: Some(PathBuf::from("/models/x")),
         rotate_pages: BTreeMap::from([(2, Rotation::from_degrees(90))]),
         page_overrides: BTreeMap::from([
@@ -1283,4 +1284,160 @@ fn preview_layer1_planner_receives_single_kept_flags_matching_layout() {
     )
     .unwrap();
     assert_eq!(reasons, vec![None, None]);
+}
+
+#[test]
+fn comparison_preview_disables_super_res_in_before_and_invokes_backend_once() {
+    use super::render::render_cleaned_comparison_page_preview_png_bytes_with_backend;
+    use crate::clean::super_res::SuperResBackend;
+    use crate::clean::{DewarpMesh, MarginMode, PageCleanOverride};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingSuperRes {
+        calls: AtomicUsize,
+    }
+
+    impl CountingSuperRes {
+        fn new() -> Self {
+            Self {
+                calls: AtomicUsize::new(0),
+            }
+        }
+
+        fn count(&self) -> usize {
+            self.calls.load(Ordering::SeqCst)
+        }
+    }
+
+    impl SuperResBackend for CountingSuperRes {
+        fn upscale_2x_rgb(
+            &self,
+            rgb: &[u8],
+            width: usize,
+            height: usize,
+            _protect_figures: bool,
+        ) -> Result<(Vec<u8>, usize, usize)> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let out_w = width * 2;
+            let out_h = height * 2;
+            let mut out = vec![0u8; out_w * out_h * 3];
+            for y in 0..height {
+                for x in 0..width {
+                    let src = (y * width + x) * 3;
+                    // Visibly whiten bright background / darken strokes so After != Before.
+                    let px = [
+                        if rgb[src] > 200 {
+                            255
+                        } else {
+                            rgb[src].saturating_sub(20)
+                        },
+                        if rgb[src + 1] > 200 {
+                            255
+                        } else {
+                            rgb[src + 1].saturating_sub(20)
+                        },
+                        if rgb[src + 2] > 200 {
+                            255
+                        } else {
+                            rgb[src + 2].saturating_sub(20)
+                        },
+                    ];
+                    for dy in 0..2 {
+                        for dx in 0..2 {
+                            let dst = ((y * 2 + dy) * out_w + (x * 2 + dx)) * 3;
+                            out[dst..dst + 3].copy_from_slice(&px);
+                        }
+                    }
+                }
+            }
+            Ok((out, out_w, out_h))
+        }
+    }
+
+    let pdf = build_tone_spread_pdf();
+
+    // Case A: super_res only (other Layer 2 toggles off) -> called once (After only).
+    let mut opts = SplitOptions {
+        no_visual: true,
+        ..SplitOptions::default()
+    };
+    opts.page_overrides.insert(1, PageOverride::ForceSplit);
+    opts.clean.super_res = true;
+    opts.clean.dpi = 144.0;
+    let mock = CountingSuperRes::new();
+    let pair = render_cleaned_comparison_page_preview_png_bytes_with_backend(
+        pdf.clone(),
+        1,
+        &opts,
+        320.0,
+        Some(&mock),
+    )
+    .expect("comparison preview with super_res");
+    assert_eq!(mock.count(), 1, "Before must not invoke super_res backend");
+    assert_eq!(pair.before.width, pair.after.width);
+    assert_eq!(pair.before.height, pair.after.height);
+    assert!((pair.before.width_pt - pair.after.width_pt).abs() < 1e-6);
+    assert!((pair.before.height_pt - pair.after.height_pt).abs() < 1e-6);
+    assert_ne!(
+        pair.before.png_bytes, pair.after.png_bytes,
+        "Before and After must differ when super_res is enabled"
+    );
+
+    // Case B: no_clean override skips super_res in both Before and After.
+    let mut skipped = opts.clone();
+    skipped.clean.page_overrides.insert(
+        1,
+        PageCleanOverride {
+            no_clean: true,
+            ..Default::default()
+        },
+    );
+    let mock_skip = CountingSuperRes::new();
+    let pair_skip = render_cleaned_comparison_page_preview_png_bytes_with_backend(
+        pdf.clone(),
+        1,
+        &skipped,
+        320.0,
+        Some(&mock_skip),
+    )
+    .expect("comparison preview with no_clean");
+    assert_eq!(mock_skip.count(), 0);
+    assert_eq!(pair_skip.before.png_bytes, pair_skip.after.png_bytes);
+
+    // Case C: non-identity curved dewarp + deskew + crop_border + super_res under
+    // both KeepSize and Trim margin modes must match dimensions and call backend once.
+    let curved = DewarpMesh {
+        top_pts: vec![[0.05, 0.08], [0.5, 0.03], [0.95, 0.08]],
+        bottom_pts: vec![[0.05, 0.92], [0.5, 0.97], [0.95, 0.92]],
+        depth_perception: 2.0,
+    };
+    for margin_mode in [MarginMode::KeepSize, MarginMode::Trim] {
+        let mut dewarp_opts = opts.clone();
+        dewarp_opts.clean.deskew = true;
+        dewarp_opts.clean.crop_border = true;
+        dewarp_opts.clean.unify_margins = true;
+        dewarp_opts.clean.margin_mode = margin_mode;
+        dewarp_opts.clean.page_overrides.insert(
+            1,
+            PageCleanOverride {
+                dewarp_mesh: Some(curved.clone()),
+                ..Default::default()
+            },
+        );
+        let mock_dewarp = CountingSuperRes::new();
+        let pair_dewarp = render_cleaned_comparison_page_preview_png_bytes_with_backend(
+            pdf.clone(),
+            1,
+            &dewarp_opts,
+            320.0,
+            Some(&mock_dewarp),
+        )
+        .unwrap_or_else(|e| panic!("dewarp + super_res failed ({margin_mode:?}): {e}"));
+        assert_eq!(mock_dewarp.count(), 1, "margin_mode={margin_mode:?}");
+        assert_eq!(pair_dewarp.before.width, pair_dewarp.after.width);
+        assert_eq!(pair_dewarp.before.height, pair_dewarp.after.height);
+        assert!((pair_dewarp.before.width_pt - pair_dewarp.after.width_pt).abs() < 1e-6);
+        assert!((pair_dewarp.before.height_pt - pair_dewarp.after.height_pt).abs() < 1e-6);
+        assert_ne!(pair_dewarp.before.png_bytes, pair_dewarp.after.png_bytes);
+    }
 }

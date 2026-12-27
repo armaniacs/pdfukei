@@ -123,6 +123,7 @@ pub(crate) fn apply_layer2_whiten_with_super_res(
         resolved_dewarp,
         cancel,
         super_res_backend,
+        use_super_res_render_budget: clean.super_res,
         on_page,
     };
     run_layer2_pages(doc, output_layout, &job, None)
@@ -132,8 +133,9 @@ pub(crate) fn apply_layer2_whiten_with_super_res(
 /// encoding any other page in the document, forwarding optional
 /// super-resolution model download progress to the shared resolver when the
 /// preview needs to fetch a missing model on first use.
-// The 8-arg `pub(crate)` signature is the external caller contract (preview);
-// the body immediately bundles it into [`Layer2Job`] so internal helpers stay small.
+// The 8-arg `pub(crate)` signature is the external caller contract (preview/tests);
+// delegates to [`apply_layer2_preview_pages_with_budget_and_progress`] with `clean.super_res`.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_layer2_preview_pages_with_progress(
     doc: &mut Document,
@@ -143,6 +145,34 @@ pub(crate) fn apply_layer2_preview_pages_with_progress(
     clean: &CleanOptions,
     resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
     super_res_backend: Option<&dyn super::super_res::SuperResBackend>,
+    model_progress: Option<ModelProgressFn<'_>>,
+) -> Result<()> {
+    apply_layer2_preview_pages_with_budget_and_progress(
+        doc,
+        output_layout,
+        indices,
+        single_kept,
+        clean,
+        resolved_dewarp,
+        super_res_backend,
+        clean.super_res,
+        model_progress,
+    )
+}
+
+/// Same as [`apply_layer2_preview_pages_with_progress`], allowing comparison
+/// Before previews with `super_res = false` to share the After pre-dewarp
+/// render budget so dewarped page dimensions match identically.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_layer2_preview_pages_with_budget_and_progress(
+    doc: &mut Document,
+    output_layout: &mut [OutputPageLayout],
+    indices: &[usize],
+    single_kept: &[bool],
+    clean: &CleanOptions,
+    resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
+    super_res_backend: Option<&dyn super::super_res::SuperResBackend>,
+    use_super_res_render_budget: bool,
     model_progress: Option<ModelProgressFn<'_>>,
 ) -> Result<()> {
     if indices.is_empty() {
@@ -163,6 +193,7 @@ pub(crate) fn apply_layer2_preview_pages_with_progress(
         resolved_dewarp,
         cancel: None,
         super_res_backend,
+        use_super_res_render_budget,
         on_page: None,
     };
     run_layer2_pages(doc, output_layout, &job, model_progress)?;
@@ -286,6 +317,7 @@ fn run_layer2_pages(
                 resolved_dewarp: job.resolved_dewarp,
                 cancel: job.cancel,
                 super_res_backend: active_super_res,
+                use_super_res_render_budget: job.use_super_res_render_budget,
                 on_page: job.on_page,
             };
             apply_layer2_pages(doc, output_layout, plan, &active_job)

@@ -1,6 +1,6 @@
 # PBI: 比較プレビューの Before 側で超解像（super_res）を無効化し効果比較と二重推論を修正する
 
-> ステータス: **READY**（2026-12-28 作成）
+> ステータス: **DONE**（2026-12-28 完了・アーカイブ済み）
 
 ## ユーザーストーリー
 GUI のプレビュー比較スライダーを使う利用者として、「超解像で文字をくっきりさせる（2x・背景白化）」を ON にしたとき、スライダーの左（Before）には超解像前のページ、右（After）には超解像後のページを表示してほしい、なぜなら現状では Before 側にも `super_res: true` が残っており前後とも同じ超解像＋白地化が掛かって差が見えず、ONNX 推論も 2 回走って表示が遅くなるから
@@ -36,17 +36,17 @@ Scenario: 比較用の Before オプション派生は元のオプションと�
 ```
 
 ## 受け入れ基準
-- [ ] `src/preview/render.rs::pre_layer2_comparison_options` の網羅的分解で `super_res: _` とし、Before 側の `CleanOptions.super_res` を `false` に設定する（元の `options` は不変）
-- [ ] `src/preview/render.rs::render_cleaned_comparison_with_request` で、Before 描画用の `CleanPreviewRequest` には `super_res_backend` および `model_progress` を渡さず、After 描画用のみに渡す（Before 側でモデル解決・ダウンロード・推論が一切走らないことを保証する）
-- [ ] テスト専用のバックエンド注入ヘルパー（例: `#[cfg(test)] pub(crate) fn render_cleaned_comparison_page_preview_png_bytes_with_backend`）を追加し、オフラインのモック `SuperResBackend` で以下を検証する:
+- [x] `src/preview/render.rs::pre_layer2_comparison_options` の網羅的分解で `super_res: _` とし、Before 側の `CleanOptions.super_res` を `false` に設定する（元の `options` は不変）
+- [x] `src/preview/render.rs::render_cleaned_comparison_with_request` で、Before 描画用の `CleanPreviewRequest` には `super_res_backend` および `model_progress` を渡さず、After 描画用のみに渡す（Before 側でモデル解決・ダウンロード・推論が一切走らないことを保証する）
+- [x] テスト専用のバックエンド注入ヘルパー（例: `#[cfg(test)] pub(crate) fn render_cleaned_comparison_page_preview_png_bytes_with_backend`）を追加し、オフラインのモック `SuperResBackend` で以下を検証する:
   - `super_res = true`（他 Layer 2 OFF）で `upscale_2x_rgb` がちょうど **1 回**（After のみ）呼ばれること
   - Before / After の `width`・`height`・`width_pt`・`height_pt` が一致し、`before.png_bytes != after.png_bytes` であること
   - `super_res = true` かつ `page_overrides` で `no_clean = true` のページは `upscale_2x_rgb` が 0 回で Before == After になること
-- [ ] `dewarp`（非恒等の湾曲メッシュ）＋`super_res = true`（`margin_mode = keep-size` および `trim` を含む）の併用時に Before（`super_res = false`）と After（`super_res = true`）の `disp_w` / `disp_h` および `render_pdf_bytes_to_previews` の寸法が `ensure_comparison_dimensions_match` を通ることをテストで検証し、DPI 差による丸めズレが出る場合は整合を取る（落とし穴参照）
-- [ ] `src/preview/tests.rs` の既存テスト `pre_layer2_comparison_options_disable_only_layer2_tone_and_mode_overrides` および `pre_layer2_comparison_options_full_clean_projection_is_pinned` の `before.clean.super_res` 期待値を `false` に更新する
-- [ ] 既存の GUI 比較プレビュー契約テスト（`gui/tests/preview_compare.test.mjs`、`gui/tests/super_res_provision.test.mjs`、`gui/src-tauri/src/tests.rs`）がすべて緑である
-- [ ] `CHANGELOG.md` に修正内容を記録する
-- [ ] `RUSTC_WRAPPER="" make ci` および `make e2e-app` が全緑で通る
+- [x] `dewarp`（非恒等の湾曲メッシュ）＋`super_res = true`（`margin_mode = keep-size` および `trim` を含む）の併用時に Before（`super_res = false`）と After（`super_res = true`）の `disp_w` / `disp_h` および `render_pdf_bytes_to_previews` の寸法が `ensure_comparison_dimensions_match` を通ることをテストで検証し、DPI 差による丸めズレが出る場合は整合を取る（落とし穴参照）
+- [x] `src/preview/tests.rs` の既存テスト `pre_layer2_comparison_options_disable_only_layer2_tone_and_mode_overrides` および `pre_layer2_comparison_options_full_clean_projection_is_pinned` の `before.clean.super_res` 期待値を `false` に更新する
+- [x] 既存の GUI 比較プレビュー契約テスト（`gui/tests/preview_compare.test.mjs`、`gui/tests/super_res_provision.test.mjs`、`gui/src-tauri/src/tests.rs`）がすべて緑である
+- [x] `CHANGELOG.md` に修正内容を記録する
+- [x] `RUSTC_WRAPPER="" make ci` および `make e2e-app` が全緑で通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -87,7 +87,7 @@ grep -rn "pre_layer2_comparison_options\|render_cleaned_comparison" src/ gui/
 - `src/preview/render.rs:197-205`: Before の `CleanPreviewRequest` にも `.with_backend(request.super_res_backend).with_progress(request.model_progress)` が付いている
 - `src/preview/tests.rs:841` および `src/preview/tests.rs:1168`: 既存テストが `before.clean.super_res == true` をそのまま固定している
 - `gui/src-tauri/src/preview.rs:232-255`: `render_cleaned_comparison_preview_impl_with_progress` はコアの `render_cleaned_comparison_page_preview_png_with_progress` へそのまま委譲しているため、コア修正で自動的に反映される
-- 関連 PBI: [2026-12-20-14-feat-preview-compare-slider.md](archive/2026-12-20-14-feat-preview-compare-slider.md) / [2026-12-26-13-refactor-clean-option-projection-ssot.md](archive/2026-12-26-13-refactor-clean-option-projection-ssot.md)
+- 関連 PBI: [2026-12-20-14-feat-preview-compare-slider.md](2026-12-20-14-feat-preview-compare-slider.md) / [2026-12-26-13-refactor-clean-option-projection-ssot.md](2026-12-26-13-refactor-clean-option-projection-ssot.md)
 
 ### 実装手順
 1. 失敗テストを追加・更新（Red）: `src/preview/tests.rs` の `pre_layer2_comparison_options` テスト期待値を `super_res: false` に更新し、テスト用 `render_cleaned_comparison_page_preview_png_bytes_with_backend` を用いたモック `SuperResBackend` 比較テスト（呼び出し 1 回・寸法一致・差分あり・`no_clean` 0 回・非恒等 `dewarp`＋`super_res` 併用寸法一致）を追加する
@@ -105,8 +105,8 @@ grep -rn "pre_layer2_comparison_options\|render_cleaned_comparison" src/ gui/
 - **進捗イベント契約テスト**: `gui/tests/super_res_provision.test.mjs` は `render_cleaned_comparison_page_preview_png_with_progress` の配線を検査するため、After 側への `model_progress` 伝播は必ず維持すること。
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] `gui/tests/preview_compare.test.mjs`・`gui/tests/super_res_provision.test.mjs`・`gui/src-tauri/src/tests.rs` を含む既存テストの回帰がない
-- [ ] コードレビュー・リファクタリング完了（グリーン後）
-- [ ] `CHANGELOG.md` 更新済み
-- [ ] `RUSTC_WRAPPER="" make ci` および `make e2e-app` が全緑で通る
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] `gui/tests/preview_compare.test.mjs`・`gui/tests/super_res_provision.test.mjs`・`gui/src-tauri/src/tests.rs` を含む既存テストの回帰がない
+- [x] コードレビュー・リファクタリング完了（グリーン後）
+- [x] `CHANGELOG.md` 更新済み
+- [x] `RUSTC_WRAPPER="" make ci` および `make e2e-app` が全緑で通る
