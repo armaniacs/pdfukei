@@ -1,6 +1,6 @@
 # PBI: `src/ai/openai_compat.rs` から監査ログ処理を `src/ai/comm_log.rs` へ分離する
 
-> ステータス: **実装・ローカル CI 完了（PR レビュー・アーカイブ待ち）**（2026-12-27 作成・挙動不変リファクタリング）
+> ステータス: **DONE**（2026-12-27 実装・PR #148 マージ済み・挙動不変リファクタリング）
 
 ## ユーザーストーリー
 AI メタデータ支援の保守担当として、`src/ai/openai_compat.rs`（総 1,806 行 / 本番 1,032 行 / テスト 774 行）の行 222〜739 に同居する監査ログ・秘密情報マスク・保持期限・ローテーション・破損行隔離を新設 `src/ai/comm_log.rs` へ分離したい、なぜなら HTTP 通信クライアントと監査ログ永続化の変更理由が混在し、監査ログ側が意図せずネットワーク境界（`allowed_network_files`）に同居しているから
@@ -11,7 +11,7 @@ AI メタデータ支援の保守担当として、`src/ai/openai_compat.rs`（�
 - 利用者向けのログ形式・マスク動作・7 日保持・8MiB 上限・`.corrupt` 隔離・提案失敗時の非致命化は完全に不変（測定方法: `openai_compat` / `comm_log` 単体テスト・`e2e_ai_provider`・`architecture_guard` の全緑）
 
 ## 優先度
-- 順位: 2 / 7（ラウンド台帳: [2026-12-27-00-backlog-graphify-structural-refactor.md](2026-12-27-00-backlog-graphify-structural-refactor.md)）
+- 順位: 2 / 7（ラウンド台帳: [2026-12-27-00-backlog-graphify-structural-refactor.md](../2026-12-27-00-backlog-graphify-structural-refactor.md)）
 - RICE スコア: **3.80**（Reach=6 / Impact=2 / Confidence=0.95 / Effort=3.0 SP）
 - 根拠: 境界が極めて明確（行 222〜739 の約 515 行が独立した監査ログ責務）で工数が小さく、分離するだけで I7 境界の厳格化とテスト分離が同時に得られるため P0 扱い
 - 依存関係: なし（実行バッチ: **Batch 1**・04/06/07 と並列可）
@@ -113,7 +113,7 @@ git grep -n "openai_compat" src/ tests/ gui/src-tauri/src/
 - [x] `cargo fmt --all -- --check` と `cargo clippy --workspace --all-targets -- -D warnings` が green
 - [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [ ] コードレビュー完了（I7 境界と best-effort 監査ログ契約を確認）
-- [ ] 完了後 `pbi/archive/` へアーカイブし、`pbi/2026-12-05-00-backlog.md` と `pbi/2026-12-27-00-backlog-graphify-structural-refactor.md` を更新する
+- [x] 完了後 `pbi/archive/` へアーカイブし、`pbi/2026-12-05-00-backlog.md` と `pbi/2026-12-27-00-backlog-graphify-structural-refactor.md` を更新する
 
 ### 実装記録（2026-12-27）
 - `src/ai/comm_log.rs`（771 行）を新設し、定数・URL サニタイズ・秘密情報マスク・UTC 日付計算・`CommLogTarget` / `default_comm_log_dir` / `CommRecord` / `AiCommLogger`・単一ファイル整理処理および監査ログ系単体テスト 9 件を移動した。`sanitize_url_for_log` は `authority_hostname` 等に依存しないため、URL 解析補助の重複はゼロで依存は `openai_compat` → `comm_log` の一方向のみ。
