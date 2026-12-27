@@ -24,3 +24,6 @@ __pycache__/
 *.pyc
 *.pyo
 .agents/skills/pdfukei-doc-screenshots/
+
+# Local knowledge-graph analysis output (graphify)
+graphify-out/
