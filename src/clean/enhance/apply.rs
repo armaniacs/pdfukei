@@ -21,14 +21,14 @@ use crate::{PdfukeiError, Result};
 use super::filters::{
     classify_color, darken_ink_rgb_impl, darken_ink_rgb_in_place,
     darken_ink_rgb_in_place_with_protection, despeckle_rgb_in_place, enhance_text_rgb_impl,
-    enhance_text_rgb_in_place, rgb_to_luma, sauvola_dark_mask, whiten_and_darken_ink_rgb_in_place,
-    whiten_and_darken_ink_rgb_in_place_with_protection, whiten_rgb_in_place,
-    whiten_rgb_in_place_with_protection,
+    enhance_text_rgb_in_place, integrated_enhance_dark_gain_scale, rgb_to_luma, sauvola_dark_mask,
+    whiten_and_darken_ink_rgb_in_place, whiten_and_darken_ink_rgb_in_place_with_protection,
+    whiten_rgb_in_place, whiten_rgb_in_place_with_protection,
 };
 use super::post_dewarp::apply_post_dewarp_layer1_rgb;
 use super::{
-    ENHANCE_INTEGRATED_DARK_GAIN_SCALE, Layer2RasterPlan, Layer2RenderPlan, check_layer2_cancel,
-    estimate_native_dpi, push_pass_through_layer2_dto, push_skipped_layer2_dto,
+    Layer2RasterPlan, Layer2RenderPlan, check_layer2_cancel, estimate_native_dpi,
+    push_pass_through_layer2_dto, push_skipped_layer2_dto,
 };
 use crate::clean::compose::unified_target_size_for_layout;
 use crate::clean::dewarp::{
@@ -520,17 +520,11 @@ fn encode_layer2_page(
         None
     };
     if enhancement_active {
-        if clean.darken_ink {
-            enhance_text_rgb_impl(
-                rgb,
-                w,
-                h,
-                clean.enhance_strength,
-                ENHANCE_INTEGRATED_DARK_GAIN_SCALE,
-                protect,
-            );
-        } else {
+        let dark_gain_scale = integrated_enhance_dark_gain_scale(ink_outcome, clean.ink_strength);
+        if dark_gain_scale >= 1.0 {
             enhance_text_rgb_in_place(rgb, w, h, clean.enhance_strength, protect);
+        } else {
+            enhance_text_rgb_impl(rgb, w, h, clean.enhance_strength, dark_gain_scale, protect);
         }
     }
     if clean.despeckle {

@@ -1041,3 +1041,89 @@ fn enhance_text_composes_with_mono_rotate_dewarp_and_layer1() {
         Some(pdfukei::clean::CleanSkipReason::UserOverride)
     );
 }
+
+#[test]
+fn darken_ink_combined_with_enhance_text_keeps_dark_gain_on_already_dark_page() {
+    // Build a deterministic page combining a bold dark heading (drives the
+    // page black point below INK_BLACK_POINT_FLOOR = 32) with blurred 2px
+    // lines and text lines so --darken-ink returns applied = false while
+    // --enhance-text must still sharpen and darken the blurred strokes.
+    let mut clean = fill_rgb(W, H, [250, 250, 250]);
+    // Bold dark heading strokes (thin enough not to be flagged as a solid photo
+    // by figure protection, while dense enough to drive S2_20 <= 32).
+    draw_text_lines(&mut clean, W, H, 30, 20, 570, 168, [0, 0, 0], 24, 16, 14, 5);
+    // Unprotected blurred 2px horizontal probe line at y=188 (faint gray stroke).
+    draw_rect(&mut clean, W, H, 30, 188, 320, 190, [140, 140, 140]);
+    let blurred = blur_rgb(&clean, W, H, 1.2);
+    let page_rgb: Vec<u8> = blurred
+        .into_iter()
+        .map(|v| v.round().clamp(0.0, 255.0) as u8)
+        .collect();
+    let dark_pdf = single_image_page(&page_rgb, W as u32, H as u32, DPI);
+
+    let standalone_opts = enhance_opts(1.0);
+    let mut combined_opts = enhance_opts(1.0);
+    combined_opts.clean.darken_ink = true;
+    combined_opts.clean.ink_strength = 0.5;
+
+    let (rgb_a, bytes_a) = split_rgb(dark_pdf.clone(), &standalone_opts);
+    let (doc_b, report_b) = split_pdf_bytes(dark_pdf, &combined_opts).unwrap();
+    let page_dto_b = &report_b.clean.unwrap().summary.pages[0];
+    assert_eq!(
+        page_dto_b.ink_applied,
+        Some(false),
+        "expected darken_ink no-op on already-dark page (bp={:?})",
+        page_dto_b.ink_black_point
+    );
+    let page_id_b = *doc_b.get_pages().values().next().unwrap();
+    let (bw, bh, rgb_b) = decode_rgb(page_first_image(&doc_b, page_id_b));
+    assert_eq!(bw as usize, W);
+    assert!(bh as usize >= H - 2);
+    let mut bytes_b = Vec::new();
+    let mut doc_b = doc_b;
+    doc_b.save_to(&mut bytes_b).unwrap();
+
+    assert_eq!(
+        rgb_b, rgb_a,
+        "darken_ink no-op must leave enhance_text identical to standalone"
+    );
+    assert_eq!(bytes_b, bytes_a);
+
+    let (core_before, grad_before, _) = line_metrics(&page_rgb, W, 188, 2);
+    let (core_after, grad_after, _) = line_metrics(&rgb_b, W, 188, 2);
+    assert!(
+        core_after <= core_before - 3.0,
+        "2px blurred line must darken: before={core_before} after={core_after}"
+    );
+    assert!(
+        grad_after >= grad_before * 1.10,
+        "2px blurred line gradient must improve: before={grad_before} after={grad_after}"
+    );
+
+    // Zero ink_strength on a faded page also leaves darken_ink unapplied and
+    // must match standalone --enhance-text.
+    let fx = make_fixture(1.2, 0.86);
+    let faded_pdf = single_image_page(&fx.rgb, W as u32, H as u32, DPI);
+    let standalone_half = enhance_opts(0.5);
+    let mut zero_ink = enhance_opts(0.5);
+    zero_ink.clean.darken_ink = true;
+    zero_ink.clean.ink_strength = 0.0;
+
+    let (rgb_s, bytes_s) = split_rgb(faded_pdf.clone(), &standalone_half);
+    let (doc_z, report_z) = split_pdf_bytes(faded_pdf, &zero_ink).unwrap();
+    assert_eq!(
+        report_z.clean.unwrap().summary.pages[0].ink_applied,
+        Some(false)
+    );
+    let page_id_z = *doc_z.get_pages().values().next().unwrap();
+    let (_, _, rgb_z) = decode_rgb(page_first_image(&doc_z, page_id_z));
+    let mut bytes_z = Vec::new();
+    let mut doc_z = doc_z;
+    doc_z.save_to(&mut bytes_z).unwrap();
+
+    assert_eq!(
+        rgb_z, rgb_s,
+        "ink_strength = 0.0 must leave enhance_text identical to standalone"
+    );
+    assert_eq!(bytes_z, bytes_s);
+}

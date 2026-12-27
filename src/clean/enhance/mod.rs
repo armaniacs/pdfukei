@@ -86,6 +86,12 @@ const ENHANCE_MIN_BG: f64 = 32.0;
 /// so the enhancement contributes light-side tightening/counter clearing only
 /// (no double dark-side USM or over-darkening).
 const ENHANCE_INTEGRATED_DARK_GAIN_SCALE: f64 = 0.0;
+/// Effective `darken_ink` correction amount (`ink_strength * trust`) at which
+/// `enhance_text`'s dark-side gain finishes ramping from `1.0` down to
+/// [`ENHANCE_INTEGRATED_DARK_GAIN_SCALE`]. Keeping the transition continuous
+/// prevents a sudden cliff just above `INK_BLACK_POINT_FLOOR` while preserving
+/// full suppression on faded pages.
+const ENHANCE_INTEGRATED_DARK_SATURATION_AMOUNT: f64 = 0.25;
 
 /// Result of one page's ink-contrast pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
