@@ -32,7 +32,7 @@ export function isSpaceKey(event) {
 export function isTextEditingTarget(target) {
   if (typeof HTMLElement === "undefined" || !(target instanceof HTMLElement)) return false;
   if (target.isContentEditable) return true;
-  return ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(target.tagName);
+  return ["INPUT", "TEXTAREA", "SELECT", "BUTTON", "SUMMARY"].includes(target.tagName);
 }
 
 /** Pure model for the preview zoom toolbar / hand-tool active state. */

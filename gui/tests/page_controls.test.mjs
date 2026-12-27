@@ -214,7 +214,9 @@ function makeHarness({ item = null, previewMode = "before", filter = "all" } = {
     cropMarkBottom: makeMockElement("div"),
     badgeLeft: makeMockElement("span"),
     badgeRight: makeMockElement("span"),
-    cleanPageControls: makeMockElement("div"),
+    cleanPageControls: Object.assign(makeMockElement("details"), { open: false }),
+    cleanPageControlsBadge: makeMockElement("span"),
+    cleanPageControlsOutputHint: makeMockElement("span"),
     outputPageSelectRow: makeMockElement("div"),
     outputPageSelect: makeMockElement("select"),
     cleanRotationLabel: makeMockElement("span"),
@@ -397,6 +399,10 @@ test("updateTextBadge matches sourceInputPage and clearPreview resets overlays a
   assert.equal(el.previewEmpty.hidden, false);
   assert.equal(el.pageSelect.disabled, true);
   assert.equal(el.cleanPageControls.hidden, true);
+  assert.equal(el.cleanPageControls.open, false);
+  assert.equal(el.cleanPageControlsBadge.hidden, true);
+  assert.equal(el.cleanPageControlsOutputHint.hidden, true);
+  assert.equal(el.cleanPageControlsOutputHint.textContent, "");
   assert.equal(badge.hidden, true);
   assert.ok(events.some(([kind]) => kind === "resetPreviewState"));
   assert.ok(events.some(([kind]) => kind === "hideComparisonStage"));
@@ -443,6 +449,11 @@ test("updatePreviewControls, stepPage, verdict override, and clean output select
   assert.equal(el.pageSelect.value, "1");
   assert.equal(el.btnPrevPage.disabled, true);
   assert.equal(el.btnNextPage.disabled, false);
+  assert.equal(el.cleanPageControls.hidden, false);
+  assert.equal(el.cleanPageControls.open, false);
+  assert.equal(el.cleanPageControlsBadge.hidden, true);
+  assert.equal(el.cleanPageControlsOutputHint.hidden, false);
+  assert.equal(el.cleanPageControlsOutputHint.textContent, "出力 1・右");
   assert.equal(el.outputPageSelectRow.hidden, false);
   assert.equal(el.outputPageSelect.children.length, 2);
 
@@ -455,6 +466,7 @@ test("updatePreviewControls, stepPage, verdict override, and clean output select
   });
   assert.equal(item.overrides[1], "keep");
   assert.equal(item.inspection.splitCount, 0);
+  assert.equal(el.cleanPageControlsOutputHint.hidden, true);
   assert.ok(events.some(([kind]) => kind === "renderQueue"));
   assert.ok(events.some(([kind]) => kind === "schedule"));
 
@@ -470,10 +482,21 @@ test("updatePreviewControls, stepPage, verdict override, and clean output select
 
   el.btnCleanRotateRight.dispatch("click");
   assert.equal(state.cleanControls.rotatePages["/tmp/book.pdf"][1], 90);
+  assert.equal(el.cleanPageControlsBadge.hidden, false);
   assert.ok(events.some(([kind]) => kind === "scheduleReinspect"));
 
+  el.cleanPageControls.open = true;
   controls.stepPage(1);
   assert.equal(state.currentPage, 2);
+  assert.equal(el.cleanPageControls.open, true);
+  assert.equal(el.cleanPageControlsOutputHint.hidden, true);
+  assert.equal(el.cleanPageControlsOutputHint.textContent, "");
+  assert.equal(el.cleanPageControlsBadge.hidden, true);
+
+  controls.clearPreview();
+  assert.equal(el.cleanPageControls.open, false);
+  assert.equal(el.cleanPageControlsBadge.hidden, true);
+  assert.equal(el.cleanPageControlsOutputHint.hidden, true);
 
   el.previewModeGroup.dispatch("change", {
     target: { tagName: "INPUT", name: "preview-mode", value: "compare" },

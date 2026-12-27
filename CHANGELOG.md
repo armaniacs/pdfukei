@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Layer 1 プレビューの `single_kept` 件数不一致を本番経路と同じ `PdfStructure` エラーへ統一した。ページ辞書書き換えの圧縮失敗を黙って破棄せずエラー返却する
 
 ### Changed
+- プレビュー上部のページ別清書・回転バー（`このページの個別設定`）を既定で折りたたまれた `<details>` に変更し、プレビュー表示領域を広く確保した。分割ページでは選択中の出力ページ名（例: `出力 11・左`）、ページ別上書きがあるときは `変更あり` バッジを `<summary>` に表示する（個別操作の項目・ID・設定挙動は不変）
 - 清書パイプラインの内部構造を整理した: Layer 2 を引数文脈 `Layer2Job`・`Layer2PageSession`・純粋な `Layer2RenderPlan` へ分離して `src/clean/enhance/apply.rs` を新設し、Layer 1 の本番/プレビュー計画を共通化、清書オプションの有効判定を SSOT 化してプレビュー変換を `CleanOptions` の網羅的分解へ変更した（CLI 引数・JSON・設定互換・出力 PDF/PNG バイト・エラー文言・進捗は不変）
 - GUI フロントエンドの `gui/dist/app.js` からレポート/課題報告ダイアログ、湾曲メッシュ SVG オーバーレイ、プレビューのズーム/パン・スプレッドレイアウトを機能別のゼロビルド ES モジュール（`report_dialog.js` / `dewarp_overlay.js` / `preview_layout.js`）へ抽出し、`app.js` を初期化・状態保持・イベント配線中心に縮小した（DOM・IPC・設定キー・操作挙動は不変）
 - Tauri バックエンドの `gui/src-tauri/src/main.rs` から DTO と変換・検証を `dto.rs`、`format_gui_error` と表示契約テストを `error_format.rs`、単体テストを `tests.rs` へ分離し、`main.rs` を起動・コマンド登録・薄いハンドラ中心に縮小した（コマンド名・署名・JSON 契約・エラー文言は不変）
