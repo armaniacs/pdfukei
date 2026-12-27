@@ -1,6 +1,6 @@
 # PBI: `src/ocr/model_store.rs` を責務別サブモジュールへ分割し I7 ネットワーク境界を厳格化する
 
-> ステータス: **READY**（2026-12-27 作成・挙動不変リファクタリング）
+> ステータス: **DONE（PR 作成済み・Post-Wave Sync 待ち）**（2026-12-27 実装・挙動不変リファクタリング）
 
 ## ユーザーストーリー
 OCR・文書復元基盤の保守担当として、`src/ocr/model_store.rs`（総 2,735 行 / 本番 1,584 行 / テスト 1,151 行）に同居する環境解決・マニフェスト検証・原子的ダウンロード・ピン留めストア・PP-OCRv6 解決・テストを責務別サブモジュールへ分割し、HTTP クライアント利用を `download.rs` に閉じ込めたい、なぜなら現在は全ファイル中最大の次数（936 edges）を持つ共有ハブに 6 つの変更理由が混在し、ネットワーク境界もファイル全体へ広がっているから
@@ -36,14 +36,14 @@ Scenario: I7 ネットワーク境界が download.rs のみに閉じ込められ
 ```
 
 ## 受け入れ基準
-- [ ] `src/ocr/model_store.rs` を `src/ocr/model_store/{mod,context,manifest,download,pinned,ppocr,tests}.rs` へ分割する（`test_support` は `#[cfg(test)]` 配下の `test_support.rs` または `tests.rs` に置く）
-- [ ] `mod.rs` から既存の `pub` / `pub(crate)` 全シンボル（`SharedStoreError`, `SharedResult`, `OcrModelVariant`, `OcrModelSource`, `ModelAsset`, `OfficialModelAsset`, `ResolvedModelPaths`, `ModelStoreContext`, `ModelDownloadProgress`, `ModelProgressFn`, `PinnedStoreDomain`, `PinnedStoreSpec`, `PinnedStoreContext`, `ResolvedPinnedModel`, `resolve_model_paths`, `resolve_model_paths_with_progress`, `resolve_pinned_store`, `is_pinned_store_available_locally`, `is_pp_ocr_model_available_locally`, `verify_optional_sha256_manifest`, `compute_file_sha256_hex`, `download_and_verify_atomic`, `default_bundled_candidate_dirs*`, `default_os_cache_dir*` 等）を再エクスポートし、外部呼び出し元のシグネチャ・import パスを一切変更しない
-- [ ] `tests/guards/architecture_guard.rs:512-517` の `allowed_network_files` における `"src/ocr/model_store.rs"` を `"src/ocr/model_store/download.rs"` のみへ更新し、他サブモジュールに `ureq::` が漏れないことを構造的に保証する
-- [ ] `src/net.rs:185-186` の `network_clients_build_agents_only_through_shared_builder` の `include_str!("ocr/model_store.rs")` を `include_str!("ocr/model_store/download.rs")` へ更新し、他サブモジュールが `Agent::new_with_config` / `Agent::config_builder` を呼ばない検査も維持・拡張する
-- [ ] `manifest.rs` にパストラバーサル防御（`resolve_manifest_relative_path`・`has_windows_drive_prefix`・symlink 拒否）、`download.rs` に `.part` 原子的リネーム・`MAX_MODEL_DOWNLOAD_BYTES` 上限・`PROGRESS_STEP_BYTES` 通知粒度を完全維持する
-- [ ] 既存テスト 25 件（`model_store` 内）に加え、`tests/guards/model_manifest_parity.rs`・`tests/e2e/e2e_orono_tiny.rs`・`tests/e2e/e2e_super_res.rs`・`tests/integration/ocr_sidecar.rs` が無変更で全緑である
-- [ ] 分割後の純粋境界（`manifest` 検証や `context` のパス候補解決）を確認する単体テストが各サブモジュールまたは `tests.rs` で動作する
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑である
+- [x] `src/ocr/model_store.rs` を `src/ocr/model_store/{mod,context,manifest,download,pinned,ppocr,tests}.rs` へ分割する（`test_support` は `#[cfg(test)]` 配下の `test_support.rs` または `tests.rs` に置く）
+- [x] `mod.rs` から既存の `pub` / `pub(crate)` 全シンボル（`SharedStoreError`, `SharedResult`, `OcrModelVariant`, `OcrModelSource`, `ModelAsset`, `OfficialModelAsset`, `ResolvedModelPaths`, `ModelStoreContext`, `ModelDownloadProgress`, `ModelProgressFn`, `PinnedStoreDomain`, `PinnedStoreSpec`, `PinnedStoreContext`, `ResolvedPinnedModel`, `resolve_model_paths`, `resolve_model_paths_with_progress`, `resolve_pinned_store`, `is_pinned_store_available_locally`, `is_pp_ocr_model_available_locally`, `verify_optional_sha256_manifest`, `compute_file_sha256_hex`, `download_and_verify_atomic`, `default_bundled_candidate_dirs*`, `default_os_cache_dir*` 等）を再エクスポートし、外部呼び出し元のシグネチャ・import パスを一切変更しない
+- [x] `tests/guards/architecture_guard.rs:512-517` の `allowed_network_files` における `"src/ocr/model_store.rs"` を `"src/ocr/model_store/download.rs"` のみへ更新し、他サブモジュールに `ureq::` が漏れないことを構造的に保証する
+- [x] `src/net.rs:185-186` の `network_clients_build_agents_only_through_shared_builder` の `include_str!("ocr/model_store.rs")` を `include_str!("ocr/model_store/download.rs")` へ更新し、他サブモジュールが `Agent::new_with_config` / `Agent::config_builder` を呼ばない検査も維持・拡張する
+- [x] `manifest.rs` にパストラバーサル防御（`resolve_manifest_relative_path`・`has_windows_drive_prefix`・symlink 拒否）、`download.rs` に `.part` 原子的リネーム・`MAX_MODEL_DOWNLOAD_BYTES` 上限・`PROGRESS_STEP_BYTES` 通知粒度を完全維持する
+- [x] 既存テスト 25 件（`model_store` 内）に加え、`tests/guards/model_manifest_parity.rs`・`tests/e2e/e2e_orono_tiny.rs`・`tests/e2e/e2e_super_res.rs`・`tests/integration/ocr_sidecar.rs` が無変更で全緑である
+- [x] 分割後の純粋境界（`manifest` 検証や `context` のパス候補解決）を確認する単体テストが各サブモジュールまたは `tests.rs` で動作する
+- [x] `RUSTC_WRAPPER="" make ci` が全緑である
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -112,9 +112,16 @@ git grep -n "model_store" src/ tests/ gui/src-tauri/src/
 - `SharedStoreError` から各ドメイン `PdfukeiError` への変換メッセージ文言を変更しない（`2026-12-26-15` の契約）
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たし、既存テストが変更なしで全緑（ガードのパス更新を除く）
-- [ ] `cargo fmt --all -- --check` と `cargo clippy --workspace --all-targets -- -D warnings` が green
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
-- [ ] コードレビュー完了（公開 API・エラー文言・I7 境界の厳格化を確認）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たし、既存テストが変更なしで全緑（ガードのパス更新を除く）
+- [x] `cargo fmt --all -- --check` と `cargo clippy --workspace --all-targets -- -D warnings` が green
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] コードレビュー完了（公開 API・エラー文言・I7 境界の厳格化を確認）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、`pbi/2026-12-05-00-backlog.md` と `pbi/2026-12-27-00-backlog-graphify-structural-refactor.md` を更新する
+
+## 実装結果メモ（2026-12-27）
+- `src/ocr/model_store.rs` を `src/ocr/model_store/{mod,context,manifest,download,pinned,ppocr,test_support,tests}.rs` に分割した。
+- `mod.rs` から既存の `pub` / `pub(crate)` シンボルをすべて再エクスポートし、外部呼び出し元は変更なし。
+- `tests/guards/architecture_guard.rs` の `allowed_network_files` を `"src/ocr/model_store/download.rs"` のみへ更新し、`src/net.rs` の `network_clients_build_agents_only_through_shared_builder` も `download.rs` 以外（`mod.rs` / `context.rs` / `manifest.rs` / `pinned.rs` / `ppocr.rs`）が `ureq::` や `Agent::config_builder` / `Agent::new_with_config` / `build_http_agent(` を参照しないことを検査するよう拡張した。
+- 既存 25 件に加え、`manifest` 検証ヘルパー・`context` バンドル候補生成・`resolve_tiered_source_labeled` の純粋単体テスト 3 件を `tests.rs` に追加した（`model_store::tests` 計 28 件）。
+- 検証: `RUSTC_WRAPPER="" CARGO_TARGET_DIR=/Users/yaar/Playground/pdfukei/target make ci` が exit 0（JS 240 passed / Python 20 passed）。共有 target での `cargo nextest` 並列実行時のログ確認を兼ねて `cargo test --workspace` を実行し、全 801 件緑（lib 442 / bin 2 / e2e 77 / guards 45 / integration 159 / gui 67 / doc-tests 9）。
