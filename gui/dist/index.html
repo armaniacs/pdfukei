@@ -502,43 +502,50 @@
             </fieldset>
           </div>
 
-          <div id="clean-page-controls" class="clean-page-controls" hidden>
-            <div class="clean-page-rotate">
-              <span class="field-caption">このページの回転</span>
-              <button type="button" id="btn-clean-rotate-left" class="text-action">⟲ 90° 左</button>
-              <button type="button" id="btn-clean-rotate-right" class="text-action">⟳ 90° 右</button>
-              <span id="clean-rotation-label" class="clean-rotation-label tabular-num">0°</span>
+          <details id="clean-page-controls" class="clean-page-controls" hidden>
+            <summary class="clean-page-controls-summary">
+              <span class="clean-page-controls-title">このページの個別設定</span>
+              <span id="clean-page-controls-output-hint" class="clean-page-controls-meta tabular-num" hidden></span>
+              <span id="clean-page-controls-badge" class="advanced-options-badge" hidden>変更あり</span>
+            </summary>
+            <div class="clean-page-controls-body">
+              <div class="clean-page-rotate">
+                <span class="field-caption">このページの回転</span>
+                <button type="button" id="btn-clean-rotate-left" class="text-action">⟲ 90° 左</button>
+                <button type="button" id="btn-clean-rotate-right" class="text-action">⟳ 90° 右</button>
+                <span id="clean-rotation-label" class="clean-rotation-label tabular-num">0°</span>
+              </div>
+              <div class="field-row" id="output-page-select-row" hidden>
+                <label for="output-page-select">出力ページ</label>
+                <select id="output-page-select" class="text-input" aria-label="プレビュー対象の出力ページ"></select>
+              </div>
+              <label class="checkbox-row" for="opt-clean-page-disable">
+                <input type="checkbox" id="opt-clean-page-disable" />
+                <span>このページの無劣化清書を無効化</span>
+              </label>
+              <div class="field-row">
+                <label for="opt-clean-page-mode">このページの白地化モード</label>
+                <select id="opt-clean-page-mode" class="text-input">
+                  <option value="" selected>既定</option>
+                  <option value="auto">auto</option>
+                  <option value="gray">gray</option>
+                  <option value="mono">mono</option>
+                  <option value="off">オフ</option>
+                </select>
+              </div>
+              <div class="field-row" id="dewarp-page-mode-row">
+                <label for="opt-dewarp-page-mode">このページの湾曲補正</label>
+                <select id="opt-dewarp-page-mode" class="text-input">
+                  <option value="" selected>既定</option>
+                  <option value="auto">自動</option>
+                  <option value="manual">手動メッシュ</option>
+                  <option value="off">オフ</option>
+                </select>
+              </div>
+              <button type="button" id="btn-clean-box-reset" class="text-action">版面枠をリセット</button>
+              <button type="button" id="btn-dewarp-reset" class="text-action">湾曲メッシュをリセット</button>
             </div>
-            <div class="field-row" id="output-page-select-row" hidden>
-              <label for="output-page-select">出力ページ</label>
-              <select id="output-page-select" class="text-input" aria-label="プレビュー対象の出力ページ"></select>
-            </div>
-            <label class="checkbox-row" for="opt-clean-page-disable">
-              <input type="checkbox" id="opt-clean-page-disable" />
-              <span>このページの無劣化清書を無効化</span>
-            </label>
-            <div class="field-row">
-              <label for="opt-clean-page-mode">このページの白地化モード</label>
-              <select id="opt-clean-page-mode" class="text-input">
-                <option value="" selected>既定</option>
-                <option value="auto">auto</option>
-                <option value="gray">gray</option>
-                <option value="mono">mono</option>
-                <option value="off">オフ</option>
-              </select>
-            </div>
-            <div class="field-row" id="dewarp-page-mode-row">
-              <label for="opt-dewarp-page-mode">このページの湾曲補正</label>
-              <select id="opt-dewarp-page-mode" class="text-input">
-                <option value="" selected>既定</option>
-                <option value="auto">自動</option>
-                <option value="manual">手動メッシュ</option>
-                <option value="off">オフ</option>
-              </select>
-            </div>
-            <button type="button" id="btn-clean-box-reset" class="text-action">版面枠をリセット</button>
-            <button type="button" id="btn-dewarp-reset" class="text-action">湾曲メッシュをリセット</button>
-          </div>
+          </details>
 
           <div id="page-verdict-banner" class="verdict-bar" hidden>
             <div class="verdict-info">

@@ -168,6 +168,36 @@ test("styles.css defines styles for brand-link and advanced-options", () => {
   assert.match(css, /\.advanced-options-summary \{/);
 });
 
+test("per-page clean controls start collapsed inside a native details disclosure", () => {
+  const match = html.match(
+    /<details id="clean-page-controls" class="clean-page-controls" hidden>([\s\S]*?)<\/details>/
+  );
+  assert.ok(match, "missing collapsed <details id=\"clean-page-controls\" class=\"clean-page-controls\" hidden>");
+  const detailsInner = match[1].trimStart();
+  const summaryMatch = detailsInner.match(
+    /^<summary class="clean-page-controls-summary">([\s\S]*?)<\/summary>/
+  );
+  assert.ok(summaryMatch, "<summary> must be the first child of #clean-page-controls");
+  const summaryInner = summaryMatch[1];
+  assert.match(summaryInner, /このページの個別設定/);
+  assert.match(summaryInner, /id="clean-page-controls-output-hint"/);
+  assert.match(summaryInner, /id="clean-page-controls-badge"/);
+  assert.doesNotMatch(summaryInner, /<(button|select|input|a|h[1-6])\b/i);
+  assert.match(detailsInner, /<div class="clean-page-controls-body">[\s\S]*?id="btn-clean-rotate-left"[\s\S]*?id="output-page-select"[\s\S]*?<\/div>/);
+  assert.match(
+    appJs,
+    /cleanPageControlsBadge:\s*document\.getElementById\("clean-page-controls-badge"\)/
+  );
+  assert.match(
+    appJs,
+    /cleanPageControlsOutputHint:\s*document\.getElementById\("clean-page-controls-output-hint"\)/
+  );
+  assert.match(css, /\.clean-page-controls-summary\s*\{/);
+  assert.match(css, /\.clean-page-controls\[open\]\s*>\s*\.clean-page-controls-summary::before\s*\{/);
+  assert.match(css, /\.clean-page-controls-body\s*\{/);
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\)\s*\{[\s\S]*?\.clean-page-controls-summary/);
+});
+
 test("app.js defines openPdfDialog and chooseOutputDir wired to dialog.open", () => {
   assert.match(
     appJs,

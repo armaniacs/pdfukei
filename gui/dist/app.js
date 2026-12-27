@@ -216,6 +216,8 @@ const el = {
   optCleanSpeculativeBackground: document.getElementById("opt-clean-speculative-background"),
 
   cleanPageControls: document.getElementById("clean-page-controls"),
+  cleanPageControlsBadge: document.getElementById("clean-page-controls-badge"),
+  cleanPageControlsOutputHint: document.getElementById("clean-page-controls-output-hint"),
   btnCleanRotateLeft: document.getElementById("btn-clean-rotate-left"),
   btnCleanRotateRight: document.getElementById("btn-clean-rotate-right"),
   cleanRotationLabel: document.getElementById("clean-rotation-label"),

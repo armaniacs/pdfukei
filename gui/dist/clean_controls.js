@@ -458,6 +458,22 @@ export function isFigureProtectionControlEnabled(clean) {
   return isCleanOptionControlEnabled("protectFigures", clean);
 }
 
+/** Whether the given input page (or any of its output pages) has per-page clean overrides. */
+export function hasPageCleanOverrides(state, filePath, inputPage, outputPages = []) {
+  if (getPageRotation(state, filePath, inputPage) !== 0) return true;
+  if (!Array.isArray(outputPages)) return false;
+  for (const entry of outputPages) {
+    const outPage = typeof entry === "number" ? entry : entry?.outputPageNumber;
+    if (!Number.isInteger(outPage) || outPage < 1) continue;
+    if (isNoCleanPage(state, filePath, outPage)) return true;
+    if (getCleanModePage(state, filePath, outPage) !== "") return true;
+    if (getPageDewarpMode(state, filePath, outPage) !== "") return true;
+    if (getPageDewarpMesh(state, filePath, outPage) !== null) return true;
+    if (!isFullContentBox(getContentBox(state, filePath, outPage))) return true;
+  }
+  return false;
+}
+
 function formatBox(rect) {
   return [rect.x0, rect.y0, rect.x1, rect.y1].map((v) => String(round6(v))).join(",");
 }

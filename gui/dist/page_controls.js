@@ -12,6 +12,7 @@ import {
   getPageDewarpMesh,
   getPageDewarpMode,
   getPageRotation,
+  hasPageCleanOverrides,
   isNoCleanPage,
   normalizeSelectedOutputPage,
   outputPagesForInputPage,
@@ -173,7 +174,15 @@ export function createPageControls({
     el.pageFilterGroup.disabled = true;
     el.btnPrevPage.disabled = true;
     el.btnNextPage.disabled = true;
-    if (el.cleanPageControls) el.cleanPageControls.hidden = true;
+    if (el.cleanPageControls) {
+      el.cleanPageControls.hidden = true;
+      el.cleanPageControls.open = false;
+    }
+    if (el.cleanPageControlsBadge) el.cleanPageControlsBadge.hidden = true;
+    if (el.cleanPageControlsOutputHint) {
+      el.cleanPageControlsOutputHint.textContent = "";
+      el.cleanPageControlsOutputHint.hidden = true;
+    }
     if (el.outputPageSelectRow) el.outputPageSelectRow.hidden = true;
     if (el.cleanBoxOverlay) el.cleanBoxOverlay.hidden = true;
     const badge = documentRef?.getElementById("page-text-badge");
@@ -414,6 +423,11 @@ export function createPageControls({
     if (!el.cleanPageControls) return;
     if (!item || !pageInfo || !item.inspection) {
       el.cleanPageControls.hidden = true;
+      if (el.cleanPageControlsBadge) el.cleanPageControlsBadge.hidden = true;
+      if (el.cleanPageControlsOutputHint) {
+        el.cleanPageControlsOutputHint.textContent = "";
+        el.cleanPageControlsOutputHint.hidden = true;
+      }
       updateCleanBoxOverlay(null, null);
       dewarpOverlay.hideDewarpOverlay();
       return;
@@ -426,6 +440,24 @@ export function createPageControls({
       effectiveRtl: getEffectiveRtl(item, state.options.directionMode),
     });
     const slotLabelByPage = new Map(slotSpec.slots.map((s) => [s.outputPageNumber, s.label]));
+    if (el.cleanPageControlsOutputHint) {
+      if (outputPages.length > 1 && outputPage != null) {
+        el.cleanPageControlsOutputHint.textContent =
+          slotLabelByPage.get(outputPage) ?? `出力 ${outputPage}`;
+        el.cleanPageControlsOutputHint.hidden = false;
+      } else {
+        el.cleanPageControlsOutputHint.textContent = "";
+        el.cleanPageControlsOutputHint.hidden = true;
+      }
+    }
+    if (el.cleanPageControlsBadge) {
+      el.cleanPageControlsBadge.hidden = !hasPageCleanOverrides(
+        state.cleanControls,
+        item.path,
+        inputPage,
+        outputPages
+      );
+    }
     if (el.outputPageSelect && el.outputPageSelectRow) {
       const show = outputPages.length > 1;
       el.outputPageSelectRow.hidden = !show;
@@ -657,6 +689,7 @@ export function createPageControls({
           windowRef?.removeEventListener("pointermove", onMove);
           windowRef?.removeEventListener("pointerup", onUp);
           speculativeScheduler.cancelForPath();
+          updateCleanPageControls(ctx.item, ctx.pageInfo);
           previewController.loadCurrentPagePreview();
           speculativeScheduler.schedule();
         };
