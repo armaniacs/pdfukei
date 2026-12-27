@@ -62,19 +62,19 @@
 | 1 | [2026-12-27-04-refactor-model-store-submodules.md](archive/2026-12-27-04-refactor-model-store-submodules.md) | `src/ocr/model_store.rs` の責務別サブモジュール分割と I7 境界厳格化 | 5 | 9 | 3 | 0.90 | 5.0 | **4.86** | なし | Batch 1（DONE） |
 | 2 | [2026-12-27-05-refactor-ai-comm-log-extraction.md](archive/2026-12-27-05-refactor-ai-comm-log-extraction.md) | `src/ai/openai_compat.rs` から監査ログを `src/ai/comm_log.rs` へ分離 | 3 | 6 | 2 | 0.95 | 3.0 | **3.80** | なし | Batch 1（DONE） |
 | 3 | [2026-12-27-06-refactor-preview-pipeline-submodules.md](archive/2026-12-27-06-refactor-preview-pipeline-submodules.md) | `src/preview.rs` の内部要求文脈統一と責務別サブモジュール分割 | 4 | 8 | 2 | 0.90 | 4.0 | **3.60** | なし | Batch 1（DONE） |
-| 4 | [2026-12-27-07-refactor-splitter-pipeline-stages.md](2026-12-27-07-refactor-splitter-pipeline-stages.md) | `src/splitter.rs` の `split_pdf_bytes` 後半を 3 ステージ関数・文脈へ分離 | 3 | 9 | 1 | 0.95 | 3.0 | **2.85** | なし | Batch 1 |
-| 5 | [2026-12-27-08-refactor-gui-app-queue-and-page-controls.md](2026-12-27-08-refactor-gui-app-queue-and-page-controls.md) | `gui/dist/app.js` からキュー操作・判定/上書き/清書ページ操作を抽出 | 5 | 8 | 2 | 0.85 | 5.0 | **2.72** | なし | Batch 2 |
-| 6 | [2026-12-27-09-refactor-detector-mod-submodules.md](2026-12-27-09-refactor-detector-mod-submodules.md) | `src/detector/mod.rs` を設定・表示理由テーブル・並列判定へ分離 | 3 | 8 | 1 | 0.90 | 3.0 | **2.40** | なし | Batch 2 |
+| 4 | [2026-12-27-07-refactor-splitter-pipeline-stages.md](archive/2026-12-27-07-refactor-splitter-pipeline-stages.md) | `src/splitter.rs` の `split_pdf_bytes` 後半を 3 ステージ関数・文脈へ分離 | 3 | 9 | 1 | 0.95 | 3.0 | **2.85** | なし | Batch 2（DONE） |
+| 5 | [2026-12-27-08-refactor-gui-app-queue-and-page-controls.md](archive/2026-12-27-08-refactor-gui-app-queue-and-page-controls.md) | `gui/dist/app.js` からキュー操作・判定/上書き/清書ページ操作を抽出 | 5 | 8 | 2 | 0.85 | 5.0 | **2.72** | なし | Batch 2（DONE） |
+| 6 | [2026-12-27-09-refactor-detector-mod-submodules.md](archive/2026-12-27-09-refactor-detector-mod-submodules.md) | `src/detector/mod.rs` を設定・表示理由テーブル・並列判定へ分離 | 3 | 8 | 1 | 0.90 | 3.0 | **2.40** | なし | Batch 2（DONE） |
 | 7 | [2026-12-27-10-refactor-pdf-text-cmap-and-embed-split.md](2026-12-27-10-refactor-pdf-text-cmap-and-embed-split.md) | `src/pdf_text/mod.rs` から ToUnicode CMap・抽出/除去・埋め込みを分離 | 3 | 6 | 1 | 0.90 | 3.0 | **1.80** | なし | Batch 2 |
 
 純 RICE 順と実行順は一致（全件依存なし）。
 
 ## 実行順
 
-**04（DONE） → 05（DONE） → 06（DONE） → 07（READY） → 08（READY） → 09（READY） → 10（READY）**
+**04（DONE） → 05（DONE） → 06（DONE） → 07（DONE） → 08（DONE） → 09（DONE） → 10（READY）**
 
 - Batch 1（DONE）: 04 / 05 / 06
-- Batch 2（並列可）: 07 / 08 / 09
+- Batch 2（DONE）: 07 / 08 / 09
 - Batch 3（逐次）: 10
 
 ## 実行結果
@@ -83,6 +83,10 @@
 - 05: DONE・アーカイブ済み（PR #148、`b709126`）。`src/ai/openai_compat.rs` から監査ログ・秘密情報マスク・UTC 日付計算・8MiB 上限/7日保持/`.corrupt` 隔離を `src/ai/comm_log.rs` へ分離。`comm_log.rs` は `allowed_network_files` に含めず非ネットワーク強制（Rust 798 passed / Node 240 / Python 20）。
 - 06: DONE・アーカイブ済み（PR #147、`ddeec06`）。`src/preview.rs` を `src/preview/{mod,dto,inspect,render,tests}.rs` へ分割し、`CleanPreviewRequest<'a>` へ描画ラッパーを統一。`CleanOptions` 網羅的分解を維持し境界パリティテスト追加（Rust 799 passed / Node 240 / Python 20）。
 - Wave 1 統合後 `main`（`ddeec06`）の `RUSTC_WRAPPER="" make ci` は全緑（exit 0）。
+- 07: DONE・アーカイブ済み（PR #152、`adf6258`）。`split_pdf_bytes_with_cancel_and_super_res` 後半を `MaterializedSplit`/`materialize_planned_pages`・`PostPlanContext<'a>`/`apply_post_plan_stages`・`finalize_split_document` の 3 ステージへ分離し単体テスト 4 件追加（Rust 806 passed / Node 240 / Python 20）。
+- 08: DONE・アーカイブ済み（PR #153、`db3bafc`）。`gui/dist/app.js`（2,003 → 1,202 行）から `queue_view.js`・`page_controls.js` を抽出し `wireEvents` を 7 領域登録関数へ分解。契約テスト維持・新規 2 ファイル追加（Node 252 passed / nextest 797 passed / Python 20 / `make e2e-app` OK。実ウィンドウ手動 QA は未実施）。
+- 09: DONE・アーカイブ済み（PR #151、`02dd60f`）。`src/detector/mod.rs`（1,452 → 25 行）を `options.rs`・`decision.rs`・`analyze.rs` へ分割し、`options.rs` に単体テスト 4 件追加（Rust 806 passed / `decision_display_parity` 1 文字一致）。
+- Wave 2 統合後 `main`（`db3bafc`）の `RUSTC_WRAPPER="" make ci` と `make e2e-app` は全緑（exit 0）。
 
 ## 台帳送りと再検討トリガー（今回 PBI 化しない P2 項目）
 

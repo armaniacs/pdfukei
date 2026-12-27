@@ -1,6 +1,6 @@
 # PBI: `src/splitter.rs` の `split_pdf_bytes` 後半を 3 ステージ関数と内部文脈へ分離する
 
-> ステータス: **IMPLEMENTED（PR待ち）**（2026-12-27 実装・ローカル検証完了、挙動不変リファクタリング）
+> ステータス: **DONE**（2026-12-27 実装・PR #152 マージ済み・挙動不変リファクタリング）
 
 ## ユーザーストーリー
 分割コアの保守担当として、`src/splitter.rs` の `split_pdf_bytes_with_cancel_and_super_res`（534〜748 行・215 行）を「ページ木実体化」「計画後パイプライン（`PostPlanContext`）」「確定保存・レポート組立」の明示的な 3 ステージ関数へ分離したい、なぜなら `load_and_analyze`・`plan_output_pages`・`save_split_document` は分離済みである一方、後半処理が 1 関数に順序依存で密集しており、`split_pdf_bytes()` 周辺の 154 edges への波及を読みにくくしているから
@@ -11,7 +11,7 @@
 - 無劣化クロップ分割（`I1`）や出力 PDF バイト・キャンセル挙動は完全に不変（測定方法: `architecture_guard` / `redact_hidden*` / `clean_layer2` / `splitter` 単体テストの全緑）
 
 ## 優先度
-- 順位: 4 / 7（ラウンド台帳: [2026-12-27-00-backlog-graphify-structural-refactor.md](2026-12-27-00-backlog-graphify-structural-refactor.md)）
+- 順位: 4 / 7（ラウンド台帳: [2026-12-27-00-backlog-graphify-structural-refactor.md](../2026-12-27-00-backlog-graphify-structural-refactor.md)）
 - RICE スコア: **2.85**（Reach=9 / Impact=1 / Confidence=0.95 / Effort=3.0 SP）
 - 根拠: graphify 上の最大 God Node（`split_pdf_bytes()` 154 edges・`SplitOptions` 108 edges）だが、計画/ロード/保存は既実装で残り対象は約 215 行と小規模・高確信度のため
 - 依存関係: なし（実行バッチ: **Batch 1**・04/05/06 と並列可）
@@ -116,7 +116,7 @@ git grep -n "^pub\|^fn \|^struct \|^enum \|^impl " src/splitter.rs
 - [x] `cargo fmt --all -- --check` と `cargo clippy --workspace --all-targets -- -D warnings` が green
 - [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [ ] コードレビュー完了（I1 無劣化分割とキャンセル・prune 順序を確認）
-- [ ] 完了後 `pbi/archive/` へアーカイブし、`pbi/2026-12-05-00-backlog.md` と `pbi/2026-12-27-00-backlog-graphify-structural-refactor.md` を更新する
+- [x] 完了後 `pbi/archive/` へアーカイブし、`pbi/2026-12-05-00-backlog.md` と `pbi/2026-12-27-00-backlog-graphify-structural-refactor.md` を更新する
 
 ### 実装・検証記録（2026-12-27）
 - `src/splitter.rs`:
