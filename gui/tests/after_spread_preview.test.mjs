@@ -9,6 +9,7 @@ const tauriDir = join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri"
 const html = readFileSync(join(distDir, "index.html"), "utf8");
 const css = readFileSync(join(distDir, "styles.css"), "utf8");
 const appJs = readFileSync(join(distDir, "app.js"), "utf8");
+const pageControlsJs = readFileSync(join(distDir, "page_controls.js"), "utf8");
 const previewLayoutJs = readFileSync(join(distDir, "preview_layout.js"), "utf8");
 const controllerJs = readFileSync(join(distDir, "preview_controller.js"), "utf8");
 const backendRs = readFileSync(join(tauriDir, "main.rs"), "utf8");
@@ -26,17 +27,30 @@ test("After spread container and card styles exist without breaking zoom DOM con
 test("app.js wires multi-card After preview, overlay reparenting, pan guard, and per-page cache", () => {
   assert.match(
     appJs,
-    /import \{ activeAfterCard, createPreviewLayout \} from "\.\/preview_layout\.js"/
+    /import \{ createPreviewLayout \} from "\.\/preview_layout\.js"/
+  );
+  assert.match(
+    pageControlsJs,
+    /import \{ activeAfterCard \} from "\.\/preview_layout\.js"/
   );
   assert.match(appJs, /const previewLayout = createPreviewLayout\(\{/);
+  assert.match(appJs, /const pageControls = createPageControls\(\{/);
   for (const symbol of [
-    "afterPreviewSlots",
     "attachCleanOverlaysToTarget",
-    "activeCleanBoxTargetImg",
     "cleanPreviewSignatureForPage",
     "showAfterSpreadResponse",
   ]) {
     assert.ok(appJs.includes(symbol), `app.js must reference ${symbol}`);
+  }
+  for (const symbol of [
+    "afterPreviewSlots",
+    "attachCleanOverlaysToTarget",
+    "activeCleanBoxTargetImg",
+  ]) {
+    assert.ok(
+      pageControlsJs.includes(symbol),
+      `page_controls.js must reference ${symbol}`
+    );
   }
   for (const symbol of [
     "PREVIEW_SPREAD_GAP_PX",
@@ -64,8 +78,8 @@ test("app.js wires multi-card After preview, overlay reparenting, pan guard, and
     previewLayoutJs,
     /el\.afterSpreadWrap\?\.addEventListener\("click",[\s\S]*?previewPanMoved[\s\S]*?handTool === true \|\| state\.previewZoom\.spaceHeld === true/
   );
-  assert.match(appJs, /const targetImg = activeCleanBoxTargetImg\(\);/);
-  assert.match(appJs, /if \(!alreadyDisplayed\) loadCurrentPagePreview\(\);/);
+  assert.match(pageControlsJs, /const targetImg = activeCleanBoxTargetImg\(\);/);
+  assert.match(pageControlsJs, /if \(!alreadyDisplayed\) previewController\.loadCurrentPagePreview\(\);/);
 });
 
 test("Tauri backend registers render_cleaned_pages_preview alongside single-page fallback", () => {

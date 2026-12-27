@@ -5,30 +5,59 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Contract test for the app.js workflow-module extraction:
-// report dialog, dewarp overlay/editor, and preview layout/response workflows
-// must live in zero-build ES modules and be wired from app.js.
+// report dialog, dewarp overlay/editor, preview layout/response, queue view,
+// and page controls workflows must live in zero-build ES modules and be wired
+// from app.js through domain-scoped registration functions.
 
 const distDir = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
 const appJs = readFileSync(join(distDir, "app.js"), "utf8");
-const moduleNames = ["report_dialog.js", "dewarp_overlay.js", "preview_layout.js"];
+const moduleNames = [
+  "report_dialog.js",
+  "dewarp_overlay.js",
+  "preview_layout.js",
+  "queue_view.js",
+  "page_controls.js",
+];
 const moduleSources = Object.fromEntries(
   moduleNames.map((name) => [name, readFileSync(join(distDir, name), "utf8")])
 );
 
-test("app.js delegates the three extracted workflows to module factories", () => {
+test("app.js delegates extracted workflows to module factories", () => {
   assert.match(appJs, /from "\.\/report_dialog\.js"/);
   assert.match(appJs, /from "\.\/dewarp_overlay\.js"/);
   assert.match(appJs, /from "\.\/preview_layout\.js"/);
+  assert.match(appJs, /from "\.\/queue_view\.js"/);
+  assert.match(appJs, /from "\.\/page_controls\.js"/);
   assert.match(appJs, /const reportDialogController = createReportDialog\(\{/);
   assert.match(appJs, /const previewLayout = createPreviewLayout\(\{/);
   assert.match(appJs, /const dewarpOverlay = createDewarpOverlay\(\{/);
+  assert.match(appJs, /const queueView = createQueueView\(\{/);
+  assert.match(appJs, /const pageControls = createPageControls\(\{/);
   assert.match(appJs, /bindPreviewEvents\(\{ selectedCleanContext \}\);/);
   assert.match(
     appJs,
     /bindDewarpDragEvents\(\{ selectedCleanContext, refreshAfterCleanOverride \}\)/
   );
+  assert.match(appJs, /queueView\.bindEvents\(\);/);
+  assert.match(appJs, /pageControls\.bindVerdictEvents\(\);/);
+  assert.match(appJs, /pageControls\.bindNavigationEvents\(\);/);
+  assert.match(appJs, /pageControls\.bindCleanPageEvents\(\);/);
+  assert.match(appJs, /pageControls\.bindCleanBoxDragEvents\(\);/);
+  assert.match(appJs, /pageControls\.bindPagerEvents\(\);/);
   assert.match(appJs, /wireEvents\(\);/);
   assert.match(appJs, /function wireEvents\(\) \{/);
+  for (const fn of [
+    "registerAppChromeEvents",
+    "registerSplitOptionEvents",
+    "registerCleanOptionEvents",
+    "registerAiEvents",
+    "registerPageAndPreviewEvents",
+    "registerReportEvents",
+    "registerTauriEvents",
+  ]) {
+    assert.match(appJs, new RegExp(`function ${fn}\\(\\) \\{`));
+    assert.match(appJs, new RegExp(`\\b${fn}\\(\\);`));
+  }
 });
 
 test("app.js no longer defines extracted workflow bodies", () => {
@@ -52,6 +81,26 @@ test("app.js no longer defines extracted workflow bodies", () => {
     /\bfunction applyComparisonHighRes\s*\(/,
     /\bfunction applyHighResPreview\s*\(/,
     /\bfunction applyAfterHighResResponses\s*\(/,
+    /\bfunction renderQueue\s*\(/,
+    /\basync function addFiles\s*\(/,
+    /\bfunction removeFile\s*\(/,
+    /\bfunction clearQueue\s*\(/,
+    /\basync function selectFile\s*\(/,
+    /\bfunction updateDirectionStatus\s*\(/,
+    /\bfunction clearPreview\s*\(/,
+    /\bfunction updatePreviewControls\s*\(/,
+    /\bfunction updateTextBadge\s*\(/,
+    /\bconst VERDICT_STATUS\b/,
+    /\bfunction updateVerdictBanner\s*\(/,
+    /\bfunction renderOverrideChoices\s*\(/,
+    /\bfunction updateSplitOverlay\s*\(/,
+    /\bfunction attachCleanOverlaysToTarget\s*\(/,
+    /\bfunction activeCleanBoxTargetImg\s*\(/,
+    /\bfunction syncAfterCardSelection\s*\(/,
+    /\bfunction updateCleanBoxOverlay\s*\(/,
+    /\bfunction selectedOutputPageFor\s*\(/,
+    /\bfunction selectedCleanContext\s*\(/,
+    /\bfunction updateCleanPageControls\s*\(/,
   ]) {
     assert.doesNotMatch(
       appJs,

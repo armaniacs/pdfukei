@@ -13,6 +13,7 @@ import { DEFAULT_OPTIONS } from "../dist/settings.js";
 
 const distDir = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
 const appJs = readFileSync(join(distDir, "app.js"), "utf8");
+const queueViewJs = readFileSync(join(distDir, "queue_view.js"), "utf8");
 
 function makeInspection(inputPages = 2, outputPages = inputPages) {
   return {
@@ -324,21 +325,21 @@ test("app.js delegates inspection coordination and handles unawaited rejections"
     /import \{ createInspectionController \} from "\.\/inspection_controller\.js"/
   );
   assert.match(appJs, /const inspectionController = createInspectionController\(\{/);
-  assert.match(appJs, /inspectionController\.ensureInspected\(item\)/);
+  assert.match(queueViewJs, /inspectionController\.ensureInspected\(item\)/);
   assert.match(
     appJs,
     /function scheduleReinspect\(\) \{[\s\S]*?speculativeScheduler\.cancelForPath\(\)[\s\S]*?inspectionController\.scheduleReinspect\(\)/
   );
   assert.match(
-    appJs,
+    queueViewJs,
     /function removeFile\(path\) \{[\s\S]*?inspectionController\.invalidateItem\(removed\)/
   );
   assert.match(
-    appJs,
+    queueViewJs,
     /selectFile\(state\.selectedPath\)\.catch\(\(err\) => \{[\s\S]*?appendLog\(/
   );
   assert.match(
-    appJs,
+    queueViewJs,
     /selectFile\(item\.path\)\.catch\(\(err\) => \{[\s\S]*?appendLog\(/
   );
   assert.match(
@@ -346,4 +347,5 @@ test("app.js delegates inspection coordination and handles unawaited rejections"
     /listen\("tauri:\/\/drag-drop", \(event\) => \{[\s\S]*?addFiles\(paths\)\.catch\(/
   );
   assert.equal(appJs.includes("q.inspection = null"), false);
+  assert.equal(queueViewJs.includes("q.inspection = null"), false);
 });

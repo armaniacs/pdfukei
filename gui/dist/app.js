@@ -12,56 +12,25 @@ import {
 } from "./settings.js";
 import {
   createCleanState,
-  dragContentBoxEdge,
-  getCleanModePage,
-  getContentBox,
-  getPageDewarpMesh,
-  getPageDewarpMode,
-  getPageRotation,
-  isNoCleanPage,
-  normalizeSelectedOutputPage,
-  outputPagesForInputPage,
-  removeFileCleanState,
-  resetContentBox,
-  resetPageDewarp,
-  rotatePage,
-  setCleanModePage,
-  setNoCleanPage,
-  setPageDewarpMesh,
-  setPageDewarpMode,
   toCleanBackendPayload,
 } from "./clean_controls.js";
-import { createDewarpMesh } from "./dewarp_mesh.js";
 import {
   DEFAULT_AI_METADATA_SETTINGS,
   DEFAULT_OCR_SETTINGS,
   buildBatchAiParams,
   buildBatchOcrParams,
-  buildRenameOverrides,
   clearSessionApiKey,
-  clearTextDecision,
   createCommState,
   createSuggestProgressState,
-  extractOutputFilename,
   getSessionApiKey,
   loadAiSettings,
   setRenameDecision,
   setSessionApiKey,
-  setTextDecision,
 } from "./ai_metadata.js";
 import { applyDialogScheme, createReportDialog } from "./report_dialog.js";
-import {
-  actionShortLabel,
-  basename,
-  getEffectiveRtl,
-  getFilteredPages,
-  isManualOverride,
-  recalcInspectionCounts,
-} from "./queue.js";
-import { afterPreviewSlots, inferAxis, overlayState, overrideChoices } from "./split_controls.js";
 import { DEFAULT_PREVIEW_RENDER_WIDTH } from "./preview_view.js";
 import { createDewarpOverlay } from "./dewarp_overlay.js";
-import { activeAfterCard, createPreviewLayout } from "./preview_layout.js";
+import { createPreviewLayout } from "./preview_layout.js";
 import {
   createBoundedPreviewCache,
   createPreviewController,
@@ -73,6 +42,8 @@ import {
 } from "./batch_controller.js";
 import { createOcrAiController } from "./ocr_ai_controller.js";
 import { createInspectionController } from "./inspection_controller.js";
+import { createQueueView } from "./queue_view.js";
+import { createPageControls } from "./page_controls.js";
 
 const tauri = window.__TAURI__;
 const invoke = tauri?.core?.invoke;
@@ -194,7 +165,8 @@ const el = {
   proposalFallback: document.getElementById("proposal-fallback"),
   btnApproveRename: document.getElementById("btn-approve-rename"),
   btnRejectRename: document.getElementById("btn-reject-rename"),
-  aiStatusLine: document.getElementById("ai-status-line"),  queueCount: document.getElementById("queue-count"),
+  aiStatusLine: document.getElementById("ai-status-line"),
+  queueCount: document.getElementById("queue-count"),
   fileQueue: document.getElementById("file-queue"),
 
   directionGroup: document.getElementById("direction-group"),
@@ -339,6 +311,8 @@ const staticOcrModelOptions = Array.from(el.optOcrModel?.options ?? [], (o) => [
   o.textContent,
 ]);
 
+// --- Controllers & Workflow Modules ---
+
 const progressController = createProgressController({
   ui: {
     setVisible: (visible) => {
@@ -366,6 +340,18 @@ const aiController = createOcrAiController({
   sessionKey: () => getSessionApiKey(),
 });
 
+const {
+  persistAiSettings,
+  setAiStatus,
+  loadOcrEngines,
+  applyAiSettingsToDom,
+  syncAiVisibility,
+  refreshSuggestProgress,
+  runSuggestPreview,
+  openCommLog,
+  readAiSettingsFromDom,
+} = aiController;
+
 const speculativeScheduler = createSpeculativeScheduler({
   state,
   invoke,
@@ -387,26 +373,28 @@ const batchController = createBatchController({
   state,
   invoke,
   appendLog,
-  renderQueue: () => renderQueue(),
+  renderQueue: () => queueView.renderQueue(),
   progress: progressController,
   sessionKey: () => getSessionApiKey(),
   beforeRun: () => speculativeScheduler.cancelPending(),
 });
 
+const { runBatchSplit } = batchController;
+
 const inspectionController = createInspectionController({
   state,
   invoke,
   callbacks: {
-    onQueueChanged: () => renderQueue(),
-    onDirectionChanged: () => updateDirectionStatus(),
+    onQueueChanged: () => queueView.renderQueue(),
+    onDirectionChanged: () => queueView.updateDirectionStatus(),
     onLog: appendLog,
     onInspectionSettled: () => {
-      renderQueue();
-      updateDirectionStatus();
+      queueView.renderQueue();
+      queueView.updateDirectionStatus();
       speculativeScheduler.schedule();
     },
     onReinspected: async () => {
-      updatePreviewControls();
+      pageControls.updatePreviewControls();
       await loadCurrentPagePreview();
     },
     onError: (err) => appendLog(`[再検査エラー] ${err}`, "error"),
@@ -425,10 +413,11 @@ const reportDialogController = createReportDialog({
 const previewLayout = createPreviewLayout({
   state,
   el,
-  attachCleanOverlaysToTarget,
-  updateSplitOverlay,
-  updateCleanPageControls,
-  selectedOutputPageFor,
+  attachCleanOverlaysToTarget: (target) => pageControls.attachCleanOverlaysToTarget(target),
+  updateSplitOverlay: (item, pageInfo) => pageControls.updateSplitOverlay(item, pageInfo),
+  updateCleanPageControls: (item, pageInfo) =>
+    pageControls.updateCleanPageControls(item, pageInfo),
+  selectedOutputPageFor: (item, pageInfo) => pageControls.selectedOutputPageFor(item, pageInfo),
   afterSlotBaseKey,
   schedulePreviewHighRes: () => previewController.schedulePreviewHighRes(),
   documentRef: typeof document !== "undefined" ? document : undefined,
@@ -440,7 +429,6 @@ const {
   showPreviewResponse,
   showAfterSpreadResponse,
   hideComparisonStage,
-  updateComparisonPosition,
   showComparisonResponse,
   applyComparisonHighRes,
   applyHighResPreview,
@@ -453,16 +441,11 @@ const dewarpOverlay = createDewarpOverlay({
   el,
   invoke,
   cleanPreviewSignature: cleanPreviewSignatureForPage,
-  selectedOutputPageFor,
+  selectedOutputPageFor: (item, pageInfo) => pageControls.selectedOutputPageFor(item, pageInfo),
   documentRef: typeof document !== "undefined" ? document : undefined,
 });
 
-const {
-  hideDewarpOverlay,
-  refreshDewarpOverlay,
-  displayedDewarpMesh,
-  bindDragEvents: bindDewarpDragEvents,
-} = dewarpOverlay;
+const { bindDragEvents: bindDewarpDragEvents } = dewarpOverlay;
 
 const previewController = createPreviewController({
   state,
@@ -484,17 +467,17 @@ const previewController = createPreviewController({
       finishPreviewPan();
     },
     onLoading: () => {
-      attachCleanOverlaysToTarget(el.previewCanvasWrap);
+      pageControls.attachCleanOverlaysToTarget(el.previewCanvasWrap);
       el.previewCanvasWrap.hidden = true;
       el.previewLoading.hidden = false;
-      updateCleanBoxOverlay(null, null);
+      pageControls.updateCleanBoxOverlay(null, null);
       updatePreviewZoomControls();
     },
     onLoadingError: () => {
       el.previewLoading.hidden = true;
       el.previewEmpty.hidden = false;
       hideComparisonStage();
-      updateCleanBoxOverlay(null, null);
+      pageControls.updateCleanBoxOverlay(null, null);
       updatePreviewZoomControls();
     },
     onLog: appendLog,
@@ -510,6 +493,71 @@ const previewController = createPreviewController({
     isPreviewVisible: () => Boolean(el.previewCanvasWrap && !el.previewCanvasWrap.hidden),
   },
 });
+
+const { loadCurrentPagePreview } = previewController;
+
+const queueView = createQueueView({
+  state,
+  el,
+  invoke,
+  isWindows,
+  appendLog,
+  inspectionController,
+  speculativeScheduler,
+  previewController,
+  callbacks: {
+    refreshSuggestProgress,
+    updatePreviewControls: () => pageControls.updatePreviewControls(),
+    loadCurrentPagePreview,
+    clearPreview: () => pageControls.clearPreview(),
+  },
+  documentRef: typeof document !== "undefined" ? document : undefined,
+});
+
+const {
+  selectedItem,
+  selectedPage,
+  updateDirectionStatus,
+  renderQueue,
+  addFiles,
+} = queueView;
+
+const pageControls = createPageControls({
+  state,
+  el,
+  previewLayout,
+  dewarpOverlay,
+  previewController,
+  speculativeScheduler,
+  selectedItem,
+  selectedPage,
+  renderQueue,
+  scheduleReinspect,
+  documentRef: typeof document !== "undefined" ? document : undefined,
+  windowRef: typeof window !== "undefined" ? window : undefined,
+});
+
+const {
+  updatePreviewControls,
+  updateSplitOverlay,
+  selectedCleanContext,
+  refreshAfterCleanOverride,
+} = pageControls;
+
+function cleanPreviewSignatureForPage(item, outputPageNumber) {
+  return previewController.cleanPreviewSignature(item, outputPageNumber);
+}
+
+function afterSlotBaseKey(item, inputPageNumber, outputPageNumber) {
+  return previewController.afterSlotBaseKey(item, inputPageNumber, outputPageNumber);
+}
+
+function scheduleReinspect() {
+  speculativeScheduler.cancelForPath();
+  inspectionController.scheduleReinspect();
+}
+
+// --- Super-resolution Model Provisioning UI ---
 
 function setSuperResModelStatus(message, { percent = null, error = false, ready = false } = {}) {
   if (!el.superResModelStatus) return;
@@ -560,6 +608,8 @@ async function provisionSuperResModel() {
     if (el.btnProvisionSuperRes) el.btnProvisionSuperRes.disabled = false;
   }
 }
+
+// --- Logging, Tabs & Option DOM Sync ---
 
 function appendLog(text, kind = "keep") {
   if (kind === "error") {
@@ -666,648 +716,7 @@ function applyOutputDirToDom() {
   }
 }
 
-function selectedItem() {
-  return state.queue.find((q) => q.path === state.selectedPath);
-}
-
-function selectedPage(item = selectedItem()) {
-  return item?.inspection?.pages.find((p) => p.pageNumber === state.currentPage);
-}
-
-function updateDirectionStatus() {
-  const item = selectedItem();
-  if (state.options.directionMode === "rtl") {
-    el.directionStatus.textContent = "手動指定: 右開き（縦書き・漫画: 右 → 左）";
-  } else if (state.options.directionMode === "ltr") {
-    el.directionStatus.textContent = "手動指定: 左開き（横書き: 左 → 右）";
-  } else if (item?.inspection?.directionReason) {
-    el.directionStatus.textContent = item.inspection.directionReason;
-  } else {
-    el.directionStatus.textContent = "PDFを読み込むと縦書き・横書きを自動判定します";
-  }
-}
-
-function renderQueue() {
-  el.queueCount.textContent = `(${state.queue.length})`;
-  el.btnClearQueue.disabled = state.queue.length === 0 || state.busy;
-  el.btnRun.disabled = state.queue.length === 0 || state.busy;
-  refreshSuggestProgress();
-
-  el.fileQueue.innerHTML = "";
-  if (state.queue.length === 0) {
-    const li = document.createElement("li");
-    li.className = "queue-empty";
-    li.textContent = "PDFを追加すると自動で判定・プレビューします";
-    el.fileQueue.appendChild(li);
-    return;
-  }
-
-  for (const item of state.queue) {
-    const li = document.createElement("li");
-    li.className = "queue-item";
-    if (item.path === state.selectedPath) {
-      li.classList.add("selected");
-    }
-
-    const outputName = extractOutputFilename(item.outputPath);
-
-    const main = document.createElement("div");
-    main.className = "queue-item-main";
-    main.title = outputName ? `${item.path}\n出力: ${item.outputPath}` : item.path;
-
-    const name = document.createElement("div");
-    name.className = "queue-item-name";
-    if (outputName) {
-      name.classList.add("has-output");
-      const srcSpan = document.createElement("span");
-      srcSpan.className = "queue-item-source";
-      srcSpan.textContent = item.name;
-      const arrow = document.createElement("span");
-      arrow.className = "queue-item-arrow";
-      arrow.setAttribute("aria-hidden", "true");
-      arrow.textContent = "→";
-      const outSpan = document.createElement("span");
-      outSpan.className = "queue-item-output";
-      outSpan.textContent = outputName;
-      outSpan.title = item.outputPath;
-      name.appendChild(srcSpan);
-      name.appendChild(arrow);
-      name.appendChild(outSpan);
-    } else {
-      name.textContent = item.name;
-    }
-
-    const meta = document.createElement("div");
-    meta.className = "queue-item-meta";
-    const ovCount = Object.keys(item.overrides).length;
-    const ovNote = ovCount > 0 ? ` / 手動${ovCount}p` : "";
-    const textCount = item.inspection?.textLayer?.pagesWithText ?? 0;
-    const textNote = textCount > 0 ? ` / テキスト ${textCount}p` : "";
-    if (item.error) {
-      meta.textContent = `エラー: ${item.error}`;
-    } else if (item.status === "inspecting") {
-      meta.textContent = "判定中…";
-    } else if (item.status === "done" && item.inspection) {
-      meta.textContent = `完了: ${item.inspection.inputPages}p → ${item.inspection.outputPages}p${ovNote}${textNote}`;
-    } else if (item.inspection) {
-      const dirTag = getEffectiveRtl(item, state.options.directionMode) ? "右開き" : "左開き";
-      meta.textContent = `${item.inspection.inputPages}p → ${item.inspection.outputPages}p (${dirTag}${ovNote})${textNote}`;
-    } else {
-      meta.textContent = "待機中";
-    }
-
-    main.appendChild(name);
-    main.appendChild(meta);
-
-    const actions = document.createElement("div");
-    actions.className = "queue-item-actions";
-
-    if (item.outputPath) {
-      const btnFinder = document.createElement("button");
-      btnFinder.type = "button";
-      btnFinder.className = "text-action";
-      btnFinder.textContent = isWindows ? "Explorer" : "Finder";
-      btnFinder.title = isWindows ? "出力PDFをエクスプローラーで表示" : "出力PDFをFinderで表示";
-      btnFinder.addEventListener("click", (e) => {
-        e.stopPropagation();
-        invoke?.("reveal_in_finder", { path: item.outputPath }).catch((err) => {
-          appendLog(`${isWindows ? "Explorer" : "Finder"}表示エラー: ${err}`, "error");
-        });
-      });
-      actions.appendChild(btnFinder);
-    }
-
-    if (textCount > 0) {
-      const textSelect = document.createElement("select");
-      textSelect.className = "text-decision";
-      textSelect.title = "このファイルのテキスト層の扱い";
-      textSelect.setAttribute("aria-label", `${item.name} のテキスト層の扱い`);
-      textSelect.disabled = state.busy;
-      for (const [value, label] of [
-        ["auto", "全体設定に従う"],
-        ["keep", "残す"],
-        ["replace", "置き換える"],
-      ]) {
-        const opt = document.createElement("option");
-        opt.value = value;
-        opt.textContent = label;
-        textSelect.appendChild(opt);
-      }
-      textSelect.value = state.textDecisions[item.path] ?? "auto";
-      textSelect.addEventListener("click", (e) => e.stopPropagation());
-      textSelect.addEventListener("change", (e) => {
-        e.stopPropagation();
-        const mode = e.target.value;
-        if (mode === "keep" || mode === "replace") {
-          state.textDecisions = setTextDecision(state.textDecisions, item.path, mode);
-        } else {
-          state.textDecisions = clearTextDecision(state.textDecisions, item.path);
-        }
-        renderQueue();
-      });
-      actions.appendChild(textSelect);
-    }
-
-    const btnRemove = document.createElement("button");
-    btnRemove.type = "button";
-    btnRemove.className = "icon-remove";
-    btnRemove.textContent = "×";
-    btnRemove.setAttribute("aria-label", `${item.name} を削除`);
-    btnRemove.disabled = state.busy;
-    btnRemove.addEventListener("click", (e) => {
-      e.stopPropagation();
-      removeFile(item.path);
-    });
-    actions.appendChild(btnRemove);
-
-    li.appendChild(main);
-    li.appendChild(actions);
-    li.addEventListener("click", () => {
-      selectFile(item.path).catch((err) => {
-        appendLog(`[ファイル選択エラー] ${err}`, "error");
-      });
-    });
-    el.fileQueue.appendChild(li);
-  }
-}
-
-async function addFiles(paths) {
-  const pdfPaths = paths.filter((p) => typeof p === "string" && p.toLowerCase().endsWith(".pdf"));
-  if (pdfPaths.length === 0) return;
-
-  let firstAdded = null;
-  for (const p of pdfPaths) {
-    if (state.queue.some((item) => item.path === p)) continue;
-    const item = {
-      path: p,
-      name: basename(p),
-      status: "queued",
-      inspection: null,
-      overrides: {},
-      outputPath: null,
-      error: null,
-    };
-    state.queue.push(item);
-    if (!firstAdded) firstAdded = p;
-  }
-
-  renderQueue();
-
-  if (firstAdded) {
-    await selectFile(firstAdded);
-  }
-}
-
-function removeFile(path) {
-  speculativeScheduler.cancelForPath(path);
-  const removed = state.queue.find((item) => item.path === path);
-  if (removed) inspectionController.invalidateItem(removed);
-  state.queue = state.queue.filter((item) => item.path !== path);
-  state.cleanControls = removeFileCleanState(state.cleanControls, path);
-  previewController.removePathFromCache(path);
-  for (const key of Object.keys(state.selectedOutputPages)) {
-    if (key.startsWith(`${path}::`)) delete state.selectedOutputPages[key];
-  }
-  for (const key of [...state.dewarpEstimates.keys()]) {
-    if (key.startsWith(`${path}::`)) state.dewarpEstimates.delete(key);
-  }
-  if (state.selectedPath === path) {
-    state.selectedPath = state.queue[0]?.path ?? null;
-    state.currentPage = 1;
-  }
-  renderQueue();
-  updateDirectionStatus();
-  if (state.selectedPath) {
-    selectFile(state.selectedPath).catch((err) => {
-      appendLog(`[ファイル選択エラー] ${err}`, "error");
-    });
-  } else {
-    clearPreview();
-  }
-}
-
-function clearPreview() {
-  previewController.resetPreviewState();
-  finishPreviewPan();
-  attachCleanOverlaysToTarget(el.previewCanvasWrap);
-  state.previewComparePos = 50;
-  hideComparisonStage();
-  updateComparisonPosition(50);
-  if (el.afterSpreadWrap) {
-    el.afterSpreadWrap.hidden = true;
-    el.afterSpreadWrap.replaceChildren();
-  }
-  el.previewCanvasWrap?.classList.remove("is-after-spread");
-  if (el.previewImg) el.previewImg.hidden = false;
-  el.summaryStrip.hidden = true;
-  el.verdictBanner.hidden = true;
-  el.previewCanvasWrap.hidden = true;
-  el.previewLoading.hidden = true;
-  hideDewarpOverlay();
-  el.previewEmpty.hidden = false;
-  updatePreviewZoomControls();
-  el.pageSelect.innerHTML = "";
-  el.pageSelect.disabled = true;
-  el.pageFilterGroup.disabled = true;
-  el.btnPrevPage.disabled = true;
-  el.btnNextPage.disabled = true;
-  if (el.cleanPageControls) el.cleanPageControls.hidden = true;
-  if (el.outputPageSelectRow) el.outputPageSelectRow.hidden = true;
-  if (el.cleanBoxOverlay) el.cleanBoxOverlay.hidden = true;
-  const badge = document.getElementById("page-text-badge");
-  if (badge) badge.hidden = true;
-}
-
-async function selectFile(path) {
-  if (state.selectedPath !== path) state.previewComparePos = 50;
-  state.selectedPath = path;
-  state.currentPage = 1;
-  renderQueue();
-
-  const item = state.queue.find((q) => q.path === path);
-  if (!item) return;
-
-  let outcome;
-  if (!item.inspection || item.inspectionInvalidated) {
-    outcome = await inspectionController.ensureInspected(item);
-  }
-  if (state.selectedPath === path && outcome?.stale !== true) {
-    updateDirectionStatus();
-    updatePreviewControls();
-    await loadCurrentPagePreview();
-  }
-}
-
-function updatePreviewControls() {
-  const item = selectedItem();
-  if (!item || !item.inspection) {
-    clearPreview();
-    return;
-  }
-
-  recalcInspectionCounts(item);
-  const ins = item.inspection;
-  const dirLabel = getEffectiveRtl(item, state.options.directionMode) ? "右開き" : "左開き";
-  const dropNote = ins.droppedCount > 0 ? ` / 削除 ${ins.droppedCount}件` : "";
-  el.summaryStrip.hidden = false;
-  el.summaryFile.textContent = ins.fileName;
-  el.summaryCounts.textContent = `${ins.inputPages}ページ → ${ins.outputPages}ページ（見開き ${ins.splitCount}件${dropNote} / ${dirLabel}）`;
-
-  const filtered = getFilteredPages(ins, state.filter);
-  el.pageFilterGroup.disabled = false;
-  el.pageSelect.innerHTML = "";
-
-  if (filtered.length === 0) {
-    const opt = document.createElement("option");
-    opt.value = "";
-    opt.textContent = "該当ページなし";
-    el.pageSelect.appendChild(opt);
-    el.pageSelect.disabled = true;
-    el.btnPrevPage.disabled = true;
-    el.btnNextPage.disabled = true;
-    el.verdictBanner.hidden = true;
-    el.previewCanvasWrap.hidden = true;
-    el.previewEmpty.hidden = false;
-    previewController.cancelPendingPreview();
-    finishPreviewPan();
-    updatePreviewZoomControls();
-    updateTextBadge(null, 0);
-    return;
-  }
-
-  if (!filtered.some((p) => p.pageNumber === state.currentPage)) {
-    state.currentPage = filtered[0].pageNumber;
-  }
-
-  for (const pg of filtered) {
-    const opt = document.createElement("option");
-    opt.value = String(pg.pageNumber);
-    const label = actionShortLabel(pg.action);
-    const manual = pg.manualOverride ? "・手動" : "";
-    opt.textContent = `P.${pg.pageNumber} / ${ins.inputPages} (${label}${manual})`;
-    el.pageSelect.appendChild(opt);
-  }
-
-  el.pageSelect.value = String(state.currentPage);
-  el.pageSelect.disabled = false;
-
-  const idx = filtered.findIndex((p) => p.pageNumber === state.currentPage);
-  el.btnPrevPage.disabled = idx <= 0;
-  el.btnNextPage.disabled = idx < 0 || idx >= filtered.length - 1;
-
-  const pageInfo = filtered[idx];
-  updateVerdictBanner(pageInfo);
-  updateSplitOverlay(item, pageInfo);
-  updateTextBadge(item, state.currentPage);
-  updateCleanPageControls(item, pageInfo);
-}
-
-function updateTextBadge(item, pageNumber) {
-  let badge = document.getElementById("page-text-badge");
-  if (!badge) {
-    badge = document.createElement("span");
-    badge.id = "page-text-badge";
-    badge.className = "text-layer-badge";
-    badge.textContent = "テキスト層あり";
-    document.querySelector(".page-nav")?.appendChild(badge);
-  }
-  const pages = item?.inspection?.textLayer?.pages;
-  // The preview pager addresses input pages; match via sourceInputPage
-  // (outputPageNumber shifts after splits, so it would misattribute).
-  const hasText =
-    Array.isArray(pages) && pages.some((pg) => pg?.sourceInputPage === pageNumber);
-  badge.hidden = !hasText;
-}
-
-const VERDICT_STATUS = new Map([
-  ["drop", ["verdict-status is-drop", "ページ削除"]],
-  ["left", ["verdict-status is-split", "左のみ出力（右削除）"]],
-  ["right", ["verdict-status is-split", "右のみ出力（左削除）"]],
-  ["top", ["verdict-status is-split", "上のみ出力（下削除）"]],
-  ["bottom", ["verdict-status is-split", "下のみ出力（上削除）"]],
-  ["split_tb", ["verdict-status is-split", "上下2分割対象"]],
-  ["split", ["verdict-status is-split", "2分割対象"]],
-]);
-
-function updateVerdictBanner(pageInfo) {
-  if (!pageInfo) {
-    el.verdictBanner.hidden = true;
-    return;
-  }
-  el.verdictBanner.hidden = false;
-
-  const action = pageInfo.action;
-  const [statusClass, statusText] = VERDICT_STATUS.get(action) ?? [
-    "verdict-status is-keep",
-    "単ページ維持",
-  ];
-  el.verdictStatus.className = statusClass;
-  el.verdictStatus.textContent = statusText;
-
-  const manualReasons = {
-    split: "手動指定により2分割",
-    split_tb: "手動指定により上下2分割",
-    keep: "手動指定により単ページ維持",
-    left: "手動指定により左半分のみ出力（右半分を削除）",
-    right: "手動指定により右半分のみ出力（左半分を削除）",
-    top: "手動指定により上半分のみ出力（下半分を削除）",
-    bottom: "手動指定により下半分のみ出力（上半分を削除）",
-    drop: "手動指定によりページ削除",
-  };
-  if (pageInfo.manualOverride && manualReasons[pageInfo.manualOverride]) {
-    el.verdictReason.textContent = manualReasons[pageInfo.manualOverride];
-  } else {
-    let text = pageInfo.reasonText;
-    if (action === "split" && (pageInfo.leftHalfBlank || pageInfo.rightHalfBlank)) {
-      const side = pageInfo.rightHalfBlank ? "右半分" : "左半分";
-      text += `（${side}はほぼ白紙）`;
-    }
-    if (action === "split_tb" && (pageInfo.topHalfBlank || pageInfo.bottomHalfBlank)) {
-      const side = pageInfo.bottomHalfBlank ? "下半分" : "上半分";
-      text += `（${side}はほぼ白紙）`;
-    }
-    el.verdictReason.textContent = text;
-  }
-
-  el.verdictMeta.textContent =
-    `${Math.round(pageInfo.displayWidth)}×${Math.round(pageInfo.displayHeight)}pt` +
-    ` / 比率 ${pageInfo.aspectRatio.toFixed(2)}` +
-    (pageInfo.rotationDegrees ? ` / 回転 ${pageInfo.rotationDegrees}°` : "");
-
-  const axis = currentPageAxis(pageInfo);
-  const axisRadio = el.pageAxisGroup.querySelector(`input[name="page-axis"][value="${axis}"]`);
-  if (axisRadio) axisRadio.checked = true;
-
-  const overrideVal = pageInfo.manualOverride ?? "auto";
-  renderOverrideChoices(axis, overrideVal);
-}
-
-function pageAxisKey(pageInfo) {
-  return `${state.selectedPath}::${pageInfo.pageNumber}`;
-}
-
-function currentPageAxis(pageInfo) {
-  const manualAxis = pageInfo.manualOverride?.endsWith("_tb") ||
-    pageInfo.manualOverride === "top" ||
-    pageInfo.manualOverride === "bottom"
-    ? "tb"
-    : null;
-  return inferAxis(
-    pageInfo,
-    state.options.splitAxis,
-    state.pageAxis[pageAxisKey(pageInfo)] ?? manualAxis
-  );
-}
-
-function renderOverrideChoices(axis, selected) {
-  const labels = overrideChoices(axis).map((choice) => {
-    const label = document.createElement("label");
-    const input = document.createElement("input");
-    input.type = "radio";
-    input.name = "page-override";
-    input.value = choice.value;
-    input.checked = choice.value === selected;
-    const span = document.createElement("span");
-    span.textContent = choice.label;
-    label.append(input, span);
-    return label;
-  });
-  const legend = el.pageOverrideGroup.querySelector("legend");
-  el.pageOverrideGroup.replaceChildren(...(legend ? [legend] : []), ...labels);
-}
-
-function updateSplitOverlay(item, pageInfo) {
-  const view = overlayState(pageInfo, state.options, {
-    effectiveRtl: getEffectiveRtl(item, state.options.directionMode),
-  });
-  if (state.previewMode !== "before" || view.hidden) {
-    el.splitOverlay.hidden = true;
-    return;
-  }
-
-  el.splitOverlay.hidden = false;
-  el.splitOverlay.classList.toggle("is-vertical", view.isVertical);
-  el.splitOverlay.style.setProperty("--split-pos", `${view.lineOffsetPct}%`);
-
-  el.splitLine.hidden = view.isWholeDrop;
-  el.cropMarkTop.hidden = view.isWholeDrop;
-  el.cropMarkBottom.hidden = view.isWholeDrop;
-
-  el.overlapBand.style.width = view.isVertical ? "" : `${view.overlapPct}%`;
-  el.overlapBand.style.height = view.isVertical ? `${view.overlapPct}%` : "";
-  el.overlapBand.hidden = !view.showOverlap;
-
-  el.dropMask.className = "drop-mask";
-  el.dropMask.hidden = view.maskClass === "";
-  if (view.maskClass) el.dropMask.classList.add(view.maskClass);
-
-  el.badgeLeft.classList.toggle("is-dropped", view.first.dropped);
-  el.badgeLeft.textContent = view.first.text;
-  el.badgeLeft.hidden = false;
-  el.badgeRight.hidden = view.second === null;
-  el.badgeRight.classList.toggle("is-dropped", view.second?.dropped === true);
-  if (view.second) el.badgeRight.textContent = view.second.text;
-}
-
-function attachCleanOverlaysToTarget(targetEl) {
-  if (!targetEl) return;
-  for (const overlay of [el.cleanBoxOverlay, el.dewarpOverlay]) {
-    if (overlay && overlay.parentElement !== targetEl) {
-      targetEl.appendChild(overlay);
-    }
-  }
-}
-
-function activeCleanBoxTargetImg() {
-  if (state.previewMode === "after" && state.previewAfterState) {
-    return activeAfterCard(el)?.querySelector("img") ?? el.previewImg;
-  }
-  return el.previewImg;
-}
-
-function syncAfterCardSelection(outputPage) {
-  if (!el.afterSpreadWrap || !state.previewAfterState) return null;
-  const multi = state.previewAfterState.slots.length > 1;
-  let selectedCard = null;
-  for (const card of el.afterSpreadWrap.querySelectorAll(".preview-page-card")) {
-    const isMatch = Number(card.dataset.outputPage) === outputPage;
-    card.classList.toggle("is-selected", multi && isMatch);
-    card.classList.toggle("is-single", !multi);
-    card.setAttribute("aria-pressed", multi ? String(isMatch) : "false");
-    if (isMatch) selectedCard = card;
-  }
-  state.previewAfterState.selectedOutputPage = outputPage;
-  return selectedCard;
-}
-
-function updateCleanBoxOverlay(item, outputPageNumber) {
-  if (!el.cleanBoxOverlay || !el.cleanBoxRect) return;
-  const visible =
-    state.previewMode === "after" &&
-    item &&
-    outputPageNumber != null &&
-    !el.previewCanvasWrap.hidden;
-  if (visible && state.previewAfterState) {
-    const card = syncAfterCardSelection(outputPageNumber);
-    attachCleanOverlaysToTarget(card ?? el.previewCanvasWrap);
-  } else {
-    attachCleanOverlaysToTarget(el.previewCanvasWrap);
-  }
-  el.cleanBoxOverlay.hidden = !visible;
-  if (!visible) return;
-  const box = getContentBox(state.cleanControls, item.path, outputPageNumber);
-  el.cleanBoxRect.style.left = `${box.x0 * 100}%`;
-  el.cleanBoxRect.style.top = `${box.y0 * 100}%`;
-  el.cleanBoxRect.style.width = `${(box.x1 - box.x0) * 100}%`;
-  el.cleanBoxRect.style.height = `${(box.y1 - box.y0) * 100}%`;
-}
-
-function selectedOutputPageFor(item, pageInfo) {
-  if (!item || !pageInfo) return null;
-  const pages = outputPagesForInputPage(item.inspection, pageInfo.pageNumber);
-  const key = `${item.path}::${pageInfo.pageNumber}`;
-  return normalizeSelectedOutputPage(pages, state.selectedOutputPages[key]);
-}
-
-function selectedCleanContext() {
-  const item = selectedItem();
-  if (!item?.inspection) return null;
-  const pageInfo = selectedPage(item);
-  if (!pageInfo) return null;
-  const outputPage = selectedOutputPageFor(item, pageInfo);
-  return { item, pageInfo, outputPage };
-}
-
-function updateCleanPageControls(item, pageInfo) {
-  if (!el.cleanPageControls) return;
-  if (!item || !pageInfo || !item.inspection) {
-    el.cleanPageControls.hidden = true;
-    updateCleanBoxOverlay(null, null);
-    hideDewarpOverlay();
-    return;
-  }
-  el.cleanPageControls.hidden = false;
-  const inputPage = pageInfo.pageNumber;
-  const outputPages = outputPagesForInputPage(item.inspection, inputPage);
-  const outputPage = selectedOutputPageFor(item, pageInfo);
-  const slotSpec = afterPreviewSlots(pageInfo, outputPages, state.options, {
-    effectiveRtl: getEffectiveRtl(item, state.options.directionMode),
-  });
-  const slotLabelByPage = new Map(slotSpec.slots.map((s) => [s.outputPageNumber, s.label]));
-  if (el.outputPageSelect && el.outputPageSelectRow) {
-    const show = outputPages.length > 1;
-    el.outputPageSelectRow.hidden = !show;
-    el.outputPageSelect.disabled = !show;
-    el.outputPageSelect.replaceChildren(
-      ...outputPages.map((entry) => {
-        const opt = document.createElement("option");
-        opt.value = String(entry.outputPageNumber);
-        opt.textContent = slotLabelByPage.get(entry.outputPageNumber) ?? `出力 ${entry.outputPageNumber}`;
-        return opt;
-      })
-    );
-    if (outputPage != null) el.outputPageSelect.value = String(outputPage);
-  }
-  const rotation = getPageRotation(state.cleanControls, item.path, inputPage);
-  if (el.cleanRotationLabel) el.cleanRotationLabel.textContent = `${rotation}°`;
-  if (el.optCleanPageDisable) {
-    el.optCleanPageDisable.checked =
-      outputPage == null ? false : isNoCleanPage(state.cleanControls, item.path, outputPage);
-    el.optCleanPageDisable.disabled = outputPage == null;
-  }
-  if (el.optCleanPageMode) {
-    el.optCleanPageMode.value =
-      outputPage == null ? "" : getCleanModePage(state.cleanControls, item.path, outputPage);
-    el.optCleanPageMode.disabled = outputPage == null;
-  }
-  if (el.optDewarpPageMode) {
-    const manual =
-      outputPage == null ? null : getPageDewarpMesh(state.cleanControls, item.path, outputPage);
-    el.optDewarpPageMode.value =
-      manual != null
-        ? "manual"
-        : outputPage == null
-          ? ""
-          : getPageDewarpMode(state.cleanControls, item.path, outputPage);
-    el.optDewarpPageMode.disabled = outputPage == null;
-  }
-  if (el.btnCleanBoxReset) el.btnCleanBoxReset.disabled = outputPage == null;
-  if (el.btnDewarpReset) el.btnDewarpReset.disabled = outputPage == null;
-  updateCleanBoxOverlay(item, outputPage);
-  refreshDewarpOverlay(item, pageInfo);
-}
-
-function cleanPreviewSignatureForPage(item, outputPageNumber) {
-  return previewController.cleanPreviewSignature(item, outputPageNumber);
-}
-
-function afterSlotBaseKey(item, inputPageNumber, outputPageNumber) {
-  return previewController.afterSlotBaseKey(item, inputPageNumber, outputPageNumber);
-}
-
-const { loadCurrentPagePreview } = previewController;
-
-function scheduleReinspect() {
-  speculativeScheduler.cancelForPath();
-  inspectionController.scheduleReinspect();
-}
-
-const {
-  persistAiSettings,
-  setAiStatus,
-  renderOcrEngineOptions,
-  loadOcrEngines,
-  applyAiSettingsToDom,
-  syncAiVisibility,
-  refreshCommBadge,
-  refreshSuggestProgress,
-  renderProposalCard,
-  runSuggestPreview,
-  openCommLog,
-  readAiSettingsFromDom,
-} = aiController;
-
-const { runBatchSplit } = batchController;
+// --- Native Dialogs ---
 
 async function openPdfDialog() {
   if (!dialog) return;
@@ -1337,7 +746,32 @@ async function chooseOutputDir() {
   }
 }
 
-function wireEvents() {
+// Resolves to the picked engine id, or null when dismissed (Esc or "あとで").
+function askOcrEngine() {
+  const dialog = el.ocrEngineDialog;
+  if (!dialog || typeof dialog.showModal !== "function") return Promise.resolve(null);
+  return new Promise((resolve) => {
+    dialog.addEventListener(
+      "close",
+      () => {
+        const chosen = dialog.querySelector('input[name="ocr-engine-choice"]:checked');
+        resolve(dialog.returnValue === "confirm" && chosen ? chosen.value : null);
+      },
+      { once: true }
+    );
+    dialog.returnValue = "";
+    const recommended = dialog.querySelector(
+      `input[name="ocr-engine-choice"][value="${DEFAULT_OCR_SETTINGS.engine}"]`
+    );
+    if (recommended) recommended.checked = true;
+    applyDialogScheme(dialog);
+    dialog.showModal();
+  });
+}
+
+// --- Domain Event Registration ---
+
+function registerAppChromeEvents() {
   if (el.brandLink) {
     el.brandLink.addEventListener("click", async (e) => {
       if (!invoke) return;
@@ -1358,30 +792,27 @@ function wireEvents() {
     }
   });
 
-  el.btnClearQueue.addEventListener("click", () => {
-    speculativeScheduler.cancelAll();
-    inspectionController.cancelReinspect();
-    inspectionController.invalidateAll();
-    state.queue = [];
-    state.selectedPath = null;
-    previewController.clearCache();
-    state.cleanControls = createCleanState();
-    state.dewarpEstimates.clear();
-    renderQueue();
-    updateDirectionStatus();
-    clearPreview();
+  el.btnRun.addEventListener("click", () => runBatchSplit());
+  el.tabPreview.addEventListener("click", () => setActiveTab("preview"));
+  el.tabLogs.addEventListener("click", () => setActiveTab("logs"));
+  el.btnClearLogs.addEventListener("click", () => {
+    el.logContainer.innerHTML = "";
   });
+}
 
-  el.btnResetOptions.addEventListener("click", () => {
-    state.options = { ...DEFAULT_OPTIONS, clean: { ...DEFAULT_CLEAN_OPTIONS } };
-    // Safety switch: always return to refuse-to-overwrite.
-    state.allowOverwrite = false;
-    if (el.optOverwrite) el.optOverwrite.checked = false;
-    applyOptionsToDom();
+function bindCleanRangeSlider(inputEl, valueEl, fieldKey, digits) {
+  inputEl?.addEventListener("input", () => {
+    state.options.clean = readCleanOptionsFromDom();
+    if (valueEl) {
+      valueEl.textContent = Number(state.options.clean[fieldKey]).toFixed(digits);
+    }
+    ensureComparisonPreviewForCleanEdit();
     persistSettings();
     scheduleReinspect();
   });
+}
 
+function registerCleanOptionEvents() {
   const onCleanOptionChange = () => {
     state.options.clean = readCleanOptionsFromDom();
     applyCleanOptionsToDom();
@@ -1417,53 +848,10 @@ function wireEvents() {
     speculativeScheduler.setEnabled(state.guiPreferences.speculativeBackground);
   });
 
-  el.optCleanWhitenStrength?.addEventListener("input", () => {
-    state.options.clean = readCleanOptionsFromDom();
-    if (el.valCleanWhitenStrength) {
-      el.valCleanWhitenStrength.textContent = Number(
-        state.options.clean.whitenStrength
-      ).toFixed(2);
-    }
-    ensureComparisonPreviewForCleanEdit();
-    persistSettings();
-    scheduleReinspect();
-  });
-
-  el.optCleanInkStrength?.addEventListener("input", () => {
-    state.options.clean = readCleanOptionsFromDom();
-    if (el.valCleanInkStrength) {
-      el.valCleanInkStrength.textContent = Number(
-        state.options.clean.inkStrength
-      ).toFixed(2);
-    }
-    ensureComparisonPreviewForCleanEdit();
-    persistSettings();
-    scheduleReinspect();
-  });
-
-  el.optCleanEnhanceStrength?.addEventListener("input", () => {
-    state.options.clean = readCleanOptionsFromDom();
-    if (el.valCleanEnhanceStrength) {
-      el.valCleanEnhanceStrength.textContent = Number(
-        state.options.clean.enhanceStrength
-      ).toFixed(2);
-    }
-    ensureComparisonPreviewForCleanEdit();
-    persistSettings();
-    scheduleReinspect();
-  });
-
-  el.optCleanDewarpDepth?.addEventListener("input", () => {
-    state.options.clean = readCleanOptionsFromDom();
-    if (el.valCleanDewarpDepth) {
-      el.valCleanDewarpDepth.textContent = Number(
-        state.options.clean.dewarpDepth
-      ).toFixed(1);
-    }
-    ensureComparisonPreviewForCleanEdit();
-    persistSettings();
-    scheduleReinspect();
-  });
+  bindCleanRangeSlider(el.optCleanWhitenStrength, el.valCleanWhitenStrength, "whitenStrength", 2);
+  bindCleanRangeSlider(el.optCleanInkStrength, el.valCleanInkStrength, "inkStrength", 2);
+  bindCleanRangeSlider(el.optCleanEnhanceStrength, el.valCleanEnhanceStrength, "enhanceStrength", 2);
+  bindCleanRangeSlider(el.optCleanDewarpDepth, el.valCleanDewarpDepth, "dewarpDepth", 1);
 
   el.optCleanDpi?.addEventListener("change", onCleanOptionChange);
 
@@ -1479,7 +867,9 @@ function wireEvents() {
     persistSettings();
     scheduleReinspect();
   });
+}
 
+function registerAiEvents() {
   el.btnResetAi.addEventListener("click", () => {
     state.aiSettings = structuredClone(DEFAULT_AI_METADATA_SETTINGS);
     state.renameDecisions = {};
@@ -1529,7 +919,13 @@ function wireEvents() {
     syncAiVisibility();
   });
 
-  for (const input of [el.aiBaseUrl, el.aiModel, el.aiKeyEnv, el.optApplyRename, el.optAiHeuristicRefine]) {
+  for (const input of [
+    el.aiBaseUrl,
+    el.aiModel,
+    el.aiKeyEnv,
+    el.optApplyRename,
+    el.optAiHeuristicRefine,
+  ]) {
     input?.addEventListener("change", () => {
       readAiSettingsFromDom();
       persistAiSettings();
@@ -1561,6 +957,18 @@ function wireEvents() {
     if (!item) return;
     state.renameDecisions = setRenameDecision(state.renameDecisions, item.path, "rejected");
     setAiStatus("却下しました: 既定のファイル名で出力します");
+  });
+}
+
+function registerSplitOptionEvents() {
+  el.btnResetOptions.addEventListener("click", () => {
+    state.options = { ...DEFAULT_OPTIONS, clean: { ...DEFAULT_CLEAN_OPTIONS } };
+    // Safety switch: always return to refuse-to-overwrite.
+    state.allowOverwrite = false;
+    if (el.optOverwrite) el.optOverwrite.checked = false;
+    applyOptionsToDom();
+    persistSettings();
+    scheduleReinspect();
   });
 
   el.optDropBlank.addEventListener("change", () => {
@@ -1599,33 +1007,6 @@ function wireEvents() {
       const pg = selectedPage(item);
       updateSplitOverlay(item, pg);
     }
-  });
-
-  el.pageOverrideGroup.addEventListener("change", (e) => {
-    if (!(e.target instanceof HTMLInputElement) || e.target.name !== "page-override") return;
-    const item = selectedItem();
-    if (!item?.inspection) return;
-    const mode = e.target.value;
-    if (mode === "auto") {
-      delete item.overrides[state.currentPage];
-    } else if (isManualOverride(mode)) {
-      item.overrides[state.currentPage] = mode;
-    }
-    recalcInspectionCounts(item);
-    speculativeScheduler.cancelForPath();
-    renderQueue();
-    updatePreviewControls();
-    loadCurrentPagePreview();
-    speculativeScheduler.schedule();
-  });
-
-  el.pageAxisGroup.addEventListener("change", (e) => {
-    if (!(e.target instanceof HTMLInputElement) || e.target.name !== "page-axis") return;
-    const item = selectedItem();
-    const pg = selectedPage(item);
-    if (!pg) return;
-    state.pageAxis[pageAxisKey(pg)] = e.target.value === "tb" ? "tb" : "lr";
-    updateVerdictBanner(pg);
   });
 
   el.optSplitAxis.addEventListener("change", () => {
@@ -1683,191 +1064,19 @@ function wireEvents() {
     applyOutputDirToDom();
     persistSettings();
   });
+}
 
-  el.btnRun.addEventListener("click", () => runBatchSplit());
-
-  el.tabPreview.addEventListener("click", () => setActiveTab("preview"));
-  el.tabLogs.addEventListener("click", () => setActiveTab("logs"));
-
-  el.pageFilterGroup.addEventListener("change", (e) => {
-    if (e.target instanceof HTMLInputElement && e.target.name === "page-filter") {
-      state.filter = e.target.value;
-      updatePreviewControls();
-      loadCurrentPagePreview();
-    }
-  });
-
-  el.pageSelect.addEventListener("change", () => {
-    state.currentPage = Number(el.pageSelect.value);
-    updatePreviewControls();
-    loadCurrentPagePreview();
-  });
-
-  el.previewModeGroup?.addEventListener("change", (e) => {
-    if (e.target instanceof HTMLInputElement && e.target.name === "preview-mode") {
-      const value = e.target.value;
-      state.previewMode = value === "compare" || value === "after" ? value : "before";
-      if (state.previewMode === "compare") finishPreviewPan();
-      updatePreviewControls();
-      loadCurrentPagePreview();
-    }
-  });
-
+function registerPageAndPreviewEvents() {
+  pageControls.bindVerdictEvents();
+  pageControls.bindNavigationEvents();
   bindPreviewEvents({ selectedCleanContext });
-
-  const refreshAfterCleanOverride = () => {
-    const ctx = selectedCleanContext();
-    if (!ctx) return;
-    speculativeScheduler.cancelForPath();
-    updateCleanPageControls(ctx.item, ctx.pageInfo);
-    loadCurrentPagePreview();
-    speculativeScheduler.schedule();
-  };
-
-  el.outputPageSelect?.addEventListener("change", () => {
-    const ctx = selectedCleanContext();
-    if (!ctx) return;
-    const value = Number(el.outputPageSelect.value);
-    if (Number.isInteger(value) && value >= 1) {
-      state.selectedOutputPages[`${ctx.item.path}::${ctx.pageInfo.pageNumber}`] = value;
-    }
-    updateCleanPageControls(ctx.item, ctx.pageInfo);
-    const alreadyDisplayed =
-      state.previewMode === "after" &&
-      state.previewAfterState?.slots.some((slot) => slot.outputPageNumber === value);
-    if (!alreadyDisplayed) loadCurrentPagePreview();
-  });
-
-  for (const [button, delta] of [
-    [el.btnCleanRotateLeft, -90],
-    [el.btnCleanRotateRight, 90],
-  ]) {
-    button?.addEventListener("click", () => {
-      const ctx = selectedCleanContext();
-      if (!ctx) return;
-      state.cleanControls = rotatePage(
-        state.cleanControls,
-        ctx.item.path,
-        ctx.pageInfo.pageNumber,
-        delta
-      );
-      updateCleanPageControls(ctx.item, ctx.pageInfo);
-      scheduleReinspect();
-    });
-  }
-
-  const bindOutputCleanEdit = (target, event, mutate) => {
-    target?.addEventListener(event, () => {
-      const ctx = selectedCleanContext();
-      if (!ctx || ctx.outputPage == null) return;
-      state.cleanControls = mutate(ctx, state.cleanControls);
-      refreshAfterCleanOverride();
-    });
-  };
-
-  bindOutputCleanEdit(el.optCleanPageDisable, "change", (ctx, cleanControls) =>
-    setNoCleanPage(
-      cleanControls,
-      ctx.item.path,
-      ctx.outputPage,
-      el.optCleanPageDisable.checked === true
-    )
-  );
-
-  bindOutputCleanEdit(el.optCleanPageMode, "change", (ctx, cleanControls) =>
-    setCleanModePage(
-      cleanControls,
-      ctx.item.path,
-      ctx.outputPage,
-      el.optCleanPageMode.value
-    )
-  );
-
-  bindOutputCleanEdit(el.btnCleanBoxReset, "click", (ctx, cleanControls) =>
-    resetContentBox(cleanControls, ctx.item.path, ctx.outputPage)
-  );
-
-  bindOutputCleanEdit(el.optDewarpPageMode, "change", (ctx, cleanControls) => {
-    const value = el.optDewarpPageMode.value;
-    if (value === "manual") {
-      const current =
-        displayedDewarpMesh(ctx.item, ctx.outputPage) ??
-        createDewarpMesh(state.options.clean.dewarpDepth);
-      return setPageDewarpMesh(cleanControls, ctx.item.path, ctx.outputPage, current);
-    }
-    if (value === "auto" || value === "off") {
-      return setPageDewarpMode(cleanControls, ctx.item.path, ctx.outputPage, value);
-    }
-    return resetPageDewarp(cleanControls, ctx.item.path, ctx.outputPage);
-  });
-
-  bindOutputCleanEdit(el.btnDewarpReset, "click", (ctx, cleanControls) =>
-    resetPageDewarp(cleanControls, ctx.item.path, ctx.outputPage)
-  );
-
+  pageControls.bindCleanPageEvents();
   bindDewarpDragEvents({ selectedCleanContext, refreshAfterCleanOverride });
+  pageControls.bindCleanBoxDragEvents();
+  pageControls.bindPagerEvents();
+}
 
-  for (const handle of document.querySelectorAll(".clean-box-handle")) {
-    handle.addEventListener("pointerdown", (e) => {
-      const ctx = selectedCleanContext();
-      if (state.previewMode !== "after" || !ctx || ctx.outputPage == null) return;
-      e.preventDefault();
-      const edge = handle.dataset.edge;
-      if (!edge) return;
-      const onMove = (ev) => {
-        const targetImg = activeCleanBoxTargetImg();
-        if (!targetImg) return;
-        const rect = targetImg.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return;
-        const nx = (ev.clientX - rect.left) / rect.width;
-        const ny = (ev.clientY - rect.top) / rect.height;
-        const value = edge === "left" || edge === "right" ? nx : ny;
-        state.cleanControls = dragContentBoxEdge(
-          state.cleanControls,
-          ctx.item.path,
-          ctx.outputPage,
-          edge,
-          value
-        );
-        updateCleanBoxOverlay(ctx.item, ctx.outputPage);
-      };
-      const onUp = () => {
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-        speculativeScheduler.cancelForPath();
-        loadCurrentPagePreview();
-        speculativeScheduler.schedule();
-      };
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
-    });
-  }
-
-  const stepPage = (delta) => {
-    const item = selectedItem();
-    if (!item?.inspection) return;
-    const filtered = getFilteredPages(item.inspection, state.filter);
-    const idx = filtered.findIndex((p) => p.pageNumber === state.currentPage);
-    const next = filtered[idx + delta];
-    if (!next) return;
-    state.currentPage = next.pageNumber;
-    updatePreviewControls();
-    loadCurrentPagePreview();
-  };
-
-  el.btnPrevPage.addEventListener("click", () => stepPage(-1));
-  el.btnNextPage.addEventListener("click", () => stepPage(1));
-
-  window.addEventListener("keydown", (e) => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
-    if (e.key === "ArrowLeft") stepPage(-1);
-    if (e.key === "ArrowRight") stepPage(1);
-  });
-
-  el.btnClearLogs.addEventListener("click", () => {
-    el.logContainer.innerHTML = "";
-  });
-
+function registerReportEvents() {
   el.btnReport.addEventListener("click", () => reportDialogController.openReportDialog());
   el.btnOcrReport?.addEventListener("click", () =>
     reportDialogController.openOcrMeasurementReport()
@@ -1883,61 +1092,51 @@ function wireEvents() {
     el.btnReport.focus();
   });
   el.btnReportOpen.addEventListener("click", () => reportDialogController.submitReport());
-
-  // Tauri native drag-and-drop & progress events
-  if (listen) {
-    listen("tauri://drag-enter", () => {
-      el.dropzone.classList.add("drag-over");
-    });
-    listen("tauri://drag-leave", () => {
-      el.dropzone.classList.remove("drag-over");
-    });
-    listen("tauri://drag-drop", (event) => {
-      el.dropzone.classList.remove("drag-over");
-      const paths = event.payload?.paths;
-      if (Array.isArray(paths)) {
-        addFiles(paths).catch((err) => {
-          appendLog(`[PDF追加エラー] ${err}`, "error");
-        });
-      }
-    });
-    listen("pdfukei://progress", (event) => {
-      progressController.update(event.payload);
-    });
-    listen("pdfukei://ai-network-status", (event) => {
-      aiController.applyNetworkStatusEvent(event.payload);
-    });
-    listen("pdfukei://ai-suggest-progress", (event) => {
-      aiController.applySuggestProgressEvent(event.payload);
-    });
-    listen("pdfukei://super-res-model-progress", (event) => {
-      applySuperResModelProgressEvent(event.payload);
-    });
-  }
 }
 
-// Resolves to the picked engine id, or null when dismissed (Esc or "あとで").
-function askOcrEngine() {
-  const dialog = el.ocrEngineDialog;
-  if (!dialog || typeof dialog.showModal !== "function") return Promise.resolve(null);
-  return new Promise((resolve) => {
-    dialog.addEventListener(
-      "close",
-      () => {
-        const chosen = dialog.querySelector('input[name="ocr-engine-choice"]:checked');
-        resolve(dialog.returnValue === "confirm" && chosen ? chosen.value : null);
-      },
-      { once: true }
-    );
-    dialog.returnValue = "";
-    const recommended = dialog.querySelector(
-      `input[name="ocr-engine-choice"][value="${DEFAULT_OCR_SETTINGS.engine}"]`
-    );
-    if (recommended) recommended.checked = true;
-    applyDialogScheme(dialog);
-    dialog.showModal();
+function registerTauriEvents() {
+  if (!listen) return;
+  listen("tauri://drag-enter", () => {
+    el.dropzone.classList.add("drag-over");
+  });
+  listen("tauri://drag-leave", () => {
+    el.dropzone.classList.remove("drag-over");
+  });
+  listen("tauri://drag-drop", (event) => {
+    el.dropzone.classList.remove("drag-over");
+    const paths = event.payload?.paths;
+    if (Array.isArray(paths)) {
+      addFiles(paths).catch((err) => {
+        appendLog(`[PDF追加エラー] ${err}`, "error");
+      });
+    }
+  });
+  listen("pdfukei://progress", (event) => {
+    progressController.update(event.payload);
+  });
+  listen("pdfukei://ai-network-status", (event) => {
+    aiController.applyNetworkStatusEvent(event.payload);
+  });
+  listen("pdfukei://ai-suggest-progress", (event) => {
+    aiController.applySuggestProgressEvent(event.payload);
+  });
+  listen("pdfukei://super-res-model-progress", (event) => {
+    applySuperResModelProgressEvent(event.payload);
   });
 }
+
+function wireEvents() {
+  registerAppChromeEvents();
+  queueView.bindEvents();
+  registerSplitOptionEvents();
+  registerCleanOptionEvents();
+  registerAiEvents();
+  registerPageAndPreviewEvents();
+  registerReportEvents();
+  registerTauriEvents();
+}
+
+// --- Initialization ---
 
 const restored = loadSettings();
 state.options = {

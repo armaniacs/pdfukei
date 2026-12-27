@@ -13,6 +13,8 @@ const tauriDir = join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri"
 const html = readFileSync(join(distDir, "index.html"), "utf8");
 const css = readFileSync(join(distDir, "styles.css"), "utf8");
 const appJs = readFileSync(join(distDir, "app.js"), "utf8");
+const queueViewJs = readFileSync(join(distDir, "queue_view.js"), "utf8");
+const pageControlsJs = readFileSync(join(distDir, "page_controls.js"), "utf8");
 const previewLayoutJs = readFileSync(join(distDir, "preview_layout.js"), "utf8");
 const dewarpOverlayJs = readFileSync(join(distDir, "dewarp_overlay.js"), "utf8");
 const controllerJs = readFileSync(join(distDir, "preview_controller.js"), "utf8");
@@ -71,7 +73,8 @@ test("comparison CSS clips After on the right and styles slider, divider, handle
 });
 
 test("app.js wires comparison rendering, cache, high-res, auto-switch, and read-only guards", () => {
-  assert.match(appJs, /import \{ activeAfterCard, createPreviewLayout \} from "\.\/preview_layout\.js"/);
+  assert.match(appJs, /import \{ createPreviewLayout \} from "\.\/preview_layout\.js"/);
+  assert.match(pageControlsJs, /import \{ activeAfterCard \} from "\.\/preview_layout\.js"/);
   assert.match(appJs, /import \{ createDewarpOverlay \} from "\.\/dewarp_overlay\.js"/);
   for (const symbol of [
     "comparisonWrap",
@@ -82,12 +85,15 @@ test("app.js wires comparison rendering, cache, high-res, auto-switch, and read-
     "previewComparePos",
     "showComparisonResponse",
     "applyComparisonHighRes",
-    "updateComparisonPosition",
     "hideComparisonStage",
     "ensureComparisonPreviewForCleanEdit",
   ]) {
     assert.ok(appJs.includes(symbol), `app.js must reference ${symbol}`);
   }
+  assert.ok(
+    pageControlsJs.includes("updateComparisonPosition"),
+    "page_controls.js must reference updateComparisonPosition"
+  );
   for (const symbol of [
     "clampComparisonPercent",
     "showComparisonResponse",
@@ -133,7 +139,7 @@ test("app.js wires comparison rendering, cache, high-res, auto-switch, and read-
     previewLayoutJs,
     /const handActive = !compareMode && \(z\.handTool === true \|\| z\.spaceHeld === true\)/
   );
-  assert.match(appJs, /value === "compare" \|\| value === "after" \? value : "before"/);
+  assert.match(pageControlsJs, /value === "compare" \|\| value === "after" \? value : "before"/);
   assert.match(
     previewLayoutJs,
     /el\.previewCanvasWrap\?\.addEventListener\("pointerdown",[\s\S]*?state\.previewMode === "compare"\) return;/
@@ -142,13 +148,13 @@ test("app.js wires comparison rendering, cache, high-res, auto-switch, and read-
     previewLayoutJs,
     /window\.addEventListener\("keydown",[\s\S]*?if \(state\.previewMode === "compare"\) return;[\s\S]*?spaceHeld: true/
   );
-  assert.match(appJs, /function clearPreview\(\)[\s\S]*?state\.previewComparePos = 50/);
+  assert.match(pageControlsJs, /function clearPreview\(\)[\s\S]*?state\.previewComparePos = 50/);
   assert.match(
-    appJs,
+    queueViewJs,
     /async function selectFile\(path\) \{[\s\S]*?state\.selectedPath !== path\) state\.previewComparePos = 50;/
   );
   assert.match(
-    appJs,
+    pageControlsJs,
     /function updateSplitOverlay\([\s\S]*?if \(state\.previewMode !== "before" \|\| view\.hidden\)/
   );
   assert.match(

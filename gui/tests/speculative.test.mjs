@@ -17,6 +17,7 @@ import {
 
 const distDir = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
 const appJs = readFileSync(join(distDir, "app.js"), "utf8");
+const queueViewJs = readFileSync(join(distDir, "queue_view.js"), "utf8");
 const dewarpOverlayJs = readFileSync(join(distDir, "dewarp_overlay.js"), "utf8");
 const tauriSrcDir = join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri", "src");
 const backendRs = [
@@ -288,14 +289,21 @@ test("app.js delegates speculative scheduling to the scheduler module", () => {
     /el\.optCleanSpeculativeBackground\?\.addEventListener\("change",[\s\S]*?speculativeBackground: el\.optCleanSpeculativeBackground\.checked === true[\s\S]*?speculativeScheduler\.setEnabled\(state\.guiPreferences\.speculativeBackground\)/
   );
   assert.match(appJs, /function scheduleReinspect\(\) \{[\s\S]*?speculativeScheduler\.cancelForPath\(\)/);
-  assert.match(appJs, /function removeFile\(path\) \{[\s\S]*?speculativeScheduler\.cancelForPath\(path\)/);
-  assert.match(appJs, /el\.btnClearQueue\.addEventListener\("click", \(\) => \{[\s\S]*?speculativeScheduler\.cancelAll\(\)/);
+  assert.match(queueViewJs, /function removeFile\(path\) \{[\s\S]*?speculativeScheduler\.cancelForPath\(path\)/);
+  assert.match(queueViewJs, /function clearQueue\(\) \{[\s\S]*?speculativeScheduler\.cancelAll\(\)/);
+  assert.match(queueViewJs, /el\.btnClearQueue\.addEventListener\("click", \(\) => clearQueue\(\)\)/);
+  assert.match(appJs, /queueView\.bindEvents\(\);/);
   assert.match(appJs, /window\.addEventListener\("beforeunload", \(\) => \{[\s\S]*?speculativeScheduler\.dispose\(\)/);
   assert.match(appJs, /speculativeScheduler\.syncEnabled\(\)/);
-  assert.equal(appJs.includes("speculativeTimer"), false, "timer state must live in the scheduler module");
-  assert.equal(appJs.includes('invoke("schedule_speculative_job"'), false);
-  assert.equal(appJs.includes('invoke("cancel_speculative_job"'), false);
-  assert.equal(appJs.includes('invoke("cancel_speculative_job_all"'), false);
+  for (const [label, source] of [
+    ["app.js", appJs],
+    ["queue_view.js", queueViewJs],
+  ]) {
+    assert.equal(source.includes("speculativeTimer"), false, `timer state must live in the scheduler module (${label})`);
+    assert.equal(source.includes('invoke("schedule_speculative_job"'), false);
+    assert.equal(source.includes('invoke("cancel_speculative_job"'), false);
+    assert.equal(source.includes('invoke("cancel_speculative_job_all"'), false);
+  }
 });
 
 test("backend wires Tauri state, join on run, cache-backed After preview, and cancel commands", () => {
