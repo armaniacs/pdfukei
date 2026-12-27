@@ -27,6 +27,10 @@ export function getEffectiveRtl(item, directionMode = "auto") {
   return Boolean(item?.inspection?.effectiveRtl);
 }
 
+export function isManualOverride(action) {
+  return MANUAL_OVERRIDES.has(action);
+}
+
 export function recalcInspectionCounts(item) {
   if (!item?.inspection) return;
   let splitCount = 0;

@@ -71,6 +71,22 @@ fn page_content_ids(doc: &Document, page_id: ObjectId) -> Result<Vec<ObjectId>> 
     }
 }
 
+/// Resolve one 1-based output page number in the document page tree.
+fn output_page_id(
+    page_map: &BTreeMap<u32, ObjectId>,
+    output_page_number: usize,
+) -> Result<ObjectId> {
+    page_map
+        .get(&(output_page_number as u32))
+        .copied()
+        .ok_or_else(|| {
+            PdfukeiError::PdfStructure(format!(
+                "Output page {} missing from document page tree",
+                output_page_number
+            ))
+        })
+}
+
 /// Decode one content stream with a bounded decompression helper.
 fn decode_content_stream_with_limit(
     stream: &Stream,
@@ -85,6 +101,21 @@ fn decode_content_stream_with_limit(
     })
 }
 
+/// Dereference and decode content stream `id` of `doc` with a bounded limit.
+fn decode_page_content_stream(
+    doc: &Document,
+    id: ObjectId,
+    max_bytes: usize,
+) -> Result<Content<Vec<Operation>>> {
+    let stream = doc
+        .get_object(id)
+        .map_err(|_| PdfukeiError::PdfStructure(format!("Failed to dereference content {id:?}")))?;
+    let stream = stream
+        .as_stream()
+        .map_err(|_| PdfukeiError::PdfStructure(format!("Content {id:?} is not a stream")))?;
+    decode_content_stream_with_limit(stream, id, max_bytes)
+}
+
 /// `true` when any content stream of `page_id` contains a text-showing
 /// operator (`Tj` / `TJ` / `'` / `"`).
 pub fn has_existing_text_operations(doc: &Document, page_id: ObjectId) -> Result<bool> {
@@ -97,13 +128,7 @@ fn has_existing_text_operations_with_limit(
     max_bytes: usize,
 ) -> Result<bool> {
     for id in page_content_ids(doc, page_id)? {
-        let stream = doc.get_object(id).map_err(|_| {
-            PdfukeiError::PdfStructure(format!("Failed to dereference content {id:?}"))
-        })?;
-        let stream = stream
-            .as_stream()
-            .map_err(|_| PdfukeiError::PdfStructure(format!("Content {id:?} is not a stream")))?;
-        let decoded = decode_content_stream_with_limit(stream, id, max_bytes)?;
+        let decoded = decode_page_content_stream(doc, id, max_bytes)?;
         if decoded
             .operations
             .iter()
@@ -145,14 +170,7 @@ fn strip_text_showing_operators_with_limit(
     let mut stats = StrippedStats::default();
     for id in page_content_ids(doc, page_id)? {
         let kept: Vec<Operation> = {
-            let stream = doc.get_object(id).map_err(|_| {
-                PdfukeiError::PdfStructure(format!("Failed to dereference content {id:?}"))
-            })?;
-            let stream = stream.as_stream().map_err(|_| {
-                PdfukeiError::PdfStructure(format!("Content {id:?} is not a stream"))
-            })?;
-            let decoded = decode_content_stream_with_limit(stream, id, max_bytes)?;
-            decoded
+            decode_page_content_stream(doc, id, max_bytes)?
                 .operations
                 .into_iter()
                 .filter(|op| {
@@ -734,18 +752,11 @@ pub fn page_text_presence(
     output_layout
         .iter()
         .map(|layout| {
-            let page_id = page_map
-                .get(&(layout.output_page_number as u32))
-                .ok_or_else(|| {
-                    PdfukeiError::PdfStructure(format!(
-                        "Output page {} missing from document page tree",
-                        layout.output_page_number
-                    ))
-                })?;
+            let page_id = output_page_id(&page_map, layout.output_page_number)?;
             Ok(TextLayerPage {
                 output_page_number: layout.output_page_number,
                 source_input_page: layout.source_input_page,
-                has_text_layer: has_existing_text_operations(doc, *page_id)?,
+                has_text_layer: has_existing_text_operations(doc, page_id)?,
             })
         })
         .collect()
@@ -776,6 +787,11 @@ fn rewrite_resources_with_overlay_font(
     Ok(doc.add_object(Object::Dictionary(new_resources)))
 }
 
+/// Build the error for a page object whose dictionary cannot be fetched.
+fn missing_page_dictionary(page_id: ObjectId) -> PdfukeiError {
+    PdfukeiError::PdfStructure(format!("Missing page dictionary {page_id:?}"))
+}
+
 /// Append transparent-text overlays for `ocr_pages` to the already-split `doc`.
 ///
 /// Pages that already carry text are skipped unless `mode` is `ReplaceExisting`; pages
@@ -799,23 +815,16 @@ pub fn embed_transparent_text_layer(
     let mut skipped_pages = 0usize;
     let mut stripped_pages = 0usize;
     for layout in output_layout {
-        let page_id = page_map
-            .get(&(layout.output_page_number as u32))
-            .ok_or_else(|| {
-                PdfukeiError::PdfStructure(format!(
-                    "Output page {} missing from document page tree",
-                    layout.output_page_number
-                ))
-            })?;
-        let Some(ocr) = ocr_by_page.get(&layout.output_page_number).copied() else {
+        let page_id = output_page_id(&page_map, layout.output_page_number)?;
+        let Some(ocr) = ocr_by_page
+            .get(&layout.output_page_number)
+            .copied()
+            .filter(|ocr| !ocr.lines.is_empty())
+        else {
             skipped_pages += 1;
             continue;
         };
-        if ocr.lines.is_empty() {
-            skipped_pages += 1;
-            continue;
-        }
-        let has_text = has_existing_text_operations(doc, *page_id)?;
+        let has_text = has_existing_text_operations(doc, page_id)?;
         match (mode, has_text) {
             (_, false) => {}
             (TextEmbedMode::KeepExisting, true) => {
@@ -823,7 +832,7 @@ pub fn embed_transparent_text_layer(
                 continue;
             }
             (TextEmbedMode::ReplaceExisting, true) => {
-                strip_text_showing_operators(doc, *page_id)?;
+                strip_text_showing_operators(doc, page_id)?;
                 stripped_pages += 1;
             }
         }
@@ -904,21 +913,14 @@ pub fn embed_transparent_text_layer(
     let mut resources_cache: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
     let mut embedded_pages = 0usize;
     for (layout, ocr_page) in &plan {
-        let page_id = *page_map
-            .get(&(layout.output_page_number as u32))
-            .ok_or_else(|| {
-                PdfukeiError::PdfStructure(format!(
-                    "Output page {} missing from document page tree",
-                    layout.output_page_number
-                ))
-            })?;
+        let page_id = output_page_id(&page_map, layout.output_page_number)?;
 
         let overlay_stream = build_overlay_stream(ocr_page, &font_cids)?;
         let overlay_id = doc.add_object(Stream::new(dictionary! {}, overlay_stream));
         {
-            let page_dict = doc.get_dictionary_mut(page_id).map_err(|_| {
-                PdfukeiError::PdfStructure(format!("Missing page dictionary {page_id:?}"))
-            })?;
+            let page_dict = doc
+                .get_dictionary_mut(page_id)
+                .map_err(|_| missing_page_dictionary(page_id))?;
             match page_dict.get_mut(b"Contents") {
                 Ok(Object::Reference(old)) => {
                     let old_id = *old;
@@ -944,9 +946,7 @@ pub fn embed_transparent_text_layer(
 
         let resources_obj = doc
             .get_dictionary(page_id)
-            .map_err(|_| {
-                PdfukeiError::PdfStructure(format!("Missing page dictionary {page_id:?}"))
-            })?
+            .map_err(|_| missing_page_dictionary(page_id))?
             .get(b"Resources")
             .cloned();
         let new_resources_id = match resources_obj {
@@ -962,9 +962,7 @@ pub fn embed_transparent_text_layer(
             _ => rewrite_resources_with_overlay_font(doc, page_id, type0_id)?,
         };
         doc.get_dictionary_mut(page_id)
-            .map_err(|_| {
-                PdfukeiError::PdfStructure(format!("Missing page dictionary {page_id:?}"))
-            })?
+            .map_err(|_| missing_page_dictionary(page_id))?
             .set("Resources", Object::Reference(new_resources_id));
         embedded_pages += 1;
     }

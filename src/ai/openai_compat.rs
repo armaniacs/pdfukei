@@ -481,10 +481,9 @@ fn rfc3339_utc(now: SystemTime) -> String {
     )
 }
 
-/// Parse our own `YYYY-MM-DDTHH:MM:SSZ` timestamps back to epoch days.
-fn parse_record_days(timestamp: &str) -> Option<i64> {
-    let date = timestamp.split('T').next()?;
-    let mut parts = date.split('-');
+/// Parse `YYYY-MM-DD` to epoch days, validating numeric shape and ranges.
+fn parse_ymd_days(s: &str) -> Option<i64> {
+    let mut parts = s.split('-');
     let y: i64 = parts.next()?.parse().ok()?;
     let m: u32 = parts.next()?.parse().ok()?;
     let d: u32 = parts.next()?.parse().ok()?;
@@ -492,6 +491,18 @@ fn parse_record_days(timestamp: &str) -> Option<i64> {
         return None;
     }
     Some(days_from_civil(y, m, d))
+}
+
+/// Parse our own `YYYY-MM-DDTHH:MM:SSZ` timestamps back to epoch days.
+fn parse_record_days(timestamp: &str) -> Option<i64> {
+    let date = timestamp.split('T').next()?;
+    parse_ymd_days(date)
+}
+
+fn ensure_private_log_dir(dir: &Path) -> Result<()> {
+    crate::safe_fs::create_private_dir_all(dir).map_err(|source| {
+        PdfukeiError::AiMetadata(format!("cannot create log dir {}: {source}", dir.display()))
+    })
 }
 
 /// Append-only JSONL communication logger with 7-day retention.
@@ -553,23 +564,13 @@ impl AiCommLogger {
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
-            crate::safe_fs::create_private_dir_all(parent).map_err(|source| {
-                PdfukeiError::AiMetadata(format!(
-                    "cannot create log dir {}: {source}",
-                    parent.display()
-                ))
-            })?;
+            ensure_private_log_dir(parent)?;
         }
         let mut file = crate::safe_fs::open_private_append(path).map_err(|source| {
             PdfukeiError::AiMetadata(format!("cannot open log file {}: {source}", path.display()))
         })?;
-        file.write_all(line.as_bytes()).map_err(|source| {
-            PdfukeiError::AiMetadata(format!(
-                "cannot write log file {}: {source}",
-                path.display()
-            ))
-        })?;
-        file.write_all(b"\n").map_err(|source| {
+        let payload = format!("{line}\n");
+        file.write_all(payload.as_bytes()).map_err(|source| {
             PdfukeiError::AiMetadata(format!(
                 "cannot write log file {}: {source}",
                 path.display()
@@ -595,12 +596,7 @@ impl AiCommLogger {
     /// Only exact-name matches are touched; unrelated files are never deleted.
     fn purge_daily_dir(&self, dir: &Path, today: i64) -> Result<()> {
         if !dir.exists() {
-            crate::safe_fs::create_private_dir_all(dir).map_err(|source| {
-                PdfukeiError::AiMetadata(format!(
-                    "cannot create log dir {}: {source}",
-                    dir.display()
-                ))
-            })?;
+            ensure_private_log_dir(dir)?;
             return Ok(());
         }
         let entries = std::fs::read_dir(dir).map_err(|source| {
@@ -630,12 +626,7 @@ impl AiCommLogger {
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
-            crate::safe_fs::create_private_dir_all(parent).map_err(|source| {
-                PdfukeiError::AiMetadata(format!(
-                    "cannot create log dir {}: {source}",
-                    parent.display()
-                ))
-            })?;
+            ensure_private_log_dir(parent)?;
         }
         kept.push(record.to_json().to_string());
         let kept = trim_single_file_records(kept, self.max_single_file_bytes);
@@ -743,14 +734,7 @@ fn trim_single_file_records(lines: Vec<String>, max_bytes: usize) -> Vec<String>
 /// so user files in the same folder are never touched).
 fn parse_daily_filename(name: &str) -> Option<i64> {
     let stem = name.strip_prefix("ai-comm-")?.strip_suffix(".jsonl")?;
-    let mut parts = stem.split('-');
-    let y: i64 = parts.next()?.parse().ok()?;
-    let m: u32 = parts.next()?.parse().ok()?;
-    let d: u32 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
-        return None;
-    }
-    Some(days_from_civil(y, m, d))
+    parse_ymd_days(stem)
 }
 
 /// Metadata advisor over an explicit OpenAI-compatible endpoint.
@@ -804,6 +788,10 @@ impl OpenAiCompatAdvisor {
         mask_secrets(text, &refs)
     }
 
+    fn masked_ai_error(&self, msg: impl std::fmt::Display) -> PdfukeiError {
+        PdfukeiError::AiMetadata(self.mask_config_secrets(&format!("{msg}")))
+    }
+
     fn system_prompt() -> String {
         format!(
             "{}\n\n\
@@ -827,15 +815,14 @@ impl OpenAiCompatAdvisor {
 
     fn call_once(
         &self,
-        context: &str,
+        body: &serde_json::Value,
     ) -> (Option<u16>, Result<(MetadataSuggestion, Option<String>)>) {
-        let body = self.request_body(context);
         let auth = format!("Bearer {}", self.config.api_key);
         let agent = self.http_agent();
         let response = agent
             .post(&self.config.endpoint_url)
             .header("Authorization", &auth)
-            .send_json(&body);
+            .send_json(body);
         match response {
             Ok(mut resp) => {
                 let status = resp.status().as_u16();
@@ -849,23 +836,20 @@ impl OpenAiCompatAdvisor {
                     Err(e) => {
                         return (
                             Some(status),
-                            Err(PdfukeiError::AiMetadata(self.mask_config_secrets(
-                                &format!("cannot read model response: {e}"),
-                            ))),
+                            Err(self.masked_ai_error(format!("cannot read model response: {e}"))),
                         );
                     }
                 };
                 if !(200..300).contains(&status) {
                     return (
                         Some(status),
-                        Err(PdfukeiError::AiMetadata(self.mask_config_secrets(
-                            &format!("model endpoint returned HTTP {status}: {text}"),
+                        Err(self.masked_ai_error(format!(
+                            "model endpoint returned HTTP {status}: {text}"
                         ))),
                     );
                 }
-                match extract_suggestion(&text).map_err(|e| {
-                    PdfukeiError::AiMetadata(self.mask_config_secrets(&format!("{e:#}")))
-                }) {
+                match extract_suggestion(&text).map_err(|e| self.masked_ai_error(format!("{e:#}")))
+                {
                     Ok((filename, category, summary)) => (
                         Some(status),
                         Ok((
@@ -884,9 +868,7 @@ impl OpenAiCompatAdvisor {
             }
             Err(e) => (
                 None,
-                Err(PdfukeiError::AiMetadata(
-                    self.mask_config_secrets(&format!("model request failed: {e}")),
-                )),
+                Err(self.masked_ai_error(format!("model request failed: {e}"))),
             ),
         }
     }
@@ -910,7 +892,8 @@ impl MetadataAdvisor for OpenAiCompatAdvisor {
             model: self.config.model.clone(),
         });
         let started = std::time::Instant::now();
-        let (status, outcome) = self.call_once(context);
+        let request_body = self.request_body(context);
+        let (status, outcome) = self.call_once(&request_body);
         let elapsed_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
         let (response_body, error) = match &outcome {
             Ok((_, text)) => (text.clone().map(|t| self.mask_config_secrets(&t)), None),
@@ -920,7 +903,6 @@ impl MetadataAdvisor for OpenAiCompatAdvisor {
             status_code: status,
             elapsed_ms,
         });
-        let request_body = self.request_body(context);
         let record = CommRecord {
             timestamp: logger.now_rfc3339(),
             request_id: logger.next_request_id(),

@@ -91,6 +91,20 @@ fn read_input_bytes(input: &Path) -> Result<Vec<u8>> {
     })
 }
 
+fn ensure_nonzero_page(page: usize, flag: &'static str) -> Result<()> {
+    if page == 0 {
+        return Err(PdfukeiError::ZeroPageNumber { flag });
+    }
+    Ok(())
+}
+
+fn ensure_nonzero_pages(pages: &[usize], flag: &'static str) -> Result<()> {
+    if pages.contains(&0) {
+        return Err(PdfukeiError::ZeroPageNumber { flag });
+    }
+    Ok(())
+}
+
 /// Inspect a PDF file and classify every page without modifying or saving any file.
 pub fn inspect_pdf_file(input: &Path, options: &SplitOptions) -> Result<PdfInspection> {
     options.validate()?;
@@ -164,7 +178,7 @@ fn inspection_from_loaded(loaded: &LoadedAnalysis) -> PdfInspection {
         }
         output_pages += det.decision.output_page_count();
 
-        let (reason_code, reason_text) = describe_decision(&det.decision);
+        let (reason_code, reason_text) = (det.decision.reason_code(), det.decision.reason_text());
         pages.push(PageInspection {
             page_number: metric.page_number,
             display_width: metric.display_width,
@@ -257,11 +271,7 @@ pub fn render_page_preview_png(
     page_number: usize,
     max_width: f32,
 ) -> Result<RenderedPreview> {
-    if page_number == 0 {
-        return Err(PdfukeiError::ZeroPageNumber {
-            flag: "page_number",
-        });
-    }
+    ensure_nonzero_page(page_number, "page_number")?;
     let raw_bytes = read_input_bytes(input)?;
     render_page_preview_png_bytes(raw_bytes, page_number, max_width)
 }
@@ -272,11 +282,7 @@ pub fn render_page_preview_png_bytes(
     page_number: usize,
     max_width: f32,
 ) -> Result<RenderedPreview> {
-    if page_number == 0 {
-        return Err(PdfukeiError::ZeroPageNumber {
-            flag: "page_number",
-        });
-    }
+    ensure_nonzero_page(page_number, "page_number")?;
     render_pdf_bytes_to_preview(raw_bytes, page_number, max_width)
 }
 
@@ -347,11 +353,7 @@ pub fn render_cleaned_pages_preview_png_with_progress(
     if output_page_numbers.is_empty() {
         return Ok(Vec::new());
     }
-    if output_page_numbers.contains(&0) {
-        return Err(PdfukeiError::ZeroPageNumber {
-            flag: "output_page_number",
-        });
-    }
+    ensure_nonzero_pages(output_page_numbers, "output_page_number")?;
     options.validate()?;
     let raw_bytes = read_input_bytes(input)?;
     render_cleaned_pages_preview_png_bytes_with_progress(
@@ -493,11 +495,7 @@ pub fn render_cleaned_comparison_page_preview_png_with_progress(
     max_width: f32,
     model_progress: Option<ModelProgressFn<'_>>,
 ) -> Result<RenderedComparisonPreview> {
-    if output_page_number == 0 {
-        return Err(PdfukeiError::ZeroPageNumber {
-            flag: "output_page_number",
-        });
-    }
+    ensure_nonzero_page(output_page_number, "output_page_number")?;
     options.validate()?;
     let raw_bytes = read_input_bytes(input)?;
     render_cleaned_comparison_page_preview_png_bytes_with_progress(
@@ -533,11 +531,7 @@ pub fn render_cleaned_comparison_page_preview_png_bytes_with_progress(
     max_width: f32,
     model_progress: Option<ModelProgressFn<'_>>,
 ) -> Result<RenderedComparisonPreview> {
-    if output_page_number == 0 {
-        return Err(PdfukeiError::ZeroPageNumber {
-            flag: "output_page_number",
-        });
-    }
+    ensure_nonzero_page(output_page_number, "output_page_number")?;
     options.validate()?;
     let before_options = pre_layer2_comparison_options(options);
     let before = render_cleaned_page_preview_png_bytes_with_progress(
@@ -701,11 +695,7 @@ pub(crate) fn render_cleaned_pages_preview_png_bytes_with_backend_and_progress(
     if output_page_numbers.is_empty() {
         return Ok(Vec::new());
     }
-    if output_page_numbers.contains(&0) {
-        return Err(PdfukeiError::ZeroPageNumber {
-            flag: "output_page_number",
-        });
-    }
+    ensure_nonzero_pages(output_page_numbers, "output_page_number")?;
     options.validate()?;
     // Run the split stage with only pre-layer options (orientation/gutter and
     // splitter overrides). Layer 1/2 are applied solely to the requested pages.
@@ -784,11 +774,7 @@ pub fn estimate_cleaned_page_dewarp(
     output_page_number: usize,
     options: &SplitOptions,
 ) -> Result<PageDewarpInfo> {
-    if output_page_number == 0 {
-        return Err(PdfukeiError::ZeroPageNumber {
-            flag: "output_page_number",
-        });
-    }
+    ensure_nonzero_page(output_page_number, "output_page_number")?;
     options.validate()?;
     let raw_bytes = read_input_bytes(input)?;
     estimate_cleaned_page_dewarp_bytes(raw_bytes, output_page_number, options)
@@ -800,11 +786,7 @@ pub fn estimate_cleaned_page_dewarp_bytes(
     output_page_number: usize,
     options: &SplitOptions,
 ) -> Result<PageDewarpInfo> {
-    if output_page_number == 0 {
-        return Err(PdfukeiError::ZeroPageNumber {
-            flag: "output_page_number",
-        });
-    }
+    ensure_nonzero_page(output_page_number, "output_page_number")?;
     options.validate()?;
     let base_opts = pre_layer_split_options(options);
     let (mut doc, report) = crate::splitter::split_pdf_bytes(raw_bytes, &base_opts)?;
@@ -854,11 +836,7 @@ pub(crate) fn render_pdf_bytes_to_previews(
     if page_numbers.is_empty() {
         return Ok(Vec::new());
     }
-    if page_numbers.contains(&0) {
-        return Err(PdfukeiError::ZeroPageNumber {
-            flag: "page_number",
-        });
-    }
+    ensure_nonzero_pages(page_numbers, "page_number")?;
     let pdf = Pdf::new(Arc::new(raw_bytes)).map_err(|e| {
         PdfukeiError::VisualRender(format!("Failed to parse PDF for preview rendering: {e:?}"))
     })?;
@@ -1120,12 +1098,6 @@ pub fn text_layer_summary_to_json(pages: &[TextLayerPage]) -> serde_json::Value 
         serde_json::to_value(TextLayerSummaryDto::from_pages(pages))
             .expect("TextLayerSummaryDto is serializable"),
     )
-}
-
-fn describe_decision(decision: &SplitDecision) -> (&'static str, String) {
-    // Single display table lives on `SplitDecision` (`reason_code` /
-    // `reason_text` in `detector`); this wrapper only adapts its shape.
-    (decision.reason_code(), decision.reason_text())
 }
 
 #[cfg(test)]

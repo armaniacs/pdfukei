@@ -346,10 +346,9 @@ impl CleanOptions {
     /// manual `--dewarp-mesh P:...` > auto `--dewarp` / `dewarp-pages P:auto`.
     pub fn effective_dewarp_mode(&self, out_num: usize) -> DewarpMode {
         let ov = self.page_overrides.get(&out_num);
-        if ov.is_some_and(PageCleanOverride::skips_layer2) {
-            return DewarpMode::Off;
-        }
-        if ov.is_some_and(|o| matches!(o.dewarp_mode, Some(PageDewarpOverride::Off))) {
+        if ov.is_some_and(|o| {
+            o.skips_layer2() || matches!(o.dewarp_mode, Some(PageDewarpOverride::Off))
+        }) {
             return DewarpMode::Off;
         }
         if ov.is_some_and(|o| o.dewarp_mesh.is_some()) {
@@ -671,11 +670,8 @@ pub(crate) fn merge_clean_reports(
     let page_count = output_layout.len();
     let mut pages = Vec::with_capacity(page_count);
     let mut warnings = Vec::new();
-    if let Some(l1) = &layer1 {
-        warnings.extend(l1.warnings.iter().cloned());
-    }
-    if let Some(l2) = &layer2 {
-        warnings.extend(l2.warnings.iter().cloned());
+    for report in [layer1.as_ref(), layer2.as_ref()].into_iter().flatten() {
+        warnings.extend(report.warnings.iter().cloned());
     }
     for (idx, layout) in output_layout.iter().enumerate() {
         let mut page = l1_pages
@@ -722,29 +718,24 @@ pub(crate) fn merge_clean_reports(
 pub fn parse_rotate_pages(raw: &[String]) -> Result<BTreeMap<usize, Rotation>> {
     let mut map = BTreeMap::new();
     for entry in raw {
+        let invalid = || PdfukeiError::InvalidRotatePageSpec(entry.clone());
         let token = entry.trim();
         let Some((page_str, deg_str)) = token.split_once(':') else {
-            return Err(PdfukeiError::InvalidRotatePageSpec(entry.clone()));
+            return Err(invalid());
         };
-        let page: usize = page_str
-            .trim()
-            .parse()
-            .map_err(|_| PdfukeiError::InvalidRotatePageSpec(entry.clone()))?;
+        let page: usize = page_str.trim().parse().map_err(|_| invalid())?;
         if page == 0 {
             return Err(PdfukeiError::ZeroPageNumber {
                 flag: "--rotate-pages",
             });
         }
-        let deg: i64 = deg_str
-            .trim()
-            .parse()
-            .map_err(|_| PdfukeiError::InvalidRotatePageSpec(entry.clone()))?;
+        let deg: i64 = deg_str.trim().parse().map_err(|_| invalid())?;
         if deg.rem_euclid(90) != 0 {
-            return Err(PdfukeiError::InvalidRotatePageSpec(entry.clone()));
+            return Err(invalid());
         }
         let rot = Rotation::from_degrees(deg);
         if map.insert(page, rot).is_some() {
-            return Err(PdfukeiError::InvalidRotatePageSpec(entry.clone()));
+            return Err(invalid());
         }
     }
     Ok(map)
@@ -759,13 +750,11 @@ pub fn parse_content_boxes(raw: &[String]) -> Result<BTreeMap<usize, NormalizedR
             if token.is_empty() {
                 return Err(PdfukeiError::InvalidContentBoxSpec(arg.clone()));
             }
+            let invalid = || PdfukeiError::InvalidContentBoxSpec(part.to_string());
             let Some((page_str, coords_str)) = token.split_once(':') else {
-                return Err(PdfukeiError::InvalidContentBoxSpec(part.to_string()));
+                return Err(invalid());
             };
-            let page: usize = page_str
-                .trim()
-                .parse()
-                .map_err(|_| PdfukeiError::InvalidContentBoxSpec(part.to_string()))?;
+            let page: usize = page_str.trim().parse().map_err(|_| invalid())?;
             if page == 0 {
                 return Err(PdfukeiError::ZeroPageNumber {
                     flag: "--content-box",
@@ -773,23 +762,55 @@ pub fn parse_content_boxes(raw: &[String]) -> Result<BTreeMap<usize, NormalizedR
             }
             let coords: Vec<&str> = coords_str.split(',').collect();
             if coords.len() != 4 {
-                return Err(PdfukeiError::InvalidContentBoxSpec(part.to_string()));
+                return Err(invalid());
             }
-            let parse_coord = |s: &str| {
-                s.trim()
-                    .parse::<f64>()
-                    .map_err(|_| PdfukeiError::InvalidContentBoxSpec(part.to_string()))
-            };
+            let parse_coord = |s: &str| s.trim().parse::<f64>().map_err(|_| invalid());
             let rect = NormalizedRect {
                 x0: parse_coord(coords[0])?,
                 y0: parse_coord(coords[1])?,
                 x1: parse_coord(coords[2])?,
                 y1: parse_coord(coords[3])?,
             };
-            rect.validate()
-                .map_err(|_| PdfukeiError::InvalidContentBoxSpec(part.to_string()))?;
+            rect.validate().map_err(|_| invalid())?;
             if map.insert(page, rect).is_some() {
-                return Err(PdfukeiError::InvalidContentBoxSpec(part.to_string()));
+                return Err(invalid());
+            }
+        }
+    }
+    Ok(map)
+}
+
+/// Shared parser for page-keyed enum overrides (`"<1-based page>:<mode>"` tokens).
+fn parse_page_overrides<T: FromStr + PartialEq + Copy>(
+    raw: &[String],
+    zero_flag: &'static str,
+    invalid: fn(String) -> PdfukeiError,
+) -> Result<BTreeMap<usize, T>> {
+    let mut map = BTreeMap::new();
+    for entry in raw {
+        for token in entry.split(',') {
+            let token = token.trim();
+            if token.is_empty() {
+                return Err(invalid(entry.clone()));
+            }
+            let Some((page_str, mode_str)) = token.split_once(':') else {
+                return Err(invalid(token.to_string()));
+            };
+            let page: usize = page_str
+                .trim()
+                .parse()
+                .map_err(|_| invalid(token.to_string()))?;
+            if page == 0 {
+                return Err(PdfukeiError::ZeroPageNumber { flag: zero_flag });
+            }
+            let mode = mode_str
+                .trim()
+                .parse::<T>()
+                .map_err(|_| invalid(token.to_string()))?;
+            if let Some(prev) = map.insert(page, mode)
+                && prev != mode
+            {
+                return Err(invalid(token.to_string()));
             }
         }
     }
@@ -801,37 +822,11 @@ pub fn parse_content_boxes(raw: &[String]) -> Result<BTreeMap<usize, NormalizedR
 /// Duplicate entries for the same page are accepted only when they agree;
 /// conflicting modes for the same page are rejected.
 pub fn parse_clean_mode_pages(raw: &[String]) -> Result<BTreeMap<usize, PageCleanModeOverride>> {
-    let mut map = BTreeMap::new();
-    for entry in raw {
-        for token in entry.split(',') {
-            let token = token.trim();
-            if token.is_empty() {
-                return Err(PdfukeiError::InvalidCleanModePageSpec(entry.clone()));
-            }
-            let Some((page_str, mode_str)) = token.split_once(':') else {
-                return Err(PdfukeiError::InvalidCleanModePageSpec(token.to_string()));
-            };
-            let page: usize = page_str
-                .trim()
-                .parse()
-                .map_err(|_| PdfukeiError::InvalidCleanModePageSpec(token.to_string()))?;
-            if page == 0 {
-                return Err(PdfukeiError::ZeroPageNumber {
-                    flag: "--clean-mode-pages",
-                });
-            }
-            let mode = mode_str
-                .trim()
-                .parse::<PageCleanModeOverride>()
-                .map_err(|_| PdfukeiError::InvalidCleanModePageSpec(token.to_string()))?;
-            if let Some(prev) = map.insert(page, mode)
-                && prev != mode
-            {
-                return Err(PdfukeiError::InvalidCleanModePageSpec(token.to_string()));
-            }
-        }
-    }
-    Ok(map)
+    parse_page_overrides(
+        raw,
+        "--clean-mode-pages",
+        PdfukeiError::InvalidCleanModePageSpec,
+    )
 }
 
 /// Parse `--dewarp-pages` items (`"<1-based page>:<auto|off>"`).
@@ -839,37 +834,7 @@ pub fn parse_clean_mode_pages(raw: &[String]) -> Result<BTreeMap<usize, PageClea
 /// Duplicate entries for the same page are accepted only when they agree;
 /// conflicting modes for the same page are rejected.
 pub fn parse_dewarp_pages(raw: &[String]) -> Result<BTreeMap<usize, PageDewarpOverride>> {
-    let mut map = BTreeMap::new();
-    for entry in raw {
-        for token in entry.split(',') {
-            let token = token.trim();
-            if token.is_empty() {
-                return Err(PdfukeiError::InvalidDewarpPageSpec(entry.clone()));
-            }
-            let Some((page_str, mode_str)) = token.split_once(':') else {
-                return Err(PdfukeiError::InvalidDewarpPageSpec(token.to_string()));
-            };
-            let page: usize = page_str
-                .trim()
-                .parse()
-                .map_err(|_| PdfukeiError::InvalidDewarpPageSpec(token.to_string()))?;
-            if page == 0 {
-                return Err(PdfukeiError::ZeroPageNumber {
-                    flag: "--dewarp-pages",
-                });
-            }
-            let mode = mode_str
-                .trim()
-                .parse::<PageDewarpOverride>()
-                .map_err(|_| PdfukeiError::InvalidDewarpPageSpec(token.to_string()))?;
-            if let Some(prev) = map.insert(page, mode)
-                && prev != mode
-            {
-                return Err(PdfukeiError::InvalidDewarpPageSpec(token.to_string()));
-            }
-        }
-    }
-    Ok(map)
+    parse_page_overrides(raw, "--dewarp-pages", PdfukeiError::InvalidDewarpPageSpec)
 }
 
 #[cfg(test)]
