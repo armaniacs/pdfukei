@@ -1,6 +1,6 @@
 # PBI: `src/preview.rs` の内部要求文脈を統一し責務別サブモジュールへ分割する
 
-> ステータス: **READY**（2026-12-27 作成・挙動不変リファクタリング）
+> ステータス: **IMPLEMENTED**（2026-12-27 実装・検証完了・PR レビューおよびアーカイブ待ち）
 
 ## ユーザーストーリー
 プレビュー・検査機能の保守担当として、`src/preview.rs`（総 2,288 行 / 本番 1,102 行 / テスト 1,186 行）を検査（`inspect`）・描画と公開ラッパー群（`render`）・JSON DTO（`dto`）・テスト（`tests`）へ分割し、`render_cleaned_*` 系の重複した検証・前段処理・進捗伝播を内部の `CleanPreviewRequest<'a>` 文脈構造体へ集約したい、なぜなら graphify 解析で Preview コミュニティの結合度が 0.066 と低く、4 つのサブドメインと 16 本前後の公開/crate ラッパーが 1 ファイルに混在しているため変更箇所の把握とテスト追加が重いから
@@ -36,17 +36,17 @@ Scenario: ページ番号エラーと CleanOptions 網羅的投影ガードが�
 ```
 
 ## 受け入れ基準
-- [ ] `src/preview.rs` を `src/preview/{mod,inspect,render,dto,tests}.rs` へ分割する
+- [x] `src/preview.rs` を `src/preview/{mod,inspect,render,dto,tests}.rs` へ分割する
   - `inspect.rs`: `PageInspection`, `PdfInspection`, `PdfInspectionWithTextLayer`, `inspect_pdf_file*`, `inspect_pdf_bytes*`, `inspection_from_loaded`, `text_layer_summary_from_loaded`
   - `render.rs`: `RenderedPreview`, `RenderedComparisonPreview`, `PageDewarpInfo`, 内部 `CleanPreviewRequest<'a>`, `render_*` ラッパー群、`pre_layer_split_options`, `pre_layer2_comparison_options`, `estimate_cleaned_page_dewarp*`, `render_pdf_bytes_to_preview*`
   - `dto.rs`: `PageInspectionDto`, `InspectionDto`, `TextLayerPageDto`, `TextLayerSummaryDto`、`From` 実装、`inspection_to_json` / `text_layer_summary_to_json`
   - `mod.rs`: 既存公開・`pub(crate)` API 全件をそのまま再エクスポートする薄い入口＋共有入力検証ヘルパー（`read_input_bytes`, `ensure_nonzero_page*`）
   - `tests.rs`: 既存 1,186 行（20 件）の単体テスト移設＋`CleanPreviewRequest` とラッパー間のパリティ境界テスト追加
-- [ ] `render_cleaned_*` 系の各公開/crate ラッパーは `CleanPreviewRequest<'a>` を組み立てて共通コアへ委譲する薄い入口に整理する
-- [ ] `pre_layer_split_options` と `pre_layer2_comparison_options` の `CleanOptions` 網羅的分解（`2026-12-26-13` のコンパイル時ガード）を絶対に `..` ワイルドカードへ戻さない
-- [ ] 空配列早期 return・0 ページエラー（`ZeroPageNumber`）・範囲外エラー（`PageOutOfRange`）・重複/RTL 順の呼び出し側順序維持を完全維持する
-- [ ] 既存呼び出し元（`src/main.rs`, `src/speculative.rs`, `gui/src-tauri/src/preview.rs`, `gui/src-tauri/src/tests.rs`）および統合/ガードテスト（`tests/guards/load_analyze_parity.rs`, `tests/integration/clean_geometry_parity.rs`, `tests/integration/clean_plan_parity.rs`, `tests/integration/clean_single_page_size.rs`, `tests/integration/integration_test.rs`）が無変更で全緑である
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑である
+- [x] `render_cleaned_*` 系の各公開/crate ラッパーは `CleanPreviewRequest<'a>` を組み立てて共通コアへ委譲する薄い入口に整理する
+- [x] `pre_layer_split_options` と `pre_layer2_comparison_options` の `CleanOptions` 網羅的分解（`2026-12-26-13` のコンパイル時ガード）を絶対に `..` ワイルドカードへ戻さない
+- [x] 空配列早期 return・0 ページエラー（`ZeroPageNumber`）・範囲外エラー（`PageOutOfRange`）・重複/RTL 順の呼び出し側順序維持を完全維持する
+- [x] 既存呼び出し元（`src/main.rs`, `src/speculative.rs`, `gui/src-tauri/src/preview.rs`, `gui/src-tauri/src/tests.rs`）および統合/ガードテスト（`tests/guards/load_analyze_parity.rs`, `tests/integration/clean_geometry_parity.rs`, `tests/integration/clean_plan_parity.rs`, `tests/integration/clean_single_page_size.rs`, `tests/integration/integration_test.rs`）が無変更で全緑である
+- [x] `RUSTC_WRAPPER="" make ci` が全緑である
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -107,9 +107,16 @@ git grep -n "pdfukei::preview\|crate::preview" src/ tests/ gui/src-tauri/src/
 - `pub(crate) fn render_cleaned_pages_preview_png_bytes_with_backend` の `#[cfg(test)]` 制限と `pub(crate) fn pre_layer2_comparison_options` 等の可視性を維持する
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たし、既存テストが変更なしで全緑
-- [ ] `cargo fmt --all -- --check` と `cargo clippy --workspace --all-targets -- -D warnings` が green
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たし、既存テストが変更なしで全緑
+- [x] `cargo fmt --all -- --check` と `cargo clippy --workspace --all-targets -- -D warnings` が green
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [ ] コードレビュー完了（公開 API・JSON 契約・網羅的分解ガードを確認）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、`pbi/2026-12-05-00-backlog.md` と `pbi/2026-12-27-00-backlog-graphify-structural-refactor.md` を更新する
+
+### 実装・検証記録（2026-12-27）
+- `src/preview.rs` を `src/preview/{mod,dto,inspect,render,tests}.rs` へ分割（`dto.rs` 222 行 / `inspect.rs` 220 行 / `mod.rs` 61 行 / `render.rs` 745 行 / `tests.rs` 1,286 行）
+- `src/preview/render.rs` に内部要求文脈 `CleanPreviewRequest<'a>` と `PreviewSource<'a>` を導入し、`render_cleaned_*` 全ラッパーを共通コア関数へ委譲する薄い入口へ整理。`pre_layer_split_options` / `pre_layer2_comparison_options` の `CleanOptions` 網羅的分解と `PageCleanOverride` 網羅的分解はそのまま維持
+- `src/preview/mod.rs` で既存 `pub` / `pub(crate)` API 全 38 件を再エクスポート（`render_cleaned_pages_preview_png_bytes_with_backend` の `#[cfg(test)]` を維持し、外部参照のない `pub(crate) use` のみ既存 `src/clean/dewarp/trace/mod.rs` 規約に合わせて `#[allow(unused_imports)]` を付与）
+- `src/preview/tests.rs` へ既存 20 件を移設し、`clean_preview_request_matches_wrappers_for_empty_zero_oob_and_order`（空配列早期 return・0 ページ・不正オプション・範囲外・`[2, 1, 2]` 重複/RTL 順パリティ）を追加（計 21 件）
+- 検証: `RUSTC_WRAPPER="" CARGO_TARGET_DIR=/Users/yaar/Playground/pdfukei/target make ci` が exit 0（fmt / clippy `-D warnings` / `node --test` 240 passed / Python `unittest` 20 passed / bash・py_compile・JSON OK）、および共有 `target` 競合回避のため `cargo test --workspace -- --quiet` で全 799 件 passed を実測（lib 440 / bin 2 / e2e 77 / guards 45 / integration 159 / gui 67 / doctests 9、すべて 0 failed・0 ignored）
