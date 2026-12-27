@@ -1,6 +1,6 @@
 # PBI: 文字濃化と文字明瞭化の併用時に暗側補正が消滅する不具合を修正する
 
-> ステータス: **READY**（2026-12-28 作成）
+> ステータス: **DONE**（2026-12-28 完了・アーカイブ済み）
 
 ## ユーザーストーリー
 CLI / GUI でスキャン清書を行う利用者として、「文字を濃くする（`--darken-ink`）」と「ぼやけた文字を読みやすくする（`--enhance-text`）」を同時に有効にしたとき、既に濃い黒字を含むページでも文字明瞭化の暗側補正が効くようにしたい、なぜなら現状では濃い見出し等を含むページで文字濃化が no-op になったにもかかわらず文字明瞭化の暗側ゲインまで 0.0 に潰され、文字が濃くならず逆に輪郭がわずかに薄くなってしまうから
@@ -41,14 +41,14 @@ Scenario: 境界付近（black_point が 32 をわずかに超える場合）で
 ```
 
 ## 受け入れ基準
-- [ ] `src/clean/enhance/apply.rs`（または `filters.rs` / `mod.rs` の純粋関数）に、統合時の暗側ゲイン倍率を算出する決定論的ヘルパー（例: `integrated_enhance_dark_gain_scale(ink_outcome: Option<InkContrastOutcome>, ink_strength: f64) -> f64`）を導入し、`encode_layer2_page`（`src/clean/enhance/apply.rs:522-534`）が `clean.darken_ink` だけでなく `ink_outcome` の適用結果を参照する
-- [ ] `ink_outcome` が `None` または `applied == false`（`black_point <= 32`、`ink_strength == 0.0`、保護後非紙地画素不足など）のとき、暗側ゲイン倍率は `1.0` となる（`--whiten` OFF 時は `--enhance-text` 単独と厳密一致）
-- [ ] `ink_outcome.applied == true` のときは実効補正量 `effective_amount = ink_strength.clamp(0.0, 1.0) * ink_correction_trust(f64::from(black_point))` に応じて `1.0` から `ENHANCE_INTEGRATED_DARK_GAIN_SCALE`（`0.0`）へ連続的に減衰する（例: 飽和しきい値 `0.25` 程度で `0.0` に到達させ、既存の淡字統合ページ `effective_amount >= 0.25` では従来どおり `0.0` を維持する）
-- [ ] 既存の `tests/integration/clean_text_enhance.rs::pbi11_combined_enhance_avoids_double_usm_and_preserves_bleedthrough_and_color`、`src/clean/enhance/tests.rs` のゴールデン SHA テスト（`golden_layer2_whiten_darken_output_and_report_pin` 等）、`CleanPageDto` / CLI JSON 契約、単独強度 0 無劣化パススルー（`I1`）がすべて回帰なし
-- [ ] `tests/integration/clean_text_enhance.rs` に「濃い見出し＋ぼけ細線ページ（`black_point <= 32`）での `--darken-ink --enhance-text` 併用」および「`--ink-strength 0.0` 併用」の統合テストを追加し、芯輝度暗化・勾配向上・単独 `--enhance-text` との一致を検証する
-- [ ] `src/clean/enhance/tests.rs` に暗側ゲイン倍率算出関数の単体テスト（`None` / `applied=false` / `ink_strength=0.0` / `black_point=32, 33, 40, 80, 128` での連続性・単調性・`[0.0, 1.0]` クランプ）を追加する
-- [ ] ユーザー向け変更として `CHANGELOG.md` の Unreleased（または該当セクション）に修正内容を記録する
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑で通る
+- [x] `src/clean/enhance/apply.rs`（または `filters.rs` / `mod.rs` の純粋関数）に、統合時の暗側ゲイン倍率を算出する決定論的ヘルパー（例: `integrated_enhance_dark_gain_scale(ink_outcome: Option<InkContrastOutcome>, ink_strength: f64) -> f64`）を導入し、`encode_layer2_page`（`src/clean/enhance/apply.rs:522-534`）が `clean.darken_ink` だけでなく `ink_outcome` の適用結果を参照する
+- [x] `ink_outcome` が `None` または `applied == false`（`black_point <= 32`、`ink_strength == 0.0`、保護後非紙地画素不足など）のとき、暗側ゲイン倍率は `1.0` となる（`--whiten` OFF 時は `--enhance-text` 単独と厳密一致）
+- [x] `ink_outcome.applied == true` のときは実効補正量 `effective_amount = ink_strength.clamp(0.0, 1.0) * ink_correction_trust(f64::from(black_point))` に応じて `1.0` から `ENHANCE_INTEGRATED_DARK_GAIN_SCALE`（`0.0`）へ連続的に減衰する（例: 飽和しきい値 `0.25` 程度で `0.0` に到達させ、既存の淡字統合ページ `effective_amount >= 0.25` では従来どおり `0.0` を維持する）
+- [x] 既存の `tests/integration/clean_text_enhance.rs::pbi11_combined_enhance_avoids_double_usm_and_preserves_bleedthrough_and_color`、`src/clean/enhance/tests.rs` のゴールデン SHA テスト（`golden_layer2_whiten_darken_output_and_report_pin` 等）、`CleanPageDto` / CLI JSON 契約、単独強度 0 無劣化パススルー（`I1`）がすべて回帰なし
+- [x] `tests/integration/clean_text_enhance.rs` に「濃い見出し＋ぼけ細線ページ（`black_point <= 32`）での `--darken-ink --enhance-text` 併用」および「`--ink-strength 0.0` 併用」の統合テストを追加し、芯輝度暗化・勾配向上・単独 `--enhance-text` との一致を検証する
+- [x] `src/clean/enhance/tests.rs` に暗側ゲイン倍率算出関数の単体テスト（`None` / `applied=false` / `ink_strength=0.0` / `black_point=32, 33, 40, 80, 128` での連続性・単調性・`[0.0, 1.0]` クランプ）を追加する
+- [x] ユーザー向け変更として `CHANGELOG.md` の Unreleased（または該当セクション）に修正内容を記録する
+- [x] `RUSTC_WRAPPER="" make ci` が全緑で通る
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -90,7 +90,7 @@ grep -rn "ENHANCE_INTEGRATED_DARK_GAIN_SCALE\|enhance_text_rgb_impl" src/
 - `src/clean/enhance/apply.rs:468-482`: `darken_ink_rgb_impl(..., true)`（`suppress_usm = true`）
 - `src/clean/enhance/apply.rs:522-534`: `if clean.darken_ink { enhance_text_rgb_impl(..., ENHANCE_INTEGRATED_DARK_GAIN_SCALE, protect); }` が `ink_outcome` を見ていないことを確認済み
 - `src/clean/enhance/filters.rs:267-273`（`ink_correction_trust`）および `src/clean/enhance/filters.rs:593-600`（`amount <= 0.0` で `applied: false` 早期リターン）を確認済み
-- 関連 PBI: [2026-12-20-15-feat-enhance-text-classical.md](archive/2026-12-20-15-feat-enhance-text-classical.md) / [2026-12-20-18-enhance-text-classical-spike-results.md](2026-12-20-18-enhance-text-classical-spike-results.md)
+- 関連 PBI: [2026-12-20-15-feat-enhance-text-classical.md](2026-12-20-15-feat-enhance-text-classical.md) / [2026-12-20-18-enhance-text-classical-spike-results.md](../2026-12-20-18-enhance-text-classical-spike-results.md)
 
 ### 実装手順
 1. 統合テストを追加（Red）: `tests/integration/clean_text_enhance.rs` に濃い黒矩形＋ぼけ細線ページでの `--darken-ink --enhance-text` 併用テストと `--ink-strength 0.0` 併用テストを追加し失敗を確認する
@@ -106,8 +106,8 @@ grep -rn "ENHANCE_INTEGRATED_DARK_GAIN_SCALE\|enhance_text_rgb_impl" src/
 - **ゴールデンテストの無回帰**: `golden_layer2_whiten_darken_output_and_report_pin` は `enhance_text: false` のため不変であるべき。
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 既存統合テスト・ゴールデンテストの回帰がない
-- [ ] コードレビュー・リファクタリング完了（グリーン後）
-- [ ] `CHANGELOG.md` 更新済み
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑で通る
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 既存統合テスト・ゴールデンテストの回帰がない
+- [x] コードレビュー・リファクタリング完了（グリーン後）
+- [x] `CHANGELOG.md` 更新済み
+- [x] `RUSTC_WRAPPER="" make ci` が全緑で通る

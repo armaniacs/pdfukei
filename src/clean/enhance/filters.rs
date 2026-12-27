@@ -5,9 +5,10 @@ use super::raster::{clamp_u8, estimate_illumination_map, sample_bilinear};
 use super::{
     COLOR_RATIO_THRESHOLD, ENHANCE_DARK_GAIN, ENHANCE_DETAIL_LARGE_WEIGHT,
     ENHANCE_DETAIL_NOISE_FLOOR, ENHANCE_DETAIL_RADIUS_LARGE, ENHANCE_DETAIL_RADIUS_SMALL,
-    ENHANCE_DETAIL_SMALL_WEIGHT, ENHANCE_LIGHT_GAIN, ENHANCE_MIN_BG, INK_BLACK_POINT_CAP,
-    INK_BLACK_POINT_FLOOR, INK_BLACK_POINT_FULL, INK_BLACK_POINT_PERCENTILE, INK_GAMMA_MAX,
-    INK_PAPER_CUTOFF_LUMA, INK_PAPER_FLOOR, INK_SOFT_TAIL_START, INK_USM_ALPHA,
+    ENHANCE_DETAIL_SMALL_WEIGHT, ENHANCE_INTEGRATED_DARK_GAIN_SCALE,
+    ENHANCE_INTEGRATED_DARK_SATURATION_AMOUNT, ENHANCE_LIGHT_GAIN, ENHANCE_MIN_BG,
+    INK_BLACK_POINT_CAP, INK_BLACK_POINT_FLOOR, INK_BLACK_POINT_FULL, INK_BLACK_POINT_PERCENTILE,
+    INK_GAMMA_MAX, INK_PAPER_CUTOFF_LUMA, INK_PAPER_FLOOR, INK_SOFT_TAIL_START, INK_USM_ALPHA,
     INK_USM_NOISE_FLOOR, INK_USM_RADIUS, InkContrastOutcome, MIN_UNPROTECTED_NON_PAPER_FRACTION,
     PROTECTED_INK_BLACK_POINT_PERCENTILE,
 };
@@ -278,6 +279,29 @@ pub(super) fn estimate_hist_percentile_capped(hist: &[u64; 256], percentile: f64
 pub(super) fn ink_correction_trust(black_point: f64) -> f64 {
     ((black_point - INK_BLACK_POINT_FLOOR) / (INK_BLACK_POINT_FULL - INK_BLACK_POINT_FLOOR))
         .clamp(0.0, 1.0)
+}
+
+/// Compute `enhance_text`'s dark-side gain scale after the ink-contrast pass.
+///
+/// Returns `1.0` whenever `darken_ink` was not requested or did not apply
+/// (`applied == false`), and smoothly ramps down to
+/// [`ENHANCE_INTEGRATED_DARK_GAIN_SCALE`] as the effective ink correction
+/// amount grows toward [`ENHANCE_INTEGRATED_DARK_SATURATION_AMOUNT`].
+pub(crate) fn integrated_enhance_dark_gain_scale(
+    ink_outcome: Option<InkContrastOutcome>,
+    ink_strength: f64,
+) -> f64 {
+    let Some(outcome) = ink_outcome.filter(|o| o.applied) else {
+        return 1.0;
+    };
+    let strength = if ink_strength.is_finite() {
+        ink_strength.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let effective_amount = strength * ink_correction_trust(f64::from(outcome.black_point));
+    let t = (effective_amount / ENHANCE_INTEGRATED_DARK_SATURATION_AMOUNT).clamp(0.0, 1.0);
+    1.0 + (ENHANCE_INTEGRATED_DARK_GAIN_SCALE - 1.0) * t
 }
 
 /// Ink contrast tone curve in illumination-normalized luminance space.
