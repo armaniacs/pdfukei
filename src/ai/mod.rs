@@ -8,6 +8,7 @@
 //! policy: Apple first, heuristic fallback with a recorded reason.
 
 pub mod apple;
+mod comm_log;
 pub mod heuristic;
 pub mod openai_compat;
 

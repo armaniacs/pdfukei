@@ -1,6 +1,6 @@
 # PBI: `src/ai/openai_compat.rs` から監査ログ処理を `src/ai/comm_log.rs` へ分離する
 
-> ステータス: **READY**（2026-12-27 作成・挙動不変リファクタリング）
+> ステータス: **実装・ローカル CI 完了（PR レビュー・アーカイブ待ち）**（2026-12-27 作成・挙動不変リファクタリング）
 
 ## ユーザーストーリー
 AI メタデータ支援の保守担当として、`src/ai/openai_compat.rs`（総 1,806 行 / 本番 1,032 行 / テスト 774 行）の行 222〜739 に同居する監査ログ・秘密情報マスク・保持期限・ローテーション・破損行隔離を新設 `src/ai/comm_log.rs` へ分離したい、なぜなら HTTP 通信クライアントと監査ログ永続化の変更理由が混在し、監査ログ側が意図せずネットワーク境界（`allowed_network_files`）に同居しているから
@@ -36,18 +36,18 @@ Scenario: 監査ログモジュールが I7 非ネットワーク境界に自動
 ```
 
 ## 受け入れ基準
-- [ ] 新設 `src/ai/comm_log.rs` へ以下の監査ログ責務（現在 `src/ai/openai_compat.rs` 行 222〜739 付近）を移動する:
+- [x] 新設 `src/ai/comm_log.rs` へ以下の監査ログ責務（現在 `src/ai/openai_compat.rs` 行 222〜739 付近）を移動する:
   - 定数: `LOG_RETENTION_DAYS`, `SINGLE_FILE_MAX_BYTES`, `SINGLE_FILE_QUARANTINE_SUFFIX`
   - URL サニタイズ: `sanitize_url_for_log`（`authority_hostname` / `is_loopback_host` / `normalize_base_url` で共有する補助は重複なく一方向依存にする）
   - マスク処理: `mask_secrets`, `is_sensitive_header_name`, `masked_headers`
   - UTC 日付計算: `days_from_civil`, `days_since_epoch`, `date_stamp`, `rfc3339_utc`, `parse_ymd_days`, `parse_record_days`, `parse_daily_filename`
   - ログ型・永続化: `CommLogTarget`, `default_comm_log_dir`, `CommRecord`, `AiCommLogger`, `ensure_private_log_dir`, `single_file_quarantine_path`, `trim_single_file_records`
-- [ ] `src/ai/mod.rs` に `pub mod comm_log;`（または `mod comm_log;`）を追加し、`src/ai/openai_compat.rs` で全公開シンボルを `pub use super::comm_log::{...};` で再エクスポートして、`gui/src-tauri/src/main.rs` 等の既存 import を破壊しない
-- [ ] `src/ai/comm_log.rs` を `tests/guards/architecture_guard.rs:512-517` の `allowed_network_files` に**追加しない**
-- [ ] `src/net.rs:185` の `include_str!("ai/openai_compat.rs")` が変更なしでそのまま pass する（`http_agent()` / `build_http_agent(` を `openai_compat.rs` に残す）
-- [ ] `2026-12-26-10` の契約（監査ログ書き込み失敗が提案結果の成否を左右しない best-effort、8MiB 上限＋7 日保持＋最新 1 件保証、破損行の `.corrupt` 隔離、ディレクトリ 0700 / ファイル権限）を完全維持する
-- [ ] `openai_compat.rs` の既存テスト 24 件のうち監査ログ系テストを `comm_log.rs` 側へ移し、`tests/e2e/e2e_ai_provider.rs` が無変更で全緑である
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑である
+- [x] `src/ai/mod.rs` に `pub mod comm_log;`（または `mod comm_log;`）を追加し、`src/ai/openai_compat.rs` で全公開シンボルを `pub use super::comm_log::{...};` で再エクスポートして、`gui/src-tauri/src/main.rs` 等の既存 import を破壊しない（`mod comm_log;` を採用し、既存公開 API 面を不変に維持）
+- [x] `src/ai/comm_log.rs` を `tests/guards/architecture_guard.rs:512-517` の `allowed_network_files` に**追加しない**
+- [x] `src/net.rs:185` の `include_str!("ai/openai_compat.rs")` が変更なしでそのまま pass する（`http_agent()` / `build_http_agent(` を `openai_compat.rs` に残す）
+- [x] `2026-12-26-10` の契約（監査ログ書き込み失敗が提案結果の成否を左右しない best-effort、8MiB 上限＋7 日保持＋最新 1 件保証、破損行の `.corrupt` 隔離、ディレクトリ 0700 / ファイル権限）を完全維持する
+- [x] `openai_compat.rs` の既存テスト 24 件のうち監査ログ系テストを `comm_log.rs` 側へ移し、`tests/e2e/e2e_ai_provider.rs` が無変更で全緑である（`comm_log` 9 件 + `openai_compat` 15 件 = 24 件）
+- [x] `RUSTC_WRAPPER="" make ci` が全緑である
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -108,9 +108,15 @@ git grep -n "openai_compat" src/ tests/ gui/src-tauri/src/
 - `sanitize_url_for_log` が `authority_hostname` 等を呼ぶ場合、URL 解析ヘルパーを重複定義せず依存を一方向（`openai_compat` → `comm_log` または共通ヘルパー関数共有）に保つ
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たし、既存テストが変更なしで全緑
-- [ ] `cargo fmt --all -- --check` と `cargo clippy --workspace --all-targets -- -D warnings` が green
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たし、既存テストが変更なしで全緑
+- [x] `cargo fmt --all -- --check` と `cargo clippy --workspace --all-targets -- -D warnings` が green
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [ ] コードレビュー完了（I7 境界と best-effort 監査ログ契約を確認）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、`pbi/2026-12-05-00-backlog.md` と `pbi/2026-12-27-00-backlog-graphify-structural-refactor.md` を更新する
+
+### 実装記録（2026-12-27）
+- `src/ai/comm_log.rs`（771 行）を新設し、定数・URL サニタイズ・秘密情報マスク・UTC 日付計算・`CommLogTarget` / `default_comm_log_dir` / `CommRecord` / `AiCommLogger`・単一ファイル整理処理および監査ログ系単体テスト 9 件を移動した。`sanitize_url_for_log` は `authority_hostname` 等に依存しないため、URL 解析補助の重複はゼロで依存は `openai_compat` → `comm_log` の一方向のみ。
+- `src/ai/mod.rs` は `mod comm_log;` とし、`src/ai/openai_compat.rs`（1,065 行）は全公開シンボルを `pub use super::comm_log::{...};` で再エクスポート、`sanitize_url_for_log` / `masked_headers` を `pub(super)` 経由で利用した。`http_agent()` / `build_http_agent(` は `openai_compat.rs` に残し、`tests/guards/architecture_guard.rs` および `src/net.rs` は無変更。
+- `src/ai/comm_log.rs` は `ureq` / `reqwest` / `std::net` / `TcpStream` / `UdpSocket` を一切含まない非ネットワークモジュール。
+- 検証: `RUSTC_WRAPPER="" CARGO_TARGET_DIR=/Users/yaar/Playground/pdfukei/target make ci` が終了コード 0（`cargo fmt`、`cargo clippy -D warnings`、JS 240 件、Python 20 件、bash/py_compile/JSON 検査、ワークスペース全テスト 798 件パス）。
