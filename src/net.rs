@@ -183,7 +183,10 @@ mod tests {
     fn network_clients_build_agents_only_through_shared_builder() {
         for (name, source) in [
             ("openai_compat", include_str!("ai/openai_compat.rs")),
-            ("model_store", include_str!("ocr/model_store.rs")),
+            (
+                "model_store_download",
+                include_str!("ocr/model_store/download.rs"),
+            ),
         ] {
             assert!(
                 !source.contains("Agent::new_with_config"),
@@ -197,6 +200,38 @@ mod tests {
                 source.contains("build_http_agent("),
                 "{name} must call crate::net::build_http_agent"
             );
+        }
+
+        for (name, source) in [
+            ("model_store_mod", include_str!("ocr/model_store/mod.rs")),
+            (
+                "model_store_context",
+                include_str!("ocr/model_store/context.rs"),
+            ),
+            (
+                "model_store_manifest",
+                include_str!("ocr/model_store/manifest.rs"),
+            ),
+            (
+                "model_store_pinned",
+                include_str!("ocr/model_store/pinned.rs"),
+            ),
+            (
+                "model_store_ppocr",
+                include_str!("ocr/model_store/ppocr.rs"),
+            ),
+        ] {
+            for forbidden in [
+                "Agent::new_with_config",
+                "Agent::config_builder",
+                "build_http_agent(",
+                "ureq::",
+            ] {
+                assert!(
+                    !source.contains(forbidden),
+                    "{name} must not reference `{forbidden}`; network access belongs in download.rs"
+                );
+            }
         }
     }
 }
