@@ -46,6 +46,7 @@ pub(super) struct CleanPreviewRequest<'a> {
     options: &'a SplitOptions,
     max_width: f32,
     super_res_backend: Option<&'a dyn crate::clean::super_res::SuperResBackend>,
+    use_super_res_render_budget: bool,
     model_progress: Option<ModelProgressFn<'a>>,
 }
 
@@ -62,6 +63,7 @@ impl<'a> CleanPreviewRequest<'a> {
             options,
             max_width,
             super_res_backend: None,
+            use_super_res_render_budget: options.clean.super_res,
             model_progress: None,
         }
     }
@@ -78,6 +80,7 @@ impl<'a> CleanPreviewRequest<'a> {
             options,
             max_width,
             super_res_backend: None,
+            use_super_res_render_budget: options.clean.super_res,
             model_progress: None,
         }
     }
@@ -87,6 +90,11 @@ impl<'a> CleanPreviewRequest<'a> {
         super_res_backend: Option<&'a dyn crate::clean::super_res::SuperResBackend>,
     ) -> Self {
         self.super_res_backend = super_res_backend;
+        self
+    }
+
+    pub(super) fn with_super_res_render_budget(mut self, enabled: bool) -> Self {
+        self.use_super_res_render_budget = enabled;
         self
     }
 
@@ -152,7 +160,7 @@ pub(super) fn render_cleaned_pages_with_request(
         )?;
     }
     if request.options.clean.is_layer2_enabled() {
-        crate::clean::enhance::apply_layer2_preview_pages_with_progress(
+        crate::clean::enhance::apply_layer2_preview_pages_with_budget_and_progress(
             &mut doc,
             &mut layout,
             &target_indices,
@@ -160,6 +168,7 @@ pub(super) fn render_cleaned_pages_with_request(
             &request.options.clean,
             &resolved_dewarp,
             request.super_res_backend,
+            request.use_super_res_render_budget,
             request.model_progress,
         )?;
     }
@@ -195,8 +204,7 @@ fn render_cleaned_comparison_with_request(
             &before_options,
             request.max_width,
         )
-        .with_backend(request.super_res_backend)
-        .with_progress(request.model_progress),
+        .with_super_res_render_budget(request.options.clean.super_res),
     )?;
     let after = render_cleaned_page_with_request(
         CleanPreviewRequest::from_bytes(
@@ -300,10 +308,10 @@ pub fn render_cleaned_pages_preview_png_with_progress(
     )
 }
 
-/// Derive the Before options for the comparison slider: disable only the
-/// Layer 2 tone/output settings while preserving split geometry, Layer 1,
-/// dewarp and per-page disabling overrides. Exhaustive destructuring makes a
-/// newly added `CleanOptions` field a compile error until projected here.
+/// Derive the Before options for the comparison slider: disable Layer 2
+/// tone/output/super-resolution settings while preserving split geometry,
+/// Layer 1, dewarp and per-page disabling overrides. Exhaustive destructuring
+/// makes a newly added `CleanOptions` field a compile error until projected here.
 pub(crate) fn pre_layer2_comparison_options(options: &SplitOptions) -> SplitOptions {
     let CleanOptions {
         auto_rotate,
@@ -324,7 +332,7 @@ pub(crate) fn pre_layer2_comparison_options(options: &SplitOptions) -> SplitOpti
         dpi,
         dewarp,
         dewarp_depth,
-        super_res,
+        super_res: _,
         super_res_model_dir,
         rotate_pages,
         page_overrides,
@@ -349,7 +357,7 @@ pub(crate) fn pre_layer2_comparison_options(options: &SplitOptions) -> SplitOpti
         dpi: *dpi,
         dewarp: *dewarp,
         dewarp_depth: *dewarp_depth,
-        super_res: *super_res,
+        super_res: false,
         super_res_model_dir: super_res_model_dir.clone(),
         rotate_pages: rotate_pages.clone(),
         page_overrides: page_overrides
@@ -465,6 +473,22 @@ pub fn render_cleaned_comparison_page_preview_png_bytes_with_progress(
     render_cleaned_comparison_with_request(
         CleanPreviewRequest::from_bytes(raw_bytes, &page_numbers, options, max_width)
             .with_progress(model_progress),
+    )
+}
+
+/// Backend-injectable test variant of [`render_cleaned_comparison_page_preview_png_bytes`].
+#[cfg(test)]
+pub(crate) fn render_cleaned_comparison_page_preview_png_bytes_with_backend(
+    raw_bytes: Vec<u8>,
+    output_page_number: usize,
+    options: &SplitOptions,
+    max_width: f32,
+    super_res_backend: Option<&dyn crate::clean::super_res::SuperResBackend>,
+) -> Result<RenderedComparisonPreview> {
+    let page_numbers = [output_page_number];
+    render_cleaned_comparison_with_request(
+        CleanPreviewRequest::from_bytes(raw_bytes, &page_numbers, options, max_width)
+            .with_backend(super_res_backend),
     )
 }
 
