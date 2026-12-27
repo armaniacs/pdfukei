@@ -1,6 +1,6 @@
 # PBI: `src/preview.rs` の内部要求文脈を統一し責務別サブモジュールへ分割する
 
-> ステータス: **IMPLEMENTED**（2026-12-27 実装・検証完了・PR レビューおよびアーカイブ待ち）
+> ステータス: **DONE**（2026-12-27 実装・PR #147 マージ済み・挙動不変リファクタリング）
 
 ## ユーザーストーリー
 プレビュー・検査機能の保守担当として、`src/preview.rs`（総 2,288 行 / 本番 1,102 行 / テスト 1,186 行）を検査（`inspect`）・描画と公開ラッパー群（`render`）・JSON DTO（`dto`）・テスト（`tests`）へ分割し、`render_cleaned_*` 系の重複した検証・前段処理・進捗伝播を内部の `CleanPreviewRequest<'a>` 文脈構造体へ集約したい、なぜなら graphify 解析で Preview コミュニティの結合度が 0.066 と低く、4 つのサブドメインと 16 本前後の公開/crate ラッパーが 1 ファイルに混在しているため変更箇所の把握とテスト追加が重いから
@@ -11,7 +11,7 @@
 - 利用者向けの検査結果・JSON スキーマ・PNG 出力バイト・エラー文言は完全に不変（測定方法: `load_analyze_parity` / `clean_geometry_parity` / `clean_plan_parity` / `preview` 単体テストの全緑）
 
 ## 優先度
-- 順位: 3 / 7（ラウンド台帳: [2026-12-27-00-backlog-graphify-structural-refactor.md](2026-12-27-00-backlog-graphify-structural-refactor.md)）
+- 順位: 3 / 7（ラウンド台帳: [2026-12-27-00-backlog-graphify-structural-refactor.md](../2026-12-27-00-backlog-graphify-structural-refactor.md)）
 - RICE スコア: **3.60**（Reach=8 / Impact=2 / Confidence=0.90 / Effort=4.0 SP）
 - 根拠: 本番 1,102 行＋テスト 1,186 行の大規模ファイルで CLI・GUI・投機実行の全員が依存し、graphify 上で低結合度（0.066）として明示された分割候補のため上位
 - 依存関係: なし（実行バッチ: **Batch 1**・04/05/07 と並列可）
@@ -112,7 +112,7 @@ git grep -n "pdfukei::preview\|crate::preview" src/ tests/ gui/src-tauri/src/
 - [x] `cargo fmt --all -- --check` と `cargo clippy --workspace --all-targets -- -D warnings` が green
 - [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [ ] コードレビュー完了（公開 API・JSON 契約・網羅的分解ガードを確認）
-- [ ] 完了後 `pbi/archive/` へアーカイブし、`pbi/2026-12-05-00-backlog.md` と `pbi/2026-12-27-00-backlog-graphify-structural-refactor.md` を更新する
+- [x] 完了後 `pbi/archive/` へアーカイブし、`pbi/2026-12-05-00-backlog.md` と `pbi/2026-12-27-00-backlog-graphify-structural-refactor.md` を更新する
 
 ### 実装・検証記録（2026-12-27）
 - `src/preview.rs` を `src/preview/{mod,dto,inspect,render,tests}.rs` へ分割（`dto.rs` 222 行 / `inspect.rs` 220 行 / `mod.rs` 61 行 / `render.rs` 745 行 / `tests.rs` 1,286 行）

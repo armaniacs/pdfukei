@@ -59,9 +59,9 @@
 
 | 順位 | PBI | テーマ | SP | R | I | C | E | RICE | 依存 | バッチ |
 |---:|---|---|---:|---:|---:|---:|---:|---:|---|---|
-| 1 | [2026-12-27-04-refactor-model-store-submodules.md](2026-12-27-04-refactor-model-store-submodules.md) | `src/ocr/model_store.rs` の責務別サブモジュール分割と I7 境界厳格化 | 5 | 9 | 3 | 0.90 | 5.0 | **4.86** | なし | Batch 1 |
-| 2 | [2026-12-27-05-refactor-ai-comm-log-extraction.md](2026-12-27-05-refactor-ai-comm-log-extraction.md) | `src/ai/openai_compat.rs` から監査ログを `src/ai/comm_log.rs` へ分離 | 3 | 6 | 2 | 0.95 | 3.0 | **3.80** | なし | Batch 1 |
-| 3 | [2026-12-27-06-refactor-preview-pipeline-submodules.md](2026-12-27-06-refactor-preview-pipeline-submodules.md) | `src/preview.rs` の内部要求文脈統一と責務別サブモジュール分割 | 4 | 8 | 2 | 0.90 | 4.0 | **3.60** | なし | Batch 1 |
+| 1 | [2026-12-27-04-refactor-model-store-submodules.md](archive/2026-12-27-04-refactor-model-store-submodules.md) | `src/ocr/model_store.rs` の責務別サブモジュール分割と I7 境界厳格化 | 5 | 9 | 3 | 0.90 | 5.0 | **4.86** | なし | Batch 1（DONE） |
+| 2 | [2026-12-27-05-refactor-ai-comm-log-extraction.md](archive/2026-12-27-05-refactor-ai-comm-log-extraction.md) | `src/ai/openai_compat.rs` から監査ログを `src/ai/comm_log.rs` へ分離 | 3 | 6 | 2 | 0.95 | 3.0 | **3.80** | なし | Batch 1（DONE） |
+| 3 | [2026-12-27-06-refactor-preview-pipeline-submodules.md](archive/2026-12-27-06-refactor-preview-pipeline-submodules.md) | `src/preview.rs` の内部要求文脈統一と責務別サブモジュール分割 | 4 | 8 | 2 | 0.90 | 4.0 | **3.60** | なし | Batch 1（DONE） |
 | 4 | [2026-12-27-07-refactor-splitter-pipeline-stages.md](2026-12-27-07-refactor-splitter-pipeline-stages.md) | `src/splitter.rs` の `split_pdf_bytes` 後半を 3 ステージ関数・文脈へ分離 | 3 | 9 | 1 | 0.95 | 3.0 | **2.85** | なし | Batch 1 |
 | 5 | [2026-12-27-08-refactor-gui-app-queue-and-page-controls.md](2026-12-27-08-refactor-gui-app-queue-and-page-controls.md) | `gui/dist/app.js` からキュー操作・判定/上書き/清書ページ操作を抽出 | 5 | 8 | 2 | 0.85 | 5.0 | **2.72** | なし | Batch 2 |
 | 6 | [2026-12-27-09-refactor-detector-mod-submodules.md](2026-12-27-09-refactor-detector-mod-submodules.md) | `src/detector/mod.rs` を設定・表示理由テーブル・並列判定へ分離 | 3 | 8 | 1 | 0.90 | 3.0 | **2.40** | なし | Batch 2 |
@@ -71,10 +71,18 @@
 
 ## 実行順
 
-**04（READY） → 05（READY） → 06（READY） → 07（READY） → 08（READY） → 09（READY） → 10（READY）**
+**04（DONE） → 05（DONE） → 06（DONE） → 07（READY） → 08（READY） → 09（READY） → 10（READY）**
 
-- Batch 1（並列可）: 04 / 05 / 06 / 07
-- Batch 2（並列可）: 08 / 09 / 10
+- Batch 1（DONE）: 04 / 05 / 06
+- Batch 2（並列可）: 07 / 08 / 09
+- Batch 3（逐次）: 10
+
+## 実行結果
+
+- 04: DONE・アーカイブ済み（PR #149、`6e3fe7d`）。`src/ocr/model_store.rs` を 8 サブモジュールへ分割し、`tests/guards/architecture_guard.rs` と `src/net.rs` のネットワーク許可・構築検査を `download.rs` のみに厳格化。新規純粋単体 3 件追加（Rust 801 passed / Node 240 / Python 20）。
+- 05: DONE・アーカイブ済み（PR #148、`b709126`）。`src/ai/openai_compat.rs` から監査ログ・秘密情報マスク・UTC 日付計算・8MiB 上限/7日保持/`.corrupt` 隔離を `src/ai/comm_log.rs` へ分離。`comm_log.rs` は `allowed_network_files` に含めず非ネットワーク強制（Rust 798 passed / Node 240 / Python 20）。
+- 06: DONE・アーカイブ済み（PR #147、`ddeec06`）。`src/preview.rs` を `src/preview/{mod,dto,inspect,render,tests}.rs` へ分割し、`CleanPreviewRequest<'a>` へ描画ラッパーを統一。`CleanOptions` 網羅的分解を維持し境界パリティテスト追加（Rust 799 passed / Node 240 / Python 20）。
+- Wave 1 統合後 `main`（`ddeec06`）の `RUSTC_WRAPPER="" make ci` は全緑（exit 0）。
 
 ## 台帳送りと再検討トリガー（今回 PBI 化しない P2 項目）
 

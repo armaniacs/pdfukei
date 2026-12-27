@@ -1,6 +1,6 @@
 # PBI: `src/ocr/model_store.rs` を責務別サブモジュールへ分割し I7 ネットワーク境界を厳格化する
 
-> ステータス: **DONE（PR 作成済み・Post-Wave Sync 待ち）**（2026-12-27 実装・挙動不変リファクタリング）
+> ステータス: **DONE**（2026-12-27 実装・PR #149 マージ済み・挙動不変リファクタリング）
 
 ## ユーザーストーリー
 OCR・文書復元基盤の保守担当として、`src/ocr/model_store.rs`（総 2,735 行 / 本番 1,584 行 / テスト 1,151 行）に同居する環境解決・マニフェスト検証・原子的ダウンロード・ピン留めストア・PP-OCRv6 解決・テストを責務別サブモジュールへ分割し、HTTP クライアント利用を `download.rs` に閉じ込めたい、なぜなら現在は全ファイル中最大の次数（936 edges）を持つ共有ハブに 6 つの変更理由が混在し、ネットワーク境界もファイル全体へ広がっているから
@@ -11,7 +11,7 @@ OCR・文書復元基盤の保守担当として、`src/ocr/model_store.rs`（�
 - 利用者向けのモデル探索順・進捗通知・エラー文言・ダウンロード挙動は完全に不変（測定方法: 既存ガード・E2E・統合テストの無変更全緑と、各サブモジュール単位の単体テスト追加）
 
 ## 優先度
-- 順位: 1 / 7（ラウンド台帳: [2026-12-27-00-backlog-graphify-structural-refactor.md](2026-12-27-00-backlog-graphify-structural-refactor.md)）
+- 順位: 1 / 7（ラウンド台帳: [2026-12-27-00-backlog-graphify-structural-refactor.md](../2026-12-27-00-backlog-graphify-structural-refactor.md)）
 - RICE スコア: **4.86**（Reach=9 / Impact=3 / Confidence=0.90 / Effort=5.0 SP）
 - 根拠: リポジトリ最大のホットスポット（本番 1,584 行・135 nodes・936 edges）で 3 つのモデルストア（PP-OCRv6 / Orono / SuperRes）の基盤になっており、分割と同時に I7 ネットワーク境界の厳格化も得られるため最優先
 - 依存関係: なし（実行バッチ: **Batch 1**・05/06/07 と並列可）
@@ -117,7 +117,7 @@ git grep -n "model_store" src/ tests/ gui/src-tauri/src/
 - [x] `cargo fmt --all -- --check` と `cargo clippy --workspace --all-targets -- -D warnings` が green
 - [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [x] コードレビュー完了（公開 API・エラー文言・I7 境界の厳格化を確認）
-- [ ] 完了後 `pbi/archive/` へアーカイブし、`pbi/2026-12-05-00-backlog.md` と `pbi/2026-12-27-00-backlog-graphify-structural-refactor.md` を更新する
+- [x] 完了後 `pbi/archive/` へアーカイブし、`pbi/2026-12-05-00-backlog.md` と `pbi/2026-12-27-00-backlog-graphify-structural-refactor.md` を更新する
 
 ## 実装結果メモ（2026-12-27）
 - `src/ocr/model_store.rs` を `src/ocr/model_store/{mod,context,manifest,download,pinned,ppocr,test_support,tests}.rs` に分割した。
