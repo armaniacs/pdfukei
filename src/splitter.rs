@@ -531,45 +531,41 @@ pub fn split_pdf_bytes_with_cancel(
     split_pdf_bytes_with_cancel_and_super_res(raw_bytes, options, cancel, None, None)
 }
 
-/// [`split_pdf_bytes_with_cancel`] accepting a pre-resolved super-resolution backend and page progress callback.
-pub fn split_pdf_bytes_with_cancel_and_super_res(
-    raw_bytes: Vec<u8>,
-    options: &SplitOptions,
-    cancel: Option<&AtomicBool>,
-    super_res_backend: Option<&dyn crate::clean::super_res::SuperResBackend>,
-    super_res_progress: Option<&dyn Fn(usize, usize)>,
-) -> Result<(Document, SplitReport)> {
-    check_split_cancel(cancel)?;
-    let LoadedAnalysis {
-        mut doc,
-        pages_root_id,
-        page_infos,
-        analysis,
-        ..
-    } = load_and_analyze(raw_bytes, options, cancel)?;
-    check_split_cancel(cancel)?;
-    let effective_rtl = analysis.effective_rtl;
+/// Result of materializing planned output pages into the PDF page tree.
+struct MaterializedSplit {
+    output_pages: usize,
+    output_layout: Vec<OutputPageLayout>,
+    split_count: usize,
+    dropped_count: usize,
+    dropped_page_ids: Vec<ObjectId>,
+    redact_targets: Vec<crate::redact::RedactPageTarget>,
+}
 
+/// Execution context for post-plan document mutations (redaction, dewarp, Layer 1/2).
+struct PostPlanContext<'a> {
+    options: &'a SplitOptions,
+    cancel: Option<&'a AtomicBool>,
+    super_res_backend: Option<&'a dyn crate::clean::super_res::SuperResBackend>,
+    super_res_progress: Option<&'a dyn Fn(usize, usize)>,
+}
+
+fn materialize_planned_pages(
+    doc: &mut Document,
+    pages_root_id: ObjectId,
+    page_infos: &[ResolvedPageInfo],
+    detections: &[PageDetection],
+    planned: &[PlannedOutputPage],
+    cancel: Option<&AtomicBool>,
+) -> Result<MaterializedSplit> {
     let mut new_kids: Vec<Object> = Vec::with_capacity(page_infos.len() * 2);
     let mut output_layout: Vec<OutputPageLayout> = Vec::with_capacity(page_infos.len() * 2);
     let mut split_count = 0usize;
     let mut dropped_count = 0usize;
     let mut dropped_page_ids: Vec<ObjectId> = Vec::new();
     let mut redact_targets: Vec<crate::redact::RedactPageTarget> = Vec::new();
-    let planned = plan_output_pages(
-        &doc,
-        &page_infos,
-        &analysis.detections,
-        options,
-        effective_rtl,
-    )?;
     let mut plan_cursor = 0usize;
 
-    for (source_index, (info, detection)) in page_infos
-        .iter()
-        .zip(analysis.detections.iter())
-        .enumerate()
-    {
+    for (source_index, (info, detection)) in page_infos.iter().zip(detections.iter()).enumerate() {
         check_split_cancel(cancel)?;
         if matches!(detection.decision, SplitDecision::DropPage(_)) {
             dropped_count += 1;
@@ -662,83 +658,166 @@ pub fn split_pdf_bytes_with_cancel_and_super_res(
         pages_dict.set("Count", Object::Integer(output_pages as i64));
     }
 
+    Ok(MaterializedSplit {
+        output_pages,
+        output_layout,
+        split_count,
+        dropped_count,
+        dropped_page_ids,
+        redact_targets,
+    })
+}
+
+fn apply_post_plan_stages(
+    doc: &mut Document,
+    output_layout: &mut [OutputPageLayout],
+    detections: &[PageDetection],
+    redact_targets: &[crate::redact::RedactPageTarget],
+    ctx: &PostPlanContext<'_>,
+) -> Result<Option<crate::clean::CleanReport>> {
     if !redact_targets.is_empty() {
-        check_split_cancel(cancel)?;
-        crate::redact::redact_pages_with_cancel(&mut doc, &redact_targets, cancel)?;
+        check_split_cancel(ctx.cancel)?;
+        crate::redact::redact_pages_with_cancel(doc, redact_targets, ctx.cancel)?;
     }
 
-    check_split_cancel(cancel)?;
-    let single_kept_flags = single_kept_flags_for_layout(&output_layout, &analysis.detections);
+    check_split_cancel(ctx.cancel)?;
+    let single_kept_flags = single_kept_flags_for_layout(output_layout, detections);
     let all_indices: Vec<usize> = (0..output_layout.len()).collect();
     let resolved_dewarp = crate::clean::dewarp::resolve_dewarp_for_pages(
-        &mut doc,
-        &output_layout,
+        doc,
+        output_layout,
         &all_indices,
-        &options.clean,
-        cancel,
+        &ctx.options.clean,
+        ctx.cancel,
     )?;
-    check_split_cancel(cancel)?;
-    let layer1 = if options.clean.is_layer1_enabled() {
+    check_split_cancel(ctx.cancel)?;
+    let layer1 = if ctx.options.clean.is_layer1_enabled() {
         Some(crate::clean::compose::apply_layer1_clean(
-            &mut doc,
-            &mut output_layout,
-            &options.clean,
+            doc,
+            output_layout,
+            &ctx.options.clean,
             &single_kept_flags,
             &resolved_dewarp,
-            cancel,
+            ctx.cancel,
         )?)
     } else {
         None
     };
-    check_split_cancel(cancel)?;
-    let layer2 = if options.clean.is_layer2_enabled() {
+    check_split_cancel(ctx.cancel)?;
+    let layer2 = if ctx.options.clean.is_layer2_enabled() {
         Some(crate::clean::enhance::apply_layer2_whiten_with_super_res(
-            &mut doc,
-            &mut output_layout,
-            &options.clean,
+            doc,
+            output_layout,
+            &ctx.options.clean,
             &single_kept_flags,
             &resolved_dewarp,
-            cancel,
-            super_res_backend,
-            super_res_progress,
+            ctx.cancel,
+            ctx.super_res_backend,
+            ctx.super_res_progress,
         )?)
     } else {
         None
     };
     let clean = if layer1.is_some() || layer2.is_some() {
-        crate::clean::merge_clean_reports(layer1, layer2, &output_layout)
-    } else if options.clean.is_any_enabled() {
-        Some(crate::clean::build_pass_through_clean_report(
-            &output_layout,
-        ))
+        crate::clean::merge_clean_reports(layer1, layer2, output_layout)
+    } else if ctx.options.clean.is_any_enabled() {
+        Some(crate::clean::build_pass_through_clean_report(output_layout))
     } else {
         None
     };
 
-    stamp_pdfukei_producer(&mut doc);
+    Ok(clean)
+}
 
-    if options.prune_dropped_pages && !dropped_page_ids.is_empty() {
+fn finalize_split_document(
+    doc: &mut Document,
+    input_pages: usize,
+    materialized: MaterializedSplit,
+    analysis: DocumentAnalysis,
+    clean: Option<crate::clean::CleanReport>,
+    prune_dropped_pages: bool,
+) -> SplitReport {
+    stamp_pdfukei_producer(doc);
+
+    if prune_dropped_pages && !materialized.dropped_page_ids.is_empty() {
         // Remove references (e.g. outlines) to dropped pages, then prune every
         // object that is no longer reachable from the trailer. Resources shared
         // with kept pages stay because they remain reachable.
-        for page_id in &dropped_page_ids {
+        for page_id in &materialized.dropped_page_ids {
             let _ = doc.delete_object(*page_id);
         }
         doc.prune_objects();
     }
 
-    let report = SplitReport {
-        input_pages: page_infos.len(),
-        output_pages,
-        split_count,
-        dropped_count,
+    SplitReport {
+        input_pages,
+        output_pages: materialized.output_pages,
+        split_count: materialized.split_count,
+        dropped_count: materialized.dropped_count,
         detected_direction: analysis.detected_direction,
-        effective_rtl,
+        effective_rtl: analysis.effective_rtl,
         direction_reason: analysis.direction_reason,
         detections: analysis.detections,
-        output_layout,
+        output_layout: materialized.output_layout,
         clean,
+    }
+}
+
+/// [`split_pdf_bytes_with_cancel`] accepting a pre-resolved super-resolution backend and page progress callback.
+pub fn split_pdf_bytes_with_cancel_and_super_res(
+    raw_bytes: Vec<u8>,
+    options: &SplitOptions,
+    cancel: Option<&AtomicBool>,
+    super_res_backend: Option<&dyn crate::clean::super_res::SuperResBackend>,
+    super_res_progress: Option<&dyn Fn(usize, usize)>,
+) -> Result<(Document, SplitReport)> {
+    check_split_cancel(cancel)?;
+    let LoadedAnalysis {
+        mut doc,
+        pages_root_id,
+        page_infos,
+        analysis,
+        ..
+    } = load_and_analyze(raw_bytes, options, cancel)?;
+    check_split_cancel(cancel)?;
+    let input_pages = page_infos.len();
+
+    let planned = plan_output_pages(
+        &doc,
+        &page_infos,
+        &analysis.detections,
+        options,
+        analysis.effective_rtl,
+    )?;
+    let mut materialized = materialize_planned_pages(
+        &mut doc,
+        pages_root_id,
+        &page_infos,
+        &analysis.detections,
+        &planned,
+        cancel,
+    )?;
+    let post_plan = PostPlanContext {
+        options,
+        cancel,
+        super_res_backend,
+        super_res_progress,
     };
+    let clean = apply_post_plan_stages(
+        &mut doc,
+        &mut materialized.output_layout,
+        &analysis.detections,
+        &materialized.redact_targets,
+        &post_plan,
+    )?;
+    let report = finalize_split_document(
+        &mut doc,
+        input_pages,
+        materialized,
+        analysis,
+        clean,
+        options.prune_dropped_pages,
+    );
 
     Ok((doc, report))
 }
@@ -1091,5 +1170,413 @@ mod tests {
         let cancel_false = AtomicBool::new(false);
         let loaded = load_and_analyze(single_page_pdf_bytes(), &opts, Some(&cancel_false)).unwrap();
         assert_eq!(loaded.page_infos.len(), 1);
+    }
+
+    fn make_detection(page_number: usize, decision: SplitDecision) -> PageDetection {
+        PageDetection {
+            page_number,
+            aspect_ratio: 400.0 / 300.0,
+            auto_decision: decision.clone(),
+            decision,
+            manual_override: None,
+            whole_page_blank: false,
+            left_half_blank: false,
+            right_half_blank: false,
+            top_half_blank: false,
+            bottom_half_blank: false,
+            split_frac: Some(0.5),
+        }
+    }
+
+    fn inherited_attrs_doc() -> (Document, ObjectId, ObjectId, ObjectId, ObjectId) {
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let spread_page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+        });
+        let single_page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 200.into(), 300.into()],
+        });
+        let drop_page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 200.into(), 300.into()],
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "MediaBox" => vec![0.into(), 0.into(), 400.into(), 300.into()],
+                "Resources" => dictionary! {},
+                "Rotate" => 90,
+                "Kids" => vec![
+                    Object::Reference(spread_page_id),
+                    Object::Reference(single_page_id),
+                    Object::Reference(drop_page_id),
+                ],
+                "Count" => 3,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", catalog_id);
+        (doc, pages_id, spread_page_id, single_page_id, drop_page_id)
+    }
+
+    #[test]
+    fn materialize_planned_pages_materializes_inherited_attrs_and_clones_split_dict() {
+        let (mut doc, pages_id, spread_id, single_id, drop_id) = inherited_attrs_doc();
+        let spread_box = PdfRect {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 400.0,
+            y1: 300.0,
+        };
+        let single_box = PdfRect {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 200.0,
+            y1: 300.0,
+        };
+        let left_half = PdfRect {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 200.0,
+            y1: 300.0,
+        };
+        let right_half = PdfRect {
+            x0: 200.0,
+            y0: 0.0,
+            x1: 400.0,
+            y1: 300.0,
+        };
+        let page_infos = vec![
+            ResolvedPageInfo {
+                page_number: 1,
+                page_id: spread_id,
+                effective_box: spread_box,
+                rotation: Rotation::Deg90,
+                inherited_media_box: Some(rect_to_pdf_array(spread_box)),
+                inherited_resources: Some(Object::Dictionary(dictionary! {})),
+                inherited_rotate: Some(Object::Integer(90)),
+            },
+            ResolvedPageInfo {
+                page_number: 2,
+                page_id: single_id,
+                effective_box: single_box,
+                rotation: Rotation::Deg90,
+                inherited_media_box: None,
+                inherited_resources: Some(Object::Dictionary(dictionary! {})),
+                inherited_rotate: Some(Object::Integer(90)),
+            },
+            ResolvedPageInfo {
+                page_number: 3,
+                page_id: drop_id,
+                effective_box: single_box,
+                rotation: Rotation::Deg0,
+                inherited_media_box: None,
+                inherited_resources: None,
+                inherited_rotate: None,
+            },
+        ];
+        let detections = vec![
+            make_detection(
+                1,
+                SplitDecision::SplitSpread(crate::detector::SplitReason::ManualOverride),
+            ),
+            make_detection(
+                2,
+                SplitDecision::KeepSingle(crate::detector::KeepReason::ManualOverride),
+            ),
+            make_detection(
+                3,
+                SplitDecision::DropPage(crate::detector::DropReason::ManualOverride),
+            ),
+        ];
+        let planned = vec![
+            PlannedOutputPage {
+                source_index: 0,
+                output_page_number: 1,
+                crop_box: left_half,
+                rotation: Rotation::Deg90,
+                split_part: Some(0),
+                redaction: None,
+            },
+            PlannedOutputPage {
+                source_index: 0,
+                output_page_number: 2,
+                crop_box: right_half,
+                rotation: Rotation::Deg90,
+                split_part: Some(1),
+                redaction: None,
+            },
+            PlannedOutputPage {
+                source_index: 1,
+                output_page_number: 3,
+                crop_box: single_box,
+                rotation: Rotation::Deg90,
+                split_part: None,
+                redaction: None,
+            },
+        ];
+
+        let materialized =
+            materialize_planned_pages(&mut doc, pages_id, &page_infos, &detections, &planned, None)
+                .unwrap();
+
+        assert_eq!(materialized.output_pages, 3);
+        assert_eq!(materialized.split_count, 1);
+        assert_eq!(materialized.dropped_count, 1);
+        assert_eq!(materialized.dropped_page_ids, vec![drop_id]);
+        assert!(materialized.redact_targets.is_empty());
+
+        let pages_dict = doc.get_dictionary(pages_id).unwrap();
+        assert_eq!(pages_dict.get(b"Count").unwrap().as_i64().unwrap(), 3);
+        let kids: Vec<ObjectId> = pages_dict
+            .get(b"Kids")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o.as_reference().unwrap())
+            .collect();
+        assert_eq!(kids.len(), 3);
+        assert_eq!(kids[0], spread_id);
+        assert_ne!(kids[1], spread_id, "second split page must be cloned");
+        assert_eq!(kids[2], single_id);
+
+        for &split_kid in &kids[..2] {
+            let dict = doc.get_dictionary(split_kid).unwrap();
+            assert!(dict.has(b"MediaBox"));
+            assert!(dict.has(b"Resources"));
+            assert_eq!(dict.get(b"Rotate").unwrap().as_i64().unwrap(), 90);
+            assert_eq!(
+                dict.get(b"Parent").unwrap().as_reference().unwrap(),
+                pages_id
+            );
+            assert!(dict.has(b"CropBox"));
+        }
+
+        let single_dict = doc.get_dictionary(single_id).unwrap();
+        assert!(single_dict.has(b"Resources"));
+        assert_eq!(single_dict.get(b"Rotate").unwrap().as_i64().unwrap(), 90);
+        assert!(
+            !single_dict.has(b"CropBox"),
+            "KeepSingle must not write CropBox"
+        );
+    }
+
+    #[test]
+    fn materialize_planned_pages_returns_all_pages_dropped() {
+        let (mut doc, pages_id, _spread_id, single_id, _drop_id) = inherited_attrs_doc();
+        let page_infos = vec![ResolvedPageInfo {
+            page_number: 1,
+            page_id: single_id,
+            effective_box: PdfRect {
+                x0: 0.0,
+                y0: 0.0,
+                x1: 200.0,
+                y1: 300.0,
+            },
+            rotation: Rotation::Deg0,
+            inherited_media_box: None,
+            inherited_resources: None,
+            inherited_rotate: None,
+        }];
+        let detections = vec![make_detection(
+            1,
+            SplitDecision::DropPage(crate::detector::DropReason::BlankPage { page_stddev: 0.0 }),
+        )];
+
+        let err = match materialize_planned_pages(
+            &mut doc,
+            pages_id,
+            &page_infos,
+            &detections,
+            &[],
+            None,
+        ) {
+            Err(err) => err,
+            Ok(_) => panic!("expected AllPagesDropped"),
+        };
+        assert!(matches!(err, PdfukeiError::AllPagesDropped));
+    }
+
+    #[test]
+    fn apply_post_plan_stages_honors_cancel_flag() {
+        let mut doc = Document::load_mem(&single_page_pdf_bytes()).unwrap();
+        let mut layout = vec![OutputPageLayout {
+            output_page_number: 1,
+            source_input_page: 1,
+            crop_box: PdfRect {
+                x0: 0.0,
+                y0: 0.0,
+                x1: 200.0,
+                y1: 300.0,
+            },
+            rotation: Rotation::Deg0,
+        }];
+        let detections = vec![make_detection(
+            1,
+            SplitDecision::KeepSingle(crate::detector::KeepReason::ManualOverride),
+        )];
+        let options = SplitOptions::default();
+        let cancel = AtomicBool::new(true);
+        let ctx = PostPlanContext {
+            options: &options,
+            cancel: Some(&cancel),
+            super_res_backend: None,
+            super_res_progress: None,
+        };
+
+        let err =
+            apply_post_plan_stages(&mut doc, &mut layout, &detections, &[], &ctx).unwrap_err();
+        assert!(matches!(err, PdfukeiError::CleanCancelled));
+
+        let ctx_ok = PostPlanContext {
+            options: &options,
+            cancel: None,
+            super_res_backend: None,
+            super_res_progress: None,
+        };
+        let clean =
+            apply_post_plan_stages(&mut doc, &mut layout, &detections, &[], &ctx_ok).unwrap();
+        assert!(clean.is_none());
+    }
+
+    #[test]
+    fn finalize_split_document_stamps_producer_and_respects_prune_flag() {
+        fn build_doc_with_dropped_and_shared() -> (Document, ObjectId, ObjectId, ObjectId, ObjectId)
+        {
+            let mut doc = Document::with_version("1.5");
+            let pages_id = doc.new_object_id();
+            let shared_id = doc.add_object(Stream::new(dictionary! {}, b"shared".to_vec()));
+            let dropped_only_id =
+                doc.add_object(Stream::new(dictionary! {}, b"dropped-only".to_vec()));
+            let kept_id = doc.add_object(dictionary! {
+                "Type" => "Page",
+                "Parent" => pages_id,
+                "MediaBox" => vec![0.into(), 0.into(), 200.into(), 300.into()],
+                "Contents" => shared_id,
+                "Resources" => dictionary! {},
+            });
+            let dropped_id = doc.add_object(dictionary! {
+                "Type" => "Page",
+                "Parent" => pages_id,
+                "MediaBox" => vec![0.into(), 0.into(), 200.into(), 300.into()],
+                "Contents" => vec![Object::Reference(shared_id), Object::Reference(dropped_only_id)],
+                "Resources" => dictionary! {},
+            });
+            doc.objects.insert(
+                pages_id,
+                Object::Dictionary(dictionary! {
+                    "Type" => "Pages",
+                    "Kids" => vec![Object::Reference(kept_id)],
+                    "Count" => 1,
+                }),
+            );
+            let catalog_id =
+                doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+            doc.trailer.set("Root", catalog_id);
+            (doc, kept_id, dropped_id, shared_id, dropped_only_id)
+        }
+
+        fn sample_analysis() -> DocumentAnalysis {
+            DocumentAnalysis {
+                detected_direction: DetectedDirection::HorizontalLtr,
+                effective_rtl: false,
+                direction_reason: "test".to_string(),
+                detections: vec![
+                    make_detection(
+                        1,
+                        SplitDecision::KeepSingle(crate::detector::KeepReason::ManualOverride),
+                    ),
+                    make_detection(
+                        2,
+                        SplitDecision::DropPage(crate::detector::DropReason::BlankPage {
+                            page_stddev: 0.0,
+                        }),
+                    ),
+                ],
+            }
+        }
+
+        let tag = pdfukei_producer_tag();
+
+        let (mut doc_no_prune, _kept_id, dropped_id, _shared_id, dropped_only_id) =
+            build_doc_with_dropped_and_shared();
+        let report_no_prune = finalize_split_document(
+            &mut doc_no_prune,
+            2,
+            MaterializedSplit {
+                output_pages: 1,
+                output_layout: Vec::new(),
+                split_count: 0,
+                dropped_count: 1,
+                dropped_page_ids: vec![dropped_id],
+                redact_targets: Vec::new(),
+            },
+            sample_analysis(),
+            None,
+            false,
+        );
+        assert_eq!(report_no_prune.input_pages, 2);
+        assert_eq!(report_no_prune.output_pages, 1);
+        assert_eq!(report_no_prune.dropped_count, 1);
+        assert!(doc_no_prune.objects.contains_key(&dropped_id));
+        assert!(doc_no_prune.objects.contains_key(&dropped_only_id));
+        let info_id = doc_no_prune
+            .trailer
+            .get(b"Info")
+            .unwrap()
+            .as_reference()
+            .unwrap();
+        let producer = doc_no_prune
+            .get_dictionary(info_id)
+            .unwrap()
+            .get(b"Producer")
+            .unwrap()
+            .as_str()
+            .unwrap();
+        assert_eq!(producer, tag.as_bytes());
+
+        let (mut doc_prune, kept_id, dropped_id, shared_id2, dropped_only_id2) =
+            build_doc_with_dropped_and_shared();
+        let report_prune = finalize_split_document(
+            &mut doc_prune,
+            2,
+            MaterializedSplit {
+                output_pages: 1,
+                output_layout: Vec::new(),
+                split_count: 0,
+                dropped_count: 1,
+                dropped_page_ids: vec![dropped_id],
+                redact_targets: Vec::new(),
+            },
+            sample_analysis(),
+            None,
+            true,
+        );
+        assert_eq!(report_prune.output_pages, 1);
+        assert!(doc_prune.objects.contains_key(&kept_id));
+        assert!(doc_prune.objects.contains_key(&shared_id2));
+        assert!(!doc_prune.objects.contains_key(&dropped_id));
+        assert!(!doc_prune.objects.contains_key(&dropped_only_id2));
+        let info_id_prune = doc_prune
+            .trailer
+            .get(b"Info")
+            .unwrap()
+            .as_reference()
+            .unwrap();
+        let producer_prune = doc_prune
+            .get_dictionary(info_id_prune)
+            .unwrap()
+            .get(b"Producer")
+            .unwrap()
+            .as_str()
+            .unwrap();
+        assert_eq!(producer_prune, tag.as_bytes());
     }
 }
