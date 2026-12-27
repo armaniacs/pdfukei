@@ -1,6 +1,6 @@
 # PBI: `src/splitter.rs` の `split_pdf_bytes` 後半を 3 ステージ関数と内部文脈へ分離する
 
-> ステータス: **READY**（2026-12-27 作成・挙動不変リファクタリング）
+> ステータス: **IMPLEMENTED（PR待ち）**（2026-12-27 実装・ローカル検証完了、挙動不変リファクタリング）
 
 ## ユーザーストーリー
 分割コアの保守担当として、`src/splitter.rs` の `split_pdf_bytes_with_cancel_and_super_res`（534〜748 行・215 行）を「ページ木実体化」「計画後パイプライン（`PostPlanContext`）」「確定保存・レポート組立」の明示的な 3 ステージ関数へ分離したい、なぜなら `load_and_analyze`・`plan_output_pages`・`save_split_document` は分離済みである一方、後半処理が 1 関数に順序依存で密集しており、`split_pdf_bytes()` 周辺の 154 edges への波及を読みにくくしているから
@@ -36,16 +36,16 @@ Scenario: キャンセル検査点と枝刈り順序が分割前と同一に保�
 ```
 
 ## 受け入れ基準
-- [ ] `src/splitter.rs` の `split_pdf_bytes_with_cancel_and_super_res`（現在 534〜748 行）を以下の 3 ステージ関数と内部構造体へ分離する（同ファイル内の明示的セクション化で可）:
+- [x] `src/splitter.rs` の `split_pdf_bytes_with_cancel_and_super_res`（現在 534〜748 行）を以下の 3 ステージ関数と内部構造体へ分離する（同ファイル内の明示的セクション化で可）:
   1. `MaterializedSplit` と `materialize_planned_pages(...)`: 継承属性（`MediaBox` / `Resources` / `Rotate`）の実体化、2 ページ目辞書複製、`/Pages` の `Kids` / `Count` 更新、`output_layout` / `redact_targets` / `dropped_page_ids` / `split_count` / `dropped_count` 収集、`AllPagesDropped` 検証
   2. `PostPlanContext<'a>` と `apply_post_plan_stages(...)`: `options`, `cancel`, `super_res_backend`, `super_res_progress` を束ね、redaction → `single_kept_flags_for_layout` → dewarp 解決 → Layer 1 → Layer 2 → `CleanReport` マージを実行
   3. `finalize_split_document(...)`: `stamp_pdfukei_producer`、条件付き `prune_dropped_pages`（`doc.delete_object` + `doc.prune_objects()`）、`SplitReport` 組立
-- [ ] `SplitOptions` の公開フィールド・`fingerprint()` の網羅的分解・公開関数シグネチャ（`split_pdf_file`, `split_pdf_bytes`, `split_pdf_bytes_with_cancel`, `split_pdf_bytes_with_cancel_and_super_res`）を一切変更しない
-- [ ] 既存の `check_split_cancel(cancel)` の全呼び出し位置（load 前後、各入力ページ処理、redaction 前、dewarp 前、Layer 1 前、Layer 2 前）を維持する
-- [ ] `options.prune_dropped_pages` の実行位置を `stamp_pdfukei_producer` 後かつ Layer 1 / Layer 2 完了後に維持する
-- [ ] `materialize_planned_pages` 等の新ステージに対する単体テスト（継承属性実体化・`AllPagesDropped`・`finalize_split_document` の Producer 刻印/prune 順）を追加する
-- [ ] `tests/guards/architecture_guard.rs::lossless_crop_split_shares_content_streams`・`tests/integration/redact_hidden*.rs`・`tests/integration/clean_layer2.rs`・`splitter` 内既存テスト 6 件が無変更で全緑である
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑である
+- [x] `SplitOptions` の公開フィールド・`fingerprint()` の網羅的分解・公開関数シグネチャ（`split_pdf_file`, `split_pdf_bytes`, `split_pdf_bytes_with_cancel`, `split_pdf_bytes_with_cancel_and_super_res`）を一切変更しない
+- [x] 既存の `check_split_cancel(cancel)` の全呼び出し位置（load 前後、各入力ページ処理、redaction 前、dewarp 前、Layer 1 前、Layer 2 前）を維持する
+- [x] `options.prune_dropped_pages` の実行位置を `stamp_pdfukei_producer` 後かつ Layer 1 / Layer 2 完了後に維持する
+- [x] `materialize_planned_pages` 等の新ステージに対する単体テスト（継承属性実体化・`AllPagesDropped`・`finalize_split_document` の Producer 刻印/prune 順）を追加する
+- [x] `tests/guards/architecture_guard.rs::lossless_crop_split_shares_content_streams`・`tests/integration/redact_hidden*.rs`・`tests/integration/clean_layer2.rs`・`splitter` 内既存テスト 6 件が無変更で全緑である
+- [x] `RUSTC_WRAPPER="" make ci` が全緑である
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -111,9 +111,22 @@ git grep -n "^pub\|^fn \|^struct \|^enum \|^impl " src/splitter.rs
 - `SplitDecision::KeepSingle` のページには `CropBox` を書き込まない既存分岐を維持する（無劣化性）
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たし、既存テストが変更なしで全緑
-- [ ] `cargo fmt --all -- --check` と `cargo clippy --workspace --all-targets -- -D warnings` が green
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たし、既存テストが変更なしで全緑
+- [x] `cargo fmt --all -- --check` と `cargo clippy --workspace --all-targets -- -D warnings` が green
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [ ] コードレビュー完了（I1 無劣化分割とキャンセル・prune 順序を確認）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、`pbi/2026-12-05-00-backlog.md` と `pbi/2026-12-27-00-backlog-graphify-structural-refactor.md` を更新する
+
+### 実装・検証記録（2026-12-27）
+- `src/splitter.rs`:
+  - `MaterializedSplit` と `materialize_planned_pages(...)` を抽出
+  - `PostPlanContext<'a>` と `apply_post_plan_stages(...)` を抽出
+  - `finalize_split_document(...)` を抽出
+  - 単体テスト 4 件を追加（`splitter::tests`: 計 10 passed）
+  - 備考: `finalize_split_document` 単体テストは `Producer` 刻印・`prune_dropped_pages` 有無・共有オブジェクト保持・`SplitReport` 組立を検証。`stamp_pdfukei_producer` が `prune_dropped_pages` より前にある実行順はコードレビュー対象として確認する
+- 検証結果:
+  - `RUSTC_WRAPPER="" CARGO_TARGET_DIR=/Users/yaar/Playground/pdfukei/target make ci`: exit 0（`fmt` / `clippy -D warnings` / JS 240 passed / Python 20 passed / bash・py_compile・JSON OK / `nextest` workspace OK）
+  - `RUSTC_WRAPPER="" CARGO_TARGET_DIR=/Users/yaar/Playground/pdfukei/target cargo test --workspace -- --quiet`: 806 passed（lib 447 / bin 2 / e2e 77 / guards 45 / integration 159 / gui 67 / doc-tests 9）
+  - 対象テスト: `splitter` 10 passed / `architecture_guard` 23 passed / `redact_hidden` 46 passed / `clean_layer2` 11 passed
+  - 未実施: PR コードレビュー、`pbi/archive/` 移動およびバックログ台帳更新（コーディネータ Post-Wave Sync 対象）
