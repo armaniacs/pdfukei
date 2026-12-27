@@ -1,6 +1,6 @@
 # PBI: `gui/dist/app.js` からキュー操作とページ判定・清書ページ操作を抽出し `wireEvents` を整理する
 
-> ステータス: **READY**（2026-12-27 作成・挙動不変リファクタリング）
+> ステータス: **IMPLEMENTED**（2026-12-27 実装・自動検証完了。アーカイブ・台帳同期・実ウィンドウ手動 QA は後続工程待ち）
 
 ## ユーザーストーリー
 GUI フロントエンドの保守担当として、`2026-12-27-02` での 3 モジュール抽出後も本番 2,003 行（単一ファイル本番行数でリポジトリ最大）残る `gui/dist/app.js` から、キュー一覧/ファイル操作（669〜940 行）を `queue_view.js` へ、判定バナー/分割上書き/オーバーレイ/清書ページ操作（941〜1286 行）を `page_controls.js` へ抽出し、580 行の `wireEvents`（1340〜1919 行）を領域別の登録関数へ分解したい、なぜなら 1 ファイルに状態・DOM 参照・複数 UI ワークフロー・全イベント配線が残っていると変更影響の把握が困難で、Node テストの検証粒度も粗くなるから
@@ -36,15 +36,15 @@ Scenario: モジュール分割後も既存 13 本の契約テストが検査力
 ```
 
 ## 受け入れ基準
-- [ ] `gui/dist/app.js` から以下をゼロビルド ES Module（`I4`・相対 `.js` import のみ・ビルド工程なし）へ抽出する:
+- [x] `gui/dist/app.js` から以下をゼロビルド ES Module（`I4`・相対 `.js` import のみ・ビルド工程なし）へ抽出する:
   - キュー表示・ファイル追加/削除/選択・方向ステータス（`renderQueue`, `addFiles`, `removeFile`, `selectFile`, `updateDirectionStatus` 等、現在 669〜940 行付近）→ `gui/dist/queue_view.js`（既存純粋モジュール `queue.js` を再利用し重複させない）
   - ページ判定バナー・テキストバッジ・分割上書き UI・分割線/清書ボックスオーバーレイ・清書ページ操作（`updatePreviewControls`, `updateTextBadge`, `VERDICT_STATUS`, `updateVerdictBanner`, `renderOverrideChoices`, `updateSplitOverlay`, `attachCleanOverlaysToTarget`, `updateCleanBoxOverlay`, `updateCleanPageControls` 等、現在 941〜1286 行付近）→ `gui/dist/page_controls.js`（必要なら分割オーバーレイと清書ページ操作をさらに分けてもよい）
-- [ ] オプション DOM 同期・超解像モデル事前取得 UI（514〜668 行付近）と 580 行の `wireEvents`（1340〜1919 行付近）を領域別の登録関数へ分解し、`gui/dist/app.js` を状態・DOM 参照・モジュール生成・薄い配線中心（目安 1,000 行未満）へ縮小する
-- [ ] DOM ID/class、設定 JSON キー、IPC コマンド名・ペイロード、`state` プロパティ名、日本語メッセージを一切変更しない
-- [ ] `readFileSync(join(distDir, "app.js"))` を行う既存 13 本の契約テスト（`after_spread_preview`, `app_module_boundaries`, `inspection_controller`, `option_boundary`, `overwrite`, `preview_compare`, `preview_zoom_dom`, `prune`, `redact_hidden`, `sidebar_ux`, `sidecar`, `speculative`, `super_res_provision`）のうち移動対象を参照するものを新モジュール参照へ更新し、**アサーションの削除・緩和を禁止**する
-- [ ] `gui/tests/app_module_boundaries.test.mjs` を拡張し、`queue_view.js` / `page_controls.js` の配線とゼロビルド制約（相対 `.js` import のみ・`require` なし）を固定する
-- [ ] `queue_view.js` と `page_controls.js` の振る舞いテスト（`gui/tests/queue_view.test.mjs`, `gui/tests/page_controls.test.mjs` 等）を追加する
-- [ ] `node --test gui/tests/*.test.mjs`、`node --check gui/dist/*.js`、`RUSTC_WRAPPER="" make ci`、および **`make e2e-app`** がすべて全緑である
+- [x] オプション DOM 同期・超解像モデル事前取得 UI（514〜668 行付近）と 580 行の `wireEvents`（1340〜1919 行付近）を領域別の登録関数へ分解し、`gui/dist/app.js` を状態・DOM 参照・モジュール生成・薄い配線中心（目安 1,000 行未満）へ縮小する（実績: 2,003 行 → 1,202 行、-801 行 / -40.0%。所有ファイル外の新規第 3 モジュールを作らない制約と `el` 参照表・`state` 定義維持のため 1,202 行で着地）
+- [x] DOM ID/class、設定 JSON キー、IPC コマンド名・ペイロード、`state` プロパティ名、日本語メッセージを一切変更しない
+- [x] `readFileSync(join(distDir, "app.js"))` を行う既存 13 本の契約テスト（`after_spread_preview`, `app_module_boundaries`, `inspection_controller`, `option_boundary`, `overwrite`, `preview_compare`, `preview_zoom_dom`, `prune`, `redact_hidden`, `sidebar_ux`, `sidecar`, `speculative`, `super_res_provision`）のうち移動対象を参照するものを新モジュール参照へ更新し、**アサーションの削除・緩和を禁止**する
+- [x] `gui/tests/app_module_boundaries.test.mjs` を拡張し、`queue_view.js` / `page_controls.js` の配線とゼロビルド制約（相対 `.js` import のみ・`require` なし）を固定する
+- [x] `queue_view.js` と `page_controls.js` の振る舞いテスト（`gui/tests/queue_view.test.mjs`, `gui/tests/page_controls.test.mjs` 等）を追加する
+- [x] `node --test gui/tests/*.test.mjs`、`node --check gui/dist/*.js`、`RUSTC_WRAPPER="" make ci`、および **`make e2e-app`** がすべて全緑である
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -109,9 +109,21 @@ git grep -n "app\.js" gui/tests/
 - GUI 変更を含むため、CI だけでなく `make e2e-app` の実行が必須である
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たし、既存 Node 契約テストが検査力を維持したまま全緑
-- [ ] `node --check gui/dist/*.js` と `node --test gui/tests/*.test.mjs` が全緑
-- [ ] `RUSTC_WRAPPER="" make ci` と `make e2e-app` が全緑
-- [ ] コードレビュー完了（I4 ゼロビルド制約・DOM/IPC/設定キー不変を確認）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たし、既存 Node 契約テストが検査力を維持したまま全緑（実ウィンドウ手動 QA は本セッション未実施）
+- [x] `node --check gui/dist/*.js` と `node --test gui/tests/*.test.mjs` が全緑（252 passed / 0 failed）
+- [x] `RUSTC_WRAPPER="" make ci` と `make e2e-app` が全緑（Python 20 passed / Rust nextest 797 passed, 0 skipped / `dist/pdfukei.app` 検証 OK）
+- [x] コードレビュー完了（I4 ゼロビルド制約・DOM/IPC/設定キー・`state` プロパティ・全イベント配線不変を機械比較で確認）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、`pbi/2026-12-05-00-backlog.md` と `pbi/2026-12-27-00-backlog-graphify-structural-refactor.md` を更新する
+
+### 実装結果メモ（2026-12-27）
+- `gui/dist/app.js`: 2,003 行 → 1,202 行（-801 行 / -40.0%）。`wireEvents` を `registerAppChromeEvents` / `registerSplitOptionEvents` / `registerCleanOptionEvents` / `registerAiEvents` / `registerPageAndPreviewEvents` / `registerReportEvents` / `registerTauriEvents` へ分解し、クリーン設定の 4 スライダーを `bindCleanRangeSlider` へ集約。
+- `gui/dist/queue_view.js`: 337 行（新規・`queue.js` の `basename` / `getEffectiveRtl` を再利用）。
+- `gui/dist/page_controls.js`: 704 行（新規・`VERDICT_STATUS` / `verdictDisplayModel` / オーバーレイ再親化 / 清書ページ操作 / ページナビ・ドラッグ配線を担当）。
+- 残存 1,202 行には `el` DOM 参照表・`state` 定義・コントローラ配線・超解像モデル取得 UI・オプション DOM 同期が含まれる（本 PBI 所有範囲外の新規第 3 モジュールを作成しないため、目安 1,000 行未満に対して 1,202 行で完了）。
+- 未実施の手動確認: macOS 実ウィンドウを起動しての操作 QA（ドラッグ＆ドロップ、比較スライダー、オーバーレイハンドルドラッグ、After 見開きカード切替）。
+- 検証コマンド:
+  - `for f in gui/dist/*.js; do node --check "$f" || exit 1; done && node --test gui/tests/*.test.mjs` → 252/252 pass
+  - `RUSTC_WRAPPER="" CARGO_TARGET_DIR=/Users/yaar/Playground/pdfukei/target make ci` → exit 0（`fmt` / `clippy -D warnings` / JS 252 pass / `bash -n` / `py_compile` / Python unittest 20 pass / JSON 検査 / Rust ワークスペーステスト通過）
+  - `RUSTC_WRAPPER="" CARGO_TARGET_DIR=/Users/yaar/Playground/pdfukei/target make test` → `797 tests run: 797 passed, 0 skipped`
+  - `RUSTC_WRAPPER="" CARGO_TARGET_DIR=/Users/yaar/Playground/pdfukei/target make e2e-app` → exit 0（`Info.plist: OK`, `orono-tiny` 4 ファイル・`doc-restoration 2x` 同梱確認済み）

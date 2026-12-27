@@ -78,7 +78,11 @@ test("clean setting edits switch the preview to Compare so sliders update visibl
   );
   assert.match(
     appJs,
-    /el\.optCleanInkStrength\?\.addEventListener\("input",[\s\S]*?ensureComparisonPreviewForCleanEdit\(\)[\s\S]*?scheduleReinspect\(\)/
+    /function bindCleanRangeSlider\(inputEl, valueEl, fieldKey, digits\) \{[\s\S]*?readCleanOptionsFromDom\(\)[\s\S]*?ensureComparisonPreviewForCleanEdit\(\)[\s\S]*?persistSettings\(\)[\s\S]*?scheduleReinspect\(\)/
+  );
+  assert.match(
+    appJs,
+    /bindCleanRangeSlider\(el\.optCleanInkStrength,\s*el\.valCleanInkStrength,\s*"inkStrength",\s*2\)/
   );
 });
 
@@ -102,7 +106,7 @@ test("clean advanced settings include enhance text checkbox, slider, and wiring"
   );
   assert.match(
     appJs,
-    /el\.optCleanEnhanceStrength\?\.addEventListener\("input",[\s\S]*?ensureComparisonPreviewForCleanEdit\(\)[\s\S]*?scheduleReinspect\(\)/
+    /bindCleanRangeSlider\(el\.optCleanEnhanceStrength,\s*el\.valCleanEnhanceStrength,\s*"enhanceStrength",\s*2\)/
   );
   const enhanceField = CLEAN_OPTION_FIELDS.find((field) => field.key === "enhanceText");
   assert.equal(enhanceField?.domId, "opt-clean-enhance-text");
