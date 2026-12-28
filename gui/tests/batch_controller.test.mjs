@@ -193,7 +193,14 @@ test("progress controller manages ticker transitions and UI updates with injecte
   assert.equal(calls[calls.length - 1][1], "エラーが発生しました");
 });
 
-test("batch controller preserves result ordering, queue status updates, and error handling", async () => {
+// Legacy per-line fallback path test: createBatchController is built WITHOUT
+// an appendLogEntries injection, so batch_controller.js routes every result
+// line through the per-line appendLog fallback (appendBatchLogEntries ->
+// appendLog, batch_controller.js). Production app.js injects the bulk
+// appendLogEntries callback, so this is NOT the production routing path; the
+// bulk routing contract is covered in log-cap.test.mjs. PBI 31 removes the
+// fallback, which will retire this path.
+test("legacy per-line fallback (no appendLogEntries injected) preserves result ordering, queue status updates, and error handling", async () => {
   const state = makeState();
   const path = "/tmp/a.pdf";
   state.queue = [
