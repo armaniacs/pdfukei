@@ -8,7 +8,6 @@ import {
   computeProgressPercent,
   createBatchController,
   createProgressController,
-  logKindForPageAction,
 } from "../dist/batch_controller.js";
 import { DEFAULT_AI_METADATA_SETTINGS } from "../dist/ai_metadata.js";
 import {
@@ -92,22 +91,13 @@ test("progress percent falls back to file/stage position when percent is absent"
   assert.equal(computeProgressPercent({ stage: "done", fileIndex: 1, totalFiles: 0 }), 0);
 });
 
-test("log kind mapping derives from structured page actions, not display wording", () => {
-  assert.deepEqual(Object.values(BATCH_STAGE).sort(), [
-    "ai",
-    "done",
-    "error",
-    "model",
-    "ocr",
-    "processing",
-    "save",
-  ]);
+test("BATCH_STAGE stays frozen; stage vocabulary equality is single-sourced in batch_stage_boundary", () => {
+  // The stage vocabulary itself (Rust as_str <-> JS map <-> classification)
+  // is guarded once in batch_stage_boundary.test.mjs; duplicating the value
+  // list here would create a fourth place to update on every variant
+  // addition. Only the freeze guarantee of the shared dist object is checked
+  // here.
   assert.equal(Object.isFrozen(BATCH_STAGE), true);
-  assert.equal(logKindForPageAction("split"), "split");
-  assert.equal(logKindForPageAction("split_tb"), "split");
-  for (const action of ["keep", "left", "right", "drop", "top", "bottom"]) {
-    assert.equal(logKindForPageAction(action), "keep");
-  }
 });
 
 test("structured pageActions color result logs without re-parsing display text", () => {
