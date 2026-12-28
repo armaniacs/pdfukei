@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `src/pdf_text/mod.rs`（1,732 行）を ToUnicode CMap 解析（`cmap.rs`）・抽出/除去（`extract.rs`）・透明テキスト埋め込み（`embed.rs`）・単体テスト（`tests.rs`）へ分割し、`mod.rs` を既存公開 API 再エクスポートの薄いファサードへ整理した（512MiB ストリーム展開上限・インライン `/Resources` 非再利用・CLI/JSON 契約・出力は不変）
+
 ## [0.10.2] - 2026-12-28
 
 ### Fixed
