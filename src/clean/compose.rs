@@ -2,13 +2,14 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 
+use crate::cancel::check_cancel;
 use crate::detector::rgba_premul_to_grayscale_on_white;
 use crate::geometry::{PdfRect, Rotation};
 use crate::pdf_obj::deref_object;
@@ -17,8 +18,10 @@ use crate::{PdfukeiError, Result};
 
 use super::border::detect_content_box;
 use super::deskew::{detect_skew_deg, rotate_gray_upright};
-use super::dewarp::{DewarpStatus, ResolvedPageDewarp};
-use super::geometry_plan::{plan_layer1, should_apply_skew, unified_target_size_for_pages};
+use super::dewarp::ResolvedPageDewarp;
+use super::geometry_plan::{
+    FULL_CONTENT_BOX, plan_layer1, should_apply_skew, unified_target_size_for_pages,
+};
 use super::plan::decide_page_for_doc;
 use super::{
     CleanOptions, CleanPageDto, CleanReport, CleanSkipReason, CleanSummaryDto, MarginMode,
@@ -146,13 +149,6 @@ fn plan_layer1_pages(
         single_kept.len(),
     )?;
 
-    let full_box = NormalizedRect {
-        x0: 0.0,
-        y0: 0.0,
-        x1: 1.0,
-        y1: 1.0,
-    };
-
     let mut plans = Vec::with_capacity(output_layout.len());
     let mut warnings = Vec::new();
     let mut need_render_indices = Vec::new();
@@ -162,7 +158,7 @@ fn plan_layer1_pages(
         .zip(ordered_page_ids.iter())
         .enumerate()
     {
-        check_compose_cancel(cancel)?;
+        check_cancel(cancel)?;
         let out_num = layout.output_page_number;
         let (w_disp, h_disp) = layout.crop_box.display_size(layout.rotation);
         let ov = clean.page_overrides.get(&out_num);
@@ -183,7 +179,7 @@ fn plan_layer1_pages(
 
         let dewarp_applied = resolved_dewarp
             .get(&out_num)
-            .is_some_and(|d| d.status == DewarpStatus::Applied);
+            .is_some_and(ResolvedPageDewarp::is_applied);
         if skipped.is_none()
             && !dewarp_applied
             && (clean.deskew || (clean.crop_border && manual_box.is_none()))
@@ -201,7 +197,7 @@ fn plan_layer1_pages(
             h_disp,
             skipped,
             skew_deg: 0.0,
-            content_box: manual_box.unwrap_or(full_box),
+            content_box: manual_box.unwrap_or(FULL_CONTENT_BOX),
         });
     }
 
@@ -224,7 +220,7 @@ pub(crate) fn apply_layer1_clean(
     resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
     cancel: Option<&AtomicBool>,
 ) -> Result<CleanReport> {
-    check_compose_cancel(cancel)?;
+    check_cancel(cancel)?;
     let ordered_page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
     let Layer1Plan {
         mut plans,
@@ -247,46 +243,20 @@ pub(crate) fn apply_layer1_clean(
 
     let mut dto_pages = Vec::with_capacity(plans.len());
     for (idx, plan) in plans.iter().enumerate() {
-        check_compose_cancel(cancel)?;
+        check_cancel(cancel)?;
         let layout = &mut output_layout[idx];
         if let Some(reason) = plan.skipped {
-            dto_pages.push(CleanPageDto {
-                output_page_number: layout.output_page_number,
-                source_input_page: layout.source_input_page,
-                skew_deg: 0.0,
-                content_box: None,
-                detected_color_space: None,
-                effective_clean_mode: None,
-                skipped_reason: Some(reason),
-                dewarp_status: None,
-                dewarp_curvature: None,
-                dewarp_mesh: None,
-                ink_black_point: None,
-                ink_applied: None,
-                figure_protected_ratio: None,
-            });
+            let mut dto = CleanPageDto::empty(layout);
+            dto.skipped_reason = Some(reason);
+            dto_pages.push(dto);
             continue;
         }
         if resolved_dewarp
             .get(&plan.output_page_number)
-            .is_some_and(|d| d.status == DewarpStatus::Applied)
+            .is_some_and(ResolvedPageDewarp::is_applied)
         {
             // Dewarped pages run Layer 1 geometry (deskew/crop/unify) after unrolling in Layer 2.
-            dto_pages.push(CleanPageDto {
-                output_page_number: layout.output_page_number,
-                source_input_page: layout.source_input_page,
-                skew_deg: 0.0,
-                content_box: None,
-                detected_color_space: None,
-                effective_clean_mode: None,
-                skipped_reason: None,
-                dewarp_status: None,
-                dewarp_curvature: None,
-                dewarp_mesh: None,
-                ink_black_point: None,
-                ink_applied: None,
-                figure_protected_ratio: None,
-            });
+            dto_pages.push(CleanPageDto::empty(layout));
             continue;
         }
         compose_planned_page(doc, layout, plan, unified_canvas, clean)?;
@@ -308,26 +278,16 @@ fn clean_page_dto(
     plan: &PlannedPage,
     skipped_reason: Option<CleanSkipReason>,
 ) -> CleanPageDto {
-    CleanPageDto {
-        output_page_number: layout.output_page_number,
-        source_input_page: layout.source_input_page,
-        skew_deg: (plan.skew_deg * 100.0).round() / 100.0,
-        content_box: Some([
-            plan.content_box.x0,
-            plan.content_box.y0,
-            plan.content_box.x1,
-            plan.content_box.y1,
-        ]),
-        detected_color_space: None,
-        effective_clean_mode: None,
-        skipped_reason,
-        dewarp_status: None,
-        dewarp_curvature: None,
-        dewarp_mesh: None,
-        ink_black_point: None,
-        ink_applied: None,
-        figure_protected_ratio: None,
-    }
+    let mut dto = CleanPageDto::empty(layout);
+    dto.skew_deg = (plan.skew_deg * 100.0).round() / 100.0;
+    dto.content_box = Some([
+        plan.content_box.x0,
+        plan.content_box.y0,
+        plan.content_box.x1,
+        plan.content_box.y1,
+    ]);
+    dto.skipped_reason = skipped_reason;
+    dto
 }
 
 fn compose_planned_page(
@@ -434,7 +394,7 @@ pub(crate) fn apply_layer1_preview_pages(
         }
         if resolved_dewarp
             .get(&plan.output_page_number)
-            .is_some_and(|d| d.status == DewarpStatus::Applied)
+            .is_some_and(ResolvedPageDewarp::is_applied)
         {
             continue;
         }
@@ -461,13 +421,6 @@ pub(crate) fn apply_layer1_preview_pages(
     Ok(results)
 }
 
-fn check_compose_cancel(cancel: Option<&AtomicBool>) -> Result<()> {
-    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-        return Err(PdfukeiError::CleanCancelled);
-    }
-    Ok(())
-}
-
 fn analyze_pages_150dpi(
     doc: &mut Document,
     indices: &[usize],
@@ -492,7 +445,7 @@ fn analyze_pages_150dpi(
     let render_settings = RenderSettings::default();
 
     for &idx in indices {
-        check_compose_cancel(cancel)?;
+        check_cancel(cancel)?;
         let plan = &mut plans[idx];
         let page = pages.get(idx).ok_or(PdfukeiError::PageOutOfRange {
             page: idx + 1,

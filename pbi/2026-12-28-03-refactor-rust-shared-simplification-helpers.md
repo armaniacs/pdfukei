@@ -1,6 +1,6 @@
 # PBI: Rust 横断のキャンセル判定・`CleanPageDto` 生成・dewarp 状態・境界定数を共有ヘルパへ集約する
 
-> ステータス: **READY**（2026-12-28 起票・挙動不変リファクタリング）
+> ステータス: **DONE**（2026-12-28 起票・挙動不変リファクタリング）
 
 ## ユーザーストーリー
 メンテナとして、キャンセル判定・`CleanPageDto` の全フィールド生成・dewarp 適用状態判定・全領域コンテンツボックス/境界閾値の重複を共有ヘルパへ集約したい、なぜなら同じ条件が 7〜9 箇所に散在しており、フィールド追加や条件変更のたびに漏れとドリフトが起きるから
@@ -35,13 +35,13 @@ Scenario: dewarp 適用済みのページが従来同じ扱いを受ける
 ```
 
 ## 受け入れ基準
-- [ ] `AtomicBool` キャンセル判定の重複コピーを crate 共通ヘルパ（例: `src/cancel.rs` の `pub(crate) fn check_cancel(Option<&AtomicBool>) -> Result<()>`）へ統合し、以下の呼び出し元を移行する（挙動・`Ordering::Relaxed` 維持）: `src/splitter.rs:376-381`, `src/ocr/mod.rs:312-317`, `src/ocr/render.rs:57-62`, `src/clean/compose.rs:464-469`, `src/clean/orientation.rs:76-81`, `src/clean/dewarp/mod.rs:147-152`, `src/clean/dewarp/trace/guard.rs:147-152`, `src/clean/enhance/mod.rs:328-333`, `src/detector/analyze.rs:170-172`, `220-222`, `src/redact/mod.rs:79-81`, `89-91`
-- [ ] `CleanPageDto` に共有コンストラクタ（例: `CleanPageDto::empty(layout)`）を追加し、以下の全フィールド列挙リテラルを置換する: `src/clean/compose.rs:253-267`, `275-289`, `311-330`, `src/clean/mod.rs:622-638`, `src/clean/enhance/mod.rs:354-369`, `376-390`, `src/clean/enhance/apply.rs:350-364`
-- [ ] `ResolvedPageDewarp` に意図命名のコンストラクタ/判定ヘルパ（`skipped` / `applied` / `is_applied()` / `has_applied_mesh()` 等）を追加し、`src/clean/dewarp/mod.rs:190-226`, `284-291`、`src/clean/compose.rs:184-186`, `270-272`, `435-437`、`src/clean/enhance/mod.rs:249-251`、`src/clean/enhance/apply.rs:165-167`, `268-270` を移行する。enhance 側だけ mesh 必須である現状の差は変えない
-- [ ] `FULL_CONTENT_BOX` リテラル重複（`src/clean/border.rs:28-33` ほか）を `src/clean/geometry_plan.rs:10-15` の定数再利用に寄せ、`src/clean/border.rs:38-47` と `src/clean/deskew.rs:29-38` の 5% 内側マージン＋閾値式を共有ヘルパにする（数値・丸め・クランプは完全一致）
-- [ ] 公開 API シグネチャ、ログ/エラー文言、`serde` 属性、JSON キーを変更しない
-- [ ] 単体テストでキャンセルヘルパ、`CleanPageDto::empty` と既存生成結果の等価、dewarp 判定ヘルパ、境界閾値の数値等価を固定する
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑である
+- [x] `AtomicBool` キャンセル判定の重複コピーを crate 共通ヘルパ（例: `src/cancel.rs` の `pub(crate) fn check_cancel(Option<&AtomicBool>) -> Result<()>`）へ統合し、以下の呼び出し元を移行する（挙動・`Ordering::Relaxed` 維持）: `src/splitter.rs:376-381`, `src/ocr/mod.rs:312-317`, `src/ocr/render.rs:57-62`, `src/clean/compose.rs:464-469`, `src/clean/orientation.rs:76-81`, `src/clean/dewarp/mod.rs:147-152`, `src/clean/dewarp/trace/guard.rs:147-152`, `src/clean/enhance/mod.rs:328-333`, `src/detector/analyze.rs:170-172`, `220-222`, `src/redact/mod.rs:79-81`, `89-91`
+- [x] `CleanPageDto` に共有コンストラクタ（例: `CleanPageDto::empty(layout)`）を追加し、以下の全フィールド列挙リテラルを置換する: `src/clean/compose.rs:253-267`, `275-289`, `311-330`, `src/clean/mod.rs:622-638`, `src/clean/enhance/mod.rs:354-369`, `376-390`, `src/clean/enhance/apply.rs:350-364`
+- [x] `ResolvedPageDewarp` に意図命名のコンストラクタ/判定ヘルパ（`skipped` / `applied` / `is_applied()` / `has_applied_mesh()` 等）を追加し、`src/clean/dewarp/mod.rs:190-226`, `284-291`、`src/clean/compose.rs:184-186`, `270-272`, `435-437`、`src/clean/enhance/mod.rs:249-251`、`src/clean/enhance/apply.rs:165-167`, `268-270` を移行する。enhance 側だけ mesh 必須である現状の差は変えない
+- [x] `FULL_CONTENT_BOX` リテラル重複（`src/clean/border.rs:28-33` ほか）を `src/clean/geometry_plan.rs:10-15` の定数再利用に寄せ、`src/clean/border.rs:38-47` と `src/clean/deskew.rs:29-38` の 5% 内側マージン＋閾値式を共有ヘルパにする（数値・丸め・クランプは完全一致）
+- [x] 公開 API シグネチャ、ログ/エラー文言、`serde` 属性、JSON キーを変更しない
+- [x] 単体テストでキャンセルヘルパ、`CleanPageDto::empty` と既存生成結果の等価、dewarp 判定ヘルパ、境界閾値の数値等価を固定する
+- [x] `RUSTC_WRAPPER="" make ci` が全緑である
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -107,9 +107,27 @@ rg -n "FULL_CONTENT_BOX|0\.5 \* .*stddev|stddev" src/clean --glob '*.rs'
 - エラー文言・バリアントを変更しない
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [ ] コードレビュー完了（出力 PDF/JSON・エラー文言不変の確認を含む）
-- [ ] リファクタリング完了（グリーン後）
+- [x] リファクタリング完了（グリーン後）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する
+
+## 実装結果（2026-12-28）
+### 変更ファイル
+- 新設: `src/cancel.rs` — `pub(crate) fn check_cancel(Option<&AtomicBool>) -> Result<()>`（`Ordering::Relaxed` 維持）と単体テスト（None / false / true / 別スレッド設定 / エラー文言固定）
+- `src/lib.rs` — `pub(crate) mod cancel;` 登録
+- キャンセル判定移行: `src/splitter.rs`, `src/ocr/mod.rs`, `src/ocr/render.rs`, `src/clean/compose.rs`, `src/clean/orientation.rs`, `src/clean/dewarp/mod.rs`, `src/clean/dewarp/trace/guard.rs`（`pub(super) use crate::cancel::check_cancel;` で既存呼び出し互換を維持）, `src/clean/enhance/mod.rs`, `src/clean/enhance/apply.rs`, `src/detector/analyze.rs`（2 箇所）, `src/redact/mod.rs`（2 箇所）
+- `src/clean/mod.rs` — `CleanPageDto::empty(layout)` を実装し `empty_clean_page_dto` を置換。等価・上書き・`serde` JSON テスト追加
+- `CleanPageDto::empty` 移行: `src/clean/compose.rs`（3 箇所）, `src/clean/enhance/mod.rs`（2 箇所）, `src/clean/enhance/apply.rs`（1 箇所）
+- `src/clean/dewarp/mod.rs` — `ResolvedPageDewarp::{skipped,applied,with_mesh,is_applied,has_applied_mesh}` を追加し 4 リテラルを移行。compose と enhance の mesh 必須差を単体テストで固定
+- dewarp 判定移行: `src/clean/compose.rs`（3 箇所・`is_applied`）, `src/clean/enhance/mod.rs`（1 箇所・`has_applied_mesh`）, `src/clean/enhance/apply.rs`（2 箇所・`has_applied_mesh`）
+- `src/clean/border.rs` — `FULL_CONTENT_BOX` を `geometry_plan` から再利用、`inner_margin_region` / `adaptive_dark_threshold` を利用。旧式とのビット一致テスト追加
+- `src/clean/deskew.rs` — `INNER_STATS_MARGIN_FRAC` と `inner_margin_region` / `adaptive_dark_threshold` を共有化。丸め・クランプ順を保つビット一致テスト追加
+- `src/clean/compose.rs` — ローカル `full_box` リテラルも `FULL_CONTENT_BOX` に統一
+- 注記: `src/clean/enhance/apply.rs` は所有ファイル一覧に無かったが、PBI 受け入れ基準が明示的に指定する DTO リテラル・dewarp 判定・キャンセル呼び出しの移行先のため最小限の変更を実施した
+
+### テスト結果
+- 対象: `RUSTC_WRAPPER="" CARGO_TARGET_DIR=/Users/yaar/Playground/pdfukei/target cargo test --lib` → 460 passed
+- 全体: `RUSTC_WRAPPER="" CARGO_TARGET_DIR=/Users/yaar/Playground/pdfukei/target make ci` → fmt / clippy `-D warnings` / 検査 / 全 Rust テスト 811 passed, 0 skipped で全緑

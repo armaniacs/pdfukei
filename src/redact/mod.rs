@@ -26,11 +26,12 @@ mod resources;
 mod tree;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 use lopdf::content::{Content, Operation};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
+use crate::cancel::check_cancel;
 use crate::geometry::PdfRect;
 use crate::pdf_obj::MAX_DECOMPRESSED_BYTES;
 use crate::{PdfukeiError, Result};
@@ -76,9 +77,7 @@ pub(crate) fn redact_pages_with_cancel(
     targets: &[RedactPageTarget],
     cancel: Option<&AtomicBool>,
 ) -> Result<()> {
-    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-        return Err(PdfukeiError::CleanCancelled);
-    }
+    check_cancel(cancel)?;
     // Snapshot what was reachable before redaction. Afterwards, anything that
     // became unreachable from the trailer is part of the replaced resource
     // graph (old image, masks, content, nested XObject/Pattern dictionaries)
@@ -86,9 +85,7 @@ pub(crate) fn redact_pages_with_cancel(
     let before = reachable_objects(doc);
     let mut candidates: Vec<ObjectId> = Vec::new();
     for target in targets {
-        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-            return Err(PdfukeiError::CleanCancelled);
-        }
+        check_cancel(cancel)?;
         redact_page(doc, target, &mut candidates)?;
     }
     let after = reachable_objects(doc);

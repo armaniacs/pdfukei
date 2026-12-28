@@ -7,7 +7,8 @@
 //! `skew_deg` in top-left display space) restores horizontal/vertical alignment.
 
 const MIN_DIM_PX: usize = 32;
-const INNER_MARGIN_FRAC: f64 = 0.05;
+/// Fraction trimmed from each side before computing inner-region statistics.
+pub(crate) const INNER_STATS_MARGIN_FRAC: f64 = 0.05;
 const MIN_DARK_RATIO: f64 = 0.005;
 const MIN_ABS_SKEW_DEG: f64 = 0.20;
 const MIN_DOMINANCE_IMPROVEMENT_RATIO: f64 = 1.05;
@@ -26,16 +27,11 @@ pub fn detect_skew_deg(gray: &[f64], width: usize, height: usize) -> f64 {
         return 0.0;
     }
 
-    let x0 = ((width as f64) * INNER_MARGIN_FRAC).round() as usize;
-    let x1 = (((width as f64) * (1.0 - INNER_MARGIN_FRAC)).round() as usize).min(width);
-    let y0 = ((height as f64) * INNER_MARGIN_FRAC).round() as usize;
-    let y1 = (((height as f64) * (1.0 - INNER_MARGIN_FRAC)).round() as usize).min(height);
-    if x1 <= x0 || y1 <= y0 {
+    let Some((x0, x1, y0, y1)) = inner_margin_region(width, height, INNER_STATS_MARGIN_FRAC) else {
         return 0.0;
-    }
+    };
 
-    let (mean, stddev) = region_mean_stddev(gray, width, x0, x1, y0, y1);
-    let thresh = (mean - 0.5 * stddev.max(12.0)).min(220.0);
+    let thresh = adaptive_dark_threshold(gray, width, x0, x1, y0, y1);
 
     let cx = (width as f64) * 0.5;
     let cy = (height as f64) * 0.5;
@@ -160,6 +156,39 @@ pub(crate) fn rotate_gray_upright(
     }
 
     out
+}
+
+/// Rounded interior bounds `(x0, x1, y0, y1)` after trimming `margin_frac` from each side.
+///
+/// Returns `None` when the rounded interval is empty.
+pub(crate) fn inner_margin_region(
+    width: usize,
+    height: usize,
+    margin_frac: f64,
+) -> Option<(usize, usize, usize, usize)> {
+    let x0 = ((width as f64) * margin_frac).round() as usize;
+    let x1 = (((width as f64) * (1.0 - margin_frac)).round() as usize).min(width);
+    let y0 = ((height as f64) * margin_frac).round() as usize;
+    let y1 = (((height as f64) * (1.0 - margin_frac)).round() as usize).min(height);
+    if x1 <= x0 || y1 <= y0 {
+        None
+    } else {
+        Some((x0, x1, y0, y1))
+    }
+}
+
+/// Adaptive dark-pixel threshold `(mean - 0.5 * stddev.max(12.0)).min(220.0)`
+/// computed over the interior region.
+pub(crate) fn adaptive_dark_threshold(
+    gray: &[f64],
+    width: usize,
+    x0: usize,
+    x1: usize,
+    y0: usize,
+    y1: usize,
+) -> f64 {
+    let (mean, stddev) = region_mean_stddev(gray, width, x0, x1, y0, y1);
+    (mean - 0.5 * stddev.max(12.0)).min(220.0)
 }
 
 pub(crate) fn region_mean_stddev(
@@ -308,6 +337,38 @@ mod tests {
             (v_detected - 1.50).abs() <= 0.15,
             "vertical skew=1.50, detected={v_detected}"
         );
+    }
+
+    #[test]
+    fn inner_margin_region_and_threshold_match_legacy_formula_bitwise() {
+        for (w, h, frac) in [
+            (600usize, 850usize, INNER_STATS_MARGIN_FRAC),
+            (501, 701, 0.05),
+            (32, 33, 0.05),
+            (320, 240, 0.10),
+        ] {
+            let legacy_x0 = ((w as f64) * frac).round() as usize;
+            let legacy_x1 = (((w as f64) * (1.0 - frac)).round() as usize).min(w);
+            let legacy_y0 = ((h as f64) * frac).round() as usize;
+            let legacy_y1 = (((h as f64) * (1.0 - frac)).round() as usize).min(h);
+            let expected = (legacy_x1 > legacy_x0 && legacy_y1 > legacy_y0)
+                .then_some((legacy_x0, legacy_x1, legacy_y0, legacy_y1));
+            assert_eq!(inner_margin_region(w, h, frac), expected);
+
+            if let Some((x0, x1, y0, y1)) = expected {
+                let mut img = vec![255.0f64; w * h];
+                for y in 0..h {
+                    for x in 0..w {
+                        img[y * w + x] = ((x * 7 + y * 13) % 256) as f64;
+                    }
+                }
+                let (mean, stddev) = region_mean_stddev(&img, w, x0, x1, y0, y1);
+                let legacy_thresh = (mean - 0.5 * stddev.max(12.0)).min(220.0);
+                let shared_thresh = adaptive_dark_threshold(&img, w, x0, x1, y0, y1);
+                assert_eq!(shared_thresh.to_bits(), legacy_thresh.to_bits());
+            }
+        }
+        assert_eq!(inner_margin_region(10, 10, 0.5), None);
     }
 
     #[test]

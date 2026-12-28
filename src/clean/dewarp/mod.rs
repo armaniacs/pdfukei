@@ -14,13 +14,14 @@ pub use trace::{GeometricDewarpEstimator, mesh_max_curvature};
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 use lopdf::{Document, ObjectId};
 
+use crate::cancel::check_cancel;
 use crate::detector::rgba_premul_to_grayscale_on_white;
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
@@ -140,15 +141,44 @@ pub(crate) struct ResolvedPageDewarp {
     pub curvature: Option<f64>,
 }
 
-fn round4(v: f64) -> f64 {
-    (v * 10_000.0).round() / 10_000.0
+impl ResolvedPageDewarp {
+    /// Skipped/unrequested dewarp with no mesh or curvature.
+    /// Matches the historical `Some(Skipped)` telemetry carried into Layer 2 DTOs.
+    pub(crate) fn skipped() -> Self {
+        Self {
+            status: DewarpStatus::Skipped,
+            mesh: None,
+            curvature: None,
+        }
+    }
+
+    /// Successful manual dewarp applied with a resolved mesh and rounded curvature.
+    pub(crate) fn applied(mesh: DewarpMesh, curvature: f64) -> Self {
+        Self::with_mesh(DewarpStatus::Applied, mesh, curvature)
+    }
+
+    /// Resolved estimate carrying estimator status, mesh, and rounded curvature.
+    pub(crate) fn with_mesh(status: DewarpStatus, mesh: DewarpMesh, curvature: f64) -> Self {
+        Self {
+            status,
+            mesh: Some(mesh),
+            curvature: Some(curvature),
+        }
+    }
+
+    /// Compose/preview predicate: any `Applied` status counts, even without a mesh.
+    pub(crate) fn is_applied(&self) -> bool {
+        self.status == DewarpStatus::Applied
+    }
+
+    /// Layer 2 raster predicate: unrolling requires `Applied` status *and* a mesh.
+    pub(crate) fn has_applied_mesh(&self) -> bool {
+        self.is_applied() && self.mesh.is_some()
+    }
 }
 
-fn check_dewarp_cancel(cancel: Option<&AtomicBool>) -> Result<()> {
-    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-        return Err(PdfukeiError::CleanCancelled);
-    }
-    Ok(())
+fn round4(v: f64) -> f64 {
+    (v * 10_000.0).round() / 10_000.0
 }
 
 /// Resolve dewarp status and mesh for `indices` (0-based indices into `output_layout`).
@@ -166,7 +196,7 @@ pub(crate) fn resolve_dewarp_for_pages(
     if !clean.is_dewarp_enabled() {
         return Ok(resolved);
     }
-    check_dewarp_cancel(cancel)?;
+    check_cancel(cancel)?;
 
     let ordered_page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
     if ordered_page_ids.len() != output_layout.len() {
@@ -179,7 +209,7 @@ pub(crate) fn resolve_dewarp_for_pages(
 
     let mut auto_indices = Vec::new();
     for &idx in indices {
-        check_dewarp_cancel(cancel)?;
+        check_cancel(cancel)?;
         let out_num = output_layout[idx].output_page_number;
         if !clean.has_explicit_dewarp_intent(out_num) {
             continue;
@@ -189,39 +219,18 @@ pub(crate) fn resolve_dewarp_for_pages(
         let decision = decide_page_for_doc(doc, page_id, clean, out_num)?;
         let skipped = decision.layer2_skip.is_some() || decision.dewarp_mode == DewarpMode::Off;
         if skipped {
-            resolved.insert(
-                out_num,
-                ResolvedPageDewarp {
-                    status: DewarpStatus::Skipped,
-                    mesh: None,
-                    curvature: None,
-                },
-            );
+            resolved.insert(out_num, ResolvedPageDewarp::skipped());
             continue;
         }
 
         match decision.dewarp_mode {
             DewarpMode::Off => {
-                resolved.insert(
-                    out_num,
-                    ResolvedPageDewarp {
-                        status: DewarpStatus::Skipped,
-                        mesh: None,
-                        curvature: None,
-                    },
-                );
+                resolved.insert(out_num, ResolvedPageDewarp::skipped());
             }
             DewarpMode::Manual => {
                 if let Some(mesh) = ov.and_then(|o| o.dewarp_mesh.clone()) {
                     let curvature = round4(mesh_max_curvature(&mesh));
-                    resolved.insert(
-                        out_num,
-                        ResolvedPageDewarp {
-                            status: DewarpStatus::Applied,
-                            mesh: Some(mesh),
-                            curvature: Some(curvature),
-                        },
-                    );
+                    resolved.insert(out_num, ResolvedPageDewarp::applied(mesh, curvature));
                 }
             }
             DewarpMode::Auto => {
@@ -253,7 +262,7 @@ pub(crate) fn resolve_dewarp_for_pages(
     let base_scale = ANALYSIS_DPI / 72.0;
 
     for idx in auto_indices {
-        check_dewarp_cancel(cancel)?;
+        check_cancel(cancel)?;
         let out_num = output_layout[idx].output_page_number;
         let page = pages.get(idx).ok_or(PdfukeiError::PageOutOfRange {
             page: idx + 1,
@@ -283,11 +292,7 @@ pub(crate) fn resolve_dewarp_for_pages(
         let est = estimator.estimate(&gray_u8, w, h, cancel)?;
         resolved.insert(
             out_num,
-            ResolvedPageDewarp {
-                status: est.status,
-                mesh: Some(est.mesh),
-                curvature: Some(round4(est.max_curvature)),
-            },
+            ResolvedPageDewarp::with_mesh(est.status, est.mesh, round4(est.max_curvature)),
         );
     }
 
@@ -418,6 +423,38 @@ pub fn parse_dewarp_meshes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolved_dewarp_helpers_preserve_compose_and_enhance_predicate_gap() {
+        let skipped = ResolvedPageDewarp::skipped();
+        assert_eq!(skipped.status, DewarpStatus::Skipped);
+        assert!(skipped.mesh.is_none() && skipped.curvature.is_none());
+        assert!(!skipped.is_applied());
+        assert!(!skipped.has_applied_mesh());
+
+        let applied = ResolvedPageDewarp::applied(DewarpMesh::identity(), 0.125);
+        assert_eq!(applied.status, DewarpStatus::Applied);
+        assert!(applied.mesh.is_some());
+        assert_eq!(applied.curvature, Some(0.125));
+        assert!(applied.is_applied());
+        assert!(applied.has_applied_mesh());
+
+        // FlatSkipped estimates still carry a mesh into telemetry but are not applied.
+        let flat =
+            ResolvedPageDewarp::with_mesh(DewarpStatus::FlatSkipped, DewarpMesh::identity(), 0.0);
+        assert!(!flat.is_applied());
+        assert!(!flat.has_applied_mesh());
+        assert!(flat.mesh.is_some());
+
+        // Applied without a mesh: compose treats it as applied, Layer 2 does not rasterize.
+        let meshless = ResolvedPageDewarp {
+            status: DewarpStatus::Applied,
+            mesh: None,
+            curvature: None,
+        };
+        assert!(meshless.is_applied());
+        assert!(!meshless.has_applied_mesh());
+    }
 
     #[test]
     fn parse_dewarp_meshes_round_trips_and_validates() {

@@ -1,7 +1,7 @@
 //! `CropBox`- and `/Rotate`-aware rasterization of post-split PDF pages via `hayro`.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
@@ -9,6 +9,7 @@ use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 use image::{DynamicImage, RgbImage};
 use lopdf::Document;
 
+use crate::cancel::check_cancel;
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
 
@@ -52,13 +53,6 @@ pub fn render_split_document_pages_with_cancel(
         ))
     })?;
     render_split_pdf_bytes_with_cancel(pdf_bytes, output_layout, dpi, cancel)
-}
-
-fn check_cancel(cancel: Option<&AtomicBool>) -> Result<()> {
-    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-        return Err(PdfukeiError::CleanCancelled);
-    }
-    Ok(())
 }
 
 /// Rasterize every page of serialized post-split PDF bytes using `hayro`.

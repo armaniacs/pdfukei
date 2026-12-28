@@ -3,10 +3,10 @@
 use std::collections::VecDeque;
 
 use super::NormalizedRect;
-use super::deskew::region_mean_stddev;
+use super::deskew::{INNER_STATS_MARGIN_FRAC, adaptive_dark_threshold, inner_margin_region};
+use super::geometry_plan::FULL_CONTENT_BOX;
 
 const MIN_DIM_PX: usize = 32;
-const INNER_STATS_MARGIN_FRAC: f64 = 0.05;
 const OUTER_BAND_FRAC: f64 = 0.12;
 const OUTER_BAND_DARK_DENSITY: f64 = 0.60;
 const INNER_PROTECT_MIN_FRAC: f64 = 0.15;
@@ -25,26 +25,17 @@ pub fn detect_content_box(
     height: usize,
     effective_dpi: f64,
 ) -> NormalizedRect {
-    let full = NormalizedRect {
-        x0: 0.0,
-        y0: 0.0,
-        x1: 1.0,
-        y1: 1.0,
-    };
+    let full = FULL_CONTENT_BOX;
     if width < MIN_DIM_PX || height < MIN_DIM_PX || gray.len() < width * height {
         return full;
     }
 
-    let ix0 = ((width as f64) * INNER_STATS_MARGIN_FRAC).round() as usize;
-    let ix1 = (((width as f64) * (1.0 - INNER_STATS_MARGIN_FRAC)).round() as usize).min(width);
-    let iy0 = ((height as f64) * INNER_STATS_MARGIN_FRAC).round() as usize;
-    let iy1 = (((height as f64) * (1.0 - INNER_STATS_MARGIN_FRAC)).round() as usize).min(height);
-    if ix1 <= ix0 || iy1 <= iy0 {
+    let Some((ix0, ix1, iy0, iy1)) = inner_margin_region(width, height, INNER_STATS_MARGIN_FRAC)
+    else {
         return full;
-    }
+    };
 
-    let (mean, stddev) = region_mean_stddev(gray, width, ix0, ix1, iy0, iy1);
-    let thresh = (mean - 0.5 * stddev.max(12.0)).min(220.0);
+    let thresh = adaptive_dark_threshold(gray, width, ix0, ix1, iy0, iy1);
 
     let mut is_dark = vec![false; width * height];
     for (idx, &v) in gray[..width * height].iter().enumerate() {
@@ -372,6 +363,7 @@ mod tests {
             }
         }
         let rect = detect_content_box(&img, w, h, 150.0);
+        assert_eq!(rect, FULL_CONTENT_BOX);
         assert_eq!(
             rect,
             NormalizedRect {
@@ -381,5 +373,39 @@ mod tests {
                 y1: 1.0
             }
         );
+    }
+
+    #[test]
+    fn shared_full_box_and_threshold_helpers_match_legacy_values() {
+        assert_eq!(
+            FULL_CONTENT_BOX,
+            NormalizedRect {
+                x0: 0.0,
+                y0: 0.0,
+                x1: 1.0,
+                y1: 1.0
+            }
+        );
+        assert_eq!(
+            detect_content_box(&[0.0; 16], 16, 1, 150.0),
+            FULL_CONTENT_BOX
+        );
+        let w = 600;
+        let h = 850;
+        let img: Vec<f64> = (0..w * h).map(|i| ((i * 29) % 256) as f64).collect();
+        let (ix0, ix1, iy0, iy1) = inner_margin_region(w, h, INNER_STATS_MARGIN_FRAC).unwrap();
+        assert_eq!(
+            (ix0, ix1, iy0, iy1),
+            (
+                ((w as f64) * 0.05).round() as usize,
+                (((w as f64) * 0.95).round() as usize).min(w),
+                ((h as f64) * 0.05).round() as usize,
+                (((h as f64) * 0.95).round() as usize).min(h),
+            )
+        );
+        let (mean, stddev) = super::super::deskew::region_mean_stddev(&img, w, ix0, ix1, iy0, iy1);
+        let legacy_thresh = (mean - 0.5 * stddev.max(12.0)).min(220.0);
+        let shared_thresh = adaptive_dark_threshold(&img, w, ix0, ix1, iy0, iy1);
+        assert_eq!(shared_thresh.to_bits(), legacy_thresh.to_bits());
     }
 }

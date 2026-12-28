@@ -1,7 +1,7 @@
 //! Parallel page rendering, spread detection pipeline, and writing-direction analysis.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
@@ -9,6 +9,7 @@ use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 use lopdf::Document;
 use rayon::prelude::*;
 
+use crate::cancel::check_cancel;
 use crate::{PdfukeiError, Result};
 
 use super::decision::{
@@ -167,9 +168,7 @@ pub fn analyze_document_with_cancel(
     config: &DetectorConfig,
     cancel: Option<&AtomicBool>,
 ) -> Result<DocumentAnalysis> {
-    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-        return Err(PdfukeiError::CleanCancelled);
-    }
+    check_cancel(cancel)?;
     let has_manual_split_override = config.adaptive_gutter
         && config.page_overrides.values().any(|o| {
             matches!(
@@ -217,9 +216,7 @@ pub fn analyze_document_with_cancel(
         .par_iter()
         .enumerate()
         .map_init(RenderCache::new, |cache, (idx, m)| {
-            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-                return Err(PdfukeiError::CleanCancelled);
-            }
+            check_cancel(cancel)?;
             Ok(analyze_single_page(
                 idx,
                 metrics,
