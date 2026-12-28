@@ -40,11 +40,13 @@ import {
 } from "./preview_controller.js";
 import { createSpeculativeScheduler } from "./speculative_scheduler.js";
 import {
-  LOG_DOM_MAX_LINES,
-  collectLogOverflow,
   createBatchController,
   createProgressController,
 } from "./batch_controller.js";
+import {
+  LOG_DOM_MAX_LINES,
+  collectLogOverflow,
+} from "./log_overflow.js";
 import { recordRecentError } from "./recent_errors.js";
 import { createOcrAiController } from "./ocr_ai_controller.js";
 import { createInspectionController } from "./inspection_controller.js";
