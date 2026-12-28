@@ -2486,13 +2486,42 @@ fn e2e_cli_figure_protection_preserves_photo_reports_ratio_and_toggles_off() {
 }
 
 // ---------------------------------------------------------------------------
-// Golden pinning for the CLI Text/JSON report contract (PBI 20).
+// Golden pinning for the CLI Text/JSON report contract (PBI 20, hygiene PBI 34).
 //
 // These tests pin the byte-exact report output (Text wording, JSON key
 // layout, stdout/stderr split, sequential vs batched emission timing) as of
 // the report aggregation refactor. The run's temp dir prefix is normalized to
 // `@@TMP@@` so the goldens carry no environment-specific absolute paths.
 // stdout and stderr are compared separately, including their exact emptiness.
+//
+// Two pin classes live in these goldens, and reading a failure starts with
+// telling them apart:
+//
+// - Structure pin: stream split, line order, JSON key names and their
+//   sorted layout, entry shapes, summary arithmetic. Assembled by
+//   `src/report.rs`; a change here means the report contract moved.
+// - Detector telemetry pin: the values inside those lines that the detector
+//   pipeline produces on the fixed fixture PDFs (direction_reason wording
+//   with 横/縦スコア, the per-page ratio/sigma log values, JSON
+//   `display_width` / `display_height` fixture pixels, and the
+//   fixture-derived text-layer counts). A detector or fixture change
+//   moves these bytes without touching the report contract.
+//
+// 9 of the 11 golden tests compare detector-derived values; only
+// `e2e_cli_golden_batch_success_bytes_are_pinned` and
+// `e2e_cli_golden_batch_mixed_text_bytes_are_pinned` are structure-only
+// (their text goldens carry no detector-derived values). When a detector or
+// fixture change drops those 9 at once, the diff tells them apart: the
+// changed bytes sit inside the telemetry regions while the line and key
+// structure stays intact. To confirm that independently, the auxiliary test
+// `e2e_cli_golden_structure_survives_telemetry_changes` compares the same
+// runs with telemetry values masked out (see `mask_telemetry`); it stays
+// green when only values moved, without altering any golden constant.
+//
+// The CLI prints the paths it was given verbatim (`src/output_policy.rs`
+// never canonicalizes display paths) - that is what lets `golden_normalize`
+// replace the verbatim temp-dir prefix. The one alias absorbed there is
+// macOS's `/var` vs `/private/var` spelling of the same directory.
 // ---------------------------------------------------------------------------
 
 /// Normalize process output for golden comparison: replace the run's temp dir
@@ -2500,12 +2529,28 @@ fn e2e_cli_figure_protection_preserves_photo_reports_ratio_and_toggles_off() {
 /// goldens stay OS-neutral: Windows prints native `\` separators, and JSON
 /// output additionally escapes each `\` as `\\` (which would also defeat a
 /// plain replace of the raw temp-dir string).
+///
+/// This leans on a CLI property, recorded here because the goldens depend on
+/// it: pdfukei prints the paths it was given verbatim (`src/output_policy.rs`
+/// never canonicalizes display paths), so the temp dir handed to the test
+/// appears byte-identically in the output. If the CLI ever started
+/// canonicalizing, every golden would need the canonical spelling instead.
+/// The one alias absorbed here is macOS's `/var` -> `/private/var` symlink:
+/// the same directory spelled two ways (some environments spell TMPDIR and
+/// process output differently), both mapping to one `@@TMP@@` placeholder.
 fn golden_normalize(bytes: &[u8], dir: &std::path::Path) -> String {
     let unified = String::from_utf8_lossy(bytes)
         .replace("\\\\", "/")
         .replace('\\', "/");
     let dir_prefix = dir.to_string_lossy().replace('\\', "/");
-    unified.replace(&dir_prefix, "@@TMP@@")
+    match dir_prefix.strip_prefix("/var") {
+        // Replace the longer /private/var alias first: replacing the short
+        // form first would graft "/private" in front of the placeholder.
+        Some(rest) => unified
+            .replace(&format!("/private/var{rest}"), "@@TMP@@")
+            .replace(&dir_prefix, "@@TMP@@"),
+        None => unified.replace(&dir_prefix, "@@TMP@@"),
+    }
 }
 
 fn run_cli_bytes(args: &[&str]) -> (Vec<u8>, Vec<u8>, bool) {
@@ -2536,7 +2581,75 @@ fn assert_golden_streams(
     );
 }
 
+/// Detector-derived value regions shared by the Text and JSON goldens, as
+/// the literal that starts each region. Everything from the end of the key
+/// to the next value delimiter is telemetry; the keys themselves (and every
+/// other byte of the output) are structure the goldens keep pinning.
+const TELEMETRY_KEYS: [&str; 10] = [
+    "ratio=",
+    "横スコア=",
+    "縦スコア=",
+    "min_col_stddev=",
+    "page_stddev=",
+    "最小列σ=",
+    "全体σ=",
+    "\"aspect_ratio\":",
+    "\"display_width\":",
+    "\"display_height\":",
+];
+
+/// Mask detector telemetry values so the auxiliary structure assert can
+/// compare a fresh run against a golden without pinning the numbers.
+/// Deliberately plain (prefix scan + skip to the next delimiter): it must
+/// stay trivially auditable against the golden constants it preprocesses.
+fn mask_telemetry(text: &str) -> String {
+    const VALUE_END: [char; 7] = [',', ')', '）', '"', '}', ']', '\n'];
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some(key) = TELEMETRY_KEYS.iter().find(|k| rest.starts_with(**k)) {
+            out.push_str(key);
+            rest = &rest[key.len()..];
+            let end = rest.find(VALUE_END).unwrap_or(rest.len());
+            rest = &rest[end..];
+            out.push_str("<v>");
+        } else {
+            let ch = rest.chars().next().expect("non-empty rest");
+            out.push(ch);
+            rest = &rest[ch.len_utf8()..];
+        }
+    }
+    out
+}
+
+/// Auxiliary structure assert shared by the telemetry-dependent goldens:
+/// the same byte comparison as [`assert_golden_streams`], but with detector
+/// telemetry values masked on both sides. It runs next to the byte pins and
+/// stays green when only detector/fixture values moved, so "report assembly
+/// moved" and "detection moved" can be told apart without touching a golden.
+fn assert_masked_streams(
+    label: &str,
+    golden_stdout: &str,
+    golden_stderr: &str,
+    dir: &std::path::Path,
+    stdout: &[u8],
+    stderr: &[u8],
+) {
+    assert_eq!(
+        mask_telemetry(&golden_normalize(stdout, dir)),
+        mask_telemetry(golden_stdout),
+        "{label}: masked stdout"
+    );
+    assert_eq!(
+        mask_telemetry(&golden_normalize(stderr, dir)),
+        mask_telemetry(golden_stderr),
+        "{label}: masked stderr"
+    );
+}
+
 /// Single real run, Text: Direction, per-page logs, Done line (stdout).
+/// Pin class: structure + detector telemetry (direction score wording,
+/// per-page ratio/sigma log values).
 const GOLDEN_SINGLE_RUN_TEXT: &str = r#"Direction: 横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）
 Page    1: KEEP  (ratio=0.67, below threshold)
 Page    2: SPLIT (ratio=1.67, gutter detected: min_col_stddev=0.00, page_stddev=94.81)
@@ -2545,10 +2658,13 @@ Done: 3 input page(s) -> 4 output page(s) (1 spread(s) split, order=LTR) -> @@TM
 "#;
 
 /// Single real run, JSON: one sorted-key summary entry printed immediately.
+/// Pin class: structure + detector telemetry (the direction_reason scores).
 const GOLDEN_SINGLE_RUN_JSON: &str = r#"{"direction_reason":"横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）","effective_rtl":false,"error":null,"file_name":"sample.pdf","input":"@@TMP@@/sample.pdf","input_pages":3,"ok":true,"output":"@@TMP@@/out.pdf","output_pages":4,"split_count":1}
 "#;
 
 /// Single dry run, Text: body lines plus the Would process trailer (stdout).
+/// Pin class: structure + detector telemetry (per-page ratio/sigma log
+/// values, fixture-derived text-layer count).
 const GOLDEN_SINGLE_DRY_RUN_TEXT: &str = r#"Direction: 横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）
 Page    1: KEEP  (ratio=0.67, below threshold)
 Page    2: SPLIT (ratio=1.67, gutter detected: min_col_stddev=0.00, page_stddev=94.81)
@@ -2558,32 +2674,40 @@ Would process: 3 input page(s) -> 4 output page(s) (1 spread(s) split, order=LTR
 "#;
 
 /// Single dry run, JSON: inspection with the text_layer summary attached.
+/// Pin class: structure + detector telemetry (sigma-bearing reason_texts,
+/// fixture pixels display_width/display_height, aspect_ratio).
 const GOLDEN_SINGLE_DRY_RUN_JSON: &str = r#"{"detected_direction":"horizontal_ltr","direction_reason":"横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）","dropped_count":0,"effective_rtl":false,"input_pages":3,"output_pages":4,"pages":[{"action":"keep","aspect_ratio":0.6666666666666666,"auto_action":"keep","auto_should_split":false,"bottom_half_blank":false,"display_height":600.0,"display_width":400.0,"left_half_blank":false,"manual_override":null,"page_number":1,"reason_code":"keep_ratio","reason_text":"単ページ維持（アスペクト比がしきい値未満）","right_half_blank":false,"rotation_degrees":0,"should_split":false,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false},{"action":"split","aspect_ratio":1.6666666666666667,"auto_action":"split","auto_should_split":true,"bottom_half_blank":false,"display_height":600.0,"display_width":1000.0,"left_half_blank":false,"manual_override":null,"page_number":2,"reason_code":"split_gutter","reason_text":"見開き分割（ノド検出: 最小列σ=0.0, 全体σ=94.8）","right_half_blank":false,"rotation_degrees":0,"should_split":true,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false},{"action":"keep","aspect_ratio":1.6666666666666667,"auto_action":"keep","auto_should_split":false,"bottom_half_blank":false,"display_height":600.0,"display_width":1000.0,"left_half_blank":false,"manual_override":null,"page_number":3,"reason_code":"keep_figure","reason_text":"横長図表として維持（中央に描画あり: 最小列σ=116.6, 全体σ=104.3）","right_half_blank":false,"rotation_degrees":0,"should_split":false,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false}],"split_count":1,"text_layer":{"pages":[],"pages_with_text":0,"total_output_pages":4}}
 "#;
 
 /// Batch real run, Text: per-file Done lines emitted sequentially, then the Batch summary line.
+/// Pin class: structure only (no detector-derived values).
 const GOLDEN_BATCH_SUCCESS_TEXT: &str = r#"Done: @@TMP@@/sample.pdf (3p -> 4p, 1 split) -> @@TMP@@/odir/sample_single.pdf
 Done: @@TMP@@/first.pdf (3p -> 4p, 1 split) -> @@TMP@@/odir/first_single.pdf
 Batch: 2/2 succeeded, 0 failed
 "#;
 
 /// Batch real run, JSON: the whole document is printed once at the end.
+/// Pin class: structure + detector telemetry (the direction_reason scores).
 /// Panic-0 contract (docs/cli.html#json-output): with no contained panic the
 /// summary carries no `panicked` key, so this golden stays byte-identical.
 const GOLDEN_BATCH_SUCCESS_JSON: &str = r#"{"failed":0,"results":[{"direction_reason":"横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）","effective_rtl":false,"error":null,"file_name":"sample.pdf","input":"@@TMP@@/sample.pdf","input_pages":3,"ok":true,"output":"@@TMP@@/odir/sample_single.pdf","output_pages":4,"split_count":1},{"direction_reason":"横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）","effective_rtl":false,"error":null,"file_name":"first.pdf","input":"@@TMP@@/first.pdf","input_pages":3,"ok":true,"output":"@@TMP@@/odir/first_single.pdf","output_pages":4,"split_count":1}],"succeeded":2,"total_files":2}
 "#;
 
 /// Batch with a broken file, Text stdout: good file lines plus the summary.
+/// Pin class: structure only (no detector-derived values).
 const GOLDEN_BATCH_MIXED_TEXT_STDOUT: &str = r#"Done: @@TMP@@/first.pdf (3p -> 4p, 1 split) -> @@TMP@@/odir/first_single.pdf
 Batch: 1/2 succeeded, 1 failed
 "#;
 
 /// Batch with a broken file, Text stderr: the Failed line, then the process error.
+/// Pin class: structure only (the parse-failure chain, not detector output).
 const GOLDEN_BATCH_MIXED_TEXT_STDERR: &str = r#"Failed: @@TMP@@/broken.pdf: Failed to parse input PDF with lopdf: couldn't parse input: couldn't parse input: invalid file header
 Error: batch finished with 1 failure(s) out of 2
 "#;
 
 /// Batch with a broken file, JSON: success entry plus the failure entry contract.
+/// Pin class: structure + detector telemetry (the success entry's
+/// direction_reason scores; the failure entry is detector-free).
 /// Panic-0 contract (docs/cli.html#json-output): an ordinary parse failure is
 /// not a panic, so neither the summary's `panicked` key nor the failure
 /// entry's `panic_location` key may appear; the golden stays byte-identical.
@@ -2591,10 +2715,13 @@ const GOLDEN_BATCH_MIXED_JSON: &str = r#"{"failed":1,"results":[{"direction_reas
 "#;
 
 /// Batch with a broken file, JSON stderr: only the process error (JSON stays machine-readable).
+/// Pin class: structure only.
 const GOLDEN_BATCH_MIXED_JSON_STDERR: &str = r#"Error: batch finished with 1 failure(s) out of 2
 "#;
 
 /// Batch dry run, Text: per-file inspect-ok headers plus bodies, then the summary line.
+/// Pin class: structure + detector telemetry (per-page ratio/sigma log
+/// values, fixture-derived text-layer counts).
 const GOLDEN_BATCH_DRY_RUN_TEXT: &str = r#"== @@TMP@@/first.pdf: inspect ok ==
 Direction: 横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）
 Page    1: KEEP  (ratio=0.67, below threshold)
@@ -2611,12 +2738,15 @@ Batch: 2/2 succeeded, 0 failed
 "#;
 
 /// Batch dry run, JSON: per-file entries carrying the full inspection.
+/// Pin class: structure + detector telemetry (sigma-bearing reason_texts,
+/// fixture pixels display_width/display_height, aspect_ratio).
 /// Panic-0 contract (docs/cli.html#json-output): with no contained panic the
 /// summary carries no `panicked` key, so this golden stays byte-identical.
 const GOLDEN_BATCH_DRY_RUN_JSON: &str = r#"{"failed":0,"results":[{"error":null,"file_name":"first.pdf","input":"@@TMP@@/first.pdf","inspection":{"detected_direction":"horizontal_ltr","direction_reason":"横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）","dropped_count":0,"effective_rtl":false,"input_pages":3,"output_pages":4,"pages":[{"action":"keep","aspect_ratio":0.6666666666666666,"auto_action":"keep","auto_should_split":false,"bottom_half_blank":false,"display_height":600.0,"display_width":400.0,"left_half_blank":false,"manual_override":null,"page_number":1,"reason_code":"keep_ratio","reason_text":"単ページ維持（アスペクト比がしきい値未満）","right_half_blank":false,"rotation_degrees":0,"should_split":false,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false},{"action":"split","aspect_ratio":1.6666666666666667,"auto_action":"split","auto_should_split":true,"bottom_half_blank":false,"display_height":600.0,"display_width":1000.0,"left_half_blank":false,"manual_override":null,"page_number":2,"reason_code":"split_gutter","reason_text":"見開き分割（ノド検出: 最小列σ=0.0, 全体σ=94.8）","right_half_blank":false,"rotation_degrees":0,"should_split":true,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false},{"action":"keep","aspect_ratio":1.6666666666666667,"auto_action":"keep","auto_should_split":false,"bottom_half_blank":false,"display_height":600.0,"display_width":1000.0,"left_half_blank":false,"manual_override":null,"page_number":3,"reason_code":"keep_figure","reason_text":"横長図表として維持（中央に描画あり: 最小列σ=116.6, 全体σ=104.3）","right_half_blank":false,"rotation_degrees":0,"should_split":false,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false}],"split_count":1,"text_layer":{"pages":[],"pages_with_text":0,"total_output_pages":4}},"ok":true},{"error":null,"file_name":"second.pdf","input":"@@TMP@@/second.pdf","inspection":{"detected_direction":"horizontal_ltr","direction_reason":"横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）","dropped_count":0,"effective_rtl":false,"input_pages":3,"output_pages":4,"pages":[{"action":"keep","aspect_ratio":0.6666666666666666,"auto_action":"keep","auto_should_split":false,"bottom_half_blank":false,"display_height":600.0,"display_width":400.0,"left_half_blank":false,"manual_override":null,"page_number":1,"reason_code":"keep_ratio","reason_text":"単ページ維持（アスペクト比がしきい値未満）","right_half_blank":false,"rotation_degrees":0,"should_split":false,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false},{"action":"split","aspect_ratio":1.6666666666666667,"auto_action":"split","auto_should_split":true,"bottom_half_blank":false,"display_height":600.0,"display_width":1000.0,"left_half_blank":false,"manual_override":null,"page_number":2,"reason_code":"split_gutter","reason_text":"見開き分割（ノド検出: 最小列σ=0.0, 全体σ=94.8）","right_half_blank":false,"rotation_degrees":0,"should_split":true,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false},{"action":"keep","aspect_ratio":1.6666666666666667,"auto_action":"keep","auto_should_split":false,"bottom_half_blank":false,"display_height":600.0,"display_width":1000.0,"left_half_blank":false,"manual_override":null,"page_number":3,"reason_code":"keep_figure","reason_text":"横長図表として維持（中央に描画あり: 最小列σ=116.6, 全体σ=104.3）","right_half_blank":false,"rotation_degrees":0,"should_split":false,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false}],"split_count":1,"text_layer":{"pages":[],"pages_with_text":0,"total_output_pages":4}},"ok":true}],"succeeded":2,"total_files":2}
 "#;
 
 /// stderr note printed before a dry-run report when `--apply-rename` was requested.
+/// Pin class: structure only.
 const GOLDEN_APPLY_RENAME_DRY_RUN_NOTE: &str = r#"note: --apply-rename applies to real runs only (ignored with --dry-run)
 "#;
 
@@ -2997,5 +3127,217 @@ fn e2e_cli_golden_apply_rename_dry_run_note_bytes_are_pinned() {
         dir.path(),
         &stdout,
         &stderr,
+    );
+}
+
+#[test]
+fn e2e_cli_golden_structure_survives_telemetry_changes() {
+    // Auxiliary structure assert, running next to the byte pins without
+    // altering any golden constant: the same runs, compared with detector
+    // telemetry values masked out on both sides (see `mask_telemetry`). A
+    // detector precision or fixture-pixel change fails the byte pins while
+    // this test stays green, so a failure here means the report structure
+    // itself moved. Covers every telemetry-dependent golden constant; the
+    // structure-only goldens (batch success/mixed text, the apply-rename
+    // note) are fully pinned by their byte tests.
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("sample.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    let (stdout, stderr, ok) = run_cli_bytes(&[
+        input.to_str().unwrap(),
+        "-o",
+        dir.path().join("out.pdf").to_str().unwrap(),
+    ]);
+    assert!(ok, "stderr: {}", String::from_utf8_lossy(&stderr));
+    assert_masked_streams(
+        "single run text",
+        GOLDEN_SINGLE_RUN_TEXT,
+        "",
+        dir.path(),
+        &stdout,
+        &stderr,
+    );
+
+    // Fresh temp dir per scenario: the goldens pin the output file name, so
+    // runs sharing a directory would collide on `out.pdf`.
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("sample.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    let (stdout, stderr, ok) = run_cli_bytes(&[
+        "--format",
+        "json",
+        input.to_str().unwrap(),
+        "-o",
+        dir.path().join("out.pdf").to_str().unwrap(),
+    ]);
+    assert!(ok, "stderr: {}", String::from_utf8_lossy(&stderr));
+    assert_masked_streams(
+        "single run json",
+        GOLDEN_SINGLE_RUN_JSON,
+        "",
+        dir.path(),
+        &stdout,
+        &stderr,
+    );
+
+    let (stdout, stderr, ok) = run_cli_bytes(&["--dry-run", input.to_str().unwrap()]);
+    assert!(ok, "stderr: {}", String::from_utf8_lossy(&stderr));
+    assert_masked_streams(
+        "single dry-run text",
+        GOLDEN_SINGLE_DRY_RUN_TEXT,
+        "",
+        dir.path(),
+        &stdout,
+        &stderr,
+    );
+
+    let (stdout, stderr, ok) =
+        run_cli_bytes(&["--dry-run", "--format", "json", input.to_str().unwrap()]);
+    assert!(ok, "stderr: {}", String::from_utf8_lossy(&stderr));
+    assert_masked_streams(
+        "single dry-run json",
+        GOLDEN_SINGLE_DRY_RUN_JSON,
+        "",
+        dir.path(),
+        &stdout,
+        &stderr,
+    );
+
+    // Batch scenarios: per-file entries and the summary, success and mixed.
+    // Fresh temp dir per scenario (byte tests do the same): the goldens pin
+    // the default output names under odir, so runs sharing a directory
+    // would collide on `first_single.pdf`.
+    let dir = tempfile::tempdir().unwrap();
+    let good = dir.path().join("first.pdf");
+    let sample = dir.path().join("sample.pdf");
+    let raw = build_e2e_sample_pdf();
+    std::fs::write(&good, &raw).unwrap();
+    std::fs::write(&sample, &raw).unwrap();
+    let out_dir = dir.path().join("odir");
+    std::fs::create_dir(&out_dir).unwrap();
+
+    let (stdout, stderr, ok) = run_cli_bytes(&[
+        "--format",
+        "json",
+        sample.to_str().unwrap(),
+        good.to_str().unwrap(),
+        "--output-dir",
+        out_dir.to_str().unwrap(),
+    ]);
+    assert!(ok, "stderr: {}", String::from_utf8_lossy(&stderr));
+    assert_masked_streams(
+        "batch success json",
+        GOLDEN_BATCH_SUCCESS_JSON,
+        "",
+        dir.path(),
+        &stdout,
+        &stderr,
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let good = dir.path().join("first.pdf");
+    let broken = dir.path().join("broken.pdf");
+    std::fs::write(&good, build_e2e_sample_pdf()).unwrap();
+    std::fs::write(&broken, b"not a pdf").unwrap();
+    let out_dir = dir.path().join("odir");
+    std::fs::create_dir(&out_dir).unwrap();
+
+    let (stdout, stderr, ok) = run_cli_bytes(&[
+        "--format",
+        "json",
+        good.to_str().unwrap(),
+        broken.to_str().unwrap(),
+        "--output-dir",
+        out_dir.to_str().unwrap(),
+    ]);
+    assert!(!ok, "batch with a failure must exit non-zero");
+    assert_masked_streams(
+        "batch mixed json",
+        GOLDEN_BATCH_MIXED_JSON,
+        GOLDEN_BATCH_MIXED_JSON_STDERR,
+        dir.path(),
+        &stdout,
+        &stderr,
+    );
+
+    // Fresh temp dir for the dry-run scenarios: their goldens pin
+    // first.pdf / second.pdf as the two inputs.
+    let dir = tempfile::tempdir().unwrap();
+    let good = dir.path().join("first.pdf");
+    let sample = dir.path().join("second.pdf");
+    let raw = build_e2e_sample_pdf();
+    std::fs::write(&good, &raw).unwrap();
+    std::fs::write(&sample, &raw).unwrap();
+
+    let (stdout, stderr, ok) = run_cli_bytes(&[
+        "--dry-run",
+        good.to_str().unwrap(),
+        sample.to_str().unwrap(),
+    ]);
+    assert!(ok, "stderr: {}", String::from_utf8_lossy(&stderr));
+    assert_masked_streams(
+        "batch dry-run text",
+        GOLDEN_BATCH_DRY_RUN_TEXT,
+        "",
+        dir.path(),
+        &stdout,
+        &stderr,
+    );
+
+    let (stdout, stderr, ok) = run_cli_bytes(&[
+        "--dry-run",
+        "--format",
+        "json",
+        good.to_str().unwrap(),
+        sample.to_str().unwrap(),
+    ]);
+    assert!(ok, "stderr: {}", String::from_utf8_lossy(&stderr));
+    assert_masked_streams(
+        "batch dry-run json",
+        GOLDEN_BATCH_DRY_RUN_JSON,
+        "",
+        dir.path(),
+        &stdout,
+        &stderr,
+    );
+}
+
+#[test]
+fn golden_normalize_absorbs_macos_var_aliases_into_one_placeholder() {
+    // macOS exposes the same temp directory as /var/... and /private/var/...
+    // (the /private/var symlink). The CLI prints paths verbatim, so whichever
+    // alias the environment handed us must normalize to the same @@TMP@@
+    // placeholder or every golden would break on alias spelling alone.
+    let dir = std::path::Path::new("/var/folders/ab/cd");
+    assert_eq!(
+        golden_normalize(b"/var/folders/ab/cd/in.pdf", dir),
+        "@@TMP@@/in.pdf"
+    );
+    assert_eq!(
+        golden_normalize(b"/private/var/folders/ab/cd/in.pdf", dir),
+        "@@TMP@@/in.pdf"
+    );
+    // Both aliases inside one stream (e.g. an error quoting a canonicalized
+    // path next to a verbatim one) normalize independently.
+    assert_eq!(
+        golden_normalize(
+            b"compare /var/folders/ab/cd/in.pdf vs /private/var/folders/ab/cd/in.pdf",
+            dir
+        ),
+        "compare @@TMP@@/in.pdf vs @@TMP@@/in.pdf"
+    );
+    // Non-/var prefixes keep the plain replacement behavior, including
+    // Windows drive paths after separator unification.
+    let win = std::path::Path::new("C:/temp/run");
+    assert_eq!(
+        golden_normalize(b"C:\\temp\\run\\in.pdf", win),
+        "@@TMP@@/in.pdf"
+    );
+    let unix = std::path::Path::new("/tmp/run-xyz");
+    assert_eq!(
+        golden_normalize(b"/tmp/run-xyz/in.pdf", unix),
+        "@@TMP@@/in.pdf"
     );
 }
