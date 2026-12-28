@@ -1,6 +1,6 @@
 # PBI: CLI レポート出力（Text/JSON）の組立を 1 モジュールへ集約する
 
-> ステータス: **READY**
+> ステータス: **DONE**（2026-12-28 実装・検証完了）
 
 ## ユーザーストーリー
 
@@ -15,7 +15,7 @@
 
 ## 優先度
 
-- 順位: 6 / 7（ラウンド台帳: [2026-12-28-00-backlog-holistic-improvement.md](2026-12-28-00-backlog-holistic-improvement.md)）
+- 順位: 6 / 7（ラウンド台帳: [2026-12-28-00-backlog-holistic-improvement.md(../2026-12-28-00-backlog-holistic-improvement.md)）
 - RICE スコア: **1.07**（Reach=4 / Impact=1 / Confidence=0.8 / Effort=3.0 SP）
 - 依存関係: PBI 15・18 完了後（src/main.rs・src/cli.rs 重複回避のため Batch 3）
 
@@ -54,14 +54,14 @@ Feature: CLI レポート出力（Text/JSON）の組立集約
 
 ## 受け入れ基準
 
-- [ ] 実装前に現行 CLI の Text/JSON 出力（単一 run・--dry-run・バッチ、成功・失敗混在、`OutputFormat::Text` / `OutputFormat::Json` の組合せ）を golden/parity テストとして pin し、実装着手時点で全パスする（既存 tests/e2e に不足があれば tests/e2e へ追加する）
-- [ ] 報告項目の中間 struct（`BatchFileOutcome` / `BatchDryRunOutcome` 相当を 1 度変換したもの）が定義され、レポート組立の本体が 1 モジュール（例: `src/report.rs`）へ集約されている
-- [ ] `render_batch_report(event, format)` 相当の format 分岐 match が 1 箇所に集約され、`run_single` / `run_batch` / `inspect_dry_run` から Text 文言のインライン出力と `serde_json::json!` によるエントリ組立が除去されている
-- [ ] `inspect_dry_run` が `cli.format`（および quiet）を参照しない（検査関数から表示責務が外れている）
-- [ ] trait・registry・動的ディスパッチを導入しない（形式は 2 個であり `OutputFormat { Text, Json }` の enum match 1 箇所で完結する＝過剰抽象化禁止）
-- [ ] リファクタリング前後で CLI の Text/JSON 出力が byte-identical である（JSON キー名・テキスト文言・stdout/stderr の振り分け・逐次/一括の出力タイミングを含む）
-- [ ] `batch_error_json` / `split_summary_json` の doc comment にある docs/cli.html（`#json-output`）同期の責務が集約モジュールへ引き継がれている
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 実装前に現行 CLI の Text/JSON 出力（単一 run・--dry-run・バッチ、成功・失敗混在、`OutputFormat::Text` / `OutputFormat::Json` の組合せ）を golden/parity テストとして pin し、実装着手時点で全パスする（既存 tests/e2e に不足があれば tests/e2e へ追加する）
+- [x] 報告項目の中間 struct（`BatchFileOutcome` / `BatchDryRunOutcome` 相当を 1 度変換したもの）が定義され、レポート組立の本体が 1 モジュール（例: `src/report.rs`）へ集約されている
+- [x] `render_batch_report(event, format)` 相当の format 分岐 match が 1 箇所に集約され、`run_single` / `run_batch` / `inspect_dry_run` から Text 文言のインライン出力と `serde_json::json!` によるエントリ組立が除去されている
+- [x] `inspect_dry_run` が `cli.format`（および quiet）を参照しない（検査関数から表示責務が外れている）
+- [x] trait・registry・動的ディスパッチを導入しない（形式は 2 個であり `OutputFormat { Text, Json }` の enum match 1 箇所で完結する＝過剰抽象化禁止）
+- [x] リファクタリング前後で CLI の Text/JSON 出力が byte-identical である（JSON キー名・テキスト文言・stdout/stderr の振り分け・逐次/一括の出力タイミングを含む）
+- [x] `batch_error_json` / `split_summary_json` の doc comment にある docs/cli.html（`#json-output`）同期の責務が集約モジュールへ引き継がれている
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -140,8 +140,22 @@ Feature: CLI レポート出力（Text/JSON）の組立集約
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [ ] コードレビュー完了
 - [ ] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する
+
+## 実装結果メモ（2026-12-28）
+
+### 変更ファイル
+- 新規: `src/report.rs`（中間 struct `BatchFileOutcome` / `BatchDryRunOutcome` + `ReportEvent` / `render_report` の format match 1 箇所集約 + `apply_rename_dry_run_note` + Text/JSON 組立と `docs/cli.html` 同期 doc comment 引継ぎ + 単体テスト 9 件）
+- `src/lib.rs`（`pub mod report;` 登録のみ）
+- `src/main.rs`（`run_single` / `run_batch` / `inspect_dry_run` を render 委譲に痩せさせ、`inspect_dry_run` から format/quiet 参照除去。−547 行 / +121 行）
+- `tests/e2e/e2e_cli.rs`（golden 11 テストを追加のみ・既存テスト無改変。tempdir は `@@TMP@@` 正規化で環境差を排除）
+
+### 検証結果
+- golden はリファクタ前の現行コードで全パス確認（pin 先行）→ リファクタ後も byte-identical 全パス
+- `cargo check -p pdfukei -p pdfukei-gui`: OK／`cargo clippy -p pdfukei -p pdfukei-gui --all-targets`: 新規違反 0
+- `cargo test -p pdfukei --bin pdfukei`: 5 passed／`--test e2e`: 88 passed／`--lib`: 561 passed
+- `RUSTC_WRAPPER="" make ci`: 全緑（940 tests passed）

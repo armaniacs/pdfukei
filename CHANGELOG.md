@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - GUI ログパネルの DOM 子ノードに上限（直近 2,000 行）を設け、上限超過分は先頭から削除するようにした。あわせてバッチ完了時の大量ログ一括追加を DocumentFragment 化して再レイアウトを 1 回に集約し、ページ数の多いバッチでログ出力ループが UI を長時間ブロックしたり長時間起動で DOM が無制限に成長したりする問題を防止した（ログの文言・見た目・`recentErrors` の挙動は不変）
 
 ### Changed
+- 内部構造を整理した: 出力ポリシー群（`build_split_options`・出力パス解決・上書きガード等）を `src/output_policy.rs` へ分離して `pipeline`/`ai`/GUI からの `cli` 名前空間依存を解消、`metadata.rs`（694 行・3 変更理由）を `metadata/{mod,info,xmp,os_attrs}.rs` へ純移動、CLI レポート組立（Text/JSON）を中間 struct + `src/report.rs` の `render_report` 1 箇所へ集約、GUI バッチの進捗 stage 語彙を `BatchStage` enum 化してページ判定を `FileProcessResult.pageActions` 構造化フィールドへ移行した（CLI 引数・JSON 契約・出力 PDF/PNG バイト・エラー文言・IPC 上の stage 文字列値・GUI の挙動と見た目は不変）
+
 - `src/pdf_text/mod.rs`（1,732 行）を ToUnicode CMap 解析（`cmap.rs`）・抽出/除去（`extract.rs`）・透明テキスト埋め込み（`embed.rs`）・単体テスト（`tests.rs`）へ分割し、`mod.rs` を既存公開 API 再エクスポートの薄いファサードへ整理した（512MiB ストリーム展開上限・インライン `/Resources` 非再利用・CLI/JSON 契約・出力は不変）
 
 ## [0.10.2] - 2026-12-28

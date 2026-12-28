@@ -23,8 +23,8 @@
 | 3 | [2026-12-28-17-test-option-bounds-parity-guard.md](archive/2026-12-28-17-test-option-bounds-parity-guard.md) | オプション値域・既定値のクロス言語パリティ Guard（JSON フィクスチャ方式） | 2 | 5 | 1 | 1.0 | 2.0 | **2.50** | Batch 1（DONE） |
 | 4 | [2026-12-28-18-refactor-output-policy-module.md](archive/2026-12-28-18-refactor-output-policy-module.md) | 出力ポリシーの中立モジュール分離と依存方向の正常化 | 3 | 6 | 2 | 0.8 | 3.0 | **3.20** | Batch 2（DONE） |
 | 5 | [2026-12-28-19-refactor-metadata-submodules.md](archive/2026-12-28-19-refactor-metadata-submodules.md) | `metadata/` サブモジュール化（info / xmp / os_attrs・純移動） | 2 | 4 | 1 | 1.0 | 2.0 | **2.00** | Batch 2（DONE） |
-| 6 | [2026-12-28-20-refactor-cli-report-render-aggregation.md](2026-12-28-20-refactor-cli-report-render-aggregation.md) | CLI レポート組立（Text/JSON）の render 集約 | 3 | 4 | 1 | 0.8 | 3.0 | **1.07** | Batch 3（15・18 の後） |
-| 7 | [2026-12-28-21-refactor-gui-batch-stage-enum.md](2026-12-28-21-refactor-gui-batch-stage-enum.md) | GUI batch stage 語彙の enum 化 + `page_actions` 構造化 | 3 | 4 | 1 | 0.8 | 3.0 | **1.07** | Batch 3（15 の後） |
+| 6 | [2026-12-28-20-refactor-cli-report-render-aggregation.md](archive/2026-12-28-20-refactor-cli-report-render-aggregation.md) | CLI レポート組立（Text/JSON）の render 集約 | 3 | 4 | 1 | 0.8 | 3.0 | **1.07** | Batch 3（DONE） |
+| 7 | [2026-12-28-21-refactor-gui-batch-stage-enum.md](archive/2026-12-28-21-refactor-gui-batch-stage-enum.md) | GUI batch stage 語彙の enum 化 + `page_actions` 構造化 | 3 | 4 | 1 | 0.8 | 3.0 | **1.07** | Batch 3（DONE） |
 
 ## 実行順と並列バッチ計画（RICE 順からの逸脱理由）
 
@@ -67,3 +67,12 @@
 - **18（DONE・`92e019e`）**: `src/output_policy.rs` 新設＋互換 re-export、`From<CliAiProvider>` を cli 側へ移設。`pipeline`・`ai`・`gui` の cli 依存 0 件（grep 測定）、`cli.rs` 非テスト 905 → 743 行。
 - **19（DONE・`dcb3909`）**: `metadata.rs` を `metadata/{mod,info,xmp,os_attrs}.rs` へ純移動。共有 /Info ヘルパは可視性維持のため `mod.rs` に配置。
 - バッチ境界検証: `RUSTC_WRAPPER="" make ci` 全緑（921 tests passed）。
+
+### Batch 3（完了・2026-12-28）
+- **20（DONE・`b4cbcbf`）**: `src/report.rs` 新設（中間 struct + `render_report` の format match 1 箇所集約）。golden 11 テストを pin 先行 → byte-identical 確認。`main.rs` −547 / +121 行。
+- **21（DONE・`a51833d`）**: `BatchStage` enum 化（IPC 文字列値不変）＋ `FileProcessResult.page_actions` 構造化。JS↔Rust 語彙一致ガード（`gui/tests/batch_stage_boundary.test.mjs`）を負の検証込みで追加。
+
+### 最終ゲート（全バッチ完了後）
+- `RUSTC_WRAPPER="" make ci`: 全緑（**940 tests passed**・fmt / clippy `-D warnings` / node --test / bash -n / py_compile / unittest / JSON / Rust 全テスト含む）
+- `make e2e-app`: 全緑（GUI E2E・バンドル検証含む）
+- バッチ内境界で見つかった失敗: なし（`cargo fmt` のみ統合側で 1 回適用）

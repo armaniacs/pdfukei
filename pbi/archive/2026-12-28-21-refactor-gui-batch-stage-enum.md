@@ -1,6 +1,6 @@
 # PBI: GUI バッチ stage 語彙を enum 化し、ページ判定を構造化フィールド化する
 
-> ステータス: **READY**
+> ステータス: **DONE**（2026-12-28 実装・検証完了）
 
 ## ユーザーストーリー
 GUI ユーザーとして、バッチ処理の進捗表示とログ色分けが Rust 側の stage 語彙変更や CLI 表示文言の調整でサイレントに壊れないことを保証したい。なぜなら、表示の破壊は画面上で気づきにくく、分割結果の見落としや誤読につながるから。
@@ -12,7 +12,7 @@ GUI ユーザーとして、バッチ処理の進捗表示とログ色分けが 
 - IPC 上の stage 文字列値とユーザー可視の挙動を一切変えないため、ユーザー影響ゼロのまま内部品質のみ向上する
 
 ## 優先度
-- 順位: 7 / 7（ラウンド台帳: [2026-12-28-00-backlog-holistic-improvement.md](2026-12-28-00-backlog-holistic-improvement.md)）
+- 順位: 7 / 7（ラウンド台帳: [2026-12-28-00-backlog-holistic-improvement.md(../2026-12-28-00-backlog-holistic-improvement.md)）
 - RICE スコア: **1.07**（Reach=4 / Impact=1 / Confidence=0.8 / Effort=3.0 SP）
 - 依存関係: PBI 15 完了後（gui/src-tauri/src/batch.rs 隣接のため Batch 3）。PBI 20 とはファイル非重複で並列可
 
@@ -45,14 +45,14 @@ Scenario: ログ文言中の "SPLIT" 部分文字列で色分けが誤判定し�
 ```
 
 ## 受け入れ基準
-- [ ] batch stage が `as_str()` 付きの Rust enum になり、`gui/src-tauri/src/batch.rs` の全発行点 9 箇所（`record_failure` / `process_batch_impl` 成功枝 / `SingleFileContext::prepare` / `SingleFileContext::load_split` のモデル DL・ページ進捗コールバック / `SingleFileContext::extract_ocr` のモデル DL・ページ進捗コールバック / `SingleFileContext::suggest_metadata` / `SingleFileContext::commit`）が variant 経由で stage を指定する
-- [ ] `ProgressEvent.stage` の IPC 上の文字列値は現行と完全同一（"processing" / "ocr" / "model" / "ai" / "save" / "done" / "error"）であり、`gui/dist/batch_controller.js` の既存分岐は無変更でも動作する
-- [ ] Rust enum 語彙と JS 既知 stage 集合の一致を検証する guard テストを追加する（`gui/tests/option_boundary.test.mjs` の Rust ソースパース家法に倣い、`node --test gui/tests/*.test.mjs` 経由で `make ci` から実行される）
-- [ ] `FileProcessResult`（GUI 専用 IPC 型）に `page_actions` 構造化フィールドを追加する（camelCase・追加のみ。既存フィールド・IPC 名は変更しない）。JS はフィールド欠落時にフォールバックする
-- [ ] GUI ログ色分け（`gui/dist/batch_controller.js` の `createBatchController.runBatchSplit`）が `line.includes("SPLIT")` の部分文字列判定から page_actions 参照に置き換わり、`logs` は人間表示専用として維持される
-- [ ] `src/detector/decision.rs` の `format_log`、CLI 表示出力、`tests/guards/decision_display_parity.rs` を変更しない（CLI JSON 契約にも触れない）
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
-- [ ] `make e2e-app` が全緑（GUI 変更を含むため）
+- [x] batch stage が `as_str()` 付きの Rust enum になり、`gui/src-tauri/src/batch.rs` の全発行点 9 箇所（`record_failure` / `process_batch_impl` 成功枝 / `SingleFileContext::prepare` / `SingleFileContext::load_split` のモデル DL・ページ進捗コールバック / `SingleFileContext::extract_ocr` のモデル DL・ページ進捗コールバック / `SingleFileContext::suggest_metadata` / `SingleFileContext::commit`）が variant 経由で stage を指定する
+- [x] `ProgressEvent.stage` の IPC 上の文字列値は現行と完全同一（"processing" / "ocr" / "model" / "ai" / "save" / "done" / "error"）であり、`gui/dist/batch_controller.js` の既存分岐は無変更でも動作する
+- [x] Rust enum 語彙と JS 既知 stage 集合の一致を検証する guard テストを追加する（`gui/tests/option_boundary.test.mjs` の Rust ソースパース家法に倣い、`node --test gui/tests/*.test.mjs` 経由で `make ci` から実行される）
+- [x] `FileProcessResult`（GUI 専用 IPC 型）に `page_actions` 構造化フィールドを追加する（camelCase・追加のみ。既存フィールド・IPC 名は変更しない）。JS はフィールド欠落時にフォールバックする
+- [x] GUI ログ色分け（`gui/dist/batch_controller.js` の `createBatchController.runBatchSplit`）が `line.includes("SPLIT")` の部分文字列判定から page_actions 参照に置き換わり、`logs` は人間表示専用として維持される
+- [x] `src/detector/decision.rs` の `format_log`、CLI 表示出力、`tests/guards/decision_display_parity.rs` を変更しない（CLI JSON 契約にも触れない）
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] `make e2e-app` が全緑（GUI 変更を含むため）
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -151,9 +151,24 @@ Outside-In: ユーザー可視の契約（IPC 上の stage 文字列・ログ色
 - PBI 15（panic 閉じ込め）が同じ `gui/src-tauri/src/batch.rs` を変更するため、着手前に PBI 15 の完了を確認する（Batch 3 前提）。
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
-- [ ] `make e2e-app` が全緑（GUI 変更を含むため）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] `make e2e-app` が全緑（GUI 変更を含むため）
 - [ ] コードレビュー完了
 - [ ] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する
+
+## 実装結果メモ（2026-12-28）
+
+### 変更ファイル
+- `gui/src-tauri/src/batch.rs`（`BatchStage` enum + `as_str`、発行点 9 箇所を variant 経由化、`FileProcessResult` へ `page_actions`（pageNumber / action / logIndex）追加）
+- `gui/src-tauri/src/tests.rs`（stage enum 受け更新、`as_str` / serde pin テスト、pageActions 統合テスト拡張）
+- `gui/dist/batch_controller.js`（`BATCH_STAGE` 定数 + TERMINAL/TICKER セット化、pageActions 由来の色分け、`logs` は人間表示専用に降格・欠落時フォールバック）
+- `gui/tests/batch_controller.test.mjs`（構造化色分け・フォールバック・E2E 色分けテスト追加）
+- 新規: `gui/tests/batch_stage_boundary.test.mjs`（Rust `as_str` 語彙 ↔ JS `BATCH_STAGE` 一致・ワイヤ契約 pin・生リテラル分岐禁止・action_code 網羅）
+
+### 検証結果
+- `cargo check -p pdfukei-gui`: OK／`cargo clippy -p pdfukei-gui --all-targets`: 違反 0
+- `cargo test -p pdfukei-gui --bin pdfukei-gui`: 75 passed／`node --test gui/tests/*.test.mjs`: 301 passed（担当 2 ファイル 13 passed 含む）
+- ガードの負の検証: Rust variant 追加時にガードが失敗することを実証後、元へ復元
+- `RUSTC_WRAPPER="" make ci`: 全緑（940 tests passed）／`make e2e-app`: 全緑
