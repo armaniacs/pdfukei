@@ -923,6 +923,18 @@ fn e2e_cli_batch_dry_run_json_records_broken_file_and_continues() {
         "failure entry must carry the error: {}",
         results[1]["error"]
     );
+    // Panic-0 contract: a parse failure is not a contained panic, so the
+    // summary omits the `panicked` key and the entry carries no
+    // `panic_location` (docs/cli.html#json-output).
+    assert!(
+        v.get("panicked").is_none(),
+        "a batch without contained panics must omit the panicked key: {v}"
+    );
+    assert!(
+        results[1].get("panic_location").is_none(),
+        "a regular failure must not carry a panic_location: {}",
+        results[1]
+    );
     assert_eq!(
         String::from_utf8_lossy(&stderr),
         "Error: batch finished with 1 failure(s) out of 2\n",
@@ -2556,6 +2568,8 @@ Batch: 2/2 succeeded, 0 failed
 "#;
 
 /// Batch real run, JSON: the whole document is printed once at the end.
+/// Panic-0 contract (docs/cli.html#json-output): with no contained panic the
+/// summary carries no `panicked` key, so this golden stays byte-identical.
 const GOLDEN_BATCH_SUCCESS_JSON: &str = r#"{"failed":0,"results":[{"direction_reason":"横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）","effective_rtl":false,"error":null,"file_name":"sample.pdf","input":"@@TMP@@/sample.pdf","input_pages":3,"ok":true,"output":"@@TMP@@/odir/sample_single.pdf","output_pages":4,"split_count":1},{"direction_reason":"横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）","effective_rtl":false,"error":null,"file_name":"first.pdf","input":"@@TMP@@/first.pdf","input_pages":3,"ok":true,"output":"@@TMP@@/odir/first_single.pdf","output_pages":4,"split_count":1}],"succeeded":2,"total_files":2}
 "#;
 
@@ -2570,6 +2584,9 @@ Error: batch finished with 1 failure(s) out of 2
 "#;
 
 /// Batch with a broken file, JSON: success entry plus the failure entry contract.
+/// Panic-0 contract (docs/cli.html#json-output): an ordinary parse failure is
+/// not a panic, so neither the summary's `panicked` key nor the failure
+/// entry's `panic_location` key may appear; the golden stays byte-identical.
 const GOLDEN_BATCH_MIXED_JSON: &str = r#"{"failed":1,"results":[{"direction_reason":"横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）","effective_rtl":false,"error":null,"file_name":"first.pdf","input":"@@TMP@@/first.pdf","input_pages":3,"ok":true,"output":"@@TMP@@/odir/first_single.pdf","output_pages":4,"split_count":1},{"direction_reason":"","effective_rtl":false,"error":"Failed to parse input PDF with lopdf: couldn't parse input: couldn't parse input: invalid file header","file_name":"broken.pdf","input":"@@TMP@@/broken.pdf","input_pages":0,"ok":false,"output":null,"output_pages":0,"split_count":0}],"succeeded":1,"total_files":2}
 "#;
 
@@ -2594,6 +2611,8 @@ Batch: 2/2 succeeded, 0 failed
 "#;
 
 /// Batch dry run, JSON: per-file entries carrying the full inspection.
+/// Panic-0 contract (docs/cli.html#json-output): with no contained panic the
+/// summary carries no `panicked` key, so this golden stays byte-identical.
 const GOLDEN_BATCH_DRY_RUN_JSON: &str = r#"{"failed":0,"results":[{"error":null,"file_name":"first.pdf","input":"@@TMP@@/first.pdf","inspection":{"detected_direction":"horizontal_ltr","direction_reason":"横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）","dropped_count":0,"effective_rtl":false,"input_pages":3,"output_pages":4,"pages":[{"action":"keep","aspect_ratio":0.6666666666666666,"auto_action":"keep","auto_should_split":false,"bottom_half_blank":false,"display_height":600.0,"display_width":400.0,"left_half_blank":false,"manual_override":null,"page_number":1,"reason_code":"keep_ratio","reason_text":"単ページ維持（アスペクト比がしきい値未満）","right_half_blank":false,"rotation_degrees":0,"should_split":false,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false},{"action":"split","aspect_ratio":1.6666666666666667,"auto_action":"split","auto_should_split":true,"bottom_half_blank":false,"display_height":600.0,"display_width":1000.0,"left_half_blank":false,"manual_override":null,"page_number":2,"reason_code":"split_gutter","reason_text":"見開き分割（ノド検出: 最小列σ=0.0, 全体σ=94.8）","right_half_blank":false,"rotation_degrees":0,"should_split":true,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false},{"action":"keep","aspect_ratio":1.6666666666666667,"auto_action":"keep","auto_should_split":false,"bottom_half_blank":false,"display_height":600.0,"display_width":1000.0,"left_half_blank":false,"manual_override":null,"page_number":3,"reason_code":"keep_figure","reason_text":"横長図表として維持（中央に描画あり: 最小列σ=116.6, 全体σ=104.3）","right_half_blank":false,"rotation_degrees":0,"should_split":false,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false}],"split_count":1,"text_layer":{"pages":[],"pages_with_text":0,"total_output_pages":4}},"ok":true},{"error":null,"file_name":"second.pdf","input":"@@TMP@@/second.pdf","inspection":{"detected_direction":"horizontal_ltr","direction_reason":"横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）","dropped_count":0,"effective_rtl":false,"input_pages":3,"output_pages":4,"pages":[{"action":"keep","aspect_ratio":0.6666666666666666,"auto_action":"keep","auto_should_split":false,"bottom_half_blank":false,"display_height":600.0,"display_width":400.0,"left_half_blank":false,"manual_override":null,"page_number":1,"reason_code":"keep_ratio","reason_text":"単ページ維持（アスペクト比がしきい値未満）","right_half_blank":false,"rotation_degrees":0,"should_split":false,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false},{"action":"split","aspect_ratio":1.6666666666666667,"auto_action":"split","auto_should_split":true,"bottom_half_blank":false,"display_height":600.0,"display_width":1000.0,"left_half_blank":false,"manual_override":null,"page_number":2,"reason_code":"split_gutter","reason_text":"見開き分割（ノド検出: 最小列σ=0.0, 全体σ=94.8）","right_half_blank":false,"rotation_degrees":0,"should_split":true,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false},{"action":"keep","aspect_ratio":1.6666666666666667,"auto_action":"keep","auto_should_split":false,"bottom_half_blank":false,"display_height":600.0,"display_width":1000.0,"left_half_blank":false,"manual_override":null,"page_number":3,"reason_code":"keep_figure","reason_text":"横長図表として維持（中央に描画あり: 最小列σ=116.6, 全体σ=104.3）","right_half_blank":false,"rotation_degrees":0,"should_split":false,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false}],"split_count":1,"text_layer":{"pages":[],"pages_with_text":0,"total_output_pages":4}},"ok":true}],"succeeded":2,"total_files":2}
 "#;
 
@@ -2750,6 +2769,12 @@ fn e2e_cli_golden_batch_success_json_bytes_are_pinned() {
     assert_eq!(v["succeeded"], 2);
     assert_eq!(v["failed"], 0);
     assert_eq!(v["results"].as_array().unwrap().len(), 2);
+    // Panic-0 contract: with no contained panic the summary omits the
+    // `panicked` key entirely (docs/cli.html#json-output).
+    assert!(
+        v.get("panicked").is_none(),
+        "panic-0 batch summary must omit the panicked key: {v}"
+    );
 }
 
 #[test]
@@ -2822,6 +2847,17 @@ fn e2e_cli_golden_batch_mixed_json_bytes_are_pinned() {
     assert_eq!(failed_entry["effective_rtl"], false);
     assert_eq!(failed_entry["direction_reason"], "");
     assert!(!failed_entry["error"].as_str().unwrap().is_empty());
+    // Panic-0 contract: an ordinary parse failure is not a contained panic,
+    // so neither the summary's `panicked` key nor the failure entry's
+    // `panic_location` key may appear (docs/cli.html#json-output).
+    assert!(
+        v.get("panicked").is_none(),
+        "a batch without contained panics must omit the panicked key: {v}"
+    );
+    assert!(
+        failed_entry.get("panic_location").is_none(),
+        "a regular failure must not carry a panic_location: {failed_entry}"
+    );
 }
 
 #[test]
@@ -2863,6 +2899,13 @@ fn e2e_cli_golden_batch_dry_run_bytes_are_pinned() {
         dir.path(),
         &stdout,
         &stderr,
+    );
+    // Panic-0 contract: with no contained panic the summary omits the
+    // `panicked` key entirely (docs/cli.html#json-output).
+    let v: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    assert!(
+        v.get("panicked").is_none(),
+        "panic-0 batch dry-run summary must omit the panicked key: {v}"
     );
 }
 
