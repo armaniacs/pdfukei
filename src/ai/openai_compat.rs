@@ -202,10 +202,9 @@ impl OpenAiCompatConfig {
     }
 }
 
-/// Host portion of a `scheme://host[:port]/...` string without port or IPv6
-/// brackets, normalized to lowercase.
-fn authority_hostname(rest: &str) -> Option<String> {
-    let authority = rest.split('/').next().unwrap_or(rest);
+/// Host portion of an authority (`host[:port]` or `[ipv6][:port]`) without
+/// port or IPv6 brackets, normalized to lowercase.
+fn authority_hostname(authority: &str) -> Option<String> {
     if authority.is_empty() {
         return None;
     }
@@ -263,7 +262,7 @@ pub fn normalize_base_url(raw: &str) -> Result<(String, String, String)> {
             "endpoint URL must not include userinfo (credentials) in the authority".to_string(),
         ));
     }
-    let hostname = authority_hostname(rest)
+    let hostname = authority_hostname(authority)
         .ok_or_else(|| PdfukeiError::AiMetadata("endpoint URL has no host".to_string()))?;
     let host = authority.trim_end_matches(':').to_string();
     if host.is_empty() {
@@ -375,65 +374,76 @@ impl OpenAiCompatAdvisor {
         })
     }
 
-    fn call_once(
-        &self,
-        body: &serde_json::Value,
-    ) -> (Option<u16>, Result<(MetadataSuggestion, Option<String>)>) {
+    /// Parse a successful response body into a suggestion, masking any parse
+    /// error once at this boundary.
+    fn parse_success_text(&self, text: &str) -> Result<MetadataSuggestion> {
+        let (filename, category, summary) =
+            extract_suggestion(text).map_err(|e| self.masked_ai_error(format!("{e:#}")))?;
+        Ok(MetadataSuggestion {
+            suggested_filename: sanitize_filename(&filename),
+            category: normalize_category(&category),
+            summary: truncate_chars(&summary, MAX_SUMMARY_CHARS),
+            provider_used: PROVIDER_NAME.to_string(),
+            fallback_reason: None,
+        })
+    }
+
+    fn call_once(&self, body: &serde_json::Value) -> CallOutcome {
         let auth = format!("Bearer {}", self.config.api_key);
         let agent = self.http_agent();
         let response = agent
             .post(&self.config.endpoint_url)
             .header("Authorization", &auth)
             .send_json(body);
-        match response {
-            Ok(mut resp) => {
-                let status = resp.status().as_u16();
-                let text = match resp
-                    .body_mut()
-                    .with_config()
-                    .limit(1_000_000)
-                    .read_to_string()
-                {
-                    Ok(text) => text,
-                    Err(e) => {
-                        return (
-                            Some(status),
-                            Err(self.masked_ai_error(format!("cannot read model response: {e}"))),
-                        );
-                    }
+        let mut resp = match response {
+            Ok(resp) => resp,
+            Err(e) => {
+                return CallOutcome {
+                    status: None,
+                    outcome: Err(self.masked_ai_error(format!("model request failed: {e}"))),
                 };
-                if !(200..300).contains(&status) {
-                    return (
-                        Some(status),
-                        Err(self.masked_ai_error(format!(
-                            "model endpoint returned HTTP {status}: {text}"
-                        ))),
-                    );
-                }
-                match extract_suggestion(&text).map_err(|e| self.masked_ai_error(format!("{e:#}")))
-                {
-                    Ok((filename, category, summary)) => (
-                        Some(status),
-                        Ok((
-                            MetadataSuggestion {
-                                suggested_filename: sanitize_filename(&filename),
-                                category: normalize_category(&category),
-                                summary: truncate_chars(&summary, MAX_SUMMARY_CHARS),
-                                provider_used: PROVIDER_NAME.to_string(),
-                                fallback_reason: None,
-                            },
-                            Some(text),
-                        )),
-                    ),
-                    Err(e) => (Some(status), Err(e)),
-                }
             }
-            Err(e) => (
-                None,
-                Err(self.masked_ai_error(format!("model request failed: {e}"))),
-            ),
+        };
+        let status = resp.status().as_u16();
+        let text = match resp
+            .body_mut()
+            .with_config()
+            .limit(1_000_000)
+            .read_to_string()
+        {
+            Ok(text) => text,
+            Err(e) => {
+                return CallOutcome {
+                    status: Some(status),
+                    outcome: Err(self.masked_ai_error(format!("cannot read model response: {e}"))),
+                };
+            }
+        };
+        if !(200..300).contains(&status) {
+            return CallOutcome {
+                status: Some(status),
+                outcome: Err(
+                    self.masked_ai_error(format!("model endpoint returned HTTP {status}: {text}"))
+                ),
+            };
+        }
+        let outcome = match self.parse_success_text(&text) {
+            Ok(suggestion) => Ok((suggestion, Some(text))),
+            Err(e) => Err(e),
+        };
+        CallOutcome {
+            status: Some(status),
+            outcome,
         }
     }
+}
+
+/// Result of one HTTP attempt: the response status when a response arrived,
+/// and either the parsed suggestion with the raw response body or a masked
+/// error.
+struct CallOutcome {
+    status: Option<u16>,
+    outcome: Result<(MetadataSuggestion, Option<String>)>,
 }
 
 impl MetadataAdvisor for OpenAiCompatAdvisor {
@@ -455,11 +465,14 @@ impl MetadataAdvisor for OpenAiCompatAdvisor {
         });
         let started = std::time::Instant::now();
         let request_body = self.request_body(context);
-        let (status, outcome) = self.call_once(&request_body);
+        let call = self.call_once(&request_body);
+        let status = call.status;
         let elapsed_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
-        let (response_body, error) = match &outcome {
+        let (response_body, error) = match &call.outcome {
             Ok((_, text)) => (text.clone().map(|t| self.mask_config_secrets(&t)), None),
-            Err(e) => (None, Some(self.mask_config_secrets(&format!("{e:#}")))),
+            // `call_once` already masks every error it returns; masking again
+            // here would re-process `[REDACTED]` markers.
+            Err(e) => (None, Some(format!("{e:#}"))),
         };
         (self.reporter)(AiNetworkEvent::Finished {
             status_code: status,
@@ -493,7 +506,7 @@ impl MetadataAdvisor for OpenAiCompatAdvisor {
             // and may include a filesystem path. The primary outcome still wins.
             eprintln!("warning: failed to write communication log");
         }
-        outcome.map(|(suggestion, _)| suggestion)
+        call.outcome.map(|(suggestion, _)| suggestion)
     }
 }
 
@@ -1061,5 +1074,183 @@ mod tests {
             "log failure must not mask the primary error: {msg}"
         );
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn authority_hostname_parses_host_port_and_ipv6_authority() {
+        assert_eq!(
+            authority_hostname("example.com:443"),
+            Some("example.com".to_string())
+        );
+        assert_eq!(
+            authority_hostname("Example.COM"),
+            Some("example.com".to_string())
+        );
+        assert_eq!(
+            authority_hostname("[2001:DB8::1]:443"),
+            Some("2001:db8::1".to_string())
+        );
+        assert_eq!(authority_hostname("[::1]"), Some("::1".to_string()));
+        assert_eq!(authority_hostname(""), None);
+        assert_eq!(authority_hostname(":443"), None);
+        assert_eq!(authority_hostname("[::1]junk"), None);
+        assert_eq!(authority_hostname("[::1"), None);
+    }
+
+    #[test]
+    fn normalize_base_url_preserves_paths_ports_and_ipv6_authority() {
+        assert_eq!(
+            normalize_base_url("https://api.example.com:8443/v1/").unwrap(),
+            (
+                "https://api.example.com:8443/v1".to_string(),
+                "https://api.example.com:8443/v1/chat/completions".to_string(),
+                "api.example.com:8443".to_string(),
+            )
+        );
+        assert_eq!(
+            normalize_base_url("https://api.example.com/v1/chat/completions/").unwrap(),
+            (
+                "https://api.example.com/v1/chat/completions".to_string(),
+                "https://api.example.com/v1/chat/completions".to_string(),
+                "api.example.com".to_string(),
+            )
+        );
+        assert_eq!(
+            normalize_base_url("https://[2001:db8::1]:8443/v1/").unwrap(),
+            (
+                "https://[2001:db8::1]:8443/v1".to_string(),
+                "https://[2001:db8::1]:8443/v1/chat/completions".to_string(),
+                "[2001:db8::1]:8443".to_string(),
+            )
+        );
+        assert_eq!(
+            normalize_base_url("HTTPS://Example.COM/v1/").unwrap(),
+            (
+                "https://Example.COM/v1".to_string(),
+                "https://Example.COM/v1/chat/completions".to_string(),
+                "Example.COM".to_string(),
+            )
+        );
+    }
+
+    fn call_once_advisor(base_url: &str) -> OpenAiCompatAdvisor {
+        let mut config = test_config(CommLogTarget::SingleFile(PathBuf::from("/tmp/comm.jsonl")));
+        config.base_url = base_url.to_string();
+        config.endpoint_url = format!("{base_url}/v1/chat/completions");
+        config.host = base_url.trim_start_matches("http://").to_string();
+        OpenAiCompatAdvisor::new(config, None, Arc::new(|_: AiNetworkEvent| {}))
+    }
+
+    #[test]
+    fn call_once_returns_structured_success_and_errors() {
+        let (base_url, _, handle) = serve_canned(1, |_, _| {
+            (
+                200,
+                r#"{"choices": [{"message": {"content": "{\"suggested_filename\": \"2026-12-09_請求書\", \"category\": \"会計・経理\", \"summary\": \"要約文\"}"}}]}"#.to_string(),
+            )
+        });
+        let advisor = call_once_advisor(&base_url);
+        let body = advisor.request_body("請求書");
+        let call = advisor.call_once(&body);
+        assert_eq!(call.status, Some(200));
+        let (suggestion, raw_body) = call.outcome.unwrap();
+        assert_eq!(suggestion.suggested_filename, "2026-12-09_請求書");
+        assert_eq!(suggestion.category, "会計・経理");
+        assert_eq!(suggestion.summary, "要約文");
+        assert_eq!(suggestion.provider_used, "openai-compat");
+        assert!(raw_body.unwrap().contains("choices"));
+        handle.join().unwrap();
+
+        let (base_url, _, handle) =
+            serve_canned(1, |_, _| (500, r#"{"error": "boom"}"#.to_string()));
+        let advisor = call_once_advisor(&base_url);
+        let call = advisor.call_once(&advisor.request_body("請求書"));
+        assert_eq!(call.status, Some(500));
+        let err = call.outcome.unwrap_err();
+        assert!(format!("{err:#}").contains("HTTP 500"));
+        handle.join().unwrap();
+
+        let (base_url, _, handle) = serve_canned(1, |_, _| (200, "not-json".to_string()));
+        let advisor = call_once_advisor(&base_url);
+        let call = advisor.call_once(&advisor.request_body("請求書"));
+        assert_eq!(call.status, Some(200));
+        let err = call.outcome.unwrap_err();
+        assert!(
+            format!("{err:#}").contains("model response is not JSON"),
+            "{err:#}"
+        );
+        handle.join().unwrap();
+
+        let (base_url, _, handle) = serve_canned(1, |_, _| (200, r#"{"choices": []}"#.to_string()));
+        let advisor = call_once_advisor(&base_url);
+        let call = advisor.call_once(&advisor.request_body("請求書"));
+        assert_eq!(call.status, Some(200));
+        let err = call.outcome.unwrap_err();
+        assert!(
+            format!("{err:#}").contains("model response lacks choices[0].message.content"),
+            "{err:#}"
+        );
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn config_secret_masking_is_applied_exactly_once_in_errors_and_logs() {
+        // An API key literally equal to "REDACTED" exposes double masking as
+        // "[[REDACTED]]": each pass rewrites the marker emitted by the previous.
+        let (base_url, _, handle) = serve_canned(1, |_, _| (500, "REDACTED".to_string()));
+        let dir = tempfile::tempdir().unwrap();
+        let log_path = dir.path().join("comm.jsonl");
+        let mut config = test_config(CommLogTarget::SingleFile(log_path.clone()));
+        config.api_key = "REDACTED".to_string();
+        config.base_url = base_url.clone();
+        config.endpoint_url = format!("{base_url}/chat/completions");
+        config.host = base_url.trim_start_matches("http://").to_string();
+        let advisor = OpenAiCompatAdvisor::new(config, None, Arc::new(|_: AiNetworkEvent| {}));
+        let err = advisor.suggest("本文").unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("HTTP 500: [REDACTED]"), "{msg}");
+        assert!(!msg.contains("[[REDACTED]]"), "error masked twice: {msg}");
+        handle.join().unwrap();
+
+        let log = std::fs::read_to_string(&log_path).unwrap();
+        let line: serde_json::Value = serde_json::from_str(log.lines().next().unwrap()).unwrap();
+        let logged_error = line["error"].as_str().unwrap();
+        assert!(
+            logged_error.contains("HTTP 500: [REDACTED]"),
+            "{logged_error}"
+        );
+        assert!(
+            !logged_error.contains("[[REDACTED]]"),
+            "log error masked twice: {logged_error}"
+        );
+    }
+
+    #[test]
+    fn response_body_secret_masking_is_applied_exactly_once() {
+        let (base_url, _, handle) = serve_canned(1, |_, _| {
+            (
+                200,
+                r#"{"choices": [{"message": {"content": "{\"suggested_filename\": \"ok\", \"category\": \"その他\", \"summary\": \"s\"}"}}], "echo": "REDACTED"}"#.to_string(),
+            )
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let log_path = dir.path().join("comm.jsonl");
+        let mut config = test_config(CommLogTarget::SingleFile(log_path.clone()));
+        config.api_key = "REDACTED".to_string();
+        config.base_url = base_url.clone();
+        config.endpoint_url = format!("{base_url}/chat/completions");
+        config.host = base_url.trim_start_matches("http://").to_string();
+        let advisor = OpenAiCompatAdvisor::new(config, None, Arc::new(|_: AiNetworkEvent| {}));
+        advisor.suggest("本文").unwrap();
+        handle.join().unwrap();
+
+        let log = std::fs::read_to_string(&log_path).unwrap();
+        let line: serde_json::Value = serde_json::from_str(log.lines().next().unwrap()).unwrap();
+        let response_body = line["response_body"].as_str().unwrap();
+        assert!(
+            response_body.contains("\"echo\": \"[REDACTED]\""),
+            "{response_body}"
+        );
+        assert!(!response_body.contains("[[REDACTED]]"), "{response_body}");
     }
 }
