@@ -20,6 +20,18 @@ const tauriDir = join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri"
 const appJs = readFileSync(join(distDir, "app.js"), "utf8");
 const backendRs = readFileSync(join(tauriDir, "dto.rs"), "utf8");
 
+// Fixed expected-value snapshot shared with the Rust guard
+// (tests/guards/option_bounds_parity.rs). It is not a live SSOT: core
+// (`src/clean/mod.rs`) stays the authority, and an intentional core change
+// must update the snapshot in the same commit. `cliFlag` strings are out of
+// scope (revisit trigger: CLI flag mapping changes).
+const optionBoundsSnapshot = JSON.parse(
+  readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), "..", "..", "tests", "fixtures", "option_bounds.json"),
+    "utf8"
+  )
+);
+
 function snakeToCamel(name) {
   return name.replace(/_([a-z0-9])/g, (_, ch) => ch.toUpperCase());
 }
@@ -115,4 +127,30 @@ test("Rust GuiCleanPageOverride and file override fields match backend payload k
     backendRs,
     /#\[serde\(rename_all = "camelCase", deny_unknown_fields\)\]\s*(?:pub\(crate\)\s+)?struct GuiCleanFileOverrides/
   );
+});
+
+test("Numeric clean option defaults and bounds match the shared option bounds snapshot", () => {
+  const numericFields = CLEAN_OPTION_FIELDS.filter((field) => field.kind === "number");
+  assert.deepEqual(
+    numericFields.map((field) => field.key).sort(),
+    Object.keys(optionBoundsSnapshot.fields).sort()
+  );
+  for (const field of numericFields) {
+    const expected = optionBoundsSnapshot.fields[field.key];
+    assert.ok(expected, `missing snapshot entry for ${field.key}`);
+    assert.equal(field.default, expected.default, `default drift for ${field.key}`);
+    assert.equal(field.min, expected.min, `min drift for ${field.key}`);
+    assert.equal(field.max, expected.max, `max drift for ${field.key}`);
+  }
+});
+
+test("DEFAULT_CLEAN_OPTIONS and DEFAULT_OPTIONS.clean defaults match the snapshot", () => {
+  for (const [key, expected] of Object.entries(optionBoundsSnapshot.fields)) {
+    assert.equal(
+      DEFAULT_CLEAN_OPTIONS[key],
+      expected.default,
+      `DEFAULT_CLEAN_OPTIONS drift for ${key}`
+    );
+    assert.equal(DEFAULT_OPTIONS.clean[key], expected.default, `DEFAULT_OPTIONS.clean drift for ${key}`);
+  }
 });
