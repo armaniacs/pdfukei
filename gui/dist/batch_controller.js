@@ -129,15 +129,50 @@ export function createProgressController({
   };
 }
 
+/** Maximum log lines kept in the GUI log DOM (oldest lines are trimmed first). */
+export const LOG_DOM_MAX_LINES = 2000;
+
+/**
+ * Cap discipline for the GUI log DOM, shared by all app.js append paths.
+ * Pure: given the current children (oldest first; any array-like, e.g. a live
+ * HTMLCollection) and the maximum number of lines to keep, returns the leading
+ * children that must be removed. Never mutates the input. An invalid limit
+ * falls back to 0 so a broken constant can never unbind the DOM size.
+ */
+export function collectLogOverflow(children, maxLines) {
+  const total =
+    children && typeof children.length === "number" ? children.length : 0;
+  const limit = Number.isFinite(maxLines)
+    ? Math.max(0, Math.floor(maxLines))
+    : 0;
+  const overflow = total - limit;
+  if (overflow <= 0) return [];
+  return Array.prototype.slice.call(children, 0, overflow);
+}
+
 export function createBatchController({
   state,
   invoke,
   appendLog,
+  appendLogEntries = null,
   renderQueue,
   progress,
   sessionKey = () => "",
   beforeRun = () => {},
 }) {
+  // Result logs of one batch run: either one bulk append (fragment on the
+  // app.js side, single scrollTop update) or the legacy per-line fallback.
+  function appendBatchLogEntries(entries) {
+    if (entries.length === 0) return;
+    if (typeof appendLogEntries === "function") {
+      appendLogEntries(entries);
+      return;
+    }
+    for (const entry of entries) {
+      appendLog(entry.text, entry.kind);
+    }
+  }
+
   async function runBatchSplit() {
     if (state.busy || state.queue.length === 0 || !invoke) return;
     beforeRun();
@@ -152,6 +187,7 @@ export function createBatchController({
       const payload = buildBatchPayload(state, { sessionKey: sessionKey() });
       const res = await invoke("process_batch", payload);
 
+      const entries = [];
       for (const fileRes of res.results) {
         const q = state.queue.find((item) => item.path === fileRes.inputPath);
         if (q) {
@@ -161,17 +197,24 @@ export function createBatchController({
         }
 
         if (fileRes.ok) {
-          appendLog(
-            `[完了] ${fileRes.fileName}: ${fileRes.inputPages}p -> ${fileRes.outputPages}p (${fileRes.splitCount}見開き分割) -> ${fileRes.outputPath}`,
-            "heading"
-          );
+          entries.push({
+            text: `[完了] ${fileRes.fileName}: ${fileRes.inputPages}p -> ${fileRes.outputPages}p (${fileRes.splitCount}見開き分割) -> ${fileRes.outputPath}`,
+            kind: "heading",
+          });
           for (const line of fileRes.logs) {
-            appendLog(`  ${line}`, line.includes("SPLIT") ? "split" : "keep");
+            entries.push({
+              text: `  ${line}`,
+              kind: line.includes("SPLIT") ? "split" : "keep",
+            });
           }
         } else {
-          appendLog(`[失敗] ${fileRes.fileName}: ${fileRes.error}`, "error");
+          entries.push({
+            text: `[失敗] ${fileRes.fileName}: ${fileRes.error}`,
+            kind: "error",
+          });
         }
       }
+      appendBatchLogEntries(entries);
 
       progress.finish(res);
     } catch (err) {

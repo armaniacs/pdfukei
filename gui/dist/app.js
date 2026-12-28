@@ -40,6 +40,8 @@ import {
 } from "./preview_controller.js";
 import { createSpeculativeScheduler } from "./speculative_scheduler.js";
 import {
+  LOG_DOM_MAX_LINES,
+  collectLogOverflow,
   createBatchController,
   createProgressController,
 } from "./batch_controller.js";
@@ -381,6 +383,7 @@ const batchController = createBatchController({
   state,
   invoke,
   appendLog,
+  appendLogEntries,
   renderQueue: () => queueView.renderQueue(),
   progress: progressController,
   sessionKey: () => getSessionApiKey(),
@@ -622,6 +625,30 @@ function appendLog(text, kind = "keep") {
   div.className = `log-line log-${kind}`;
   div.textContent = text;
   el.logContainer.appendChild(div);
+  trimLogOverflow();
+  el.logContainer.scrollTop = el.logContainer.scrollHeight;
+}
+
+// Keep the log DOM bounded: drop the oldest lines beyond LOG_DOM_MAX_LINES.
+function trimLogOverflow() {
+  for (const node of collectLogOverflow(el.logContainer.children, LOG_DOM_MAX_LINES)) {
+    node.remove();
+  }
+}
+
+// Bulk path for batch result logs: one fragment append, one trim, and one
+// scrollTop update no matter how many lines the batch produced.
+function appendLogEntries(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) return;
+  const fragment = document.createDocumentFragment();
+  for (const entry of entries) {
+    const div = document.createElement("div");
+    div.className = `log-line log-${entry.kind ?? "keep"}`;
+    div.textContent = entry.text;
+    fragment.appendChild(div);
+  }
+  el.logContainer.appendChild(fragment);
+  trimLogOverflow();
   el.logContainer.scrollTop = el.logContainer.scrollHeight;
 }
 
