@@ -18,8 +18,9 @@ use std::path::Path;
 
 use crate::ai::MetadataSuggestion;
 use crate::clean::CleanReport;
-use crate::cli::{AiRequest, OutputFormat, file_name_of};
+use crate::cli::{AiRequest, OutputFormat};
 use crate::ocr::{OcrDocumentResult, SidecarPaths};
+use crate::output_policy::file_name_of;
 use crate::pdf_text::TextLayerPage;
 use crate::preview::{PdfInspection, inspection_to_json, text_layer_summary_to_json};
 use crate::splitter::SplitReport;

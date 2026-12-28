@@ -8,16 +8,16 @@ use pdfukei::ai::openai_compat::{AiNetworkEvent, NetworkReporter};
 use pdfukei::ai::{AiProvider, MetadataSuggestion, OpenAiCompatRequest, SuggestionRequest};
 use pdfukei::clean::CleanReport;
 use pdfukei::clean::super_res::{DocRestorationBackend, SuperResBackend, resolve_cached_backend};
-use pdfukei::cli::{
-    AiRequest, Cli, ensure_writable_output, file_name_of, resolve_batch_output_path,
-};
+use pdfukei::cli::{AiRequest, Cli};
 use pdfukei::ocr::measurement::OcrMeasurement;
 use pdfukei::ocr::model_store::OcrModelSource;
 use pdfukei::ocr::{
     ModelDownloadProgress, OcrBackend, OcrDocumentResult, OcrOptions, OcrRawLine,
     build_backend_with_progress,
 };
-use pdfukei::output_policy::RenamedReservation;
+use pdfukei::output_policy::{
+    RenamedReservation, ensure_writable_output, file_name_of, resolve_batch_output_path,
+};
 use pdfukei::pdf_text::{TextEmbedMode, TextLayerPage, extract_document_text, page_text_presence};
 use pdfukei::pipeline::{
     commit_document_with_sidecar, metadata_pages, resolve_output_path, resolve_rename_decision,

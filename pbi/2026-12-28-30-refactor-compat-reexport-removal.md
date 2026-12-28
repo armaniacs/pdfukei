@@ -46,14 +46,14 @@ Scenario: GUI パリティ pin は batch.rs の実際の呼び出し経路を検
 ```
 
 ## 受け入れ基準
-- [ ] `src/report.rs:20`・`src/main.rs:10-12` の import を正本経路へ張り替える: output_policy 由来の `file_name_of` / `ensure_writable_output` / `resolve_batch_output_path` は `crate::output_policy`（report.rs）および `pdfukei::output_policy`（main.rs）から import する。cli.rs が定義元の `Cli` / `AiRequest` / `OutputFormat` は cli 経路のまま残す
-- [ ] `tests/integration/batch_input_validation.rs:11` の `ensure_writable_output` も `pdfukei::output_policy` から import する（`Cli` は cli 経路のまま）。テスト内容・アサーションは変更しない
-- [ ] `src/cli.rs:17-23` の互換 re-export ブロックを全件撤去する（互換ブロックの全廃が最終形）。撤去前に cli 経路の利用者が 0 件であることを grep で再確認し、`src/cli.rs:508`（`find_duplicate_input`）と `src/cli.rs:615`（`build_split_options`）のベア名使用を private import へ置換する
-- [ ] `src/output_policy.rs:81` の doctest を `use pdfukei::output_policy::default_output_path;` へ修正し、cli 経路をピンする doctest を 0 件にする
-- [ ] `src/cli.rs:1114-1117` の重複 assert を削除する（正本 `src/output_policy.rs:215-226` が同一成立を担保し、`resolve_output_path_for_write()` 委譲テスト `src/cli.rs:1097-1113` は維持する）
-- [ ] `gui/src-tauri/src/tests.rs:96-115` を実効化する: 既存の `production_source()`（`tests.rs:21` 定義・`tests.rs:1155` と `:2537` が前例）で `gui/src-tauri/src/batch.rs` のソースを走査し、output_policy 関数の呼び出し経路を assert する。検証の緩和は禁止であり、恒真アサーション（`:110-113`）の単純削除のみでの代替は不可
-- [ ] `tests/guards/output_policy_unification.rs:1-13` のヘッダ主張を実態に一致させ修正する（guard は CLI クレート側の pin であり GUI クレート実装は参照していない旨を明記）。assert 内容は 1 件も緩和・削除しない
-- [ ] output_policy 由来 7 関数（`build_split_options` / `default_output_path` / `ensure_writable_output` / `file_name_of` / `find_duplicate_input` / `resolve_batch_output_path` / `resolve_renamed_output`）の cli 経路 import・参照が grep で 0 件、`tests/e2e/e2e_cli.rs` が無編集で全件パス、`RUSTC_WRAPPER="" make ci` と `RUSTC_WRAPPER="" make e2e-app`（gui/src-tauri を触るため）が全緑である
+- [x] `src/report.rs:20`・`src/main.rs:10-12` の import を正本経路へ張り替える: output_policy 由来の `file_name_of` / `ensure_writable_output` / `resolve_batch_output_path` は `crate::output_policy`（report.rs）および `pdfukei::output_policy`（main.rs）から import する。cli.rs が定義元の `Cli` / `AiRequest` / `OutputFormat` は cli 経路のまま残す
+- [x] `tests/integration/batch_input_validation.rs:11` の `ensure_writable_output` も `pdfukei::output_policy` から import する（`Cli` は cli 経路のまま）。テスト内容・アサーションは変更しない
+- [x] `src/cli.rs:17-23` の互換 re-export ブロックを全件撤去する（互換ブロックの全廃が最終形）。撤去前に cli 経路の利用者が 0 件であることを grep で再確認し、`src/cli.rs:508`（`find_duplicate_input`）と `src/cli.rs:615`（`build_split_options`）のベア名使用を private import へ置換する
+- [x] `src/output_policy.rs:81` の doctest を `use pdfukei::output_policy::default_output_path;` へ修正し、cli 経路をピンする doctest を 0 件にする
+- [x] `src/cli.rs:1114-1117` の重複 assert を削除する（正本 `src/output_policy.rs:215-226` が同一成立を担保し、`resolve_output_path_for_write()` 委譲テスト `src/cli.rs:1097-1113` は維持する）
+- [x] `gui/src-tauri/src/tests.rs:96-115` を実効化する: 既存の `production_source()`（`tests.rs:21` 定義・`tests.rs:1155` と `:2537` が前例）で `gui/src-tauri/src/batch.rs` のソースを走査し、output_policy 関数の呼び出し経路を assert する。検証の緩和は禁止であり、恒真アサーション（`:110-113`）の単純削除のみでの代替は不可
+- [x] `tests/guards/output_policy_unification.rs:1-13` のヘッダ主張を実態に一致させ修正する（guard は CLI クレート側の pin であり GUI クレート実装は参照していない旨を明記）。assert 内容は 1 件も緩和・削除しない
+- [x] output_policy 由来 7 関数（`build_split_options` / `default_output_path` / `ensure_writable_output` / `file_name_of` / `find_duplicate_input` / `resolve_batch_output_path` / `resolve_renamed_output`）の cli 経路 import・参照が grep で 0 件、`tests/e2e/e2e_cli.rs` が無編集で全件パス、`RUSTC_WRAPPER="" make ci` と `RUSTC_WRAPPER="" make e2e-app`（gui/src-tauri を触るため）が全緑である
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -123,8 +123,8 @@ rg -n "default_output_path" src tests gui/src-tauri/src --glob '*.rs'
 - `gui/src-tauri/**` を触るため `make e2e-app` を省略しない（AGENTS.md の検証要件）
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] `RUSTC_WRAPPER="" make ci` と `RUSTC_WRAPPER="" make e2e-app` が全緑
-- [ ] ドキュメント更新済み（CHANGELOG.md に公開 API 面の変更として記録。README の CLI オプション表へ影響がないことを確認）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす
+- [x] `RUSTC_WRAPPER="" make ci` と `RUSTC_WRAPPER="" make e2e-app` が全緑
+- [x] ドキュメント更新済み（CHANGELOG.md に公開 API 面の変更として記録。README の CLI オプション表へ影響がないことを確認）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、台帳（2026-12-28-00-backlog-adversarial-review.md）のステータスを更新する

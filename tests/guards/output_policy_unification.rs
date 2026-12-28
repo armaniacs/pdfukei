@@ -1,6 +1,8 @@
 //! Output-policy unification parity tests (PBI 2026-12-09-01).
 //!
-//! Pins that the CLI and GUI batch paths share one core policy:
+//! CLI-crate-side pins for the shared core policy. This guard lives in the
+//! `pdfukei` CLI crate and does not reference the GUI crate implementation
+//! (the GUI batch route is pinned in `gui/src-tauri/src/tests.rs`); it pins:
 //! - [`pdfukei::output_policy::resolve_batch_output_path`] naming (default + `--output-dir`),
 //! - [`pdfukei::output_policy::file_name_of`] display names,
 //! - [`pdfukei::output_policy::ensure_writable_output`] overwrite guard,
