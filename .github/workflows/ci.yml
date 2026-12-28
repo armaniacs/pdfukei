@@ -12,6 +12,13 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
 
+# Export contract (docs/cli.html#json-output): `--format json` serializes
+# keys in serde_json's default BTreeMap order, and this workspace must keep
+# the serde_json `preserve_order` feature disabled, directly or transitively.
+# Enabling it would switch every JSON document to insertion order and break
+# the golden byte pins in tests/e2e/e2e_cli.rs wholesale. See also the
+# module doc of src/report.rs.
+
 jobs:
   check-core-linux:
     name: Core CLI (Linux)

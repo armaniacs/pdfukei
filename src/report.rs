@@ -23,10 +23,17 @@
 //! than serde structs: optional keys (`ocr` / `metadata` / `text_layer` /
 //! `clean`, the batch summary's `panicked` panic count, and the per-file
 //! failure's `panic_location` position) are attached after the base object
-//! exists, mirroring the historical contract, and `serde_json`'s default map
-//! keeps the serialized key order stable. The documented key layout lives in
-//! `docs/cli.html` (`#json-output`); update it together with
-//! `batch_error_json` / `split_summary_json`.
+//! exists, mirroring the historical contract. Key order is a workspace
+//! premise, recorded here because the goldens depend on it: `serde_json`'s
+//! default map is a `BTreeMap` and the `preserve_order` feature is NOT
+//! enabled anywhere in this workspace, so every document serializes in
+//! sorted key order (which is why `panicked` lands between `failed` and
+//! `results`). Enabling `serde_json/preserve_order`, directly or through a
+//! future dependency, would switch every JSON document to insertion order
+//! and break the golden tests wholesale. The documented key layout lives in
+//! `docs/cli.html` (`#json-output`); the docs_site guard restores the
+//! golden JSON and fails CI when the docs' key lists drift, so updating
+//! `batch_error_json` / `split_summary_json` without the docs is caught.
 
 use std::path::Path;
 
