@@ -55,7 +55,12 @@ pub(crate) fn super_res_model_progress_event(
         .clamp(0.0, 100.0) as u8;
     SuperResModelProgressEvent {
         percent,
-        message: super::batch::format_super_res_download_message(0, 1, p),
+        message: super::ocr::format_download_message(
+            super::ocr::SUPER_RES_MODEL_DOWNLOAD_LABEL,
+            0,
+            1,
+            p,
+        ),
     }
 }
 

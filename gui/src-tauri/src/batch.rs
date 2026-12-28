@@ -10,23 +10,29 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use lopdf::Document;
 use pdfukei::PdfukeiError;
 use pdfukei::ai::MetadataSuggestion;
 use pdfukei::cli::{
     ensure_writable_output, file_name_of, find_duplicate_input, resolve_batch_output_path,
 };
-use pdfukei::ocr::ModelDownloadProgress;
 use pdfukei::ocr::measurement::OcrMeasurement;
+use pdfukei::ocr::{ModelDownloadProgress, OcrDocumentResult, OcrOptions, SidecarPaths};
 use pdfukei::pipeline::{
     RenameAction, commit_document_with_sidecar, metadata_pages, resolve_output_path,
     resolve_rename_decision, suggest_metadata_for_pages,
 };
 use pdfukei::speculative::{SpeculativeKey, SpeculativeManager, SpeculativeResult};
-use pdfukei::splitter::{SplitOptions, split_pdf_bytes, split_pdf_bytes_with_cancel_and_super_res};
+use pdfukei::splitter::{
+    SplitOptions, SplitReport, split_pdf_bytes, split_pdf_bytes_with_cancel_and_super_res,
+};
 use serde::Serialize;
 
 use super::ai;
-use super::ocr::{MODEL_PROGRESS_UNITS, format_model_download_message, model_download_units};
+use super::ocr::{
+    MODEL_PROGRESS_UNITS, OCR_MODEL_DOWNLOAD_LABEL, SUPER_RES_MODEL_DOWNLOAD_LABEL,
+    format_download_message, model_download_units,
+};
 use super::{
     GuiAiOptions, GuiCleanFileOverrides, GuiOcrOptions, GuiSplitOptions, format_gui_error,
     parse_gui_ai_provider, resolve_gui_split_options,
@@ -199,15 +205,6 @@ pub(crate) struct BatchResponse {
     pub(crate) results: Vec<FileProcessResult>,
 }
 
-pub(crate) fn format_super_res_download_message(
-    idx: usize,
-    total_files: usize,
-    p: &ModelDownloadProgress,
-) -> String {
-    format_model_download_message(idx, total_files, p)
-        .replace("OCRモデルを取得中", "超解像モデルを取得中")
-}
-
 /// Reject duplicate batch inputs with the same identity rule as the CLI
 /// (exact, relative/absolute, and symlink duplicates).
 pub(crate) fn validate_batch_inputs(files: &[String]) -> Result<(), String> {
@@ -287,6 +284,31 @@ pub(crate) struct FileMetadata {
     renamed: bool,
 }
 
+/// Record one failed file (validation or processing stage): bump the failure
+/// counter, emit the terminal error progress event, and push the matching
+/// failed result.
+pub(crate) fn record_failure(
+    progress: &ProgressEmitter<'_>,
+    results: &mut Vec<FileProcessResult>,
+    failed: &mut usize,
+    idx: usize,
+    total_files: usize,
+    file_str: String,
+    err_msg: String,
+) {
+    let file_name = file_name_of(Path::new(&file_str));
+    *failed += 1;
+    progress.emit_progress(
+        idx,
+        total_files,
+        &file_str,
+        &file_name,
+        "error",
+        format!("失敗: {file_name}: {err_msg}"),
+    );
+    results.push(FileProcessResult::failed(file_str, file_name, err_msg));
+}
+
 /// Validate options, process all files in order, and store the latest-batch
 /// OCR measurement. Tauri-runtime independent; callers inject progress and
 /// network sinks.
@@ -340,38 +362,37 @@ pub(crate) fn process_batch_impl(
         ) {
             Ok(o) => o,
             Err(err_msg) => {
-                failed += 1;
-                progress.emit_progress(
+                record_failure(
+                    progress,
+                    &mut results,
+                    &mut failed,
                     idx,
                     total_files,
-                    &file_str,
-                    &file_name,
-                    "error",
-                    format!("失敗: {file_name}: {err_msg}"),
+                    file_str,
+                    err_msg,
                 );
-                results.push(FileProcessResult::failed(file_str, file_name, err_msg));
                 continue;
             }
         };
 
-        match process_single_file(
+        match process_single_file(SingleFileContext {
             progress,
             network_sink,
             speculative,
-            &input_path,
-            &file_str,
-            &file_name,
+            input_path: &input_path,
+            file_str: &file_str,
+            file_name: &file_name,
             core_opts,
-            out_dir_path.as_deref(),
+            out_dir: out_dir_path.as_deref(),
             idx,
             total_files,
-            ocr.as_ref(),
-            ai.as_ref(),
+            ocr: ocr.as_ref(),
+            ai: ai.as_ref(),
             force,
-            force_ocr_overrides.as_ref(),
-            &mut used_names,
-            &mut measurement,
-        ) {
+            force_ocr_overrides: force_ocr_overrides.as_ref(),
+            used_names: &mut used_names,
+            ocr_measurement: &mut measurement,
+        }) {
             Ok(FileSuccess {
                 output_path,
                 report,
@@ -413,16 +434,15 @@ pub(crate) fn process_batch_impl(
                 });
             }
             Err(err_msg) => {
-                failed += 1;
-                progress.emit_progress(
+                record_failure(
+                    progress,
+                    &mut results,
+                    &mut failed,
                     idx,
                     total_files,
-                    &file_str,
-                    &file_name,
-                    "error",
-                    format!("失敗: {file_name}: {err_msg}"),
+                    file_str,
+                    err_msg,
                 );
-                results.push(FileProcessResult::failed(file_str, file_name, err_msg));
             }
         }
     }
@@ -435,82 +455,214 @@ pub(crate) fn process_batch_impl(
         results,
     })
 }
+/// Per-file inputs bundled so [`process_single_file`] and its stage helpers
+/// stay readable as the pipeline grows.
+pub(crate) struct SingleFileContext<'a> {
+    pub(crate) progress: &'a ProgressEmitter<'a>,
+    pub(crate) network_sink: Option<&'a ai::NetworkSink>,
+    pub(crate) speculative: &'a SpeculativeManager,
+    pub(crate) input_path: &'a Path,
+    pub(crate) file_str: &'a str,
+    pub(crate) file_name: &'a str,
+    pub(crate) core_opts: SplitOptions,
+    pub(crate) out_dir: Option<&'a Path>,
+    pub(crate) idx: usize,
+    pub(crate) total_files: usize,
+    pub(crate) ocr: Option<&'a GuiOcrOptions>,
+    pub(crate) ai: Option<&'a GuiAiOptions>,
+    pub(crate) force: bool,
+    pub(crate) force_ocr_overrides: Option<&'a BTreeMap<String, bool>>,
+    pub(crate) used_names: &'a mut HashSet<String>,
+    pub(crate) ocr_measurement: &'a mut Option<OcrMeasurement>,
+}
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn process_single_file(
-    progress: &ProgressEmitter<'_>,
-    network_sink: Option<&ai::NetworkSink>,
-    speculative: &SpeculativeManager,
-    input_path: &Path,
-    file_str: &str,
-    file_name: &str,
+/// Output of the validation/preparation stage.
+struct PreparedFile {
     core_opts: SplitOptions,
-    out_dir: Option<&Path>,
-    idx: usize,
-    total_files: usize,
-    ocr: Option<&GuiOcrOptions>,
-    ai: Option<&GuiAiOptions>,
-    force: bool,
-    force_ocr_overrides: Option<&BTreeMap<String, bool>>,
-    used_names: &mut HashSet<String>,
-    ocr_measurement: &mut Option<OcrMeasurement>,
-) -> Result<FileSuccess, String> {
-    let mut core_opts = core_opts;
-    let local_ocr_options = match ocr {
-        Some(ocr_opts_gui) => {
-            core_opts.no_split = ocr_opts_gui.no_split;
-            Some(ocr_opts_gui.to_core()?)
+    local_ocr_options: Option<OcrOptions>,
+    default_output: PathBuf,
+    sidecar_dir: Option<PathBuf>,
+}
+
+/// Output of the speculative-consume / split stage.
+struct LoadedSplit {
+    doc: Document,
+    report: SplitReport,
+    precomputed_ocr: Option<OcrDocumentResult>,
+    consumed_cache: Option<(SpeculativeKey, usize)>,
+}
+
+impl SingleFileContext<'_> {
+    /// Validation stage: OCR option conversion, sidecar/default output guards,
+    /// and the initial `processing` progress event.
+    fn prepare(&mut self) -> Result<PreparedFile, String> {
+        let mut core_opts = std::mem::take(&mut self.core_opts);
+        let local_ocr_options = match self.ocr {
+            Some(ocr_opts_gui) => {
+                core_opts.no_split = ocr_opts_gui.no_split;
+                Some(ocr_opts_gui.to_core()?)
+            }
+            None => None,
+        };
+        let default_output = resolve_batch_output_path(self.input_path, self.out_dir);
+        let sidecar_dir = gui_sidecar_output_dir(self.input_path, self.out_dir, self.ocr);
+        if let Some(ref dir) = sidecar_dir {
+            pdfukei::ocr::sidecar::validate_sidecar_output(self.input_path, dir, self.force)
+                .map_err(|e| format!("{:#}", format_gui_error(e)))?;
         }
-        None => None,
-    };
-    let default_output = resolve_batch_output_path(input_path, out_dir);
-    let sidecar_dir = gui_sidecar_output_dir(input_path, out_dir, ocr);
-    if let Some(ref dir) = sidecar_dir {
-        pdfukei::ocr::sidecar::validate_sidecar_output(input_path, dir, force)
-            .map_err(|e| format!("{:#}", format_gui_error(e)))?;
-    }
-    // Check the default output guard before consuming a speculative result
-    // when no AI rename can change the final destination.
-    pre_cache_ensure_writable(input_path, &default_output, force, ai.is_some())
+        // Check the default output guard before consuming a speculative result
+        // when no AI rename can change the final destination.
+        pre_cache_ensure_writable(
+            self.input_path,
+            &default_output,
+            self.force,
+            self.ai.is_some(),
+        )
         .map_err(|e| format!("{:#}", format_gui_error(e)))?;
 
-    progress.emit_progress(
-        idx,
-        total_files,
-        file_str,
-        file_name,
-        "processing",
-        format!("処理中 ({}/{}): {}", idx + 1, total_files, file_name),
-    );
+        self.progress.emit_progress(
+            self.idx,
+            self.total_files,
+            self.file_str,
+            self.file_name,
+            "processing",
+            format!(
+                "処理中 ({}/{}): {}",
+                self.idx + 1,
+                self.total_files,
+                self.file_name
+            ),
+        );
 
-    // Reuse a ready speculative result or join an in-progress job for the
-    // same fingerprint; otherwise run the normal in-memory split.
-    let mut precomputed_ocr = None;
-    let mut consumed_cache: Option<(SpeculativeKey, usize)> = None;
-    let (mut doc, report) = match SpeculativeKey::new(
-        input_path,
-        &core_opts,
-        local_ocr_options.as_ref(),
-    )
-    .ok()
-    .and_then(|key| speculative.take_or_join(&key).map(|res| (key, res)))
-    {
-        Some((key, Ok(result))) => {
-            let SpeculativeResult {
-                document,
-                report,
-                ocr,
-                approx_bytes,
-            } = result;
-            precomputed_ocr = ocr;
-            consumed_cache = Some((key, approx_bytes));
-            (document, report)
+        Ok(PreparedFile {
+            core_opts,
+            local_ocr_options,
+            default_output,
+            sidecar_dir,
+        })
+    }
+
+    /// Speculative-cache consumption or in-memory split, preserving the
+    /// existing progress callbacks for model downloads and super-resolution.
+    fn load_split(&self, prepared: &PreparedFile) -> Result<LoadedSplit, String> {
+        let core_opts = &prepared.core_opts;
+        let mut precomputed_ocr = None;
+        let mut consumed_cache = None;
+        let (doc, report) = match SpeculativeKey::new(
+            self.input_path,
+            core_opts,
+            prepared.local_ocr_options.as_ref(),
+        )
+        .ok()
+        .and_then(|key| self.speculative.take_or_join(&key).map(|res| (key, res)))
+        {
+            Some((key, Ok(result))) => {
+                let SpeculativeResult {
+                    document,
+                    report,
+                    ocr,
+                    approx_bytes,
+                } = result;
+                precomputed_ocr = ocr;
+                consumed_cache = Some((key, approx_bytes));
+                (document, report)
+            }
+            _ => {
+                let raw = std::fs::read(self.input_path)
+                    .map_err(|e| format!("入力ファイルを読み込めませんでした: {e}"))?;
+                if core_opts.clean.super_res {
+                    let on_sr_model = |p: &ModelDownloadProgress| {
+                        self.progress.emit_with_pages(
+                            self.idx,
+                            self.total_files,
+                            Some(model_download_units(p)),
+                            Some(MODEL_PROGRESS_UNITS),
+                            self.file_str,
+                            self.file_name,
+                            "model",
+                            format_download_message(
+                                SUPER_RES_MODEL_DOWNLOAD_LABEL,
+                                self.idx,
+                                self.total_files,
+                                p,
+                            ),
+                        );
+                    };
+                    let sr_backend = pdfukei::clean::super_res::resolve_cached_backend(
+                        core_opts.clean.super_res_model_dir.as_deref(),
+                        Some(&on_sr_model),
+                    )
+                    .map_err(|e| format!("{:#}", format_gui_error(e)))?;
+                    let on_sr_page = |done: usize, total: usize| {
+                        let message = if self.total_files > 1 {
+                            format!(
+                                "超解像処理中 ({}/{}件・{done}/{total}ページ): {}",
+                                self.idx + 1,
+                                self.total_files,
+                                self.file_name
+                            )
+                        } else {
+                            format!("超解像処理中 ({done}/{total}ページ): {}", self.file_name)
+                        };
+                        self.progress.emit_with_pages(
+                            self.idx,
+                            self.total_files,
+                            Some(done),
+                            Some(total),
+                            self.file_str,
+                            self.file_name,
+                            "processing",
+                            message,
+                        );
+                    };
+                    split_pdf_bytes_with_cancel_and_super_res(
+                        raw,
+                        core_opts,
+                        None,
+                        Some(sr_backend.as_ref()),
+                        Some(&on_sr_page),
+                    )
+                    .map_err(|e| format!("{:#}", format_gui_error(e)))?
+                } else {
+                    split_pdf_bytes(raw, core_opts)
+                        .map_err(|e| format!("{:#}", format_gui_error(e)))?
+                }
+            }
+        };
+        Ok(LoadedSplit {
+            doc,
+            report,
+            precomputed_ocr,
+            consumed_cache,
+        })
+    }
+
+    /// OCR extraction + transparent-text embedding stage.
+    fn extract_ocr(
+        &mut self,
+        prepared: &PreparedFile,
+        doc: &mut Document,
+        report: &SplitReport,
+        precomputed_ocr: &mut Option<OcrDocumentResult>,
+    ) -> Result<Option<OcrDocumentResult>, String> {
+        if self.ocr.is_none() {
+            return Ok(None);
         }
-        _ => {
-            let raw = std::fs::read(input_path)
-                .map_err(|e| format!("入力ファイルを読み込めませんでした: {e}"))?;
-            if core_opts.clean.super_res {
-                let on_sr_model = |p: &ModelDownloadProgress| {
+        let ocr_options = prepared
+            .local_ocr_options
+            .as_ref()
+            .cloned()
+            .ok_or_else(|| "OCR options were not initialized".to_string())?;
+        let extracted_result: Result<OcrDocumentResult, String> =
+            if let Some(precomputed) = precomputed_ocr.take() {
+                Ok(precomputed)
+            } else {
+                let idx = self.idx;
+                let total_files = self.total_files;
+                let file_str = self.file_str;
+                let file_name = self.file_name;
+                let progress = self.progress;
+                let on_model = |p: &ModelDownloadProgress| {
                     progress.emit_with_pages(
                         idx,
                         total_files,
@@ -519,22 +671,17 @@ pub(crate) fn process_single_file(
                         file_str,
                         file_name,
                         "model",
-                        format_super_res_download_message(idx, total_files, p),
+                        format_download_message(OCR_MODEL_DOWNLOAD_LABEL, idx, total_files, p),
                     );
                 };
-                let sr_backend = pdfukei::clean::super_res::resolve_cached_backend(
-                    core_opts.clean.super_res_model_dir.as_deref(),
-                    Some(&on_sr_model),
-                )
-                .map_err(|e| format!("{:#}", format_gui_error(e)))?;
-                let on_sr_page = |done: usize, total: usize| {
+                let on_page = |done: usize, total: usize| {
                     let message = if total_files > 1 {
                         format!(
-                            "超解像処理中 ({}/{total_files}件・{done}/{total}ページ): {file_name}",
+                            "OCR処理中 ({}/{total_files}件・{done}/{total}ページ): {file_name}",
                             idx + 1
                         )
                     } else {
-                        format!("超解像処理中 ({done}/{total}ページ): {file_name}")
+                        format!("OCR処理中 ({done}/{total}ページ): {file_name}")
                     };
                     progress.emit_with_pages(
                         idx,
@@ -543,103 +690,45 @@ pub(crate) fn process_single_file(
                         Some(total),
                         file_str,
                         file_name,
-                        "processing",
+                        "ocr",
                         message,
                     );
                 };
-                split_pdf_bytes_with_cancel_and_super_res(
-                    raw,
-                    &core_opts,
-                    None,
-                    Some(sr_backend.as_ref()),
-                    Some(&on_sr_page),
+                super::ocr::extract_with_progress(
+                    doc,
+                    &report.output_layout,
+                    &ocr_options,
+                    &on_model,
+                    &on_page,
+                    self.ocr_measurement,
                 )
-                .map_err(|e| format!("{:#}", format_gui_error(e)))?
-            } else {
-                split_pdf_bytes(raw, &core_opts)
-                    .map_err(|e| format!("{:#}", format_gui_error(e)))?
-            }
-        }
-    };
-
-    // OCR extraction + transparent-text embedding.
-    let mut ocr_result = None;
-    if ocr.is_some() {
-        let ocr_options = local_ocr_options
-            .as_ref()
-            .cloned()
-            .ok_or_else(|| "OCR options were not initialized".to_string())?;
-        let extracted_result: Result<_, String> = if let Some(precomputed) = precomputed_ocr.take()
-        {
-            Ok(precomputed)
-        } else {
-            let on_model = |p: &ModelDownloadProgress| {
-                progress.emit_with_pages(
-                    idx,
-                    total_files,
-                    Some(model_download_units(p)),
-                    Some(MODEL_PROGRESS_UNITS),
-                    file_str,
-                    file_name,
-                    "model",
-                    format_model_download_message(idx, total_files, p),
-                );
             };
-            let on_page = |done: usize, total: usize| {
-                let message = if total_files > 1 {
-                    format!(
-                        "OCR処理中 ({}/{total_files}件・{done}/{total}ページ): {file_name}",
-                        idx + 1
-                    )
-                } else {
-                    format!("OCR処理中 ({done}/{total}ページ): {file_name}")
-                };
-                progress.emit_with_pages(
-                    idx,
-                    total_files,
-                    Some(done),
-                    Some(total),
-                    file_str,
-                    file_name,
-                    "ocr",
-                    message,
-                );
-            };
-            super::ocr::extract_with_progress(
-                &mut doc,
-                &report.output_layout,
-                &ocr_options,
-                &on_model,
-                &on_page,
-                ocr_measurement,
-            )
-        };
-        let extracted = match extracted_result {
-            Ok(extracted) => extracted,
-            Err(msg) => {
-                if let Some((key, approx_bytes)) = consumed_cache.take() {
-                    speculative.restore_cached(
-                        key,
-                        SpeculativeResult::with_approx_bytes(
-                            doc,
-                            report,
-                            ocr_result.take().or(precomputed_ocr.take()),
-                            approx_bytes,
-                        ),
-                    );
-                }
-                return Err(msg);
-            }
-        };
-        ocr_result = Some(extracted);
+        extracted_result.map(Some)
     }
-    // Metadata suggestion (optional). Validation/rename/AI failures restore
-    // the consumed speculative result so a retry can reuse it.
-    let mut metadata: Option<FileMetadata> = None;
-    if let Some(ai_opts) = ai {
+
+    /// AI metadata suggestion / rename stage (optional).
+    fn suggest_metadata(
+        &mut self,
+        prepared: &PreparedFile,
+        doc: &Document,
+        ocr_result: Option<&OcrDocumentResult>,
+    ) -> Result<Option<FileMetadata>, String> {
+        let Some(ai_opts) = self.ai else {
+            return Ok(None);
+        };
+        let network_sink = self.network_sink;
+        let progress = self.progress;
+        let idx = self.idx;
+        let total_files = self.total_files;
+        let file_str = self.file_str;
+        let file_name = self.file_name;
+        let input_path = self.input_path;
+        let default_output = &prepared.default_output;
+        let force = self.force;
+        let used_names = &mut *self.used_names;
         let ai_result: Result<FileMetadata, String> = (|| {
             let request = ai::build_suggestion_request(&ai_opts.ai, network_sink, file_name)?;
-            let pages = metadata_pages(ocr_result.as_ref(), &doc);
+            let pages = metadata_pages(ocr_result, doc);
             progress.emit_progress(
                 idx,
                 total_files,
@@ -661,7 +750,7 @@ pub(crate) fn process_single_file(
                 ai_opts.apply_rename,
             );
             let (resolved_output, renamed) =
-                resolve_output_path(input_path, &default_output, action, used_names, force)
+                resolve_output_path(input_path, default_output, action, used_names, force)
                     .map_err(|e| format!("{:#}", format_gui_error(e)))?;
             let output_path = resolved_output.to_string_lossy().to_string();
             Ok(FileMetadata {
@@ -670,84 +759,160 @@ pub(crate) fn process_single_file(
                 renamed,
             })
         })();
-        match ai_result {
-            Ok(meta) => metadata = Some(meta),
-            Err(msg) => {
-                if let Some((key, approx_bytes)) = consumed_cache.take() {
-                    speculative.restore_cached(
-                        key,
-                        SpeculativeResult::with_approx_bytes(
-                            doc,
-                            report,
-                            ocr_result.take().or(precomputed_ocr.take()),
-                            approx_bytes,
-                        ),
-                    );
-                }
-                return Err(msg);
-            }
-        }
+        ai_result.map(Some)
     }
 
-    let final_output = match metadata.as_ref() {
-        Some(meta) if meta.renamed => PathBuf::from(&meta.output_path),
-        _ => default_output,
-    };
-    if let Err(err) = ensure_writable_output(input_path, &final_output, force) {
-        if let Some((key, approx_bytes)) = consumed_cache.take() {
-            speculative.restore_cached(
-                key,
-                SpeculativeResult::with_approx_bytes(
-                    doc,
-                    report,
-                    ocr_result.take().or(precomputed_ocr.take()),
-                    approx_bytes,
-                ),
-            );
-        }
-        return Err(format!("{:#}", format_gui_error(err)));
+    /// Save stage: emits the `save` progress event and atomically commits the
+    /// PDF and optional OCR sidecars.
+    fn commit(
+        &self,
+        prepared: &PreparedFile,
+        final_output: &Path,
+        doc: &mut Document,
+        report: &SplitReport,
+        ocr_result: Option<&OcrDocumentResult>,
+        metadata: Option<&FileMetadata>,
+    ) -> Result<Option<SidecarPaths>, String> {
+        self.progress.emit_progress(
+            self.idx,
+            self.total_files,
+            self.file_str,
+            self.file_name,
+            "save",
+            format!("出力PDFを保存しています: {}", self.file_name),
+        );
+        commit_document_with_sidecar(
+            self.input_path,
+            final_output,
+            doc,
+            report,
+            ocr_result,
+            metadata.map(|m| &m.suggestion),
+            resolve_text_mode(
+                self.ocr.map(|o| o.force_ocr),
+                self.force_ocr_overrides,
+                self.file_str,
+            ),
+            prepared.sidecar_dir.as_deref(),
+            self.force,
+        )
+        .map_err(|e| format!("{:#}", format_gui_error(e)))
     }
-    progress.emit_progress(
-        idx,
-        total_files,
-        file_str,
-        file_name,
-        "save",
-        format!("出力PDFを保存しています: {file_name}"),
-    );
-    let sidecar_paths = commit_document_with_sidecar(
-        input_path,
-        &final_output,
-        &mut doc,
-        &report,
-        ocr_result.as_ref(),
-        metadata.as_ref().map(|m| &m.suggestion),
-        resolve_text_mode(
-            ocr.as_ref().map(|o| o.force_ocr),
-            force_ocr_overrides,
-            file_str,
-        ),
-        sidecar_dir.as_deref(),
-        force,
-    )
-    .map_err(|e| format!("{:#}", format_gui_error(e)))?;
+}
 
+/// Restore a consumed speculative result on a post-split failure so a retry
+/// can reuse it. Preserves `ocr_result.take().or(precomputed_ocr.take())`
+/// precedence and the original `approx_bytes`.
+pub(crate) fn restore_consumed_cache(
+    speculative: &SpeculativeManager,
+    consumed_cache: &mut Option<(SpeculativeKey, usize)>,
+    doc: Document,
+    report: SplitReport,
+    ocr_result: &mut Option<OcrDocumentResult>,
+    precomputed_ocr: &mut Option<OcrDocumentResult>,
+) {
+    if let Some((key, approx_bytes)) = consumed_cache.take() {
+        speculative.restore_cached(
+            key,
+            SpeculativeResult::with_approx_bytes(
+                doc,
+                report,
+                ocr_result.take().or(precomputed_ocr.take()),
+                approx_bytes,
+            ),
+        );
+    }
+}
+
+fn build_logs(
+    report: &SplitReport,
+    ocr_result: Option<&OcrDocumentResult>,
+    sidecar_paths: Option<&SidecarPaths>,
+) -> Vec<String> {
     let mut logs = Vec::with_capacity(report.detections.len() + 3);
     logs.push(format!("Direction: {}", report.direction_reason));
     logs.extend(report.detections.iter().map(|d| d.format_log()));
-    if let Some(ref ocr) = ocr_result {
+    if let Some(ocr) = ocr_result {
         logs.push(format!(
             "OCR: {}行を抽出 (モデル={}, 信頼度しきい値={})",
             ocr.total_lines, ocr.model, ocr.min_score
         ));
     }
-    if let Some(ref sidecar) = sidecar_paths {
+    if let Some(sidecar) = sidecar_paths {
         logs.push(format!(
             "OCR sidecar: {} , {}",
             sidecar.markdown.display(),
             sidecar.html.display()
         ));
     }
+    logs
+}
+
+pub(crate) fn process_single_file(mut ctx: SingleFileContext<'_>) -> Result<FileSuccess, String> {
+    let prepared = ctx.prepare()?;
+    let LoadedSplit {
+        mut doc,
+        report,
+        mut precomputed_ocr,
+        mut consumed_cache,
+    } = ctx.load_split(&prepared)?;
+
+    let mut ocr_result: Option<OcrDocumentResult> = None;
+    match ctx.extract_ocr(&prepared, &mut doc, &report, &mut precomputed_ocr) {
+        Ok(extracted) => ocr_result = extracted,
+        Err(msg) => {
+            restore_consumed_cache(
+                ctx.speculative,
+                &mut consumed_cache,
+                doc,
+                report,
+                &mut ocr_result,
+                &mut precomputed_ocr,
+            );
+            return Err(msg);
+        }
+    }
+
+    let metadata = match ctx.suggest_metadata(&prepared, &doc, ocr_result.as_ref()) {
+        Ok(meta) => meta,
+        Err(msg) => {
+            restore_consumed_cache(
+                ctx.speculative,
+                &mut consumed_cache,
+                doc,
+                report,
+                &mut ocr_result,
+                &mut precomputed_ocr,
+            );
+            return Err(msg);
+        }
+    };
+
+    let final_output = match metadata.as_ref() {
+        Some(meta) if meta.renamed => PathBuf::from(&meta.output_path),
+        _ => prepared.default_output.clone(),
+    };
+    if let Err(err) = ensure_writable_output(ctx.input_path, &final_output, ctx.force) {
+        restore_consumed_cache(
+            ctx.speculative,
+            &mut consumed_cache,
+            doc,
+            report,
+            &mut ocr_result,
+            &mut precomputed_ocr,
+        );
+        return Err(format!("{:#}", format_gui_error(err)));
+    }
+
+    let sidecar_paths = ctx.commit(
+        &prepared,
+        &final_output,
+        &mut doc,
+        &report,
+        ocr_result.as_ref(),
+        metadata.as_ref(),
+    )?;
+    let logs = build_logs(&report, ocr_result.as_ref(), sidecar_paths.as_ref());
 
     Ok(FileSuccess {
         output_path: final_output.to_string_lossy().to_string(),

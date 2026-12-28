@@ -82,6 +82,22 @@ struct OpenIssueResult {
     reason: Option<String>,
 }
 
+/// Run a blocking task on the Tauri async runtime, mapping join failures to
+/// the shared command error string.
+#[allow(clippy::redundant_closure)]
+async fn run_blocking<T, F>(task: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(move || {
+        // Keep the explicit block closure shared by every blocking command.
+        task()
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))
+}
+
 #[tauri::command]
 fn list_ocr_engines() -> Vec<OcrEngineInfo> {
     pdfukei::ocr::engine::registry()
@@ -150,9 +166,7 @@ async fn inspect_pdf_file(
 ) -> Result<InspectResponseDto, String> {
     let core_opts =
         resolve_gui_split_options(&options, page_overrides, clean_overrides.as_ref(), None)?;
-    tauri::async_runtime::spawn_blocking(move || inspect_pdf_impl(path, &core_opts))
-        .await
-        .map_err(|e| format!("Task join error: {e}"))?
+    run_blocking(move || inspect_pdf_impl(path, &core_opts)).await?
 }
 
 #[tauri::command]
@@ -162,11 +176,8 @@ async fn render_page_preview(
     max_width: Option<f32>,
 ) -> Result<preview::PreviewResponse, String> {
     let target_w = preview_target_width(max_width);
-    tauri::async_runtime::spawn_blocking(move || {
-        preview::render_page_preview_impl(Path::new(&path), page_number, target_w)
-    })
-    .await
-    .map_err(|e| format!("Task join error: {e}"))?
+    run_blocking(move || preview::render_page_preview_impl(Path::new(&path), page_number, target_w))
+        .await?
 }
 
 #[derive(Clone)]
@@ -331,6 +342,49 @@ fn super_res_progress_handler(
     }
 }
 
+/// Shared blocking scaffold for cleaned preview commands: resolves the width,
+/// forwards the model progress handler as an `Option` slice, and converts join
+/// errors through `run_blocking`.
+async fn run_preview_blocking<T, F>(
+    on_model: impl Fn(&pdfukei::ocr::ModelDownloadProgress) + Send + 'static,
+    max_width: Option<f32>,
+    run: F,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(f32, Option<&dyn Fn(&pdfukei::ocr::ModelDownloadProgress)>) -> Result<T, String>
+        + Send
+        + 'static,
+{
+    let target_w = preview_target_width(max_width);
+    run_blocking(move || run(target_w, Some(&on_model))).await?
+}
+
+/// Shared blocking scaffold for speculative-cache cleaned preview commands:
+/// clones the manager for the blocking task in addition to width/handler setup.
+async fn run_speculative_preview_blocking<T, F>(
+    on_model: impl Fn(&pdfukei::ocr::ModelDownloadProgress) + Send + 'static,
+    manager: &Arc<SpeculativeManager>,
+    max_width: Option<f32>,
+    run: F,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(
+            Arc<SpeculativeManager>,
+            f32,
+            Option<&dyn Fn(&pdfukei::ocr::ModelDownloadProgress)>,
+        ) -> Result<T, String>
+        + Send
+        + 'static,
+{
+    let manager = Arc::clone(manager);
+    run_preview_blocking(on_model, max_width, move |target_w, on_model| {
+        run(manager, target_w, on_model)
+    })
+    .await
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn render_cleaned_page_preview(
@@ -343,23 +397,25 @@ async fn render_cleaned_page_preview(
     clean_overrides: Option<GuiCleanFileOverrides>,
     max_width: Option<f32>,
 ) -> Result<preview::PreviewResponse, String> {
-    let target_w = preview_target_width(max_width);
-    let manager = Arc::clone(&speculative.manager);
-    tauri::async_runtime::spawn_blocking(move || {
-        let on_model = super_res_progress_handler(&app);
-        preview::render_cleaned_page_preview_impl_with_progress(
-            &manager,
-            Path::new(&path),
-            output_page_number,
-            options,
-            page_overrides,
-            clean_overrides,
-            target_w,
-            Some(&on_model),
-        )
-    })
+    let on_model = super_res_progress_handler(&app);
+    run_speculative_preview_blocking(
+        on_model,
+        &speculative.manager,
+        max_width,
+        move |manager, target_w, on_model| {
+            preview::render_cleaned_page_preview_impl_with_progress(
+                &manager,
+                Path::new(&path),
+                output_page_number,
+                options,
+                page_overrides,
+                clean_overrides,
+                target_w,
+                on_model,
+            )
+        },
+    )
     .await
-    .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[tauri::command]
@@ -374,23 +430,25 @@ async fn render_cleaned_pages_preview(
     clean_overrides: Option<GuiCleanFileOverrides>,
     max_width: Option<f32>,
 ) -> Result<Vec<preview::PreviewResponse>, String> {
-    let target_w = preview_target_width(max_width);
-    let manager = Arc::clone(&speculative.manager);
-    tauri::async_runtime::spawn_blocking(move || {
-        let on_model = super_res_progress_handler(&app);
-        preview::render_cleaned_pages_preview_impl_with_progress(
-            &manager,
-            Path::new(&path),
-            &output_page_numbers,
-            options,
-            page_overrides,
-            clean_overrides,
-            target_w,
-            Some(&on_model),
-        )
-    })
+    let on_model = super_res_progress_handler(&app);
+    run_speculative_preview_blocking(
+        on_model,
+        &speculative.manager,
+        max_width,
+        move |manager, target_w, on_model| {
+            preview::render_cleaned_pages_preview_impl_with_progress(
+                &manager,
+                Path::new(&path),
+                &output_page_numbers,
+                options,
+                page_overrides,
+                clean_overrides,
+                target_w,
+                on_model,
+            )
+        },
+    )
     .await
-    .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[tauri::command]
@@ -403,9 +461,8 @@ async fn render_cleaned_comparison_preview(
     clean_overrides: Option<GuiCleanFileOverrides>,
     max_width: Option<f32>,
 ) -> Result<preview::ComparisonPreviewResponse, String> {
-    let target_w = preview_target_width(max_width);
-    tauri::async_runtime::spawn_blocking(move || {
-        let on_model = super_res_progress_handler(&app);
+    let on_model = super_res_progress_handler(&app);
+    run_preview_blocking(on_model, max_width, move |target_w, on_model| {
         preview::render_cleaned_comparison_preview_impl_with_progress(
             Path::new(&path),
             output_page_number,
@@ -413,11 +470,10 @@ async fn render_cleaned_comparison_preview(
             page_overrides,
             clean_overrides,
             target_w,
-            Some(&on_model),
+            on_model,
         )
     })
     .await
-    .map_err(|e| format!("Task join error: {e}"))?
 }
 
 /// Explicitly resolve/warm up the super-resolution model, reporting download
@@ -427,7 +483,7 @@ async fn provision_super_res_model(
     app: AppHandle,
     model_dir: Option<String>,
 ) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         let emit_progress = |event: preview::SuperResModelProgressEvent| {
             let _ = app.emit(SUPER_RES_MODEL_PROGRESS_EVENT, event);
         };
@@ -448,8 +504,7 @@ async fn provision_super_res_model(
         }
         result
     })
-    .await
-    .map_err(|e| format!("Task join error: {e}"))?
+    .await?
 }
 
 /// One-page dewarp mesh/curvature estimate for the GUI mesh editor.
@@ -477,7 +532,7 @@ async fn estimate_dewarp_mesh(
     page_overrides: Option<BTreeMap<usize, String>>,
     clean_overrides: Option<GuiCleanFileOverrides>,
 ) -> Result<DewarpEstimateResponse, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         estimate_dewarp_mesh_impl(
             path,
             output_page_number,
@@ -486,8 +541,7 @@ async fn estimate_dewarp_mesh(
             clean_overrides,
         )
     })
-    .await
-    .map_err(|e| format!("Task join error: {e}"))?
+    .await?
 }
 
 fn estimate_dewarp_mesh_impl(
@@ -528,7 +582,7 @@ async fn process_batch(
     force_ocr_overrides: Option<BTreeMap<String, bool>>,
 ) -> Result<batch::BatchResponse, String> {
     let manager = Arc::clone(&speculative.manager);
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         let progress_app = app.clone();
         let emit_progress = |event: batch::ProgressEvent| {
             let _ = progress_app.emit("pdfukei://progress", event);
@@ -553,8 +607,7 @@ async fn process_batch(
             force_ocr_overrides,
         )
     })
-    .await
-    .map_err(|e| format!("Task join error: {e}"))?
+    .await?
 }
 
 /// Preview a metadata suggestion for one file (no output is written).
@@ -567,7 +620,7 @@ async fn suggest_metadata(
     clean_overrides: Option<GuiCleanFileOverrides>,
     suggest: GuiSuggestOptions,
 ) -> Result<MetadataSuggestion, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         let progress_app = app.clone();
         let progress = move |active: bool,
                              stage: &'static str,
@@ -600,8 +653,7 @@ async fn suggest_metadata(
         emit_suggest_progress(Some(&app), false, stage, "", None, None);
         result
     })
-    .await
-    .map_err(|e| format!("Task join error: {e}"))?
+    .await?
 }
 
 /// Reveal the 7-day communication-log folder after purging expired logs.

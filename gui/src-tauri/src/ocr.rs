@@ -30,7 +30,13 @@ pub(crate) fn model_download_units(p: &ModelDownloadProgress) -> usize {
     (fraction * MODEL_PROGRESS_UNITS as f64).round() as usize
 }
 
-pub(crate) fn format_model_download_message(
+pub(crate) const OCR_MODEL_DOWNLOAD_LABEL: &str = "OCRモデルを取得中";
+pub(crate) const SUPER_RES_MODEL_DOWNLOAD_LABEL: &str = "超解像モデルを取得中";
+
+/// Single formatter for model-download progress messages (OCR and super-resolution).
+/// Only the label differs; the layout must stay identical for every label.
+pub(crate) fn format_download_message(
+    label: &str,
     idx: usize,
     total_files: usize,
     p: &ModelDownloadProgress,
@@ -46,13 +52,22 @@ pub(crate) fn format_model_download_message(
     }
     if total_files > 1 {
         format!(
-            "OCRモデルを取得中 ({}/{total_files}件・{detail}): {}",
+            "{label} ({}/{total_files}件・{detail}): {}",
             idx + 1,
             p.file_name
         )
     } else {
-        format!("OCRモデルを取得中 ({detail}): {}", p.file_name)
+        format!("{label} ({detail}): {}", p.file_name)
     }
+}
+
+/// OCR-labelled wrapper for callers that only need the OCR message.
+pub(crate) fn format_model_download_message(
+    idx: usize,
+    total_files: usize,
+    p: &ModelDownloadProgress,
+) -> String {
+    format_download_message(OCR_MODEL_DOWNLOAD_LABEL, idx, total_files, p)
 }
 
 /// Build the OCR backend with model-download progress and extract OCR text.

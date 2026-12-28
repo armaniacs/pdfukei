@@ -2360,7 +2360,8 @@ fn batch_progress_and_super_res_download_message() {
         batch::compute_progress_percent(0, 1, "processing", Some(2), Some(2)),
         99
     );
-    let msg = batch::format_super_res_download_message(
+    let msg = ocr::format_download_message(
+        ocr::SUPER_RES_MODEL_DOWNLOAD_LABEL,
         0,
         1,
         &pdfukei::ocr::ModelDownloadProgress {
@@ -2395,24 +2396,25 @@ fn batch_super_res_missing_model_returns_japanese_error_and_leaves_no_output() {
     core_opts.clean.super_res_model_dir = Some(missing_model);
     let mut used_names = std::collections::HashSet::new();
     let mut measurement = None;
-    let err = batch::process_single_file(
-        &emitter,
-        None,
-        &manager,
-        &input,
-        &input.to_string_lossy(),
-        "sr.pdf",
+    let input_str = input.to_string_lossy().to_string();
+    let err = batch::process_single_file(batch::SingleFileContext {
+        progress: &emitter,
+        network_sink: None,
+        speculative: &manager,
+        input_path: &input,
+        file_str: &input_str,
+        file_name: "sr.pdf",
         core_opts,
-        Some(&out_dir),
-        0,
-        1,
-        None,
-        None,
-        false,
-        None,
-        &mut used_names,
-        &mut measurement,
-    )
+        out_dir: Some(&out_dir),
+        idx: 0,
+        total_files: 1,
+        ocr: None,
+        ai: None,
+        force: false,
+        force_ocr_overrides: None,
+        used_names: &mut used_names,
+        ocr_measurement: &mut measurement,
+    })
     .err()
     .expect("missing model dir must fail");
     assert!(err.contains("超解像モデル"), "{err}");
@@ -2471,6 +2473,27 @@ fn preview_width_default_and_super_res_progress_handler_are_single_sourced() {
             .count(),
         4,
         "preview/provision commands must share super_res_progress_handler"
+    );
+    assert!(
+        source.contains("fn run_preview_blocking"),
+        "shared preview blocking scaffold must exist"
+    );
+    assert_eq!(
+        source.matches("run_speculative_preview_blocking(").count(),
+        2,
+        "both speculative preview commands must share the scaffold"
+    );
+    assert_eq!(
+        source
+            .matches("tauri::async_runtime::spawn_blocking")
+            .count(),
+        1,
+        "blocking spawn must stay centralized in run_blocking"
+    );
+    assert_eq!(
+        source.matches("Task join error").count(),
+        1,
+        "join-error formatting must stay centralized in run_blocking"
     );
     assert!(
         !source.contains("let on_model = |p: &pdfukei::ocr::ModelDownloadProgress|"),
@@ -2567,4 +2590,343 @@ fn gui_clean_dtos_reject_unknown_and_gui_only_fields() {
     .unwrap();
     assert!(opts.clean.whiten);
     assert!(opts.clean.super_res);
+}
+
+#[test]
+fn record_failure_matches_batch_validation_and_processing_failures() {
+    let events = std::cell::RefCell::new(Vec::<batch::ProgressEvent>::new());
+    let emit = |ev| events.borrow_mut().push(ev);
+    let progress = batch::ProgressEmitter::new(&emit);
+    let mut results = Vec::new();
+    let mut failed = 0usize;
+    batch::record_failure(
+        &progress,
+        &mut results,
+        &mut failed,
+        0,
+        2,
+        "a.pdf".to_string(),
+        "boom".to_string(),
+    );
+    assert_eq!(failed, 1);
+    assert_eq!(results.len(), 1);
+    assert!(!results[0].ok);
+    assert_eq!(results[0].input_path, "a.pdf");
+    assert_eq!(results[0].error.as_deref(), Some("boom"));
+    let events = events.into_inner();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].stage, "error");
+    assert_eq!(events[0].message, "失敗: a.pdf: boom");
+    assert_eq!(events[0].file_index, 1);
+    assert_eq!(events[0].total_files, 2);
+    assert_eq!(events[0].percent, 50);
+
+    // End-to-end: validation-stage and processing-stage failures go through
+    // the same record_failure helper with identical event/result ordering.
+    let dir = tempfile::tempdir().unwrap();
+    let bad = dir.path().join("bad.pdf");
+    let missing = dir.path().join("missing.pdf");
+    write_inspect_parity_pdf(&bad, false);
+    let bad_str = bad.to_string_lossy().to_string();
+    let missing_str = missing.to_string_lossy().to_string();
+    let all_overrides = BTreeMap::from([(
+        bad_str.clone(),
+        BTreeMap::from([(1usize, "garbage".to_string())]),
+    )]);
+    let events = std::cell::RefCell::new(Vec::<batch::ProgressEvent>::new());
+    let emit = |ev| events.borrow_mut().push(ev);
+    let progress = batch::ProgressEmitter::new(&emit);
+    let manager = SpeculativeManager::new();
+    let response = batch::process_batch_impl(
+        &progress,
+        None,
+        &manager,
+        vec![bad_str.clone(), missing_str.clone()],
+        Some(dir.path().join("out").to_string_lossy().to_string()),
+        default_gui_options(),
+        Some(all_overrides),
+        None,
+        Some(false),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(response.total_files, 2);
+    assert_eq!(response.succeeded, 0);
+    assert_eq!(response.failed, 2);
+    assert_eq!(response.results.len(), 2);
+    assert_eq!(response.results[0].input_path, bad_str);
+    assert_eq!(response.results[1].input_path, missing_str);
+    assert!(
+        response.results[0]
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("不正なページ上書き指定")
+    );
+    assert!(
+        response.results[1]
+            .error
+            .as_ref()
+            .unwrap()
+            .starts_with("入力ファイルを読み込めませんでした")
+    );
+    let events = events.into_inner();
+    let error_events: Vec<_> = events.iter().filter(|e| e.stage == "error").collect();
+    assert_eq!(error_events.len(), 2);
+    assert_eq!(error_events[0].file_index, 1);
+    assert!(error_events[0].message.starts_with("失敗: bad.pdf: "));
+    assert_eq!(error_events[0].percent, 50);
+    assert_eq!(error_events[1].file_index, 2);
+    assert!(error_events[1].message.starts_with("失敗: missing.pdf: "));
+    assert_eq!(error_events[1].percent, 100);
+}
+
+fn sample_ocr_document(tag: &str) -> pdfukei::ocr::OcrDocumentResult {
+    pdfukei::ocr::OcrDocumentResult {
+        engine: "orono-tiny".to_string(),
+        model: tag.to_string(),
+        model_source: pdfukei::ocr::OcrModelSource::Bundled,
+        min_score: 0.5,
+        total_lines: 0,
+        pages: Vec::new(),
+    }
+}
+
+#[test]
+fn restore_consumed_cache_preserves_doc_report_ocr_and_approx_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("cache.pdf");
+    write_inspect_parity_pdf(&input, false);
+    let (core_opts, _) = build_speculative_inputs(default_gui_options(), None, None, None).unwrap();
+    let key = SpeculativeKey::new(&input, &core_opts, None).unwrap();
+    let raw = std::fs::read(&input).unwrap();
+    let approx_bytes = 12_345usize;
+    let manager = SpeculativeManager::new();
+
+    struct RestoreCase {
+        name: &'static str,
+        ocr_result: Option<pdfukei::ocr::OcrDocumentResult>,
+        precomputed_ocr: Option<pdfukei::ocr::OcrDocumentResult>,
+        expected_model: Option<&'static str>,
+    }
+    let cases = vec![
+        RestoreCase {
+            name: "ocr-failure",
+            ocr_result: None,
+            precomputed_ocr: None,
+            expected_model: None,
+        },
+        RestoreCase {
+            name: "ai-failure",
+            ocr_result: Some(sample_ocr_document("preferred")),
+            precomputed_ocr: None,
+            expected_model: Some("preferred"),
+        },
+        RestoreCase {
+            name: "save-guard",
+            ocr_result: None,
+            precomputed_ocr: Some(sample_ocr_document("fallback")),
+            expected_model: Some("fallback"),
+        },
+    ];
+
+    for case in cases {
+        let (mut doc, report) =
+            pdfukei::splitter::split_pdf_bytes(raw.clone(), &core_opts).unwrap();
+        let mut expected_bytes = Vec::new();
+        doc.save_to(&mut expected_bytes).unwrap();
+        let expected_pages = report.output_pages;
+        let expected_reason = report.direction_reason.clone();
+
+        let mut consumed = Some((key.clone(), approx_bytes));
+        let mut ocr_result = case.ocr_result;
+        let mut precomputed_ocr = case.precomputed_ocr;
+        batch::restore_consumed_cache(
+            &manager,
+            &mut consumed,
+            doc,
+            report,
+            &mut ocr_result,
+            &mut precomputed_ocr,
+        );
+        let name = case.name;
+        assert!(consumed.is_none(), "{name}");
+        assert_eq!(manager.status(&key), SpeculativeStatus::Ready, "{name}");
+
+        let mut restored = manager.take_or_join(&key).unwrap().unwrap();
+        assert_eq!(restored.approx_bytes, approx_bytes, "{name}");
+        assert_eq!(restored.report.output_pages, expected_pages, "{name}");
+        assert_eq!(restored.report.direction_reason, expected_reason, "{name}");
+        assert_eq!(
+            restored.ocr.as_ref().map(|o| o.model.as_str()),
+            case.expected_model,
+            "{name}"
+        );
+        let mut restored_bytes = Vec::new();
+        restored.document.save_to(&mut restored_bytes).unwrap();
+        assert_eq!(restored_bytes, expected_bytes, "{name}");
+    }
+}
+
+#[test]
+fn single_file_failure_paths_restore_speculative_cache() {
+    use std::sync::atomic::AtomicBool;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (core_opts, _) = build_speculative_inputs(default_gui_options(), None, None, None).unwrap();
+    let manager = SpeculativeManager::new();
+
+    // AI stage failure (missing network sink) restores the consumed cache.
+    let input = dir.path().join("ai-fail.pdf");
+    write_inspect_parity_pdf(&input, false);
+    let key = SpeculativeKey::new(&input, &core_opts, None).unwrap();
+    let raw = std::fs::read(&input).unwrap();
+    let original =
+        run_local_speculative_stage(raw, &core_opts, None, &AtomicBool::new(false)).unwrap();
+    let expected_approx = original.approx_bytes;
+    let expected_pages = original.report.output_pages;
+    manager.insert_cached(key.clone(), original);
+
+    let events = std::cell::RefCell::new(Vec::<batch::ProgressEvent>::new());
+    let emit = |ev| events.borrow_mut().push(ev);
+    let emitter = batch::ProgressEmitter::new(&emit);
+    let input_str = input.to_string_lossy().to_string();
+    let ai_network = GuiAiOptions {
+        ai: GuiAiRequestOptions {
+            provider: "openai-compat".to_string(),
+            heuristic_refine: true,
+            ai_base_url: Some("https://example.test/v1".to_string()),
+            ai_model: Some("m".to_string()),
+            ai_api_key_env: None,
+            ai_key_session: Some("dummy".to_string()),
+            ai_timeout_secs: Some(2),
+            ai_comm_log: None,
+        },
+        apply_rename: false,
+        rename_overrides: None,
+    };
+    let mut used_names = std::collections::HashSet::new();
+    let mut measurement = None;
+    let err = batch::process_single_file(batch::SingleFileContext {
+        progress: &emitter,
+        network_sink: None,
+        speculative: &manager,
+        input_path: &input,
+        file_str: &input_str,
+        file_name: "ai-fail.pdf",
+        core_opts: core_opts.clone(),
+        out_dir: None,
+        idx: 0,
+        total_files: 1,
+        ocr: None,
+        ai: Some(&ai_network),
+        force: false,
+        force_ocr_overrides: None,
+        used_names: &mut used_names,
+        ocr_measurement: &mut measurement,
+    })
+    .err()
+    .expect("AI request without app network sink must fail");
+    assert!(err.contains("アプリ本体が必要"), "{err}");
+    assert_eq!(manager.status(&key), SpeculativeStatus::Ready);
+    let restored = manager.take_or_join(&key).unwrap().unwrap();
+    assert_eq!(restored.approx_bytes, expected_approx);
+    assert_eq!(restored.report.output_pages, expected_pages);
+
+    // Final overwrite guard failure restores the consumed cache.
+    let input2 = dir.path().join("overwrite.pdf");
+    write_inspect_parity_pdf(&input2, false);
+    let key2 = SpeculativeKey::new(&input2, &core_opts, None).unwrap();
+    let raw2 = std::fs::read(&input2).unwrap();
+    let original2 =
+        run_local_speculative_stage(raw2, &core_opts, None, &AtomicBool::new(false)).unwrap();
+    let expected_approx2 = original2.approx_bytes;
+    manager.insert_cached(key2.clone(), original2);
+    let default_output = resolve_batch_output_path(&input2, None);
+    std::fs::write(&default_output, b"existing").unwrap();
+    let ai_local = GuiAiOptions {
+        ai: GuiAiRequestOptions {
+            provider: "heuristic".to_string(),
+            heuristic_refine: true,
+            ai_base_url: None,
+            ai_model: None,
+            ai_api_key_env: None,
+            ai_key_session: None,
+            ai_timeout_secs: None,
+            ai_comm_log: None,
+        },
+        apply_rename: false,
+        rename_overrides: None,
+    };
+    let input2_str = input2.to_string_lossy().to_string();
+    let mut used_names2 = std::collections::HashSet::new();
+    let mut measurement2 = None;
+    let err2 = batch::process_single_file(batch::SingleFileContext {
+        progress: &emitter,
+        network_sink: None,
+        speculative: &manager,
+        input_path: &input2,
+        file_str: &input2_str,
+        file_name: "overwrite.pdf",
+        core_opts: core_opts.clone(),
+        out_dir: None,
+        idx: 0,
+        total_files: 1,
+        ocr: None,
+        ai: Some(&ai_local),
+        force: false,
+        force_ocr_overrides: None,
+        used_names: &mut used_names2,
+        ocr_measurement: &mut measurement2,
+    })
+    .err()
+    .expect("existing output without force must fail after AI stage");
+    assert!(!err2.contains("--force"), "{err2}");
+    assert_eq!(manager.status(&key2), SpeculativeStatus::Ready);
+    let restored2 = manager.take_or_join(&key2).unwrap().unwrap();
+    assert_eq!(restored2.approx_bytes, expected_approx2);
+}
+
+#[test]
+fn run_blocking_returns_value_and_formats_join_errors() {
+    let value = tauri::async_runtime::block_on(run_blocking(|| 7usize)).unwrap();
+    assert_eq!(value, 7);
+
+    let inner =
+        tauri::async_runtime::block_on(run_blocking(|| Err::<(), _>("inner".to_string()))).unwrap();
+    assert_eq!(inner, Err("inner".to_string()));
+
+    let err =
+        tauri::async_runtime::block_on(run_blocking(|| -> Result<(), String> { panic!("boom") }))
+            .unwrap_err();
+    assert!(err.starts_with("Task join error: "), "{err}");
+    assert!(err.contains("boom"), "{err}");
+}
+
+#[test]
+fn download_message_formatter_is_shared_for_ocr_and_super_res_labels() {
+    let mb = 1024 * 1024;
+    let p = sample_download(1, 12 * mb + mb / 4, Some(22 * mb));
+    let ocr_msg = ocr::format_download_message(ocr::OCR_MODEL_DOWNLOAD_LABEL, 1, 3, &p);
+    let sr_msg = ocr::format_download_message(ocr::SUPER_RES_MODEL_DOWNLOAD_LABEL, 1, 3, &p);
+    assert_eq!(
+        ocr_msg,
+        "OCRモデルを取得中 (2/3件・2/4ファイル・12.2/22.0 MB): koume_int8_light.onnx"
+    );
+    assert_eq!(
+        sr_msg,
+        "超解像モデルを取得中 (2/3件・2/4ファイル・12.2/22.0 MB): koume_int8_light.onnx"
+    );
+    let sr_single_0 = ocr::format_download_message(ocr::SUPER_RES_MODEL_DOWNLOAD_LABEL, 0, 0, &p);
+    let sr_single_1 = ocr::format_download_message(ocr::SUPER_RES_MODEL_DOWNLOAD_LABEL, 0, 1, &p);
+    assert_eq!(
+        sr_single_0,
+        "超解像モデルを取得中 (2/4ファイル・12.2/22.0 MB): koume_int8_light.onnx"
+    );
+    assert_eq!(sr_single_0, sr_single_1);
+    let event = preview::super_res_model_progress_event(&p);
+    assert_eq!(event.message, sr_single_0);
+    assert_eq!(ocr::format_model_download_message(1, 3, &p), ocr_msg);
 }
