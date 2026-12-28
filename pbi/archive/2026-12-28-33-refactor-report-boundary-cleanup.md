@@ -1,6 +1,6 @@
 # PBI: report 報告契約の境界整理（note 経路統一とエラー組立の report 側移設）
 
-> ステータス: **READY**
+> ステータス: **DONE**（2026-12-28 実装・検証完了）
 > ラウンド: アドバーサルコードレビュー是正（2026-12-28）— 台帳: [2026-12-28-00-backlog-adversarial-review.md](2026-12-28-00-backlog-adversarial-review.md)
 
 ## ユーザーストーリー
