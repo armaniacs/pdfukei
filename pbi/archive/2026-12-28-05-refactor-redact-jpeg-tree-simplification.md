@@ -11,7 +11,7 @@
 - 墨消し済み PDF の出力・除去されるメタデータ・エラー文言は完全に不変（測定方法: `redact_hidden*` 統合テスト全緑 + 新規単体テスト）
 
 ## 優先度
-- 順位: 3 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](2026-12-28-00-backlog-code-simplification.md)）
+- 順位: 3 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](../2026-12-28-00-backlog-code-simplification.md)）
 - RICE スコア: **3.60**（Reach=6 / Impact=2 / Confidence=0.90 / Effort=3.0 SP）
 - 依存関係: なし（Batch 1）
 

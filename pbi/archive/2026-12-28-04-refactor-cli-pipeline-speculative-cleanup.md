@@ -11,7 +11,7 @@ CLI 保守担当として、`main.rs` の dry-run 表示重複・no-op `map_err`
 - CLI の引数・出力・エラー文言・終了コードは完全に不変（測定方法: 既存 E2E CLI テスト全緑 + 追加単体テスト）
 
 ## 優先度
-- 順位: 2 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](2026-12-28-00-backlog-code-simplification.md)）
+- 順位: 2 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](../2026-12-28-00-backlog-code-simplification.md)）
 - RICE スコア: **5.07**（Reach=8 / Impact=2 / Confidence=0.95 / Effort=3.0 SP）
 - 依存関係: なし（Batch 1）
 

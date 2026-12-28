@@ -11,7 +11,7 @@ GUI バックエンド保守担当として、319 行・16 引数の `process_si
 - 既存の進捗イベント・ボディ/ログ文言・IPC 応答・設定キーは完全に不変（測定方法: GUI バックエンドテスト全緑 + `make ci` + `make e2e-app`）
 
 ## 優先度
-- 順位: 8 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](2026-12-28-00-backlog-code-simplification.md)）
+- 順位: 8 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](../2026-12-28-00-backlog-code-simplification.md)）
 - RICE スコア: **2.38**（Reach=7 / Impact=2 / Confidence=0.85 / Effort=5.0 SP）
 - 依存関係: なし（Batch 2。Rust 本体の PBI とはファイル非重複）
 

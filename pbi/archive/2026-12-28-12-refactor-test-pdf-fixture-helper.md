@@ -10,7 +10,7 @@
 - 既存テストの検証内容・テスト数・アサーションは変更せず、テストの保守性のみを改善する（測定方法: 全 Rust テストが同数以上で全緑）
 
 ## 優先度
-- 順位: 10 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](2026-12-28-00-backlog-code-simplification.md)）
+- 順位: 10 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](../2026-12-28-00-backlog-code-simplification.md)）
 - RICE スコア: **1.80**（Reach=4 / Impact=1 / Confidence=0.90 / Effort=2.0 SP）
 - 依存関係: なし（Batch 2。テストのみの変更で本体ファイルとは原則非干渉）
 

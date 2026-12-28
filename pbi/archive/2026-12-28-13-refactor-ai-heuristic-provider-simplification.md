@@ -11,7 +11,7 @@ AI メタデータ保守担当として、`heuristic.rs` に散在する漢数�
 - 提案結果・エラー文言・監査ログ内容・通信挙動は完全に不変（測定方法: 既存 AI 単体/E2E テスト全緑 + 追加単体テスト）
 
 ## 優先度
-- 順位: 11 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](2026-12-28-00-backlog-code-simplification.md)）
+- 順位: 11 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](../2026-12-28-00-backlog-code-simplification.md)）
 - RICE スコア: **1.42**（Reach=5 / Impact=1 / Confidence=0.85 / Effort=3.0 SP）
 - 依存関係: なし（Batch 3）
 

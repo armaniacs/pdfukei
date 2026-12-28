@@ -11,7 +11,7 @@ GUI フロントエンド保守担当として、`settings.js`/`ai_metadata.js`/
 - 画面表示・設定 JSON キー・DOM ID/class・レポート文言は完全に不変（測定方法: Node 契約テスト全緑 + 追加単体テスト + `make e2e-app`）
 
 ## 優先度
-- 順位: 5 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](2026-12-28-00-backlog-code-simplification.md)）
+- 順位: 5 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](../2026-12-28-00-backlog-code-simplification.md)）
 - RICE スコア: **2.85**（Reach=6 / Impact=1 / Confidence=0.95 / Effort=2.0 SP）
 - 依存関係: なし（Batch 2）。PBI 08 とはファイル所有権が非重複
 

@@ -10,7 +10,7 @@
 - 処理結果（ピクセル・PDF・レンダリング）は変更前とビット一致（測定方法: 既存の clean/enhance/dewarp/detector テスト全緑 + 追加単体テストまで含め出力一致を固定）
 
 ## 優先度
-- 順位: 7 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](2026-12-28-00-backlog-code-simplification.md)）
+- 順位: 7 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](../2026-12-28-00-backlog-code-simplification.md)）
 - RICE スコア: **2.38**（Reach=7 / Impact=2 / Confidence=0.85 / Effort=5.0 SP）
 - 依存関係: PBI 03（`src/clean/border.rs` の定数/閾値整理とファイル共有のため 03 完了後実行）
 

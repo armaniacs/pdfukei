@@ -11,7 +11,7 @@ GUI フロントエンド保守担当として、`loadCurrentPagePreview` の af
 - 操作感・表示・IPC 呼び出し・設定 JSON キー・DOM ID/class は完全に不変（測定方法: Node テスト全緑 + `make e2e-app`）
 
 ## 優先度
-- 順位: 6 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](2026-12-28-00-backlog-code-simplification.md)）
+- 順位: 6 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](../2026-12-28-00-backlog-code-simplification.md)）
 - RICE スコア: **2.72**（Reach=8 / Impact=2 / Confidence=0.85 / Effort=5.0 SP）
 - 依存関係: なし（Batch 2。PBI 07 とファイル所有権が非重複）
 
