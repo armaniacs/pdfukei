@@ -1,6 +1,6 @@
 # PBI: 互換 re-export を撤去し output_policy 正本経路へ統一する
 
-> ステータス: **READY**
+> ステータス: **DONE**（2026-12-28 実装・検証完了）
 > ラウンド: アドバーサルコードレビュー是正（2026-12-28）— 台帳: [2026-12-28-00-backlog-adversarial-review.md](2026-12-28-00-backlog-adversarial-review.md)
 
 ## ユーザーストーリー
