@@ -822,6 +822,101 @@ test("updatePreviewZoomControls applies model state and compare-mode hand guard"
   assert.equal(el.previewStage.classList.contains("is-hand-tool"), true);
 });
 
+test("applyPreviewLayout early returns refresh zoom controls without sizing the canvas", () => {
+  {
+    const el = createEl({ previewScroll: null });
+    const { layout } = createHarness({ el });
+    el.previewZoomBar.hidden = true;
+    layout.applyPreviewLayout({ preserveCenter: true });
+    assert.equal(el.previewZoomBar.hidden, false);
+    assert.deepEqual(el.previewCanvasWrap.style, {});
+  }
+  {
+    const { state, el, layout } = createHarness();
+    el.previewZoomBar.hidden = true;
+    state.previewPageSize = { widthPt: 0, heightPt: 400, hasPhysicalSize: false };
+    layout.applyPreviewLayout({ preserveCenter: true });
+    assert.equal(el.previewZoomBar.hidden, false);
+    assert.deepEqual(el.previewCanvasWrap.style, {});
+  }
+  {
+    const { state, el, layout } = createHarness();
+    el.previewZoomBar.hidden = true;
+    state.previewMode = "after";
+    state.previewAfterState = {
+      layout: "row",
+      slots: [{ pageSize: { widthPt: 0, heightPt: 400, hasPhysicalSize: true } }],
+    };
+    layout.applyPreviewLayout({ preserveCenter: true });
+    assert.equal(el.previewZoomBar.hidden, false);
+    assert.deepEqual(el.previewCanvasWrap.style, {});
+  }
+  {
+    const { state, el, layout } = createHarness();
+    el.previewZoomBar.hidden = true;
+    state.previewMode = "after";
+    state.previewZoom = {
+      mode: "manual",
+      percent: 0,
+      fitPercent: 100,
+      handTool: false,
+      spaceHeld: false,
+    };
+    state.previewAfterState = {
+      layout: "row",
+      slots: [{ pageSize: { widthPt: 300, heightPt: 400, hasPhysicalSize: true } }],
+    };
+    layout.applyPreviewLayout({ preserveCenter: true });
+    assert.equal(el.previewZoomBar.hidden, false);
+    assert.deepEqual(el.previewCanvasWrap.style, {});
+  }
+});
+
+test("applyPreviewLayout keeps reset/preserve/no-scroll branches for After spreads", () => {
+  const { state, el, layout } = createHarness();
+  state.previewMode = "after";
+  state.previewZoom = {
+    mode: "manual",
+    percent: 100,
+    fitPercent: 100,
+    handTool: false,
+    spaceHeld: false,
+  };
+  state.previewAfterState = {
+    layout: "row",
+    slots: [
+      { pageSize: { widthPt: 300, heightPt: 400, hasPhysicalSize: true } },
+      { pageSize: { widthPt: 200, heightPt: 400, hasPhysicalSize: true } },
+    ],
+  };
+  el.afterSpreadWrap.cards = [{ style: {} }, { style: {} }];
+
+  el.previewScroll.scrollLeft = 75;
+  el.previewScroll.scrollTop = 25;
+  layout.applyPreviewLayout({ resetScroll: true });
+  assert.equal(el.previewScroll.scrollLeft, 0);
+  assert.equal(el.previewScroll.scrollTop, 0);
+
+  el.previewScroll.scrollLeft = 100;
+  el.previewScroll.scrollTop = 20;
+  el.previewScroll.rect = { left: 0, top: 0, width: 1000, height: 800 };
+  let canvasReads = 0;
+  el.previewCanvasWrap.getBoundingClientRect = () => {
+    canvasReads += 1;
+    return canvasReads === 1
+      ? { left: 100, top: 0, width: 400, height: 400 }
+      : { left: 50, top: 20, width: 500, height: 500 };
+  };
+  layout.applyPreviewLayout({ preserveCenter: true });
+  assert.equal(canvasReads, 2);
+  assert.equal(el.previewScroll.scrollLeft, 150);
+  assert.equal(el.previewScroll.scrollTop, 140);
+
+  layout.applyPreviewLayout();
+  assert.equal(el.previewScroll.scrollLeft, 150);
+  assert.equal(el.previewScroll.scrollTop, 140);
+});
+
 test("isTextEditingTarget guards SUMMARY elements so Space toggles native details", () => {
   const prev = globalThis.HTMLElement;
   class FakeHTMLElement {

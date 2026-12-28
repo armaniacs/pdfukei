@@ -24,12 +24,12 @@ function isFiniteNumber(value) {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-function clamp01(value, fallback = 0) {
+export function clamp01(value, fallback = 0) {
   if (!isFiniteNumber(value)) return fallback;
   return Math.min(1, Math.max(0, value));
 }
 
-function round6(value) {
+export function round6(value) {
   return Math.round(value * 1e6) / 1e6;
 }
 

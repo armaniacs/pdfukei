@@ -14,7 +14,13 @@
 // pages. Coordinates are normalized to the displayed image top-left origin
 // [0, 1] (matching core `NormalizedRect` / `DewarpMesh`).
 
-import { sanitizeDewarpMesh, toBackendMesh, toCliMeshSpec } from "./dewarp_mesh.js";
+import {
+  clamp01,
+  round6,
+  sanitizeDewarpMesh,
+  toBackendMesh,
+  toCliMeshSpec,
+} from "./dewarp_mesh.js";
 import { cleanOptionsToCliArgs, isCleanOptionControlEnabled } from "./settings.js";
 
 export { cleanOptionsToCliArgs };
@@ -97,13 +103,11 @@ function cleanupEmptyFile(state, field, filePath) {
   if (map && Object.keys(map).length === 0) delete state[field][filePath];
 }
 
-function clamp01(value, fallback) {
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-  return Math.min(1, Math.max(0, value));
-}
-
-function round6(value) {
-  return Math.round(value * 1e6) / 1e6;
+function removePageEntry(state, field, filePath, page) {
+  const map = state[field][filePath];
+  if (!map) return;
+  delete map[page];
+  cleanupEmptyFile(state, field, filePath);
 }
 
 export function normalizeRotation(degrees) {
@@ -124,11 +128,7 @@ export function setPageRotation(state, filePath, inputPage, degrees) {
   const next = cloneCleanState(state);
   const value = normalizeRotation(degrees);
   if (value === 0) {
-    const map = next.rotatePages[filePath];
-    if (map) {
-      delete map[inputPage];
-      cleanupEmptyFile(next, "rotatePages", filePath);
-    }
+    removePageEntry(next, "rotatePages", filePath, inputPage);
     return next;
   }
   ensureFileMap(next, "rotatePages", filePath)[inputPage] = value;
@@ -195,11 +195,7 @@ export function setContentBox(state, filePath, outputPage, rect, minSize = MIN_C
   const normalized = clampContentBox(rect, minSize);
   const next = cloneCleanState(state);
   if (isFullContentBox(normalized)) {
-    const map = next.contentBoxes[filePath];
-    if (map) {
-      delete map[outputPage];
-      cleanupEmptyFile(next, "contentBoxes", filePath);
-    }
+    removePageEntry(next, "contentBoxes", filePath, outputPage);
     return next;
   }
   ensureFileMap(next, "contentBoxes", filePath)[outputPage] = normalized;
@@ -235,11 +231,7 @@ export function dragContentBoxEdge(
 
 export function resetContentBox(state, filePath, outputPage) {
   const next = cloneCleanState(state);
-  const map = next.contentBoxes[filePath];
-  if (map) {
-    delete map[outputPage];
-    cleanupEmptyFile(next, "contentBoxes", filePath);
-  }
+  removePageEntry(next, "contentBoxes", filePath, outputPage);
   return next;
 }
 
@@ -255,11 +247,7 @@ export function setCleanModePage(state, filePath, outputPage, mode) {
   const next = cloneCleanState(state);
   const normalized = typeof mode === "string" ? mode.trim() : "";
   if (!normalized || normalized === "default" || !CLEAN_MODE_VALUES.includes(normalized)) {
-    const map = next.cleanModePages[filePath];
-    if (map) {
-      delete map[outputPage];
-      cleanupEmptyFile(next, "cleanModePages", filePath);
-    }
+    removePageEntry(next, "cleanModePages", filePath, outputPage);
     return next;
   }
   ensureFileMap(next, "cleanModePages", filePath)[outputPage] = normalized;
@@ -303,20 +291,12 @@ export function setPageDewarpMode(state, filePath, outputPage, mode) {
   const next = cloneCleanState(state);
   const normalized = typeof mode === "string" ? mode.trim() : "";
   if (!normalized || normalized === "default" || !VALID_DEWARP_MODES.has(normalized)) {
-    const map = next.dewarpModePages[filePath];
-    if (map) {
-      delete map[outputPage];
-      cleanupEmptyFile(next, "dewarpModePages", filePath);
-    }
+    removePageEntry(next, "dewarpModePages", filePath, outputPage);
     return next;
   }
   // A mode override and a manual mesh are mutually exclusive (core
   // precedence: off > manual mesh > auto).
-  const meshMap = next.dewarpMeshes[filePath];
-  if (meshMap) {
-    delete meshMap[outputPage];
-    cleanupEmptyFile(next, "dewarpMeshes", filePath);
-  }
+  removePageEntry(next, "dewarpMeshes", filePath, outputPage);
   ensureFileMap(next, "dewarpModePages", filePath)[outputPage] = normalized;
   return next;
 }
@@ -332,18 +312,10 @@ export function setPageDewarpMesh(state, filePath, outputPage, mesh) {
     throw new RangeError("outputPage must be a positive integer");
   }
   const next = cloneCleanState(state);
-  const map = next.dewarpModePages[filePath];
-  if (map) {
-    delete map[outputPage];
-    cleanupEmptyFile(next, "dewarpModePages", filePath);
-  }
+  removePageEntry(next, "dewarpModePages", filePath, outputPage);
   const normalized = sanitizeDewarpMesh(mesh);
   if (!normalized) {
-    const meshMap = next.dewarpMeshes[filePath];
-    if (meshMap) {
-      delete meshMap[outputPage];
-      cleanupEmptyFile(next, "dewarpMeshes", filePath);
-    }
+    removePageEntry(next, "dewarpMeshes", filePath, outputPage);
     return next;
   }
   ensureFileMap(next, "dewarpMeshes", filePath)[outputPage] = normalized;
@@ -354,11 +326,7 @@ export function setPageDewarpMesh(state, filePath, outputPage, mesh) {
 export function resetPageDewarp(state, filePath, outputPage) {
   const next = cloneCleanState(state);
   for (const field of ["dewarpModePages", "dewarpMeshes"]) {
-    const map = next[field][filePath];
-    if (map) {
-      delete map[outputPage];
-      cleanupEmptyFile(next, field, filePath);
-    }
+    removePageEntry(next, field, filePath, outputPage);
   }
   return next;
 }
@@ -372,10 +340,6 @@ export function removeFileCleanState(state, filePath) {
   delete next.dewarpModePages[filePath];
   delete next.dewarpMeshes[filePath];
   return next;
-}
-
-export function resetCleanControlsForFile(state, filePath) {
-  return removeFileCleanState(state, filePath);
 }
 
 export function pruneCleanState(state, filePath, { inputPages, outputPages } = {}) {
@@ -445,6 +409,14 @@ export function normalizeSelectedOutputPage(pages, selected) {
   const n = Number(selected);
   if (Number.isInteger(n) && pages.some((p) => p.outputPageNumber === n)) return n;
   return pages[0].outputPageNumber;
+}
+
+/** Selected output page for one input page, clamped to its valid outputs. */
+export function selectedOutputPageForState(state, item, pageInfo) {
+  if (!item || !pageInfo) return null;
+  const pages = outputPagesForInputPage(item.inspection, pageInfo.pageNumber);
+  const key = `${item.path}::${pageInfo.pageNumber}`;
+  return normalizeSelectedOutputPage(pages, state.selectedOutputPages?.[key]);
 }
 
 /** Map a 1-based input page number to its first 1-based output page (or null if dropped). */

@@ -886,3 +886,170 @@ test("Compare preview failures report loading error and log without throwing", a
   assert.equal(logs[0].level, "error");
   assert.match(logs[0].message, /^\[プレビュー失敗\] scan\.pdf P\.1: Error: compare boom$/);
 });
+
+test("all three preview modes share cache hit/miss callback ordering and invoke payloads", async () => {
+  async function runMode(mode) {
+    const state = createState({ previewMode: mode });
+    const item = createItem("/tmp/modes.pdf", ["split", "keep"]);
+    state.queue = [item];
+    state.selectedPath = item.path;
+    const events = [];
+    const calls = [];
+    const invoke = async (cmd, args) => {
+      calls.push({ cmd, args });
+      events.push(["invoke", cmd]);
+      if (cmd === "render_cleaned_pages_preview") {
+        return args.outputPageNumbers.map((n) => response(n));
+      }
+      if (cmd === "render_cleaned_comparison_preview") {
+        return {
+          pageNumber: args.outputPageNumber,
+          before: response(args.outputPageNumber),
+          after: { ...response(args.outputPageNumber), dataUrl: "after" },
+        };
+      }
+      return response(args.pageNumber, args.maxWidth);
+    };
+    const controller = createPreviewController({
+      state,
+      invoke,
+      callbacks: {
+        onPreviewRequestStarted: (_it, pg) => events.push(["started", pg.pageNumber]),
+        onLoading: (_it, pg) => events.push(["loading", pg.pageNumber]),
+        onBeforeRender: (res) => events.push(["before", res.pageNumber]),
+        onAfterRender: (responses) => events.push(["after", responses.length]),
+        onCompareRender: (res) => events.push(["compare", res.pageNumber]),
+      },
+    });
+    await controller.loadCurrentPagePreview();
+    const firstEvents = events.slice();
+    const firstCalls = calls.length;
+    events.length = 0;
+    await controller.loadCurrentPagePreview();
+    return { state, item, calls, firstEvents, secondEvents: events.slice(), firstCalls };
+  }
+
+  const before = await runMode("before");
+  assert.deepEqual(before.calls[0], {
+    cmd: "render_page_preview",
+    args: { path: before.item.path, pageNumber: 1, maxWidth: DEFAULT_PREVIEW_RENDER_WIDTH },
+  });
+  assert.deepEqual(before.firstEvents, [
+    ["started", 1],
+    ["loading", 1],
+    ["invoke", "render_page_preview"],
+    ["before", 1],
+  ]);
+  assert.deepEqual(before.secondEvents, [
+    ["started", 1],
+    ["before", 1],
+  ]);
+  assert.equal(before.state.previewBaseKey, `${before.item.path}::1::before`);
+  assert.equal(
+    before.state.previewCache.has(
+      `${before.item.path}::1::before::w${DEFAULT_PREVIEW_RENDER_WIDTH}`
+    ),
+    true
+  );
+
+  const compare = await runMode("compare");
+  assert.equal(compare.calls[0].cmd, "render_cleaned_comparison_preview");
+  assert.deepEqual(compare.calls[0].args, {
+    path: compare.item.path,
+    outputPageNumber: 1,
+    options: compare.state.options,
+    pageOverrides: compare.item.overrides,
+    cleanOverrides: { rotatePages: {}, pageOverrides: {} },
+    maxWidth: DEFAULT_PREVIEW_RENDER_WIDTH,
+  });
+  assert.deepEqual(compare.firstEvents, [
+    ["started", 1],
+    ["loading", 1],
+    ["invoke", "render_cleaned_comparison_preview"],
+    ["compare", 1],
+  ]);
+  assert.deepEqual(compare.secondEvents, [
+    ["started", 1],
+    ["compare", 1],
+  ]);
+  assert.equal(
+    compare.state.previewBaseKey,
+    comparisonBaseKeyForState(compare.state, compare.item, 1, 1)
+  );
+
+  const after = await runMode("after");
+  assert.equal(after.calls[0].cmd, "render_cleaned_pages_preview");
+  assert.deepEqual(after.calls[0].args, {
+    path: after.item.path,
+    outputPageNumbers: [1, 2],
+    options: after.state.options,
+    pageOverrides: after.item.overrides,
+    cleanOverrides: { rotatePages: {}, pageOverrides: {} },
+    maxWidth: DEFAULT_PREVIEW_RENDER_WIDTH,
+  });
+  assert.deepEqual(after.firstEvents, [
+    ["started", 1],
+    ["loading", 1],
+    ["invoke", "render_cleaned_pages_preview"],
+    ["after", 2],
+  ]);
+  assert.deepEqual(after.secondEvents, [
+    ["started", 1],
+    ["after", 2],
+  ]);
+  assert.match(after.state.previewBaseKey, /::1::after::/);
+});
+
+test("resetPreviewState and cancelPendingPreview invalidate requests while preserving After-state semantics", async () => {
+  const state = createState();
+  const item = createItem();
+  state.queue = [item];
+  state.selectedPath = item.path;
+  const scheduler = createScheduler();
+  const deferred = createDeferred();
+  let renders = 0;
+  const controller = createPreviewController({
+    state,
+    invoke: () => deferred.promise,
+    setTimeoutFn: scheduler.setTimeoutFn,
+    clearTimeoutFn: scheduler.clearTimeoutFn,
+    callbacks: {
+      onBeforeRender: () => {
+        renders += 1;
+      },
+    },
+  });
+  const pending = controller.loadCurrentPagePreview();
+  state.previewAfterState = { layout: "row", slots: [] };
+  state.previewPageSize = { widthPt: 100, heightPt: 200, hasPhysicalSize: true };
+  controller.cancelPendingPreview();
+  assert.equal(state.previewBaseKey, null);
+  assert.equal(state.previewContext, null);
+  assert.deepEqual(state.previewAfterState, { layout: "row", slots: [] });
+  assert.deepEqual(state.previewPageSize, { widthPt: 100, heightPt: 200, hasPhysicalSize: true });
+  deferred.resolve(response(1));
+  await pending;
+  assert.equal(renders, 0, "cancelled in-flight request must not render");
+
+  state.previewZoom = { ...state.previewZoom, mode: "manual", percent: 300 };
+  state.previewBaseKey = "base";
+  state.previewContext = { path: item.path, pageNumber: 1, effectiveMode: "before" };
+  state.previewPageSize = { widthPt: 400, heightPt: 600, hasPhysicalSize: true };
+  state.previewRenderBucket = 1;
+  controller.schedulePreviewHighRes();
+  assert.equal(scheduler.pending().length, 1);
+  controller.resetPreviewState();
+  assert.equal(scheduler.pending().length, 0, "reset must clear the high-res timer");
+  assert.equal(state.previewBaseKey, null);
+  assert.equal(state.previewContext, null);
+  assert.equal(state.previewAfterState, null);
+  assert.deepEqual(state.previewPageSize, {
+    widthPt: 0,
+    heightPt: 0,
+    hasPhysicalSize: false,
+  });
+
+  state.previewPageSize = { widthPt: 300, heightPt: 400, hasPhysicalSize: true };
+  controller.resetPreviewState({ resetPageSize: false });
+  assert.deepEqual(state.previewPageSize, { widthPt: 300, heightPt: 400, hasPhysicalSize: true });
+});

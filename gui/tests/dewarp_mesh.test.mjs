@@ -8,6 +8,7 @@ import {
   MIN_CONTROL_POINTS,
   MIN_CURVE_GAP,
   MIN_DEPTH,
+  clamp01,
   cloneDewarpMesh,
   createDewarpMesh,
   dragMeshPoint,
@@ -15,6 +16,7 @@ import {
   halfOverlayRect,
   meshEquals,
   meshGridLines,
+  round6,
   sampleCurve,
   sampleCurveY,
   sanitizeDewarpMesh,
@@ -156,4 +158,16 @@ test("cloneDewarpMesh is a deep, mutation-safe copy", () => {
   const copy = cloneDewarpMesh(mesh);
   copy.top[1][1] = 0.5;
   assert.equal(mesh.top[1][1], 0);
+});
+
+test("clamp01 and round6 clamp defaults and round to six decimals", () => {
+  assert.equal(clamp01(0.25), 0.25);
+  assert.equal(clamp01(-1), 0);
+  assert.equal(clamp01(2), 1);
+  assert.equal(clamp01("0.5"), 0);
+  assert.equal(clamp01(Number.NaN, 0.25), 0.25);
+  assert.equal(clamp01(undefined, 1), 1);
+  assert.equal(round6(1 / 3), 0.333333);
+  assert.equal(round6(0.1234567), 0.123457);
+  assert.equal(round6(0), 0);
 });

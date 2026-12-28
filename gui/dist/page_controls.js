@@ -14,11 +14,11 @@ import {
   getPageRotation,
   hasPageCleanOverrides,
   isNoCleanPage,
-  normalizeSelectedOutputPage,
   outputPagesForInputPage,
   resetContentBox,
   resetPageDewarp,
   rotatePage,
+  selectedOutputPageForState,
   setCleanModePage,
   setNoCleanPage,
   setPageDewarpMesh,
@@ -34,6 +34,8 @@ import {
   recalcInspectionCounts,
 } from "./queue.js";
 import { afterPreviewSlots, inferAxis, overlayState, overrideChoices } from "./split_controls.js";
+
+export { selectedOutputPageForState };
 
 export const VERDICT_STATUS = new Map([
   ["drop", ["verdict-status is-drop", "ページ削除"]],
@@ -103,13 +105,6 @@ export function verdictDisplayModel(pageInfo) {
     metaText,
     overrideVal: pageInfo.manualOverride ?? "auto",
   };
-}
-
-export function selectedOutputPageForState(state, item, pageInfo) {
-  if (!item || !pageInfo) return null;
-  const pages = outputPagesForInputPage(item.inspection, pageInfo.pageNumber);
-  const key = `${item.path}::${pageInfo.pageNumber}`;
-  return normalizeSelectedOutputPage(pages, state.selectedOutputPages[key]);
 }
 
 export function contentBoxRectStyle(box) {
