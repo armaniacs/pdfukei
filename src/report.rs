@@ -748,10 +748,17 @@ mod tests {
                 "  Fallback: offline".to_string(),
             ]
         );
-        assert_eq!(
-            would_process_line(&out),
-            "Would process: 2 input page(s) -> 3 output page(s) (1 spread(s) split, order=LTR)"
-        );
+        // The trailer's exact wording is delegated to the golden tests:
+        // GOLDEN_SINGLE_DRY_RUN_TEXT pins "Would process: 3 input page(s)
+        // -> 4 output page(s) (1 spread(s) split, order=LTR)" byte-for-byte,
+        // so re-pinning the full sentence here would double the edit surface
+        // for wording changes. The unit keeps only the value mapping the
+        // golden cannot attribute: counts and the order branch come from
+        // the outcome fields, not from constants.
+        let trailer = would_process_line(&out);
+        assert!(trailer.starts_with("Would process: 2 "), "{trailer}");
+        assert!(trailer.contains("3 output page(s)"), "{trailer}");
+        assert!(trailer.ends_with("order=LTR)"), "{trailer}");
         // Batch output is the same body (with its per-file header before it);
         // single output appends the Would process line after the body.
         let mut single = body.clone();
@@ -957,6 +964,11 @@ mod tests {
     #[test]
     fn text_lines_keep_done_batch_and_failed_wording() {
         let outcome = sample_run_outcome();
+        // The per-file Done line's wording is delegated to the golden tests
+        // (GOLDEN_BATCH_SUCCESS_TEXT pins the full sentence byte-for-byte).
+        // The unit keeps the stream split and the unit-unique facts: the
+        // Done line leads stdout with the outcome's counts, and the OCR +
+        // metadata lines the goldens never exercise follow it in order.
         let (stderr, stdout) = event_text_lines(
             &ReportEvent::BatchRunFile {
                 input: Path::new("in.pdf"),
@@ -965,10 +977,17 @@ mod tests {
             false,
         );
         assert_eq!(stderr, vec!["clean warning".to_string()]);
+        let done = &stdout[0];
+        assert!(
+            done.starts_with("Done: "),
+            "Done line must lead stdout: {done:?}"
+        );
+        assert!(done.contains("2p -> 3p"), "input/output counts: {done:?}");
+        assert!(done.contains("1 split"), "split count: {done:?}");
+        assert!(done.ends_with("out.pdf"), "output path: {done:?}");
         assert_eq!(
-            stdout,
+            &stdout[1..],
             vec![
-                "Done: in.pdf (2p -> 3p, 1 split) -> out.pdf".to_string(),
                 "OCR: engine=custom model=custom (source=custom_backend, min_score=0.85, total_lines=1)"
                     .to_string(),
                 "  Output page    1 (from input page 1): 1 line(s)".to_string(),
@@ -989,15 +1008,19 @@ mod tests {
         );
         assert!(stderr.is_empty() && stdout.is_empty());
 
-        // Failure wording goes to stderr only. A panic failure with a recorded
-        // position keeps the Text Failed line byte-identical (the position is
-        // a JSON-only field). The message is anyhow's alternate chain format,
-        // assembled report-side via `error_chain_message`.
-        for (error, expected_line, panic_location) in [
-            (anyhow::anyhow!("boom"), "Failed: in.pdf: boom", None),
+        // Failure wording goes to stderr only. The Failed line's exact
+        // wording is delegated to the golden tests (GOLDEN_BATCH_MIXED_TEXT_
+        // STDERR pins the full sentence byte-for-byte); the unit keeps the
+        // stream split and the verbatim error usage: exactly one stderr line
+        // ending with the error chain, nothing on stdout. A panic failure
+        // with a recorded position keeps the same Text line (the position is
+        // a JSON-only field, never appended to the wording), and the message
+        // is anyhow's alternate chain format assembled report-side via
+        // `error_chain_message`.
+        for (error, panic_location) in [
+            (anyhow::anyhow!("boom"), None),
             (
                 anyhow::anyhow!("unexpected panic while processing: boom"),
-                "Failed: in.pdf: unexpected panic while processing: boom",
                 Some("src/main.rs:986:17"),
             ),
         ] {
@@ -1009,34 +1032,42 @@ mod tests {
                 },
                 false,
             );
-            assert_eq!(stderr, vec![expected_line.to_string()]);
+            assert_eq!(stderr.len(), 1, "{stderr:?}");
+            assert!(
+                stderr[0].ends_with(&format!(": {error}")),
+                "the error chain must be used verbatim, never extended: {:?}",
+                stderr[0]
+            );
             assert!(stdout.is_empty());
         }
 
-        // Summary wording. The Text summary line stays identical even when
-        // panics occurred (the panic count is a JSON-only extension).
-        let (_stderr, stdout) = event_text_lines(
-            &ReportEvent::BatchSummary {
-                total_files: 2,
-                succeeded: 1,
-                failed: 1,
-                panicked: 0,
-                results: &[],
-            },
-            false,
+        // Summary wording. The exact summary sentence is delegated to the
+        // golden tests (GOLDEN_BATCH_MIXED_TEXT_STDOUT pins "Batch: 1/2
+        // succeeded, 1 failed" byte-for-byte); the unit keeps the stream
+        // split and the unit-unique fact that the Text summary line is
+        // unaffected by the JSON-only panic count.
+        let summary = |panicked: usize| {
+            event_text_lines(
+                &ReportEvent::BatchSummary {
+                    total_files: 2,
+                    succeeded: 1,
+                    failed: 1,
+                    panicked,
+                    results: &[],
+                },
+                false,
+            )
+        };
+        let (stderr, stdout) = summary(0);
+        assert!(stderr.is_empty(), "the summary goes to stdout: {stderr:?}");
+        assert_eq!(stdout.len(), 1, "{stdout:?}");
+        assert!(stdout[0].starts_with("Batch: "), "{stdout:?}");
+        let (panicked_stderr, panicked_stdout) = summary(1);
+        assert!(panicked_stderr.is_empty());
+        assert_eq!(
+            stdout, panicked_stdout,
+            "the panic count is a JSON-only extension and must not alter the Text summary"
         );
-        assert_eq!(stdout, vec!["Batch: 1/2 succeeded, 1 failed".to_string()]);
-        let (_stderr, stdout) = event_text_lines(
-            &ReportEvent::BatchSummary {
-                total_files: 3,
-                succeeded: 1,
-                failed: 2,
-                panicked: 1,
-                results: &[],
-            },
-            false,
-        );
-        assert_eq!(stdout, vec!["Batch: 1/3 succeeded, 2 failed".to_string()]);
     }
 
     #[test]
