@@ -311,6 +311,108 @@ fn e2e_batch_apply_rename_suffixes_collisions() {
 }
 
 #[test]
+fn e2e_batch_apply_rename_failed_file_releases_its_suggested_name() {
+    // PBI 25: a file that reserves the suggested name and then fails at the
+    // sidecar write must not haunt later files with a needless `_2` suffix.
+    //
+    // The failure is injected after the rename reservation and before any PDF
+    // byte is written. The blocker must survive the CLI pre-flight
+    // (`validate_ocr_sidecar_outputs` stats every input's sidecar targets
+    // before the batch starts), so a directory at a sidecar path cannot be
+    // used here; instead file a's stem is long enough that its sidecar *temp*
+    // sibling (`.<name>.tmp-sidecar-<token>`, ~45 bytes longer) exceeds the
+    // per-component 255-byte name limit while the target itself stats fine.
+    // Staging the sidecar for a therefore fails at temp-file creation, after
+    // the reservation and before the PDF save. Both inputs carry the same
+    // content, so the heuristic suggests the same name for both and the
+    // collision-avoidance path is exercised end to end.
+    let dir = tempfile::tempdir().unwrap();
+    let long_stem = "a".repeat(240);
+    write_text_pdf(
+        &dir.path().join(format!("{long_stem}.pdf")),
+        &["Seikyu-sho", "2026-12-09"],
+    );
+    write_text_pdf(&dir.path().join("b.pdf"), &["Seikyu-sho", "2026-12-09"]);
+    let out_dir = dir.path().join("out");
+    let sidecar_dir = dir.path().join("sidecars");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    std::fs::create_dir_all(&sidecar_dir).unwrap();
+    let model_dir = dir.path().join("ppocrv6_small");
+    write_synthetic_ppocrv6_dir(&model_dir);
+
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--ocr",
+            "--ocr-engine",
+            "pp-ocrv6",
+            "--ocr-model-dir",
+            model_dir.to_str().unwrap(),
+            "--suggest-metadata",
+            "--apply-rename",
+            "--ai-provider",
+            "heuristic",
+            "--output-dir",
+            out_dir.to_str().unwrap(),
+            "--ocr-sidecar",
+            sidecar_dir.to_str().unwrap(),
+            "--format",
+            "json",
+            dir.path()
+                .join(format!("{long_stem}.pdf"))
+                .to_str()
+                .unwrap(),
+            dir.path().join("b.pdf").to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei");
+    assert!(
+        !out.status.success(),
+        "file a's write failure must fail the batch: stderr {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|err| {
+        panic!(
+            "invalid JSON summary ({err}): stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
+    let results = json["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2);
+    let failed = results
+        .iter()
+        .find(|r| r["file_name"] != "b.pdf")
+        .expect("file a entry");
+    assert_eq!(failed["ok"], false, "file a must be the failed one");
+    assert_eq!(
+        failed["output"],
+        serde_json::Value::Null,
+        "file a must not have written an output"
+    );
+    let succeeded = results
+        .iter()
+        .find(|r| r["file_name"] == "b.pdf")
+        .expect("file b entry");
+    assert_eq!(succeeded["ok"], true, "file b must succeed");
+    let b_output = succeeded["output"].as_str().unwrap();
+    assert!(
+        !b_output.contains("_2"),
+        "the failed file must not force a _2 suffix onto b: {b_output}"
+    );
+    let pdfs: Vec<String> = std::fs::read_dir(&out_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(pdfs.len(), 1, "only file b's PDF may exist: {pdfs:?}");
+    assert!(!pdfs[0].contains("_2"));
+    assert!(
+        !sidecar_dir.join(format!("{long_stem}.md")).exists(),
+        "file a must not have written a sidecar"
+    );
+    assert!(sidecar_dir.join("b.md").is_file());
+}
+
+#[test]
 fn e2e_ocr_text_feeds_japanese_suggestion() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("spread.pdf");

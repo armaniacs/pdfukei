@@ -38,13 +38,13 @@ Scenario: 書き込みに成功した同名提案は現行どおり衝突回避�
 ```
 
 ## 受け入れ基準
-- [ ] 幽霊予約を解消する: 予約（`src/output_policy.rs:185`）後に実書き込みへ到達しなかった場合（panic を含む Err 経路）、当該名を予約から除去するか、insert を書き込み成功後に移す。設計（解放 / 成功後移設）と責務分担を doc コメントに記録する
-- [ ] 失敗後の再解決で `_2` が付かないことを検証するテストを追加する（単体: 予約と失敗のライフサイクル。統合: 失敗ファイルと同名提案を含むバッチ）
-- [ ] ループ中の重複保証を壊さない: 書き込みに成功した同名提案は現行どおり `_2` 接尾辞で衝突回避される（既存 `e2e_batch_apply_rename_suffixes_collisions`、`tests/e2e/e2e_ai_metadata.rs:272` が green 維持）
-- [ ] バックエンド再利用の安全性: panic 吸収後の同一 OronoBackend インスタンス再利用について、panic 後にリセット（再構築 or `warmed_up` を落とす）する安全側実装を既定とする。コストが明白に大きい場合のみ安全性の根拠を doc + 決定記録で代替できるが、その判断と根拠を受入基準の達成として明示する
-- [ ] バックエンドの扱いを検証するテストを追加する（リセット実装なら panic 後の再 warmup を確認、根拠記録なら AssertUnwindSafe の安全性根拠を `src/panic_guard.rs` の doc と対にして記録）
-- [ ] `--apply-rename` の正常系（提案名での保存・`_2` 連番・golden・JSON）は変更前とバイト一致・同一挙動
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑
+- [x] 幽霊予約を解消する: 予約（`src/output_policy.rs:185`）後に実書き込みへ到達しなかった場合（panic を含む Err 経路）、当該名を予約から除去するか、insert を書き込み成功後に移す。設計（解放 / 成功後移設）と責務分担を doc コメントに記録する → **「失敗時解放」を採用**。`resolve_renamed_output` は解決時点での予約 insert を維持（GUI が `resolve_output_path` 経由で同じ契約に依存するためシグネチャ不変）し、書き込み側を `RenamedReservation` Drop ガード（output_policy.rs）で包囲: 保存成功時に `commit()`、それ以外の drop（unwind を含む）で当該名だけを lowercase 正規化のまま解放。設計と責務分担は `resolve_renamed_output` と `RenamedReservation` の doc コメントに記録
+- [x] 失敗後の再解決で `_2` が付かないことを検証するテストを追加する（単体: 予約と失敗のライフサイクル。統合: 失敗ファイルと同名提案を含むバッチ） → 単体 3 件（`renamed_reservation_commit_keeps_name_for_later_files` / `renamed_reservation_drop_releases_only_the_reserved_name` / `renamed_reservation_releases_during_panic_unwind`）+ 統合 1 件（`batch_apply_rename_releases_reservation_when_write_never_happens`・実 `run_batch` + fake OCR backend + sidecar staging 阻塞）+ e2e 1 件（`e2e_batch_apply_rename_failed_file_releases_its_suggested_name`・実バイナリ）。ガード無効化の負の検証で統合・e2e とも Red（後続が `_2` 保存）になることを記録済み
+- [x] ループ中の重複保証を壊さない: 書き込みに成功した同名提案は現行どおり `_2` 接尾辞で衝突回避される（既存 `e2e_batch_apply_rename_suffixes_collisions`、`tests/e2e/e2e_ai_metadata.rs:272` が green 維持） → 無編集で green 維持
+- [x] バックエンド再利用の安全性: panic 吸収後の同一 OronoBackend インスタンス再利用について、panic 後にリセット（再構築 or `warmed_up` を落とす）する安全側実装を既定とする。コストが明白に大きい場合のみ安全性の根拠を doc + 決定記録で代替できるが、その判断と根拠を受入基準の達成として明示する → **panic 後の再構築（rebuild）を採用**。`RebuildingOcrBackend`（main.rs）がインスタンスを所有し、推論系メソッドを抜けた panic でインスタンスを破棄（`backend = None`）して unwind を再送出、次のファイルの最初の利用時にローカルモデルから再構築して再 warmup。コスト判断: 再構築は panic 発生時のみで、ローカルモデルファイルの読み込み 1 回（直前に使用済みなのでダウンロードなし）。成功ファイル間の再利用・先頭ページ 1 回の warmup 契約は不変。`src/ocr/*`（engines 含む）は無変更
+- [x] バックエンドの扱いを検証するテストを追加する（リセット実装なら panic 後の再 warmup を確認、根拠記録なら AssertUnwindSafe の安全性根拠を `src/panic_guard.rs` の doc と対にして記録） → `rebuilding_ocr_backend_drops_panicked_instance_and_rewarms_fresh_one`: panic → 旧インスタンス破棄 → 次回利用で rebuild 1 回 + 新インスタンスが再 warmup を検証。`self.backend = None` を外すと Red になる負の検証を記録済み
+- [x] `--apply-rename` の正常系（提案名での保存・`_2` 連番・golden・JSON）は変更前とバイト一致・同一挙動 → golden（`e2e_cli_golden_apply_rename_dry_run_note_bytes_are_pinned`）・既存衝突 e2e・既存 output_policy 単体（`renamed_output_suffixes_collisions_and_guards_input`）・JSON テストがすべて無編集で green。ガードは `used_names` のみを操作し PDF バイトへは触れない
+- [x] `RUSTC_WRAPPER="" make ci` 全緑 → 952 tests run: 952 passed, 0 skipped（fmt / clippy `-D warnings` / JS・Python・shell・JSON 検査 / 全 Rust ユニット・統合・ガード・CLI E2E・GUI バックエンド。nextest 0.9.152・2026-12-29 実施）
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -109,10 +109,10 @@ rg -n "apply-rename|apply_rename" tests/e2e/e2e_ai_metadata.rs
 - e2e の「失敗ファイル」は PBI 23 と同様に通常エラー（`b"not a pdf"` 等）を使う。panic による幽霊予約の検証は注入テスト（統合/単体）の役割
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす（バックエンド安全性の判断記録を含む）
-- [ ] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数差分を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑
-- [ ] ドキュメント更新済み（`CHANGELOG.md`。ユーザー向け挙動変化の有無を確認し README・docs も必要に応じて同期）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする → シナリオ 1（失敗後の再利用）= 統合テスト + e2e、panic 経路は単体の `catch_panic` + unwind drop 解放（予約後に panic を注入できる決定的な seam が本番コードに存在しないため、構造的保証 + 単体で担保。PR 本文に記載）。シナリオ 2（成功時の衝突回避）= 既存衝突 e2e green 維持
+- [x] 受け入れ基準をすべて満たす（バックエンド安全性の判断記録を含む）
+- [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数差分を記録） → `cargo nextest list` 871 → 877（+6、削除・assertion 緩和・skip・`#[ignore]` なし）
+- [x] `RUSTC_WRAPPER="" make ci` 全緑（952 tests: 952 passed, 0 skipped）
+- [x] ドキュメント更新済み（`CHANGELOG.md`。ユーザー向け挙動変化の有無を確認し README・docs も必要に応じて同期） → `CHANGELOG.md` の `[Unreleased]` ### Fixed に 2 件追記。CLI オプション・出力契約の変更がないため README・docs の同期は不要
 - [ ] コードレビュー完了
 - [ ] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する

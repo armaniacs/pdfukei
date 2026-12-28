@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `--apply-rename` バッチで、名前の予約後に書き込みへ到達しなかったファイル（panic を含む全 Err 経路）の予約を解放するようにした。以前は `resolve_renamed_output` が解決時点で `used_names` に予約を残したまま書き込み失敗や panic 包囲を通過するため、存在しない幽霊名が後続の同名提案ファイルに不要な `_2` 接尾辞を強制していた。書き込みを `RenamedReservation` ガードで包囲し、保存成功時のみ `commit()` で予約を確定、drop（unwind を含む）で当該名だけを解放する。書き込みに成功した同名提案どうしの `_2` 衝突回避契約は不変
+- CLI バッチの OCR バックエンド再利用で、panic 包囲を通過した推論からの unwind 後にインスタンスを破棄し、次のファイルの最初の利用前にローカルモデルから再構築して再 warmup するようにした（`RebuildingOcrBackend`）。以前は panic が tract・ONNX セッション等の検証されていない内部状態を抜けた後も同一インスタンスを再利用しており、その安全性は「動いたから安全」に依存していた。再構築は panic 発生時のみ 1 回のモデルロードを追加し、正常系のファイル間再利用と warmup 1 回の契約は不変
 - CLI 単一入力の panic 包囲（`catch_unwind`）を「untrusted 入力の解析・変換処理」だけに狭めた。以前はレポート出力（`println!`）まで包んでいたため、`pdfukei file.pdf | head -1` のように stdout の読み手が先に終了すると、印刷の EPIPE（Broken pipe）が `unexpected panic while processing` という解析 panic の誤報告になり exit 1 していた。今後はレポート印刷を包囲外に置き、印刷中の panic は生 panic（exit 101、stderr に `failed printing to stdout: Broken pipe`）として単一・バッチ・JSON 出力で一貫して伝わる。出力の切断はユーザー操作であり PDF 解析の異常ではないため、障害調査の誤誘導を防ぐ（正常系の Text/JSON 出力・単一/バッチ・dry-run・golden はバイト一致で不変）
 - バッチ `--dry-run` の per-file 検査にも panic 閉じ込め（`catch_unwind`）を適用した。不正形 PDF が dry-run の解析中に panic しても、当該ファイルを既存の dry-run 失敗経路（JSON の per-file エラー・`failed` カウンタ）で記録し、後続ファイルの検査とサマリ出力を継続する。1 ファイルの異常でバッチ全体が異常終了（exit 101）し後続の観測結果を失うことがなくなる（正常系の dry-run 出力・Text の無言契約・JSON 形状・既存エラー文言は不変）
 - CLI バッチと GUI バッチの 1 ファイル処理に panic 閉じ込め（`catch_unwind`）を適用し、信頼できない PDF 入力に起因する panic（lopdf・hayro・dct-io・doc-restoration 等の解析中）がプロセス全体を巻き込まないようにした。CLI バッチでは panic したファイルを per-file エラーとして記録して後続ファイルの処理と JSON サマリ出力を継続し、GUI バッチでは成功済み結果を保持したままエラー行を通知する（正常系の出力・契約・既存エラー文言は不変）
