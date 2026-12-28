@@ -220,6 +220,17 @@ pub enum PdfukeiError {
     /// Report printing is outside the containment — a print panic (e.g. EPIPE
     /// from a closed stdout) unwinds as a raw panic (exit 101) on the single
     /// and batch paths alike and never becomes this error.
-    #[error("unexpected panic while processing: {0}")]
-    Panic(String),
+    ///
+    /// `location` is the `src/…:line:col` position recorded on the thread
+    /// that caught the panic (see `panic_guard` for the attribution policy);
+    /// it stays `None` when no position could be determined. It is
+    /// diagnostic data only — the `Display` text, and therefore every CLI
+    /// error line, keeps the historical wording without the position;
+    /// consumers read the field directly or through the JSON
+    /// `panic_location` key.
+    #[error("unexpected panic while processing: {message}")]
+    Panic {
+        message: String,
+        location: Option<String>,
+    },
 }

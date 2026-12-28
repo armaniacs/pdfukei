@@ -7,11 +7,12 @@
 //!
 //! JSON entries stay assembled with the [`serde_json::json!`] macro rather
 //! than serde structs: optional keys (`ocr` / `metadata` / `text_layer` /
-//! `clean`) are attached after the base object exists, mirroring the
-//! historical contract, and `serde_json`'s default map keeps the serialized
-//! key order stable. The documented key layout lives in `docs/cli.html`
-//! (`#json-output`); update it together with [`batch_error_json`] /
-//! [`split_summary_json`].
+//! `clean`, the batch summary's `panicked` panic count, and the per-file
+//! failure's `panic_location` position) are attached after the base object
+//! exists, mirroring the historical contract, and `serde_json`'s default map
+//! keeps the serialized key order stable. The documented key layout lives in
+//! `docs/cli.html` (`#json-output`); update it together with
+//! [`batch_error_json`] / [`split_summary_json`].
 
 use std::path::Path;
 
@@ -57,8 +58,14 @@ pub enum ReportEvent<'a> {
         outcome: &'a BatchDryRunOutcome,
     },
     /// Batch dry-run file failure: JSON entry only (dry-run failures print no
-    /// Text output).
-    BatchDryRunFileFailed { input: &'a Path, error: &'a str },
+    /// Text output). `panic_location` is the recorded `src/…:line:col` panic
+    /// position when the failure was a contained panic whose position could
+    /// be attributed; Text rendering ignores it.
+    BatchDryRunFileFailed {
+        input: &'a Path,
+        error: &'a str,
+        panic_location: Option<&'a str>,
+    },
     /// Single real-run success: Direction/detections, Done line, OCR,
     /// metadata, sidecar.
     SingleRun {
@@ -71,12 +78,22 @@ pub enum ReportEvent<'a> {
         outcome: &'a BatchFileOutcome,
     },
     /// Batch real-run file failure: JSON entry plus the `Failed:` stderr line.
-    BatchRunFileFailed { input: &'a Path, error: &'a str },
+    /// `panic_location` carries the recorded panic position for a contained
+    /// panic failure (see [`batch_error_json`]); Text rendering ignores it.
+    BatchRunFileFailed {
+        input: &'a Path,
+        error: &'a str,
+        panic_location: Option<&'a str>,
+    },
     /// Final batch summary; JSON mode folds `results` into one document.
+    /// `panicked` counts the failures that were contained panics (a subset of
+    /// `failed`); it is a JSON-only key, omitted when 0, and never changes the
+    /// Text summary line.
     BatchSummary {
         total_files: usize,
         succeeded: usize,
         failed: usize,
+        panicked: usize,
         results: &'a [serde_json::Value],
     },
 }
@@ -185,7 +202,7 @@ fn event_text_lines(event: &ReportEvent<'_>, quiet: bool) -> (Vec<String>, Vec<S
             }
             (stderr, stdout)
         }
-        ReportEvent::BatchRunFileFailed { input, error } => (
+        ReportEvent::BatchRunFileFailed { input, error, .. } => (
             vec![format!("Failed: {}: {error}", input.display())],
             Vec::new(),
         ),
@@ -214,21 +231,40 @@ fn event_json(event: &ReportEvent<'_>) -> serde_json::Value {
             "error": serde_json::Value::Null,
             "inspection": inspection_json(outcome),
         }),
-        ReportEvent::BatchDryRunFileFailed { input, error }
-        | ReportEvent::BatchRunFileFailed { input, error } => batch_error_json(input, error),
+        ReportEvent::BatchDryRunFileFailed {
+            input,
+            error,
+            panic_location,
+        }
+        | ReportEvent::BatchRunFileFailed {
+            input,
+            error,
+            panic_location,
+        } => batch_error_json(input, error, *panic_location),
         ReportEvent::SingleRun { input, outcome }
         | ReportEvent::BatchRunFile { input, outcome } => run_entry_json(input, outcome),
         ReportEvent::BatchSummary {
             total_files,
             succeeded,
             failed,
+            panicked,
             results,
-        } => serde_json::json!({
-            "total_files": total_files,
-            "succeeded": succeeded,
-            "failed": failed,
-            "results": results,
-        }),
+        } => {
+            let mut value = serde_json::json!({
+                "total_files": total_files,
+                "succeeded": succeeded,
+                "failed": failed,
+                "results": results,
+            });
+            if *panicked > 0 {
+                // JSON-only extension (docs/cli.html#json-output): the key is
+                // omitted when 0 so panic-free batches stay byte-identical.
+                // serde_json's default BTreeMap orders keys alphabetically,
+                // so this serializes between `failed` and `results`.
+                value["panicked"] = (*panicked).into();
+            }
+            value
+        }
     }
 }
 
@@ -399,10 +435,15 @@ fn attach_optional_report_fields(
 ///
 /// Contract: same keys as [`split_summary_json`] with `output: null`,
 /// `ok: false`, an `error` message, zero counts, `effective_rtl: false` and
-/// an empty `direction_reason`. The documented key layout lives in
-/// `docs/cli.html` (`#json-output`); update it together with this function.
-fn batch_error_json(input: &Path, error: &str) -> serde_json::Value {
-    serde_json::json!({
+/// an empty `direction_reason`. For a contained-panic failure,
+/// `panic_location` carries the recorded `src/…:line:col` position (key order
+/// between `output_pages` and `split_count`); it is omitted when the position
+/// could not be attributed, and the `error` string never embeds it (the CLI
+/// wording and Text output stay byte-identical). The documented key layout
+/// lives in `docs/cli.html` (`#json-output`); update it together with this
+/// function.
+fn batch_error_json(input: &Path, error: &str, panic_location: Option<&str>) -> serde_json::Value {
+    let mut value = serde_json::json!({
         "input": input.to_string_lossy(),
         "file_name": file_name_of(input),
         "output": serde_json::Value::Null,
@@ -413,7 +454,11 @@ fn batch_error_json(input: &Path, error: &str) -> serde_json::Value {
         "split_count": 0,
         "effective_rtl": false,
         "direction_reason": "",
-    })
+    });
+    if let Some(location) = panic_location {
+        value["panic_location"] = location.into();
+    }
+    value
 }
 
 /// Build the per-file success entry for batch `--format json` output.
@@ -693,7 +738,7 @@ mod tests {
 
     #[test]
     fn batch_error_entry_keeps_zero_value_failure_contract() {
-        let value = batch_error_json(Path::new("/tmp/broken.pdf"), "parse failed");
+        let value = batch_error_json(Path::new("/tmp/broken.pdf"), "parse failed", None);
         assert_eq!(value["input"], "/tmp/broken.pdf");
         assert_eq!(value["file_name"], "broken.pdf");
         assert_eq!(value["output"], serde_json::Value::Null);
@@ -723,12 +768,87 @@ mod tests {
             total_files: 2,
             succeeded: 1,
             failed: 1,
+            panicked: 0,
             results: &[entry],
         });
         assert_eq!(summary["total_files"], 2);
         assert_eq!(summary["succeeded"], 1);
         assert_eq!(summary["failed"], 1);
         assert_eq!(summary["results"][0]["file_name"], "in.pdf");
+    }
+
+    #[test]
+    fn batch_summary_json_counts_panics_and_omits_the_key_when_zero() {
+        // JSON contract (docs/cli.html#json-output): the `panicked` count is a
+        // JSON-only extension. It appears only when > 0, so panic-free batches
+        // keep the historical key layout byte-identical, and it serializes
+        // between `failed` and `results` (serde_json's default alphabetical
+        // key order).
+        let entry = batch_error_json(
+            Path::new("/tmp/broken.pdf"),
+            "unexpected panic while processing: boom",
+            None,
+        );
+        let summary = event_json(&ReportEvent::BatchSummary {
+            total_files: 2,
+            succeeded: 1,
+            failed: 1,
+            panicked: 1,
+            results: &[entry],
+        });
+        assert_eq!(summary["panicked"], 1);
+        let serialized = summary.to_string();
+        let failed_pos = serialized.find("\"failed\":1").expect("failed key");
+        let panicked_pos = serialized.find("\"panicked\":1").expect("panicked key");
+        let results_pos = serialized.find("\"results\":").expect("results key");
+        assert!(
+            failed_pos < panicked_pos && panicked_pos < results_pos,
+            "panicked must serialize between failed and results: {serialized}"
+        );
+
+        // Panic 0 件のサマリは `panicked` キー自体を省略する（panic を含まない
+        // 出力を byte-identical に保つ docs 契約）。
+        let panic_free = event_json(&ReportEvent::BatchSummary {
+            total_files: 2,
+            succeeded: 2,
+            failed: 0,
+            panicked: 0,
+            results: &[],
+        });
+        assert!(
+            panic_free.get("panicked").is_none(),
+            "panic-0 summary must omit the panicked key: {panic_free}"
+        );
+    }
+
+    #[test]
+    fn batch_error_entry_carries_panic_location_as_a_structured_field_only() {
+        // The CLI error string keeps its historical wording — the panic
+        // position is never appended to `error` (Text output and the
+        // `unexpected panic while processing:` prefix stay byte-identical).
+        // The position travels in the optional `panic_location` field, which
+        // is omitted when the position could not be attributed.
+        let value = batch_error_json(
+            Path::new("/tmp/broken.pdf"),
+            "unexpected panic while processing: boom",
+            Some("src/lopdf-0.36.0/src/document.rs:123:45"),
+        );
+        assert_eq!(value["error"], "unexpected panic while processing: boom");
+        assert!(
+            !value["error"].as_str().unwrap().contains("src/"),
+            "the error string must not embed the panic position: {value}"
+        );
+        assert_eq!(
+            value["panic_location"],
+            "src/lopdf-0.36.0/src/document.rs:123:45"
+        );
+
+        let unattributed = batch_error_json(
+            Path::new("/tmp/broken.pdf"),
+            "unexpected panic while processing: boom",
+            None,
+        );
+        assert!(unattributed.get("panic_location").is_none());
     }
 
     #[test]
@@ -766,28 +886,52 @@ mod tests {
         );
         assert!(stderr.is_empty() && stdout.is_empty());
 
-        // Failure wording goes to stderr only.
-        let (stderr, stdout) = event_text_lines(
-            &ReportEvent::BatchRunFileFailed {
-                input: Path::new("in.pdf"),
-                error: "boom",
-            },
-            false,
-        );
-        assert_eq!(stderr, vec!["Failed: in.pdf: boom".to_string()]);
-        assert!(stdout.is_empty());
+        // Failure wording goes to stderr only. A panic failure with a recorded
+        // position keeps the Text Failed line byte-identical (the position is
+        // a JSON-only field).
+        for (error, panic_location) in [
+            ("boom", None),
+            (
+                "unexpected panic while processing: boom",
+                Some("src/main.rs:986:17"),
+            ),
+        ] {
+            let (stderr, stdout) = event_text_lines(
+                &ReportEvent::BatchRunFileFailed {
+                    input: Path::new("in.pdf"),
+                    error,
+                    panic_location,
+                },
+                false,
+            );
+            assert_eq!(stderr, vec![format!("Failed: in.pdf: {error}")]);
+            assert!(stdout.is_empty());
+        }
 
-        // Summary wording.
+        // Summary wording. The Text summary line stays identical even when
+        // panics occurred (the panic count is a JSON-only extension).
         let (_stderr, stdout) = event_text_lines(
             &ReportEvent::BatchSummary {
                 total_files: 2,
                 succeeded: 1,
                 failed: 1,
+                panicked: 0,
                 results: &[],
             },
             false,
         );
         assert_eq!(stdout, vec!["Batch: 1/2 succeeded, 1 failed".to_string()]);
+        let (_stderr, stdout) = event_text_lines(
+            &ReportEvent::BatchSummary {
+                total_files: 3,
+                succeeded: 1,
+                failed: 2,
+                panicked: 1,
+                results: &[],
+            },
+            false,
+        );
+        assert_eq!(stdout, vec!["Batch: 1/3 succeeded, 2 failed".to_string()]);
     }
 
     #[test]
@@ -804,11 +948,13 @@ mod tests {
         assert_eq!(stdout[0], "== in.pdf: inspect ok ==");
         assert!(!stdout.iter().any(|line| line.starts_with("Would process")));
 
-        // Dry-run failures print no Text output at all.
+        // Dry-run failures print no Text output at all — also true for a
+        // panic failure that carries a recorded position.
         let (stderr, stdout) = event_text_lines(
             &ReportEvent::BatchDryRunFileFailed {
                 input: Path::new("in.pdf"),
                 error: "boom",
+                panic_location: Some("src/main.rs:986:17"),
             },
             false,
         );

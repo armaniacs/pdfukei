@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- バッチ `--format json` で panic 由来の失敗を機械可読に識別できるようにした。サマリに `panicked`（panic で失敗したファイルの件数）を追加し、panic 由来の失敗エントリには発生位置 `panic_location`（`src/…:line:col` 形式、位置を特定できた場合のみ）を含める。panic が 0 件のバッチでは `panicked` キー自体を出力せず、従来どおりのキー構成でバイト一致する。GUI の panic エラー文言にも発生位置を表示する（CLI の Text 出力・既存のエラー文言は不変）
+
 ### Fixed
 - `--apply-rename` バッチで、名前の予約後に書き込みへ到達しなかったファイル（panic を含む全 Err 経路）の予約を解放するようにした。以前は `resolve_renamed_output` が解決時点で `used_names` に予約を残したまま書き込み失敗や panic 包囲を通過するため、存在しない幽霊名が後続の同名提案ファイルに不要な `_2` 接尾辞を強制していた。書き込みを `RenamedReservation` ガードで包囲し、保存成功時のみ `commit()` で予約を確定、drop（unwind を含む）で当該名だけを解放する。書き込みに成功した同名提案どうしの `_2` 衝突回避契約は不変
 - CLI バッチの OCR バックエンド再利用で、panic 包囲を通過した推論からの unwind 後にインスタンスを破棄し、次のファイルの最初の利用前にローカルモデルから再構築して再 warmup するようにした（`RebuildingOcrBackend`）。以前は panic が tract・ONNX セッション等の検証されていない内部状態を抜けた後も同一インスタンスを再利用しており、その安全性は「動いたから安全」に依存していた。再構築は panic 発生時のみ 1 回のモデルロードを追加し、正常系のファイル間再利用と warmup 1 回の契約は不変

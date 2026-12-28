@@ -138,9 +138,16 @@ pub(crate) fn format_gui_error(err: PdfukeiError) -> String {
         PdfukeiError::Speculative(msg) => {
             format!("バックグラウンド処理に失敗しました: {msg}")
         }
-        PdfukeiError::Panic(msg) => {
-            format!("処理中に予期しない問題が発生しました: {msg}")
-        }
+        PdfukeiError::Panic { message, location } => match location {
+            // The panic position (src/…:line:col) recorded by panic_guard is
+            // shown so the first-response investigation can find the failing
+            // crate and stage; without a recorded position the message keeps
+            // the historical wording.
+            Some(location) => {
+                format!("処理中に予期しない問題が発生しました: {message}（発生位置: {location}）")
+            }
+            None => format!("処理中に予期しない問題が発生しました: {message}"),
+        },
     }
 }
 
@@ -312,7 +319,10 @@ mod tests {
                 "OCR補助テキスト",
             ),
             (
-                PdfukeiError::Panic("hayro boom".to_string()),
+                PdfukeiError::Panic {
+                    message: "hayro boom".to_string(),
+                    location: Some("src/lib.rs:12:34".to_string()),
+                },
                 "予期しない問題",
             ),
         ];
@@ -331,6 +341,41 @@ mod tests {
                 "GUI message must not leak CLI terms: {msg}"
             );
         }
+    }
+
+    #[test]
+    fn gui_panic_error_includes_the_recorded_position_and_stays_japanese() {
+        // PBI 26: the GUI panic wording carries the structured panic position
+        // (src/…:line:col) recorded by panic_guard, in Japanese.
+        let with_location = format_gui_error(PdfukeiError::Panic {
+            message: "hayro render boom".to_string(),
+            location: Some("src/ocr/backend.rs:98:17".to_string()),
+        });
+        assert!(
+            with_location.contains("予期しない問題"),
+            "the message must stay Japanese: {with_location}"
+        );
+        assert!(with_location.contains("hayro render boom"));
+        assert!(
+            with_location.contains("発生位置: src/ocr/backend.rs:98:17"),
+            "the recorded panic position must be shown: {with_location}"
+        );
+        assert!(
+            !with_location.contains("--") && !with_location.contains("-o "),
+            "GUI message must not leak CLI terms: {with_location}"
+        );
+
+        // Without a recorded position the message keeps the historical
+        // wording.
+        let without_location = format_gui_error(PdfukeiError::Panic {
+            message: "hayro render boom".to_string(),
+            location: None,
+        });
+        assert_eq!(
+            without_location,
+            "処理中に予期しない問題が発生しました: hayro render boom"
+        );
+        assert!(!without_location.contains("発生位置"));
     }
 
     #[test]

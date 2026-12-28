@@ -591,10 +591,13 @@ enum BatchWorkOutcome {
 }
 
 /// Counters and per-file JSON entries collected by the batch loop. The batch
-/// summary is rendered from this tally.
+/// summary is rendered from this tally. `panicked` counts the failures that
+/// were contained panics (a subset of `failed`) so the JSON summary can
+/// distinguish them from ordinary per-file failures.
 struct BatchTally {
     succeeded: usize,
     failed: usize,
+    panicked: usize,
     results: Vec<serde_json::Value>,
 }
 
@@ -615,6 +618,7 @@ where
     let mut tally = BatchTally {
         succeeded: 0,
         failed: 0,
+        panicked: 0,
         results: Vec::with_capacity(inputs.len()),
     };
     for input in inputs {
@@ -658,16 +662,31 @@ where
             }
             Err(err) => {
                 tally.failed += 1;
+                // A contained panic is tallied separately so the JSON summary
+                // can count it (`panicked`), and its recorded position
+                // travels only in the structured `panic_location` field: the
+                // error string keeps the historical wording, so the Text
+                // `Failed:` line and the JSON `error` value stay
+                // byte-identical (docs/cli.html#json-output).
+                let panic_location = match err.downcast_ref::<pdfukei::PdfukeiError>() {
+                    Some(pdfukei::PdfukeiError::Panic { location, .. }) => {
+                        tally.panicked += 1;
+                        location.clone()
+                    }
+                    _ => None,
+                };
                 let error = format!("{err:#}");
                 let event = if cli.dry_run {
                     ReportEvent::BatchDryRunFileFailed {
                         input,
                         error: &error,
+                        panic_location: panic_location.as_deref(),
                     }
                 } else {
                     ReportEvent::BatchRunFileFailed {
                         input,
                         error: &error,
+                        panic_location: panic_location.as_deref(),
                     }
                 };
                 emit_batch_entry(
@@ -780,6 +799,7 @@ fn run_batch(
             total_files,
             succeeded: tally.succeeded,
             failed: tally.failed,
+            panicked: tally.panicked,
             results: &tally.results,
         },
         cli.format,
@@ -994,6 +1014,10 @@ mod tests {
         // order, and the tally carries one failure plus one success.
         assert_eq!(processed, inputs, "both inputs must be processed in order");
         assert_eq!(tally.failed, 1, "the panic must count as one failure");
+        assert_eq!(
+            tally.panicked, 1,
+            "the panic must be counted in the machine-readable panic tally"
+        );
         assert_eq!(tally.succeeded, 1, "the good file must still succeed");
         assert_eq!(tally.results.len(), 2);
         assert_eq!(tally.results[0]["ok"], false);
@@ -1005,6 +1029,23 @@ mod tests {
             "panic payload must reach the per-file error: {}",
             tally.results[0]["error"]
         );
+        // The error string keeps its historical wording (no position inside);
+        // the panic position travels only in the structured field.
+        assert!(
+            !tally.results[0]["error"]
+                .as_str()
+                .unwrap()
+                .contains("main.rs"),
+            "the error string must not embed the panic position: {}",
+            tally.results[0]["error"]
+        );
+        let location = tally.results[0]["panic_location"]
+            .as_str()
+            .expect("a same-thread injected panic must record its position");
+        assert!(
+            location.contains("main.rs") && location.contains(':'),
+            "the recorded position must point at the panic site: {location}"
+        );
         assert_eq!(tally.results[1]["ok"], true);
 
         // The batch summary is rendered from exactly this tally.
@@ -1013,6 +1054,7 @@ mod tests {
                 total_files: inputs.len(),
                 succeeded: tally.succeeded,
                 failed: tally.failed,
+                panicked: tally.panicked,
                 results: &tally.results,
             },
             cli.format,
@@ -1023,7 +1065,74 @@ mod tests {
                 assert_eq!(value["total_files"], 2);
                 assert_eq!(value["succeeded"], 1);
                 assert_eq!(value["failed"], 1);
+                assert_eq!(
+                    value["panicked"], 1,
+                    "the summary must expose the panic count as a JSON key"
+                );
                 assert_eq!(value["results"].as_array().unwrap().len(), 2);
+            }
+            RenderedReport::Text { .. } => panic!("json format must render a JSON summary"),
+        }
+    }
+
+    #[test]
+    fn batch_summary_distinguishes_panic_failures_from_regular_ones() {
+        // BDD scenario: a batch with a panicking file and a regularly failing
+        // file counts the panic in `panicked` while the regular failure stays
+        // out of it (both still count in `failed`).
+        let cli = Cli::parse_from([
+            "pdfukei",
+            "--dry-run",
+            "--format",
+            "json",
+            "broken.pdf",
+            "regular.pdf",
+            "good.pdf",
+        ]);
+        let inputs = cli.inputs.clone();
+        let work = |input: &Path| -> anyhow::Result<BatchWorkOutcome> {
+            match input.file_name().and_then(|n| n.to_str()) {
+                Some("broken.pdf") => panic!("boom: malformed pdf"),
+                Some("regular.pdf") => {
+                    Err(pdfukei::PdfukeiError::PdfStructure("bad dict".to_string()).into())
+                }
+                _ => Ok(BatchWorkOutcome::DryRun(loop_test_dry_run_outcome())),
+            }
+        };
+
+        let tally = run_batch_files(&cli, &inputs, cli.ai_request().unwrap(), work);
+
+        assert_eq!(tally.failed, 2, "both failures count in failed");
+        assert_eq!(
+            tally.panicked, 1,
+            "only the contained panic counts in panicked"
+        );
+        assert_eq!(tally.succeeded, 1);
+
+        // The panic entry carries the structured position; the regular
+        // failure entry never does.
+        assert!(tally.results[0]["panic_location"].is_string());
+        assert!(
+            tally.results[1].get("panic_location").is_none(),
+            "a regular failure must not carry a panic_location: {}",
+            tally.results[1]
+        );
+
+        let summary = render_report(
+            ReportEvent::BatchSummary {
+                total_files: inputs.len(),
+                succeeded: tally.succeeded,
+                failed: tally.failed,
+                panicked: tally.panicked,
+                results: &tally.results,
+            },
+            cli.format,
+            cli.quiet,
+        );
+        match summary {
+            RenderedReport::Json(value) => {
+                assert_eq!(value["failed"], 2);
+                assert_eq!(value["panicked"], 1);
             }
             RenderedReport::Text { .. } => panic!("json format must render a JSON summary"),
         }
