@@ -2269,9 +2269,16 @@ fn e2e_cli_figure_protection_preserves_photo_reports_ratio_and_toggles_off() {
 // ---------------------------------------------------------------------------
 
 /// Normalize process output for golden comparison: replace the run's temp dir
-/// with a stable placeholder.
+/// with a stable placeholder. Path separators are unified to `/` first so the
+/// goldens stay OS-neutral: Windows prints native `\` separators, and JSON
+/// output additionally escapes each `\` as `\\` (which would also defeat a
+/// plain replace of the raw temp-dir string).
 fn golden_normalize(bytes: &[u8], dir: &std::path::Path) -> String {
-    String::from_utf8_lossy(bytes).replace(dir.to_str().unwrap(), "@@TMP@@")
+    let unified = String::from_utf8_lossy(bytes)
+        .replace("\\\\", "/")
+        .replace('\\', "/");
+    let dir_prefix = dir.to_string_lossy().replace('\\', "/");
+    unified.replace(&dir_prefix, "@@TMP@@")
 }
 
 fn run_cli_bytes(args: &[&str]) -> (Vec<u8>, Vec<u8>, bool) {
