@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use clap::Parser;
@@ -425,6 +425,104 @@ fn inspect_dry_run(
     })
 }
 
+/// What one batch input's processing produced. The batch loop renders the
+/// matching per-file report entry from it; the variant records which mode ran
+/// so the loop picks the right event.
+enum BatchWorkOutcome {
+    DryRun(BatchDryRunOutcome),
+    Run(BatchFileOutcome),
+}
+
+/// Counters and per-file JSON entries collected by the batch loop. The batch
+/// summary is rendered from this tally.
+struct BatchTally {
+    succeeded: usize,
+    failed: usize,
+    results: Vec<serde_json::Value>,
+}
+
+/// Process every batch input through `work` and collect the per-file report
+/// entries. A per-file error — including a panic from `work`, contained here —
+/// becomes a failure entry and the loop continues with the remaining inputs.
+/// Display (report entries, the apply-rename note) happens outside the
+/// contained work. Returns the tally the batch summary is rendered from.
+fn run_batch_files<W>(
+    cli: &Cli,
+    inputs: &[PathBuf],
+    ai_request: Option<AiRequest>,
+    mut work: W,
+) -> BatchTally
+where
+    W: FnMut(&Path) -> anyhow::Result<BatchWorkOutcome>,
+{
+    let mut tally = BatchTally {
+        succeeded: 0,
+        failed: 0,
+        results: Vec::with_capacity(inputs.len()),
+    };
+    for input in inputs {
+        // Containment unit: only the per-file untrusted-input processing
+        // (`work`) is wrapped; rendering and printing stay outside so a panic
+        // is reported through the per-file error path, not swallowed here.
+        let outcome: anyhow::Result<BatchWorkOutcome> = with_panic_contained(|| work(input));
+        match outcome {
+            Ok(BatchWorkOutcome::DryRun(out)) => {
+                tally.succeeded += 1;
+                if let Some(note) =
+                    apply_rename_dry_run_note(cli.format, cli.quiet, ai_request.as_ref())
+                {
+                    eprintln!("{note}");
+                }
+                emit_batch_entry(
+                    render_report(
+                        ReportEvent::BatchDryRunFile {
+                            input,
+                            outcome: &out,
+                        },
+                        cli.format,
+                        cli.quiet,
+                    ),
+                    &mut tally.results,
+                );
+            }
+            Ok(BatchWorkOutcome::Run(out)) => {
+                tally.succeeded += 1;
+                emit_batch_entry(
+                    render_report(
+                        ReportEvent::BatchRunFile {
+                            input,
+                            outcome: &out,
+                        },
+                        cli.format,
+                        cli.quiet,
+                    ),
+                    &mut tally.results,
+                );
+            }
+            Err(err) => {
+                tally.failed += 1;
+                let error = format!("{err:#}");
+                let event = if cli.dry_run {
+                    ReportEvent::BatchDryRunFileFailed {
+                        input,
+                        error: &error,
+                    }
+                } else {
+                    ReportEvent::BatchRunFileFailed {
+                        input,
+                        error: &error,
+                    }
+                };
+                emit_batch_entry(
+                    render_report(event, cli.format, cli.quiet),
+                    &mut tally.results,
+                );
+            }
+        }
+    }
+    tally
+}
+
 fn run_batch(
     cli: &Cli,
     options: &SplitOptions,
@@ -437,15 +535,15 @@ fn run_batch(
         return Err(pdfukei::PdfukeiError::DuplicateInput { path: dup }.into());
     }
     let total_files = cli.inputs.len();
-    let mut succeeded = 0usize;
-    let mut failed = 0usize;
-    let mut results = Vec::with_capacity(total_files);
     let ai_request = cli.ai_request()?;
     let mut used_names = std::collections::HashSet::new();
 
-    for input in &cli.inputs {
+    // One input's work: dry-run inspection or a real split/save. Only this
+    // untrusted-input processing runs inside the loop's panic containment;
+    // display happens in `run_batch_files`, outside the contained work.
+    let work = |input: &Path| -> anyhow::Result<BatchWorkOutcome> {
         if cli.dry_run {
-            let dry_outcome = inspect_dry_run(
+            let outcome = inspect_dry_run(
                 cli,
                 input,
                 options,
@@ -454,47 +552,9 @@ fn run_batch(
                 &mut ocr_backend,
                 super_res_backend,
                 ocr_measurement,
-            );
-
-            match dry_outcome {
-                Ok(out) => {
-                    succeeded += 1;
-                    if let Some(note) =
-                        apply_rename_dry_run_note(cli.format, cli.quiet, ai_request.as_ref())
-                    {
-                        eprintln!("{note}");
-                    }
-                    emit_batch_entry(
-                        render_report(
-                            ReportEvent::BatchDryRunFile {
-                                input,
-                                outcome: &out,
-                            },
-                            cli.format,
-                            cli.quiet,
-                        ),
-                        &mut results,
-                    );
-                }
-                Err(err) => {
-                    failed += 1;
-                    emit_batch_entry(
-                        render_report(
-                            ReportEvent::BatchDryRunFileFailed {
-                                input,
-                                error: &format!("{err:#}"),
-                            },
-                            cli.format,
-                            cli.quiet,
-                        ),
-                        &mut results,
-                    );
-                }
-            }
-            continue;
-        }
-
-        let outcome: anyhow::Result<BatchFileOutcome> = with_panic_contained(|| {
+            )?;
+            Ok(BatchWorkOutcome::DryRun(outcome))
+        } else {
             let base_output = resolve_batch_output_path(input, cli.output_dir.as_deref());
             let (mut doc, report, ocr_res) = split_and_extract_ocr(
                 input,
@@ -524,60 +584,33 @@ fn run_batch(
                 cli.ocr_sidecar.as_deref(),
                 cli.force,
             )?;
-            Ok(BatchFileOutcome {
+            Ok(BatchWorkOutcome::Run(BatchFileOutcome {
                 report,
                 ocr_result: ocr_res,
                 metadata,
                 output_path,
                 sidecar,
-            })
-        });
-        match outcome {
-            Ok(out) => {
-                succeeded += 1;
-                emit_batch_entry(
-                    render_report(
-                        ReportEvent::BatchRunFile {
-                            input,
-                            outcome: &out,
-                        },
-                        cli.format,
-                        cli.quiet,
-                    ),
-                    &mut results,
-                );
-            }
-            Err(err) => {
-                failed += 1;
-                emit_batch_entry(
-                    render_report(
-                        ReportEvent::BatchRunFileFailed {
-                            input,
-                            error: &format!("{err:#}"),
-                        },
-                        cli.format,
-                        cli.quiet,
-                    ),
-                    &mut results,
-                );
-            }
+            }))
         }
-    }
+    };
+
+    let tally = run_batch_files(cli, &cli.inputs, ai_request, work);
 
     emit_report_now(render_report(
         ReportEvent::BatchSummary {
             total_files,
-            succeeded,
-            failed,
-            results: &results,
+            succeeded: tally.succeeded,
+            failed: tally.failed,
+            results: &tally.results,
         },
         cli.format,
         cli.quiet,
     ));
 
-    if failed > 0 {
+    if tally.failed > 0 {
         return Err(anyhow::anyhow!(
-            "batch finished with {failed} failure(s) out of {total_files}"
+            "batch finished with {} failure(s) out of {total_files}",
+            tally.failed
         ));
     }
     Ok(())
@@ -655,6 +688,8 @@ fn best_effort_text_layer_and_clean(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pdfukei::detector::DetectedDirection;
+    use pdfukei::preview::PdfInspection;
 
     fn progress(done: u64, total: Option<u64>) -> ModelDownloadProgress {
         ModelDownloadProgress {
@@ -707,10 +742,12 @@ mod tests {
     }
 
     #[test]
-    fn batch_file_panic_is_contained_as_per_file_error() {
-        // The per-file closure and single-input path route through this helper;
-        // an injected panic must become a regular Err (recorded per-file by
-        // run_batch) instead of unwinding out of the loop.
+    fn panic_containment_helper_converts_panic_to_regular_error() {
+        // Unit test for the with_panic_contained helper itself: an injected
+        // panic becomes a regular Err carrying the payload. The run_batch loop
+        // wiring around it (per-file failure entries, counters, continuation,
+        // summary) is covered by
+        // batch_loop_contains_injected_panic_as_per_file_failure_and_continues.
         let outcome: anyhow::Result<()> = with_panic_contained(|| {
             panic!("boom: malformed pdf");
         });
@@ -719,8 +756,96 @@ mod tests {
     }
 
     #[test]
-    fn batch_file_success_passes_through_panic_containment_unchanged() {
+    fn panic_containment_helper_passes_success_through_unchanged() {
         let outcome: anyhow::Result<u32> = with_panic_contained(|| Ok(40 + 2));
         assert_eq!(outcome.unwrap(), 42);
+    }
+
+    fn loop_test_dry_run_outcome() -> BatchDryRunOutcome {
+        BatchDryRunOutcome {
+            inspection: PdfInspection {
+                input_pages: 1,
+                split_count: 0,
+                dropped_count: 0,
+                output_pages: 1,
+                detected_direction: DetectedDirection::HorizontalLtr,
+                effective_rtl: false,
+                direction_reason: "loop test".to_string(),
+                pages: Vec::new(),
+            },
+            ocr_result: None,
+            metadata: None,
+            text_layer: None,
+            clean: None,
+        }
+    }
+
+    #[test]
+    fn batch_loop_contains_injected_panic_as_per_file_failure_and_continues() {
+        // Negative verification (recorded in the PR): with the per-file
+        // containment in run_batch_files removed, this test fails by the
+        // injected panic unwinding out of the loop.
+        //
+        // The work closure is the injection seam: no PDF fixture can panic
+        // deterministically (malformed bytes produce ordinary errors), so the
+        // loop is driven directly. The first input panics like a third-party
+        // renderer would; the second returns a normal dry-run outcome.
+        let cli = Cli::parse_from([
+            "pdfukei",
+            "--dry-run",
+            "--format",
+            "json",
+            "broken.pdf",
+            "good.pdf",
+        ]);
+        let inputs = cli.inputs.clone();
+        let mut processed = Vec::new();
+        let work = |input: &Path| -> anyhow::Result<BatchWorkOutcome> {
+            processed.push(input.to_path_buf());
+            if input.file_name() == Some(std::ffi::OsStr::new("broken.pdf")) {
+                panic!("boom: malformed pdf");
+            }
+            Ok(BatchWorkOutcome::DryRun(loop_test_dry_run_outcome()))
+        };
+
+        let tally = run_batch_files(&cli, &inputs, cli.ai_request().unwrap(), work);
+
+        // The loop continued after the panic: both inputs were processed in
+        // order, and the tally carries one failure plus one success.
+        assert_eq!(processed, inputs, "both inputs must be processed in order");
+        assert_eq!(tally.failed, 1, "the panic must count as one failure");
+        assert_eq!(tally.succeeded, 1, "the good file must still succeed");
+        assert_eq!(tally.results.len(), 2);
+        assert_eq!(tally.results[0]["ok"], false);
+        assert!(
+            tally.results[0]["error"]
+                .as_str()
+                .unwrap()
+                .contains("boom: malformed pdf"),
+            "panic payload must reach the per-file error: {}",
+            tally.results[0]["error"]
+        );
+        assert_eq!(tally.results[1]["ok"], true);
+
+        // The batch summary is rendered from exactly this tally.
+        let summary = render_report(
+            ReportEvent::BatchSummary {
+                total_files: inputs.len(),
+                succeeded: tally.succeeded,
+                failed: tally.failed,
+                results: &tally.results,
+            },
+            cli.format,
+            cli.quiet,
+        );
+        match summary {
+            RenderedReport::Json(value) => {
+                assert_eq!(value["total_files"], 2);
+                assert_eq!(value["succeeded"], 1);
+                assert_eq!(value["failed"], 1);
+                assert_eq!(value["results"].as_array().unwrap().len(), 2);
+            }
+            RenderedReport::Text { .. } => panic!("json format must render a JSON summary"),
+        }
     }
 }

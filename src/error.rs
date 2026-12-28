@@ -215,7 +215,8 @@ pub enum PdfukeiError {
     Speculative(String),
 
     /// A panic from untrusted-input processing (third-party crates), contained
-    /// at a per-file execution boundary (CLI batch/single, GUI batch).
+    /// at every per-file execution boundary: CLI single input, CLI batch
+    /// real-run and `--dry-run` per-file work, and GUI batch file processing.
     #[error("unexpected panic while processing: {0}")]
     Panic(String),
 }

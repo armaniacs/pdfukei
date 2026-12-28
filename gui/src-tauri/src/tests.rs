@@ -2757,6 +2757,16 @@ fn record_failure_matches_batch_validation_and_processing_failures() {
 
 #[test]
 fn process_single_file_panic_is_recorded_as_japanese_per_file_failure() {
+    // Limitation: this test does not drive process_batch_impl with a panicking
+    // input. process_batch_impl is callable without an AppHandle and its real
+    // route is exercised with ordinary per-file failures (see the end-to-end
+    // section of process_batch_impl_emits_progress_and_commits_without_app_handle),
+    // but no PDF fixture can panic deterministically inside process_single_file:
+    // a panic needs third-party internals (hayro/lopdf), and malformed bytes
+    // reach them only as ordinary errors. So this test pins the exact
+    // composition of the call site (catch_panic -> format_gui_error) plus
+    // record_failure instead.
+    //
     // The exact composition used at the process_single_file call site: a panic
     // from third-party crates is converted by panic_guard, formatted for the
     // GUI, and recorded per-file without aborting the batch.

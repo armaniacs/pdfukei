@@ -1,7 +1,10 @@
 //! Panic containment shared by every execution boundary that runs untrusted
 //! input. Third-party crates (lopdf, hayro, dct-io, doc-restoration) may panic
-//! on malformed PDFs; each boundary wraps its per-file work with these helpers
-//! so one file's panic cannot abort a batch or the process.
+//! on malformed PDFs; every per-file boundary — CLI single input, CLI batch
+//! real-run and `--dry-run` per-file work (`run_batch_files`), and GUI batch
+//! file processing — wraps its untrusted-input processing with these helpers
+//! so one file's panic becomes a regular per-file error instead of aborting
+//! the batch or the process.
 
 use crate::error::PdfukeiError;
 

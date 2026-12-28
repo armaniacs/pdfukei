@@ -47,14 +47,14 @@ Scenario: panic 包囲の保証範囲がドキュメントと一致する
 ```
 
 ## 受け入れ基準
-- [ ] バッチ dry-run 分岐の per-file 処理（`src/main.rs:447-494` の `inspect_dry_run` 呼び出し）を panic 包囲し、panic を既存 `BatchDryRunFileFailed` 経路（failed カウンタ・results 追加・後続継続・サマリ出力・非ゼロ終了）へ合流する。正常系の dry-run 出力（Text/JSON・単一/バッチ）は変更前とバイト一致する
-- [ ] `run_batch` ループレベルの panic 注入検証を実効化する（ループ本体をテスト可能な単位へ抽出して注入するか、panic を起こす fixture での統合テスト）。failed カウント・results への追加・後続ファイルの継続・サマリを検証する
-- [ ] 上記ループレベルテストの負の検証（包囲を外すと落ちること）を実施し、その結果をテストコメントまたは PR 説明に記録する
-- [ ] `src/panic_guard.rs:1-4` と `src/error.rs:217-220` の doc を実態（dry-run 含め全 per-file 境界が包囲済み）と一致させる
-- [ ] `src/main.rs:709-719` のテスト名・コメント（:711-713）を実体と一致させる（ヘルパ単体テストとして名前を変えるか、`run_batch` ループを実際に検証するテストへ置き換える）
-- [ ] `gui/src-tauri/src/tests.rs:2759-2777` に限界（`process_batch_impl` 実経路を通らない理由）をテストコメントへ記載する。実経路テストが可能と判断した場合は実経路で通る形へ改善する
-- [ ] e2e にバッチ `--dry-run` × 壊しファイルを追加する（Text は当該ファイルの出力が完全無言・JSON は per-file エントリと failed カウンタ・非ゼロ終了コード）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑。gui crate（gui/src-tauri/src/tests.rs）を変更した場合は `make e2e-app` も全緑
+- [x] バッチ dry-run 分岐の per-file 処理（`src/main.rs:447-494` の `inspect_dry_run` 呼び出し）を panic 包囲し、panic を既存 `BatchDryRunFileFailed` 経路（failed カウンタ・results 追加・後続継続・サマリ出力・非ゼロ終了）へ合流する。正常系の dry-run 出力（Text/JSON・単一/バッチ）は変更前とバイト一致する
+- [x] `run_batch` ループレベルの panic 注入検証を実効化する（ループ本体をテスト可能な単位へ抽出して注入するか、panic を起こす fixture での統合テスト）。failed カウント・results への追加・後続ファイルの継続・サマリを検証する
+- [x] 上記ループレベルテストの負の検証（包囲を外すと落ちること）を実施し、その結果をテストコメントまたは PR 説明に記録する
+- [x] `src/panic_guard.rs:1-4` と `src/error.rs:217-220` の doc を実態（dry-run 含め全 per-file 境界が包囲済み）と一致させる
+- [x] `src/main.rs:709-719` のテスト名・コメント（:711-713）を実体と一致させる（ヘルパ単体テストとして名前を変えるか、`run_batch` ループを実際に検証するテストへ置き換える）
+- [x] `gui/src-tauri/src/tests.rs:2759-2777` に限界（`process_batch_impl` 実経路を通らない理由）をテストコメントへ記載する。実経路テストが可能と判断した場合は実経路で通る形へ改善する
+- [x] e2e にバッチ `--dry-run` × 壊しファイルを追加する（Text は当該ファイルの出力が完全無言・JSON は per-file エントリと failed カウンタ・非ゼロ終了コード）
+- [x] `RUSTC_WRAPPER="" make ci` 全緑。gui crate（gui/src-tauri/src/tests.rs）を変更した場合は `make e2e-app` も全緑
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -120,10 +120,10 @@ rg -n "catch_panic|process_batch_impl" gui/src-tauri/src/tests.rs gui/src-tauri/
 - GUI テストの改善方向: 実経路テストを選ぶ場合は panic を決定的に起こす PDF fixture が必要。用意できない場合は「作れない理由」をテストコメントへ記載することが達成条件（テスト構成の大規模リファクタは本 PBI の範囲外）
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす（負の検証の記録を含む）
-- [ ] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数差分を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑（gui crate 変更時は `make e2e-app` も全緑）
-- [ ] ドキュメント更新済み（`CHANGELOG.md`。ユーザー向け挙動変化の有無を確認し README・docs も必要に応じて同期）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする（シナリオ 1: ループ注入テスト + dry-run × 壊しファイル e2e。シナリオ 2: 既存 dry-run golden 無編集で通過。シナリオ 3: doc 主張の一致は doc 編集で達成、doc 本文の自動テストは本リポジトリに機構がないため手動確認）
+- [x] 受け入れ基準をすべて満たす（負の検証の記録を含む）
+- [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数差分を記録）
+- [x] `RUSTC_WRAPPER="" make ci` 全緑（gui crate 変更時は `make e2e-app` も全緑）
+- [x] ドキュメント更新済み（`CHANGELOG.md`。ユーザー向け挙動変化の有無を確認し README・docs も必要に応じて同期）
 - [ ] コードレビュー完了
 - [ ] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する
