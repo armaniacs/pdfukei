@@ -518,12 +518,8 @@ mod tests {
     use super::*;
 
     use crate::metadata::{pdfukei_producer_tag, stamp_pdfukei_producer};
-    use crate::test_support::{PageSpec, single_page_document};
+    use crate::test_support::minimal_doc;
     use lopdf::dictionary;
-
-    fn minimal_doc() -> Document {
-        single_page_document("1.7", PageSpec::new(600, 800)).0
-    }
 
     #[test]
     fn embed_ai_metadata_writes_fresh_xmp_and_info_dict() {

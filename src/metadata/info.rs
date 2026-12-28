@@ -39,12 +39,8 @@ mod tests {
 
     use crate::metadata::read_info_metadata_string;
     use crate::pdf_obj::decode_pdf_text_string;
-    use crate::test_support::{PageSpec, single_page_document};
+    use crate::test_support::minimal_doc;
     use lopdf::{Dictionary, Object};
-
-    fn minimal_doc() -> Document {
-        single_page_document("1.7", PageSpec::new(600, 800)).0
-    }
 
     #[test]
     fn pdf_text_string_roundtrips_ascii_and_japanese_utf16be() {
