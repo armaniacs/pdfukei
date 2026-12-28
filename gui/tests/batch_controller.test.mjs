@@ -11,6 +11,7 @@ import {
   computeProgressPercent,
   createBatchController,
   createProgressController,
+  logKindForPageAction,
 } from "../dist/batch_controller.js";
 import { DEFAULT_AI_METADATA_SETTINGS } from "../dist/ai_metadata.js";
 import {
@@ -148,14 +149,40 @@ test("structured pageActions color result logs without re-parsing display text",
   );
 });
 
-test("missing pageActions falls back to the legacy substring rule", () => {
+test("missing pageActions keeps every line (defensive, no substring re-parsing)", () => {
+  // Defensive contract: the Rust backend always serializes pageActions
+  // (batch.rs FileProcessResult.page_actions, an empty Vec even for failed
+  // files), so a result without the field is malformed input. Every line
+  // must keep the default kind; the display wording ("SPLIT") must never be
+  // re-parsed.
   const entries = [];
   appendFileLogEntries(entries, {
     logs: ["Page    1: SPLIT (ratio=1.67)", "Page    2: KEEP  (ratio=0.67)"],
   });
   assert.deepEqual(
     entries.map((entry) => entry.kind),
-    ["split", "keep"]
+    ["keep", "keep"]
+  );
+});
+
+test("logKindForPageAction pins the remaining coupling surface: action codes to kinds", () => {
+  // After the substring fallback removal the only coloring coupling left is
+  // the structured action code from SplitDecision::action_code() (Rust) to
+  // the log kind. The CLI display wording (action_label(), e.g. "SPLIT" /
+  // "SPLITV") is no longer consulted anywhere in the GUI.
+  assert.equal(logKindForPageAction("split"), "split");
+  assert.equal(logKindForPageAction("split_tb"), "split");
+  assert.equal(logKindForPageAction("keep"), "keep");
+  assert.equal(logKindForPageAction("unknown-future-code"), "keep");
+  assert.equal(logKindForPageAction(undefined), "keep");
+});
+
+test("appendFileLogEntries has no substring fallback left in batch_controller.js", () => {
+  const batchJs = readFileSync(join(distDir, "batch_controller.js"), "utf8");
+  assert.doesNotMatch(
+    batchJs,
+    /includes\("SPLIT"\)/,
+    'the legacy line.includes("SPLIT") fallback must stay removed; coloring comes only from structured pageActions'
   );
 });
 
@@ -223,8 +250,11 @@ test("progress controller manages ticker transitions and UI updates with injecte
 // line through the per-line appendLog fallback (appendBatchLogEntries ->
 // appendLog, batch_controller.js). Production app.js injects the bulk
 // appendLogEntries callback, so this is NOT the production routing path; the
-// bulk routing contract is covered in log-cap.test.mjs. PBI 31 removes the
-// fallback, which will retire this path.
+// bulk routing contract is covered in log-cap.test.mjs. (PBI 31 removed the
+// substring coloring fallback inside appendFileLogEntries — that is a
+// different, now-removed path; this per-line routing fallback stays as the
+// defensive no-callback path.) The fixture carries pageActions like the real
+// backend, so line kinds come from the structured actions.
 test("legacy per-line fallback (no appendLogEntries injected) preserves result ordering, queue status updates, and error handling", async () => {
   const state = makeState();
   const path = "/tmp/a.pdf";
@@ -262,6 +292,7 @@ test("legacy per-line fallback (no appendLogEntries injected) preserves result o
           outputPages: 3,
           splitCount: 1,
           logs: ["SPLIT P.1", "keep P.2"],
+          pageActions: [{ pageNumber: 1, action: "split", logIndex: 0 }],
         },
         {
           inputPath: "/tmp/b.pdf",
@@ -270,6 +301,7 @@ test("legacy per-line fallback (no appendLogEntries injected) preserves result o
           ok: false,
           error: "入力ファイルを読み込めませんでした",
           logs: [],
+          pageActions: [],
         },
       ],
     };
@@ -504,6 +536,7 @@ test("bulk appendLogEntries path records failure lines into recentErrors exactly
           outputPages: 3,
           splitCount: 1,
           logs: ["SPLIT P.1", "keep P.2"],
+          pageActions: [{ pageNumber: 1, action: "split", logIndex: 0 }],
         },
         {
           inputPath: "/tmp/b.pdf",
@@ -512,6 +545,7 @@ test("bulk appendLogEntries path records failure lines into recentErrors exactly
           ok: false,
           error: "入力ファイルを読み込めませんでした",
           logs: [],
+          pageActions: [],
         },
       ],
     }),

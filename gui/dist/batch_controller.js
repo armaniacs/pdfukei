@@ -147,27 +147,6 @@ export function createProgressController({
   };
 }
 
-/** Maximum log lines kept in the GUI log DOM (oldest lines are trimmed first). */
-export const LOG_DOM_MAX_LINES = 2000;
-
-/**
- * Cap discipline for the GUI log DOM, shared by all app.js append paths.
- * Pure: given the current children (oldest first; any array-like, e.g. a live
- * HTMLCollection) and the maximum number of lines to keep, returns the leading
- * children that must be removed. Never mutates the input. An invalid limit
- * falls back to 0 so a broken constant can never unbind the DOM size.
- */
-export function collectLogOverflow(children, maxLines) {
-  const total =
-    children && typeof children.length === "number" ? children.length : 0;
-  const limit = Number.isFinite(maxLines)
-    ? Math.max(0, Math.floor(maxLines))
-    : 0;
-  const overflow = total - limit;
-  if (overflow <= 0) return [];
-  return Array.prototype.slice.call(children, 0, overflow);
-}
-
 /**
  * Log kind for one page's result line, derived from the structured page
  * action (`SplitDecision::action_code()` on the Rust side, carried by
@@ -181,11 +160,12 @@ export function logKindForPageAction(action) {
 
 /**
  * Append one file's result logs. `logs` is human-readable display text only;
- * when the backend provides structured `pageActions`
- * (`{ pageNumber, action, logIndex }`), each line's kind comes from the
- * action mapped at its `logIndex`, so incidental "SPLIT" substrings in the
- * display wording can never misclassify a line. Legacy backends without the
- * field fall back to the historical substring rule.
+ * the backend always provides structured `pageActions`
+ * (`{ pageNumber, action, logIndex }`, serialized even for failed files),
+ * so each line's kind comes from the action mapped at its `logIndex` and
+ * incidental "SPLIT" substrings in the display wording can never
+ * misclassify a line. A result without the field is treated defensively:
+ * every line keeps the default kind (no display-text parsing).
  */
 export function appendFileLogEntries(entries, fileRes) {
   const pageActions = Array.isArray(fileRes.pageActions)
@@ -208,10 +188,11 @@ export function appendFileLogEntries(entries, fileRes) {
     }
     return;
   }
+  // Defensive: a result without pageActions never re-parses display text.
   for (const line of fileRes.logs) {
     entries.push({
       text: `  ${line}`,
-      kind: line.includes("SPLIT") ? "split" : "keep",
+      kind: "keep",
     });
   }
 }

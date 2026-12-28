@@ -4,11 +4,11 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { createBatchController } from "../dist/batch_controller.js";
 import {
   collectLogOverflow,
-  createBatchController,
   LOG_DOM_MAX_LINES,
-} from "../dist/batch_controller.js";
+} from "../dist/log_overflow.js";
 import { DEFAULT_AI_METADATA_SETTINGS } from "../dist/ai_metadata.js";
 import { createCleanState } from "../dist/clean_controls.js";
 import { DEFAULT_OPTIONS } from "../dist/settings.js";
@@ -33,11 +33,12 @@ function makeState(overrides = {}) {
 // Minimal backend result fixture for the routing tests below. It keeps only
 // the fields the batch controller needs to route logs and update queue
 // status: inputPath (queue match), fileName + ok + error ([完了]/[失敗]
-// headers), and logs (page lines). pageActions is intentionally absent so
-// the lines are classified by the legacy substring rule, mirroring a backend
-// that omits the structured field. Display-wording-only fields (page counts,
-// output path, run totals) are omitted; the full display wording is pinned
-// in batch_controller.test.mjs, which exercises the real wording end to end.
+// headers), logs (page lines), and pageActions (the coloring source the
+// backend always serializes, batch.rs FileProcessResult.page_actions — an
+// empty array for failed files — so kinds follow the structured actions).
+// Display-wording-only fields (page counts, output path, run totals) are
+// omitted; the full display wording is pinned in batch_controller.test.mjs,
+// which exercises the real wording end to end.
 const batchResult = () => ({
   results: [
     {
@@ -46,6 +47,7 @@ const batchResult = () => ({
       ok: true,
       error: null,
       logs: ["SPLIT P.1", "keep P.2"],
+      pageActions: [{ pageNumber: 1, action: "split", logIndex: 0 }],
     },
     {
       inputPath: "/tmp/b.pdf",
@@ -53,6 +55,7 @@ const batchResult = () => ({
       ok: false,
       error: "入力ファイルを読み込めませんでした",
       logs: [],
+      pageActions: [],
     },
   ],
 });
@@ -241,8 +244,8 @@ test("app.js wires the shared cap into both append paths and trims inside each a
   const appJs = readFileSync(join(distDir, "app.js"), "utf8");
   const batchJs = readFileSync(join(distDir, "batch_controller.js"), "utf8");
 
-  const importBlock = appJs.match(/import \{[^}]*\} from "\.\/batch_controller\.js"/);
-  assert.ok(importBlock, "app.js must import log cap helpers from batch_controller.js");
+  const importBlock = appJs.match(/import \{[^}]*\} from "\.\/log_overflow\.js"/);
+  assert.ok(importBlock, "app.js must import log cap helpers from log_overflow.js");
   assert.match(importBlock[0], /\bcollectLogOverflow\b/);
   assert.match(importBlock[0], /\bLOG_DOM_MAX_LINES\b/);
 
@@ -271,6 +274,28 @@ test("app.js wires the shared cap into both append paths and trims inside each a
 
   // batch_controller.js stays DOM-free; the cap judgment is pure.
   assert.doesNotMatch(batchJs, /\bdocument\b/);
+});
+
+test("log cap helpers live only in the neutral log_overflow module", () => {
+  const appJs = readFileSync(join(distDir, "app.js"), "utf8");
+  const batchJs = readFileSync(join(distDir, "batch_controller.js"), "utf8");
+  const logOverflowJs = readFileSync(join(distDir, "log_overflow.js"), "utf8");
+
+  // Single import path: batch_controller.js must not define or re-export the
+  // cap helpers, so a batch-module rename can never break the app-wide log
+  // cap (an import resolution failure there would otherwise take down app
+  // startup).
+  assert.doesNotMatch(batchJs, /\bcollectLogOverflow\b/);
+  assert.doesNotMatch(batchJs, /\bLOG_DOM_MAX_LINES\b/);
+
+  // The neutral module stays DOM-free like batch_controller.js.
+  assert.doesNotMatch(logOverflowJs, /\bdocument\b/);
+
+  // app.js no longer pulls the cap helpers through batch_controller.js.
+  const batchImport = appJs.match(/import \{[^}]*\} from "\.\/batch_controller\.js"/);
+  assert.ok(batchImport, "app.js must still import the batch controller");
+  assert.doesNotMatch(batchImport[0], /\bcollectLogOverflow\b/);
+  assert.doesNotMatch(batchImport[0], /\bLOG_DOM_MAX_LINES\b/);
 });
 
 test("app.js pins exactly one scrollTop update inside each append body", () => {
