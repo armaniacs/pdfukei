@@ -45,6 +45,7 @@ import {
   createBatchController,
   createProgressController,
 } from "./batch_controller.js";
+import { recordRecentError } from "./recent_errors.js";
 import { createOcrAiController } from "./ocr_ai_controller.js";
 import { createInspectionController } from "./inspection_controller.js";
 import { createQueueView } from "./queue_view.js";
@@ -616,10 +617,7 @@ async function provisionSuperResModel() {
 
 function appendLog(text, kind = "keep") {
   if (kind === "error") {
-    state.recentErrors.push(String(text));
-    if (state.recentErrors.length > 20) {
-      state.recentErrors.splice(0, state.recentErrors.length - 20);
-    }
+    recordRecentError(state.recentErrors, text);
   }
   const div = document.createElement("div");
   div.className = `log-line log-${kind}`;
@@ -637,11 +635,18 @@ function trimLogOverflow() {
 }
 
 // Bulk path for batch result logs: one fragment append, one trim, and one
-// scrollTop update no matter how many lines the batch produced.
+// scrollTop update no matter how many lines the batch produced. Error lines
+// still reach state.recentErrors through the shared recorder, matching the
+// per-line appendLog path, so the report dialog keeps its diagnostics even
+// when every file in a batch failed. (The legacy per-line fallback records
+// via appendLog; recording on the bulk side only keeps one record per line.)
 function appendLogEntries(entries) {
   if (!Array.isArray(entries) || entries.length === 0) return;
   const fragment = document.createDocumentFragment();
   for (const entry of entries) {
+    if (entry.kind === "error") {
+      recordRecentError(state.recentErrors, entry.text);
+    }
     const div = document.createElement("div");
     div.className = `log-line log-${entry.kind ?? "keep"}`;
     div.textContent = entry.text;

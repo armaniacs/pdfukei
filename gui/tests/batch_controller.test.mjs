@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   BATCH_STAGE,
@@ -16,6 +19,25 @@ import {
   setPageRotation,
 } from "../dist/clean_controls.js";
 import { DEFAULT_OPTIONS } from "../dist/settings.js";
+import { recordRecentError } from "../dist/recent_errors.js";
+
+const distDir = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
+
+/**
+ * Same function-boundary parse as log-cap.test.mjs (kept per-file
+ * self-contained, like makeState): app.js touches document/el and cannot be
+ * imported in Node, so assertions about app.js wiring parse the source text.
+ * The body runs from the declaration to the first closing brace at
+ * indentation 0; returns null on any parse failure so callers can fail the
+ * test with assert.ok instead of passing silently.
+ */
+function extractFunctionBody(source, name) {
+  const start = source.indexOf(`function ${name}(`);
+  if (start === -1) return null;
+  const end = source.indexOf("\n}", start);
+  if (end === -1) return null;
+  return source.slice(start, end + 2);
+}
 
 function makeState(overrides = {}) {
   return {
@@ -28,6 +50,9 @@ function makeState(overrides = {}) {
     aiSettings: structuredClone(DEFAULT_AI_METADATA_SETTINGS),
     renameDecisions: {},
     textDecisions: {},
+    // Production app.js state carries this field for the report dialog
+    // (report_dialog.js reads state.recentErrors.slice(-5)).
+    recentErrors: [],
     ...overrides,
   };
 }
@@ -363,4 +388,242 @@ test("batch controller reports backend failures and always clears busy state", a
   assert.equal(state.busy, false);
   assert.ok(events.includes("error"));
   assert.ok(logs.some((l) => l.text === "実行エラー: Error: boom" && l.kind === "error"));
+});
+
+// --- PBI 22: batch failure lines must reach state.recentErrors on the bulk path ---
+//
+// The bulk appendLogEntries callback injected by production app.js renders
+// batch result lines into the log DOM but skips state.recentErrors entirely,
+// so an all-failed batch leaves the report dialog without diagnostic errors
+// (report_dialog.js reads state.recentErrors.slice(-5)). app.js cannot be
+// imported in Node, so the production wiring is pinned structurally at the
+// function boundary, mirroring log-cap.test.mjs's approach; the recording
+// behavior itself is covered behaviorally through the real shared recorder in
+// the tests added below.
+
+test("app.js bulk appendLogEntries records error entries into state.recentErrors", () => {
+  const appJs = readFileSync(join(distDir, "app.js"), "utf8");
+  const appendLogEntriesBody = extractFunctionBody(appJs, "appendLogEntries");
+  assert.ok(
+    appendLogEntriesBody,
+    "appendLogEntries must exist as a top-level function in app.js"
+  );
+  assert.match(
+    appendLogEntriesBody,
+    /if \(entry\.kind === "error"\)/,
+    "appendLogEntries must filter error-kind entries before recording"
+  );
+  assert.match(
+    appendLogEntriesBody,
+    /recordRecentError\(state\.recentErrors, entry\.text\)/,
+    "bulk path must record error entry text into state.recentErrors like the per-line appendLog path does (all-failed batches used to leave the report dialog without diagnostics)"
+  );
+});
+
+test("recentErrors recording stays centralized: shared recorder, single cap, controller side untouched", () => {
+  const appJs = readFileSync(join(distDir, "app.js"), "utf8");
+  const batchJs = readFileSync(join(distDir, "batch_controller.js"), "utf8");
+  const recentErrorsJs = readFileSync(join(distDir, "recent_errors.js"), "utf8");
+
+  // The per-line path keeps its kind filter and records through the shared
+  // recorder instead of its own push/splice copy.
+  const appendLogBody = extractFunctionBody(appJs, "appendLog");
+  assert.ok(appendLogBody, "appendLog must exist as a top-level function in app.js");
+  assert.match(appendLogBody, /if \(kind === "error"\)/, "appendLog must keep filtering by kind");
+  assert.match(
+    appendLogBody,
+    /recordRecentError\(state\.recentErrors, text\)/,
+    "appendLog must record through the shared recorder"
+  );
+
+  // The String coercion + 20 cap arithmetic lives in exactly one place: the
+  // shared module. app.js must not keep a duplicate of it.
+  assert.doesNotMatch(
+    appJs,
+    /recentErrors\.(push|splice)/,
+    "recording must be centralized in recent_errors.js; app.js must not duplicate push/cap"
+  );
+  assert.match(recentErrorsJs, /recentErrors\.push\(String\(text\)\)/);
+  assert.match(recentErrorsJs, /recentErrors\.length > 20/);
+  assert.match(recentErrorsJs, /recentErrors\.splice\(0, recentErrors\.length - 20\)/);
+
+  // batch_controller.js stays recording-free: the per-line fallback records
+  // via appendLog and the bulk path via the injected appendLogEntries, so
+  // each failure line is recorded exactly once.
+  assert.doesNotMatch(
+    batchJs,
+    /recentErrors/,
+    "recording belongs to the app.js-side callbacks; batch_controller.js must not record (double-record guard)"
+  );
+});
+
+test("recordRecentError coerces entries to strings and keeps at most the 20 most recent errors", () => {
+  const recentErrors = [];
+  for (let i = 0; i < 20; i += 1) {
+    recordRecentError(recentErrors, `boom ${i}`);
+  }
+  assert.equal(recentErrors.length, 20);
+  assert.equal(recentErrors[0], "boom 0");
+  // One more error: the oldest drops first, the cap stays at 20.
+  recordRecentError(recentErrors, "boom 20");
+  assert.equal(recentErrors.length, 20);
+  assert.equal(recentErrors[0], "boom 1");
+  assert.equal(recentErrors.at(-1), "boom 20");
+  // Entries are recorded as raw strings, never as objects — the same
+  // String(text) contract the per-line appendLog path has always used.
+  const coerced = [];
+  recordRecentError(coerced, 42);
+  recordRecentError(coerced, { message: "nope" });
+  assert.deepEqual(coerced, ["42", "[object Object]"]);
+});
+
+test("bulk appendLogEntries path records failure lines into recentErrors exactly once", async () => {
+  const state = makeState();
+  const path = "/tmp/a.pdf";
+  state.queue = [
+    { path, name: "a.pdf", overrides: {}, status: "queued" },
+    { path: "/tmp/b.pdf", name: "b.pdf", overrides: {}, status: "queued" },
+  ];
+  const startLogs = [];
+  const bulkLogs = [];
+  let bulkCalls = 0;
+  const controller = createBatchController({
+    state,
+    invoke: async () => ({
+      totalFiles: 2,
+      succeeded: 1,
+      failed: 1,
+      results: [
+        {
+          inputPath: path,
+          outputPath: "/tmp/out/a_single.pdf",
+          fileName: "a.pdf",
+          ok: true,
+          error: null,
+          inputPages: 2,
+          outputPages: 3,
+          splitCount: 1,
+          logs: ["SPLIT P.1", "keep P.2"],
+        },
+        {
+          inputPath: "/tmp/b.pdf",
+          outputPath: null,
+          fileName: "b.pdf",
+          ok: false,
+          error: "入力ファイルを読み込めませんでした",
+          logs: [],
+        },
+      ],
+    }),
+    appendLog: (text, kind) => startLogs.push({ text, kind }),
+    // Mirrors the production app.js wiring pinned structurally above: one
+    // bulk append whose error entries feed state.recentErrors through the
+    // real shared recorder. The legacy per-line appendLog is NOT the
+    // production routing path here, so startLogs must stay banner-only.
+    appendLogEntries: (entries) => {
+      bulkCalls += 1;
+      for (const entry of entries) {
+        bulkLogs.push({ text: entry.text, kind: entry.kind ?? "keep" });
+        if (entry.kind === "error") recordRecentError(state.recentErrors, entry.text);
+      }
+    },
+    renderQueue: () => {},
+    progress: { begin: () => {}, finish: () => {}, error: () => {}, stopTicker: () => {} },
+  });
+
+  await controller.runBatchSplit();
+
+  // DOM contract unchanged: the banner goes through the single-line path and
+  // every result line reaches the DOM in exactly one bulk call, in order,
+  // with the display wording pinned in this file.
+  assert.deepEqual(startLogs, [{ text: "=== 一括分割開始 (2 ファイル) ===", kind: "heading" }]);
+  assert.equal(bulkCalls, 1);
+  assert.deepEqual(bulkLogs, [
+    { text: "[完了] a.pdf: 2p -> 3p (1見開き分割) -> /tmp/out/a_single.pdf", kind: "heading" },
+    { text: "  SPLIT P.1", kind: "split" },
+    { text: "  keep P.2", kind: "keep" },
+    { text: "[失敗] b.pdf: 入力ファイルを読み込めませんでした", kind: "error" },
+  ]);
+  // The failure line reaches state.recentErrors as a string, exactly once;
+  // success lines are not recorded. report_dialog.js attaches the last 5.
+  assert.deepEqual(state.recentErrors, [
+    "[失敗] b.pdf: 入力ファイルを読み込めませんでした",
+  ]);
+  assert.deepEqual(state.recentErrors.slice(-5), [
+    "[失敗] b.pdf: 入力ファイルを読み込めませんでした",
+  ]);
+});
+
+test("legacy per-line fallback records failure lines into recentErrors exactly once", async () => {
+  // No appendLogEntries injected: every entry flows through appendLog, which
+  // (per the app.js contract) records error lines. Recording must stay on
+  // that single path — a second record on the controller side would show up
+  // as a duplicated entry here.
+  const state = makeState();
+  state.queue = [{ path: "/tmp/b.pdf", name: "b.pdf", overrides: {}, status: "queued" }];
+  const logs = [];
+  const controller = createBatchController({
+    state,
+    invoke: async () => ({
+      results: [
+        {
+          inputPath: "/tmp/b.pdf",
+          fileName: "b.pdf",
+          ok: false,
+          error: "入力ファイルを読み込めませんでした",
+          logs: [],
+        },
+      ],
+    }),
+    appendLog: (text, kind) => {
+      logs.push({ text, kind });
+      if (kind === "error") recordRecentError(state.recentErrors, text);
+    },
+    renderQueue: () => {},
+    progress: { begin: () => {}, finish: () => {}, error: () => {}, stopTicker: () => {} },
+  });
+
+  await controller.runBatchSplit();
+
+  assert.deepEqual(logs, [
+    { text: "=== 一括分割開始 (1 ファイル) ===", kind: "heading" },
+    { text: "[失敗] b.pdf: 入力ファイルを読み込めませんでした", kind: "error" },
+  ]);
+  assert.deepEqual(state.recentErrors, [
+    "[失敗] b.pdf: 入力ファイルを読み込めませんでした",
+  ]);
+});
+
+test("recentErrors stays capped at 20 when the bulk path records more failures", async () => {
+  const state = makeState();
+  state.recentErrors = Array.from({ length: 20 }, (_, i) => `old error ${i}`);
+  state.queue = [{ path: "/tmp/b.pdf", name: "b.pdf", overrides: {}, status: "queued" }];
+  const controller = createBatchController({
+    state,
+    invoke: async () => ({
+      results: [
+        {
+          inputPath: "/tmp/b.pdf",
+          fileName: "b.pdf",
+          ok: false,
+          error: "boom",
+          logs: [],
+        },
+      ],
+    }),
+    appendLog: () => {},
+    appendLogEntries: (entries) => {
+      for (const entry of entries) {
+        if (entry.kind === "error") recordRecentError(state.recentErrors, entry.text);
+      }
+    },
+    renderQueue: () => {},
+    progress: { begin: () => {}, finish: () => {}, error: () => {}, stopTicker: () => {} },
+  });
+
+  await controller.runBatchSplit();
+
+  assert.equal(state.recentErrors.length, 20);
+  assert.equal(state.recentErrors[0], "old error 1", "the oldest pre-existing error drops first");
+  assert.equal(state.recentErrors.at(-1), "[失敗] b.pdf: boom");
 });
