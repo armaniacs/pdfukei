@@ -48,12 +48,12 @@ Scenario: 派生 clean 既定値の同一データ二重 assert は 1 本に集�
 ```
 
 ## 受け入れ基準
-- [ ] `tests/guards/option_bounds_parity.rs` の拒否プローブを、`min - OUT_OF_BOUNDS_STEP` / `max + OUT_OF_BOUNDS_STEP` の 1 点から、0.1 未満の境界緩和を検出できる設計へ強化する（例: 境界外の複数点レーダー、境界外中間点プローブ、フィールドの UI 表示刻みに基づく ε プローブ。設計は実装者が決める）。プローブ密度と根拠をガードの doc コメントへ記録する
-- [ ] 負の検証: whitenStrength（または inkStrength/enhanceStrength）のコア境界を一時的に 1.0 → 1.05 へ広げた場合にガードが落ちることを実証・記録する。また 1.0 → 1.1（現行プローブで検出される変更）が引き続き落ちることも確認する
-- [ ] 受理プローブと拒否プローブの役割分担（受理側 = 締め付け検知、拒否側 = 緩み検知）を doc コメントへ明文化し、dewarpDepth の既存保護（`snapshot_matches_named_core_constants` の MIN/MAX_DEWARP_DEPTH 照合、`:206-231`）との整合（名前付き定数あり = 二重保護、なし = プローブ密度で担保）を記録する
-- [ ] `tests/guards/option_bounds_parity.rs:114` の失敗メッセージを、(1) スナップショットの JSON パス（`tests/fixtures/option_bounds.json`）、(2) `:39-70` `NUMERIC_FIELDS` へのペアエントリ追加手順、(3) `gui/dist/settings.js`（`CLEAN_OPTION_FIELDS`）の同一コミット同期義務、を含む内容へ改善する。他の drift メッセージ（default drift 等）への横展開は実装者が判断し記録する
-- [ ] `gui/tests/option_boundary.test.mjs:147-156` の DEFAULT_CLEAN_OPTIONS / DEFAULT_OPTIONS.clean 二重 assert を 1 本へ集約し、残す assert の意図（派生構造の逸脱検知 — `gui/dist/settings.js:88-90` の `Object.fromEntries` 派生と `:103` の同一参照が壊れた場合に落ちる）をコメントへ記録する
-- [ ] 変更は `tests/guards/option_bounds_parity.rs` と `gui/tests/option_boundary.test.mjs`（+ テスト doc コメント）に限定する。`src/**`・`gui/dist/**`・`tests/fixtures/option_bounds.json` は不変更（負の検証の一時変更は必ず revert）。`RUSTC_WRAPPER="" make ci` が全緑である
+- [x] `tests/guards/option_bounds_parity.rs` の拒否プローブを、`min - OUT_OF_BOUNDS_STEP` / `max + OUT_OF_BOUNDS_STEP` の 1 点から、0.1 未満の境界緩和を検出できる設計へ強化する（例: 境界外の複数点レーダー、境界外中間点プローブ、フィールドの UI 表示刻みに基づく ε プローブ。設計は実装者が決める）。プローブ密度と根拠をガードの doc コメントへ記録する
+- [x] 負の検証: whitenStrength（または inkStrength/enhanceStrength）のコア境界を一時的に 1.0 → 1.05 へ広げた場合にガードが落ちることを実証・記録する。また 1.0 → 1.1（現行プローブで検出される変更）が引き続き落ちることも確認する
+- [x] 受理プローブと拒否プローブの役割分担（受理側 = 締め付け検知、拒否側 = 緩み検知）を doc コメントへ明文化し、dewarpDepth の既存保護（`snapshot_matches_named_core_constants` の MIN/MAX_DEWARP_DEPTH 照合、`:206-231`）との整合（名前付き定数あり = 二重保護、なし = プローブ密度で担保）を記録する
+- [x] `tests/guards/option_bounds_parity.rs:114` の失敗メッセージを、(1) スナップショットの JSON パス（`tests/fixtures/option_bounds.json`）、(2) `:39-70` `NUMERIC_FIELDS` へのペアエントリ追加手順、(3) `gui/dist/settings.js`（`CLEAN_OPTION_FIELDS`）の同一コミット同期義務、を含む内容へ改善する。他の drift メッセージ（default drift 等）への横展開は実装者が判断し記録する
+- [x] `gui/tests/option_boundary.test.mjs:147-156` の DEFAULT_CLEAN_OPTIONS / DEFAULT_OPTIONS.clean 二重 assert を 1 本へ集約し、残す assert の意図（派生構造の逸脱検知 — `gui/dist/settings.js:88-90` の `Object.fromEntries` 派生と `:103` の同一参照が壊れた場合に落ちる）をコメントへ記録する
+- [x] 変更は `tests/guards/option_bounds_parity.rs` と `gui/tests/option_boundary.test.mjs`（+ テスト doc コメント）に限定する。`src/**`・`gui/dist/**`・`tests/fixtures/option_bounds.json` は不変更（負の検証の一時変更は必ず revert）。`RUSTC_WRAPPER="" make ci` が全緑である
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -121,8 +121,17 @@ rg -n "missing snapshot entry|DEFAULT_OPTIONS.clean" gui/tests/option_boundary.t
 - `:147-156` の集約でどちら側（DEFAULT_CLEAN_OPTIONS / DEFAULT_OPTIONS.clean）を残すかで検証対象が僅かに変わる（前者は派生結果、後者は参照元構造）。残す assert の意図をコメントで明確にし、削った側の検証が丸ごと消えないようにする
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす（負の検証の実証記録を含む）
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす（負の検証の実証記録を含む）
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [ ] コードレビュー完了
 - [ ] ユーザー向け変更の有無を判定し README.md・CHANGELOG.md を更新済み（テストのみの変更でユーザー向け動作変更がない場合はその判断を本 PBI へ記録）。完了後 `pbi/archive/` へアーカイブし、台帳のステータス表を更新する
+
+## 実装記録（2026-12-28、worktree `test/option-bounds-precision`）
+
+- **プローブ設計**: 拒否プローブを 1 点（±0.1）から coarse→fine の 3 段レーダー（0.1 / 0.05 / 0.01、両側）へ強化。根拠は GUI 実刻み（`gui/dist/index.html`: dewarpDepth スライダー step=0.1、strength スライダー step=0.05、strength 出力表示 `outputDecimals: 2` = 0.01）。0.01 は f32 ULP（cleanDpi 最大値 600.0 で 2^-14 ≈ 6.1e-5）の約 160 倍あり、`cleanDpi` の f64→f32 キャストに飲まれない。**精度下限は 0.01**（0.01 未満の緩和は GUI で視認不可のため設計上素通り）。coarse→fine 順のため、失敗メッセージが「受理された最大の境界外値」を報告し緩和幅の物差しになる
+- **負の検証の結果**（詳細は PR 本文）: 旧ガードではコア 1.0→1.05 が全ガード素通り（穴の再現）/ 1.0→1.1 は検出。新ガードでは 1.05・1.1 の両方を検出。一時変更はすべて revert 済み（`git diff -- src/ tests/fixtures/ gui/dist/` 差分ゼロ確認）
+- **失敗メッセージの横展開の判断**: field set drift（`:114` 相当）に加え、default drift メッセージにも「スナップショットと settings.js を同一コミットで更新」の指針を追記した。JS 側の min/max drift メッセージ（`option_boundary.test.mjs`）は現状のままとした — Rust 側の新メッセージが JS の失敗モード（"missing snapshot entry"）を名指しするため JSON 単独修正の往復は Rust 側で断てる
+- **JS 二重 assert の集約**: 残す側は「派生 map の per-key assert（`Object.fromEntries` 派生の破綻検知）+ `DEFAULT_OPTIONS.clean` の同一参照 assert 1 本」。削った per-key ループの固有検証は参照 assert が引き継ぐ（値が同一のコピーでも落ちる）。負の検証で派生破壊・参照破壊の両方を検出することを確認
+- **ユーザー向け変更の有無の判定**: 本 PBI はテストコードのみの変更で、実行時コード（src/**・gui/dist/**・gui/src-tauri/**）は不変更。ユーザー向け動作変更がないため README.md・CHANGELOG.md の更新は不要と判断した（記録はこの節をもって行う）
+- **検証**: `RUSTC_WRAPPER="" make ci` 全緑（940 tests run: 940 passed）。初回実行で e2e の golden テスト 1 件が一時 FAIL したが単独再実行で PASS の flaky（並列 worktree ビルドとの資源競合の可能性）であり、全体再実行で全緑を確認
