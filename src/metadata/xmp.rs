@@ -1,74 +1,12 @@
-//! PDF `/Info` & XMP (`/Catalog` `/Metadata`) stamping and OS extended file
-//! metadata preservation.
+//! XMP (`/Catalog` `/Metadata`) reading, merging and hand-written XML utilities.
 
-use std::path::Path;
+use lopdf::{Dictionary, Document, Object, Stream};
 
-use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
-
+use super::{ensure_info_dict_id, read_info_dict_string, read_info_string};
 use crate::ai::MetadataSuggestion;
 use crate::pdf_obj::{
-    MAX_DECOMPRESSED_BYTES, decode_pdf_text_string, decode_stream_with_limit, deref_object_opt,
-    encode_pdf_text_string,
+    MAX_DECOMPRESSED_BYTES, decode_stream_with_limit, deref_object_opt, encode_pdf_text_string,
 };
-
-/// Tag identifying this build of `pdfukei` in PDF `/Info` `/Producer`.
-pub fn pdfukei_producer_tag() -> String {
-    format!("pdfukei {}", env!("CARGO_PKG_VERSION"))
-}
-
-/// Ensure the trailer `/Info` entry points to an indirect dictionary and return
-/// its `ObjectId`.
-fn ensure_info_dict_id(doc: &mut Document) -> ObjectId {
-    match doc.trailer.get(b"Info") {
-        Ok(Object::Reference(id)) if doc.get_dictionary(*id).is_ok() => *id,
-        Ok(Object::Dictionary(dict)) => {
-            let id = doc.add_object(Object::Dictionary(dict.clone()));
-            doc.trailer.set("Info", Object::Reference(id));
-            id
-        }
-        _ => {
-            let id = doc.add_object(Object::Dictionary(Dictionary::new()));
-            doc.trailer.set("Info", Object::Reference(id));
-            id
-        }
-    }
-}
-
-/// Read and decode one text entry from an `/Info` dictionary.
-fn read_info_dict_string(doc: &Document, dict: &Dictionary, key: &[u8]) -> Option<String> {
-    let value = dict.get(key).ok()?;
-    let value_resolved = deref_object_opt(doc, value)?;
-    decode_pdf_text_string(value_resolved)
-}
-
-/// Read and decode a text string entry from the `/Info` dictionary.
-fn read_info_string(doc: &Document, info_id: ObjectId, key: &[u8]) -> Option<String> {
-    let dict = doc.get_dictionary(info_id).ok()?;
-    read_info_dict_string(doc, dict, key)
-}
-
-/// Append `pdfukei <version>` to the PDF trailer `/Info` `/Producer` entry
-/// while preserving any existing `/Info` fields (Title, Author, Creator, Producer, etc.).
-pub(crate) fn stamp_pdfukei_producer(doc: &mut Document) {
-    let tag = pdfukei_producer_tag();
-    let info_id = ensure_info_dict_id(doc);
-    let existing_producer = read_info_string(doc, info_id, b"Producer");
-
-    let new_producer = match existing_producer {
-        Some(prev) if !prev.trim().is_empty() => {
-            if prev.contains(&tag) {
-                prev
-            } else {
-                format!("{}; {}", prev.trim(), tag)
-            }
-        }
-        _ => tag,
-    };
-
-    if let Ok(info_dict) = doc.get_dictionary_mut(info_id) {
-        info_dict.set("Producer", encode_pdf_text_string(&new_producer));
-    }
-}
 
 /// Embed AI-suggested metadata (`category` and `summary`) into both the PDF
 /// XMP `/Catalog` `/Metadata` stream and the legacy trailer `/Info` dictionary.
@@ -575,144 +513,16 @@ fn xml_unescape(input: &str) -> String {
     out
 }
 
-/// Preserve OS-level file metadata from `input` onto `output` (best-effort; never fails splitting).
-///
-/// On macOS, copies Spotlight/Finder extended attributes such as
-/// `com.apple.metadata:kMDItemWhereFroms` ("入手先" / "Where from"),
-/// Finder tags (`_kMDItemUserTags`), and Finder comments (`kMDItemFinderComment`).
-pub(crate) fn preserve_file_metadata(input: &Path, output: &Path) {
-    #[cfg(target_os = "macos")]
-    {
-        const PRESERVED_XATTRS: &[&str] = &[
-            "com.apple.metadata:kMDItemWhereFroms",
-            "com.apple.metadata:_kMDItemUserTags",
-            "com.apple.metadata:kMDItemFinderComment",
-        ];
-        for name in PRESERVED_XATTRS {
-            if let Some(value) = macos_xattr::get(input, name) {
-                let _ = macos_xattr::set(output, name, &value);
-            }
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (input, output);
-    }
-}
-
-#[cfg(target_os = "macos")]
-mod macos_xattr {
-    use std::ffi::{CString, c_char, c_void};
-    use std::os::unix::ffi::OsStrExt;
-    use std::path::Path;
-
-    // SAFETY: Standard Darwin `<sys/xattr.h>` C ABI declarations linked via libSystem.
-    unsafe extern "C" {
-        fn getxattr(
-            path: *const c_char,
-            name: *const c_char,
-            value: *mut c_void,
-            size: usize,
-            position: u32,
-            options: i32,
-        ) -> isize;
-
-        fn setxattr(
-            path: *const c_char,
-            name: *const c_char,
-            value: *const c_void,
-            size: usize,
-            position: u32,
-            options: i32,
-        ) -> i32;
-    }
-
-    pub fn get(path: &Path, name: &str) -> Option<Vec<u8>> {
-        let c_path = CString::new(path.as_os_str().as_bytes()).ok()?;
-        let c_name = CString::new(name).ok()?;
-
-        // SAFETY: `c_path` and `c_name` are valid NUL-terminated strings; passing a NULL buffer
-        // with `size == 0` is documented by Darwin `getxattr(2)` to query required byte length.
-        let len = unsafe {
-            getxattr(
-                c_path.as_ptr(),
-                c_name.as_ptr(),
-                std::ptr::null_mut(),
-                0,
-                0,
-                0,
-            )
-        };
-        if len <= 0 {
-            return None;
-        }
-        let mut buf = vec![0u8; len as usize];
-
-        // SAFETY: `c_path` and `c_name` remain alive and valid NUL-terminated strings, and `buf`
-        // points to `buf.len()` writable bytes exclusively owned by this function.
-        let read_len = unsafe {
-            getxattr(
-                c_path.as_ptr(),
-                c_name.as_ptr(),
-                buf.as_mut_ptr().cast::<c_void>(),
-                buf.len(),
-                0,
-                0,
-            )
-        };
-        if read_len < 0 {
-            return None;
-        }
-        // Clamp to `buf.len()` in case an external writer shrank/grew the attribute concurrently.
-        buf.truncate((read_len as usize).min(buf.len()));
-        Some(buf)
-    }
-
-    pub fn set(path: &Path, name: &str, value: &[u8]) -> bool {
-        let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) else {
-            return false;
-        };
-        let Ok(c_name) = CString::new(name) else {
-            return false;
-        };
-
-        // SAFETY: `c_path` and `c_name` are valid NUL-terminated strings, and `value` points to
-        // `value.len()` readable bytes valid for the duration of the synchronous syscall.
-        let rc = unsafe {
-            setxattr(
-                c_path.as_ptr(),
-                c_name.as_ptr(),
-                value.as_ptr().cast::<c_void>(),
-                value.len(),
-                0,
-                0,
-            )
-        };
-        rc == 0
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::metadata::{pdfukei_producer_tag, stamp_pdfukei_producer};
     use crate::test_support::{PageSpec, single_page_document};
     use lopdf::dictionary;
 
     fn minimal_doc() -> Document {
         single_page_document("1.7", PageSpec::new(600, 800)).0
-    }
-
-    #[test]
-    fn pdf_text_string_roundtrips_ascii_and_japanese_utf16be() {
-        let ascii = encode_pdf_text_string("pdfukei 0.9.0");
-        assert_eq!(
-            decode_pdf_text_string(&ascii).as_deref(),
-            Some("pdfukei 0.9.0")
-        );
-
-        let jp = "日本語テスト (pdfukei 0.9.0)";
-        let encoded_jp = encode_pdf_text_string(jp);
-        assert_eq!(decode_pdf_text_string(&encoded_jp).as_deref(), Some(jp));
     }
 
     #[test]
@@ -857,62 +667,6 @@ mod tests {
         let escaped = xml_escape("a&b<c>d\"e'f\x00\x07\n\tok");
         assert_eq!(escaped, "a&amp;b&lt;c&gt;d&quot;e&apos;f\n\tok");
         assert_eq!(xml_unescape(&escaped), "a&b<c>d\"e'f\n\tok");
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn preserves_where_froms_xattr_on_macos() {
-        let dir = tempfile::tempdir().expect("create tempdir");
-        let src = dir.path().join("src.pdf");
-        let dst = dir.path().join("dst.pdf");
-        std::fs::write(&src, b"dummy").expect("write src");
-        std::fs::write(&dst, b"dummy").expect("write dst");
-
-        let attr = "com.apple.metadata:kMDItemWhereFroms";
-        let payload = b"bplist00_example_https://example.edu/kokugo.pdf";
-        assert!(macos_xattr::set(&src, attr, payload));
-
-        preserve_file_metadata(&src, &dst);
-
-        let copied = macos_xattr::get(&dst, attr).expect("xattr should be preserved on output");
-        assert_eq!(copied, payload);
-    }
-
-    #[test]
-    fn info_string_helpers_agree_for_direct_and_indirect_info_references() {
-        let mut doc = minimal_doc();
-        let info_id = ensure_info_dict_id(&mut doc);
-        doc.get_dictionary_mut(info_id)
-            .unwrap()
-            .set("Title", encode_pdf_text_string("直接タイトル"));
-        assert_eq!(
-            read_info_metadata_string(&doc, b"Title").as_deref(),
-            Some("直接タイトル")
-        );
-        assert_eq!(
-            read_info_string(&doc, info_id, b"Title").as_deref(),
-            Some("直接タイトル")
-        );
-
-        // Direct trailer /Info dictionary (not an indirect reference).
-        let mut direct = Dictionary::new();
-        direct.set("Title", encode_pdf_text_string("ダイレクト"));
-        doc.trailer.set("Info", Object::Dictionary(direct));
-        assert_eq!(
-            read_info_metadata_string(&doc, b"Title").as_deref(),
-            Some("ダイレクト")
-        );
-
-        // A dangling /Info reference is replaced by a fresh empty dictionary.
-        let stale_id = (9999u32, 0u16);
-        doc.trailer.set("Info", Object::Reference(stale_id));
-        let fresh_id = ensure_info_dict_id(&mut doc);
-        assert_ne!(fresh_id, stale_id);
-        assert!(doc.get_dictionary(fresh_id).is_ok());
-        assert_eq!(
-            doc.trailer.get(b"Info").unwrap(),
-            &Object::Reference(fresh_id)
-        );
     }
 
     #[test]
