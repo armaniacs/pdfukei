@@ -16,6 +16,7 @@ import {
   getPageDewarpMesh,
   getPageDewarpMode,
   getPageRotation,
+  hasPageCleanOverrides,
   inputPageToOutputPage,
   isFigureProtectionControlEnabled,
   isNoCleanPage,
@@ -427,4 +428,39 @@ test("dewarp page mode and manual mesh stay exclusive, serialize, and prune", ()
   const reset = resetPageDewarp(state, FILE, 3);
   assert.equal(getPageDewarpMesh(reset, FILE, 3), null);
   assert.throws(() => setPageDewarpMesh(state, FILE, 0, mesh), RangeError);
+});
+
+test("hasPageCleanOverrides detects rotation and per-output-page overrides and resets cleanly", () => {
+  const base = createCleanState();
+  const splitOutputs = [{ outputPageNumber: 1 }, { outputPageNumber: 2 }];
+  assert.equal(hasPageCleanOverrides(base, FILE, 1, splitOutputs), false);
+
+  const rotated = rotatePage(base, FILE, 1, 90);
+  assert.equal(hasPageCleanOverrides(rotated, FILE, 1, splitOutputs), true);
+  assert.equal(hasPageCleanOverrides(rotated, FILE, 2, splitOutputs), false);
+  assert.equal(hasPageCleanOverrides(rotatePage(rotated, FILE, 1, -90), FILE, 1, splitOutputs), false);
+
+  const noClean = setNoCleanPage(base, FILE, 2, true);
+  assert.equal(hasPageCleanOverrides(noClean, FILE, 1, splitOutputs), true);
+  assert.equal(hasPageCleanOverrides(noClean, FILE, 1, [1]), false);
+  assert.equal(hasPageCleanOverrides(setNoCleanPage(noClean, FILE, 2, false), FILE, 1, splitOutputs), false);
+
+  const mode = setCleanModePage(base, FILE, 2, "gray");
+  assert.equal(hasPageCleanOverrides(mode, FILE, 1, splitOutputs), true);
+  assert.equal(hasPageCleanOverrides(setCleanModePage(mode, FILE, 2, ""), FILE, 1, splitOutputs), false);
+
+  const dewarpMode = setPageDewarpMode(base, FILE, 2, "off");
+  assert.equal(hasPageCleanOverrides(dewarpMode, FILE, 1, splitOutputs), true);
+  assert.equal(hasPageCleanOverrides(resetPageDewarp(dewarpMode, FILE, 2), FILE, 1, splitOutputs), false);
+
+  const mesh = createDewarpMesh(2.0);
+  const dewarpMesh = setPageDewarpMesh(base, FILE, 2, mesh);
+  assert.equal(hasPageCleanOverrides(dewarpMesh, FILE, 1, splitOutputs), true);
+  assert.equal(hasPageCleanOverrides(resetPageDewarp(dewarpMesh, FILE, 2), FILE, 1, splitOutputs), false);
+
+  const box = setContentBox(base, FILE, 2, { x0: 0.1, y0: 0, x1: 1, y1: 1 });
+  assert.equal(hasPageCleanOverrides(box, FILE, 1, splitOutputs), true);
+  assert.equal(hasPageCleanOverrides(resetContentBox(box, FILE, 2), FILE, 1, splitOutputs), false);
+
+  assert.equal(hasPageCleanOverrides(base, FILE, 1, [0, -1, null]), false);
 });

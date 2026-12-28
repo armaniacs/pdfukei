@@ -1536,3 +1536,48 @@ fn layer2_pass_through_fast_path_preserves_doc_and_layout() {
         "pass-through fast path must not touch the PDF"
     );
 }
+
+#[test]
+fn integrated_enhance_dark_gain_scale_recovers_on_noop_and_ramps_smoothly() {
+    let bp = |black_point, applied| {
+        Some(InkContrastOutcome {
+            black_point,
+            applied,
+        })
+    };
+    assert_eq!(integrated_enhance_dark_gain_scale(None, 0.5), 1.0);
+    assert_eq!(integrated_enhance_dark_gain_scale(bp(20, false), 0.5), 1.0);
+    assert_eq!(integrated_enhance_dark_gain_scale(bp(140, false), 0.0), 1.0);
+    assert_eq!(integrated_enhance_dark_gain_scale(bp(32, true), 1.0), 1.0);
+
+    // Just above INK_BLACK_POINT_FLOOR (32), dark gain decays smoothly instead
+    // of dropping abruptly to 0.
+    let bp33 = integrated_enhance_dark_gain_scale(bp(33, true), 0.5);
+    assert!(bp33 > 0.95 && bp33 < 1.0, "bp33={bp33}");
+    let bp56 = integrated_enhance_dark_gain_scale(bp(56, true), 0.5);
+    assert!((bp56 - 0.5).abs() < 1e-9, "bp56={bp56}");
+    assert_eq!(integrated_enhance_dark_gain_scale(bp(80, true), 0.5), 0.0);
+    assert_eq!(integrated_enhance_dark_gain_scale(bp(128, true), 0.5), 0.0);
+
+    // Non-finite or negative strengths safely keep full dark gain.
+    assert_eq!(
+        integrated_enhance_dark_gain_scale(bp(128, true), f64::NAN),
+        1.0
+    );
+    assert_eq!(integrated_enhance_dark_gain_scale(bp(128, true), -0.5), 1.0);
+
+    // Monotonically non-increasing and bounded to [0.0, 1.0].
+    let mut prev = 1.0;
+    for black_point in 0..=160u8 {
+        let scale = integrated_enhance_dark_gain_scale(bp(black_point, true), 0.5);
+        assert!(
+            (0.0..=1.0).contains(&scale),
+            "out of bounds at {black_point}: {scale}"
+        );
+        assert!(
+            scale <= prev + 1e-12,
+            "not monotone at {black_point}: {scale} > {prev}"
+        );
+        prev = scale;
+    }
+}

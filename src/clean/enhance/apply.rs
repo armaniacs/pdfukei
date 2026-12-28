@@ -21,14 +21,14 @@ use crate::{PdfukeiError, Result};
 use super::filters::{
     classify_color, darken_ink_rgb_impl, darken_ink_rgb_in_place,
     darken_ink_rgb_in_place_with_protection, despeckle_rgb_in_place, enhance_text_rgb_impl,
-    enhance_text_rgb_in_place, rgb_to_luma, sauvola_dark_mask, whiten_and_darken_ink_rgb_in_place,
-    whiten_and_darken_ink_rgb_in_place_with_protection, whiten_rgb_in_place,
-    whiten_rgb_in_place_with_protection,
+    enhance_text_rgb_in_place, integrated_enhance_dark_gain_scale, rgb_to_luma, sauvola_dark_mask,
+    whiten_and_darken_ink_rgb_in_place, whiten_and_darken_ink_rgb_in_place_with_protection,
+    whiten_rgb_in_place, whiten_rgb_in_place_with_protection,
 };
 use super::post_dewarp::apply_post_dewarp_layer1_rgb;
 use super::{
-    ENHANCE_INTEGRATED_DARK_GAIN_SCALE, Layer2RasterPlan, Layer2RenderPlan, check_layer2_cancel,
-    estimate_native_dpi, push_pass_through_layer2_dto, push_skipped_layer2_dto,
+    Layer2RasterPlan, Layer2RenderPlan, check_layer2_cancel, estimate_native_dpi,
+    push_pass_through_layer2_dto, push_skipped_layer2_dto,
 };
 use crate::clean::compose::unified_target_size_for_layout;
 use crate::clean::dewarp::{
@@ -53,6 +53,7 @@ pub(super) struct Layer2Job<'a> {
     pub(super) resolved_dewarp: &'a BTreeMap<usize, ResolvedPageDewarp>,
     pub(super) cancel: Option<&'a AtomicBool>,
     pub(super) super_res_backend: Option<&'a dyn SuperResBackend>,
+    pub(super) use_super_res_render_budget: bool,
     pub(super) on_page: Option<&'a dyn Fn(usize, usize)>,
 }
 
@@ -284,7 +285,7 @@ pub(super) fn apply_layer2_pages(
             f64::from(clean.dpi),
             native_dpi,
             max_side_pt,
-            clean.super_res,
+            job.use_super_res_render_budget,
         );
         let processed = session.process_page(
             job,
@@ -520,17 +521,11 @@ fn encode_layer2_page(
         None
     };
     if enhancement_active {
-        if clean.darken_ink {
-            enhance_text_rgb_impl(
-                rgb,
-                w,
-                h,
-                clean.enhance_strength,
-                ENHANCE_INTEGRATED_DARK_GAIN_SCALE,
-                protect,
-            );
-        } else {
+        let dark_gain_scale = integrated_enhance_dark_gain_scale(ink_outcome, clean.ink_strength);
+        if dark_gain_scale >= 1.0 {
             enhance_text_rgb_in_place(rgb, w, h, clean.enhance_strength, protect);
+        } else {
+            enhance_text_rgb_impl(rgb, w, h, clean.enhance_strength, dark_gain_scale, protect);
         }
     }
     if clean.despeckle {
@@ -712,6 +707,7 @@ mod tests {
             resolved_dewarp: &resolved,
             cancel: None,
             super_res_backend: None,
+            use_super_res_render_budget: clean.super_res,
             on_page: None,
         };
         let plan = Layer2RenderPlan::compute(72.0, None, 72.0, false);
@@ -770,6 +766,7 @@ mod tests {
             resolved_dewarp: &resolved,
             cancel: None,
             super_res_backend: Some(&RecordingSuperRes::new()),
+            use_super_res_render_budget: clean.super_res,
             on_page: None,
         };
         let plan = Layer2RenderPlan::compute(72.0, None, 72.0, true);
@@ -790,6 +787,7 @@ mod tests {
             resolved_dewarp: &resolved,
             cancel: Some(&cancelled),
             super_res_backend: Some(&PanicSuperRes),
+            use_super_res_render_budget: clean.super_res,
             on_page: None,
         };
         let err = session
@@ -806,6 +804,7 @@ mod tests {
             resolved_dewarp: &resolved,
             cancel: None,
             super_res_backend: Some(&backend),
+            use_super_res_render_budget: clean.super_res,
             on_page: None,
         };
         let processed = session

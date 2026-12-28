@@ -941,10 +941,7 @@ progress {
 
 .clean-page-controls {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-  padding: 8px 10px;
+  flex-direction: column;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--bg-subtle);
@@ -953,6 +950,76 @@ progress {
 
 .clean-page-controls[hidden] {
   display: none;
+}
+
+.clean-page-controls-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.clean-page-controls-summary::-webkit-details-marker {
+  display: none;
+}
+
+.clean-page-controls-summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-left: 2px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  flex-shrink: 0;
+}
+
+.clean-page-controls[open] > .clean-page-controls-summary::before {
+  transform: rotate(45deg) translate(-1px, -1px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .clean-page-controls-summary {
+    transition: color 140ms var(--ease-out);
+  }
+
+  .clean-page-controls-summary::before {
+    transition: transform 150ms var(--ease-out);
+  }
+}
+
+.clean-page-controls-summary:hover {
+  color: var(--text-primary);
+}
+
+.clean-page-controls-summary:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
+.clean-page-controls-meta {
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.clean-page-controls-meta[hidden] {
+  display: none;
+}
+
+.clean-page-controls-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--border);
 }
 
 #output-page-select-row[hidden] {

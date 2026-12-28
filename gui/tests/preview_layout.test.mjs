@@ -7,6 +7,7 @@ import {
   createPreviewLayout,
   isPanMoved,
   isSpaceKey,
+  isTextEditingTarget,
   preserveCenterScrollDelta,
   previewCenterAnchor,
   previewZoomControlsModel,
@@ -819,4 +820,24 @@ test("updatePreviewZoomControls applies model state and compare-mode hand guard"
   assert.equal(el.btnPreviewHandTool.attrs["aria-pressed"], "true");
   assert.equal(el.btnPreviewHandTool.classList.contains("is-active"), true);
   assert.equal(el.previewStage.classList.contains("is-hand-tool"), true);
+});
+
+test("isTextEditingTarget guards SUMMARY elements so Space toggles native details", () => {
+  const prev = globalThis.HTMLElement;
+  class FakeHTMLElement {
+    constructor(tagName) {
+      this.tagName = tagName;
+      this.isContentEditable = false;
+    }
+  }
+  globalThis.HTMLElement = FakeHTMLElement;
+  try {
+    assert.equal(isTextEditingTarget(new FakeHTMLElement("SUMMARY")), true);
+    assert.equal(isTextEditingTarget(new FakeHTMLElement("INPUT")), true);
+    assert.equal(isTextEditingTarget(new FakeHTMLElement("BUTTON")), true);
+    assert.equal(isTextEditingTarget(new FakeHTMLElement("DIV")), false);
+  } finally {
+    if (prev === undefined) delete globalThis.HTMLElement;
+    else globalThis.HTMLElement = prev;
+  }
 });
