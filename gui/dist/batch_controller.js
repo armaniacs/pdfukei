@@ -181,11 +181,12 @@ export function logKindForPageAction(action) {
 
 /**
  * Append one file's result logs. `logs` is human-readable display text only;
- * when the backend provides structured `pageActions`
- * (`{ pageNumber, action, logIndex }`), each line's kind comes from the
- * action mapped at its `logIndex`, so incidental "SPLIT" substrings in the
- * display wording can never misclassify a line. Legacy backends without the
- * field fall back to the historical substring rule.
+ * the backend always provides structured `pageActions`
+ * (`{ pageNumber, action, logIndex }`, serialized even for failed files),
+ * so each line's kind comes from the action mapped at its `logIndex` and
+ * incidental "SPLIT" substrings in the display wording can never
+ * misclassify a line. A result without the field is treated defensively:
+ * every line keeps the default kind (no display-text parsing).
  */
 export function appendFileLogEntries(entries, fileRes) {
   const pageActions = Array.isArray(fileRes.pageActions)
@@ -208,10 +209,11 @@ export function appendFileLogEntries(entries, fileRes) {
     }
     return;
   }
+  // Defensive: a result without pageActions never re-parses display text.
   for (const line of fileRes.logs) {
     entries.push({
       text: `  ${line}`,
-      kind: line.includes("SPLIT") ? "split" : "keep",
+      kind: "keep",
     });
   }
 }

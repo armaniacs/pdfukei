@@ -33,11 +33,12 @@ function makeState(overrides = {}) {
 // Minimal backend result fixture for the routing tests below. It keeps only
 // the fields the batch controller needs to route logs and update queue
 // status: inputPath (queue match), fileName + ok + error ([完了]/[失敗]
-// headers), and logs (page lines). pageActions is intentionally absent so
-// the lines are classified by the legacy substring rule, mirroring a backend
-// that omits the structured field. Display-wording-only fields (page counts,
-// output path, run totals) are omitted; the full display wording is pinned
-// in batch_controller.test.mjs, which exercises the real wording end to end.
+// headers), logs (page lines), and pageActions (the coloring source the
+// backend always serializes, batch.rs FileProcessResult.page_actions — an
+// empty array for failed files — so kinds follow the structured actions).
+// Display-wording-only fields (page counts, output path, run totals) are
+// omitted; the full display wording is pinned in batch_controller.test.mjs,
+// which exercises the real wording end to end.
 const batchResult = () => ({
   results: [
     {
@@ -46,6 +47,7 @@ const batchResult = () => ({
       ok: true,
       error: null,
       logs: ["SPLIT P.1", "keep P.2"],
+      pageActions: [{ pageNumber: 1, action: "split", logIndex: 0 }],
     },
     {
       inputPath: "/tmp/b.pdf",
@@ -53,6 +55,7 @@ const batchResult = () => ({
       ok: false,
       error: "入力ファイルを読み込めませんでした",
       logs: [],
+      pageActions: [],
     },
   ],
 });
