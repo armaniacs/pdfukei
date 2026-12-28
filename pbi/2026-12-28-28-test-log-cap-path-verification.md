@@ -49,12 +49,12 @@ Scenario: legacy フォールバック経路のテストはその旨を題目で
 ```
 
 ## 受け入れ基準
-- [ ] `gui/tests/log-cap.test.mjs` に、appendLog 関数本体スコープ内の `trimLogOverflow()` 呼び出しを検出する構造的パース assert を追加する（app.js は DOM 依存で Node では import 不可のため、ソーステキストを関数境界で切り出して判定する。グローバル出現数ではなく関数本体で判定）。負の検証: appendLog から `trimLogOverflow()` 呼び出しを一時削除するとガードが落ちることを実証・記録する
-- [ ] appendLogEntries 関数本体スコープ内にも同様の `trimLogOverflow()` 呼び出し assert を設け、どちらか片方の削除でも落ちることを負の検証で実証・記録する
-- [ ] scrollTop 更新の pin を関数境界へ移す（appendLog 本体内にちょうど 1 箇所・appendLogEntries 本体内にちょうど 1 箇所）。無関係な関数への scrollTop 追加で誤爆しないことを負の検証（一時追加で緑であること）で実証・記録する
-- [ ] `gui/tests/batch_controller.test.mjs:206`（`:255-267` のコントローラ構築）のテスト題目・コメントを、appendLogEntries 未注入 = legacy per-line フォールバック経路（`gui/dist/batch_controller.js:231-240`、本番 `gui/dist/app.js:382-386` は bulk を注入）の検証である旨を明示する形へ更新する（テスト内容・期待値は変更しない）
-- [ ] `gui/tests/log-cap.test.mjs:132-158` の題目と assert の整合を修正する: 表示文言（`gui/dist/batch_controller.js:267` が生成）の完全固定 pin は batch_controller.test.mjs 側へ移すか、題目を検証内容（ルーティング契約）に合わせる。文言 assert は識別に必要な最小限（例: 先頭一致）へ緩め、fixture（`:33-58`）と `batch_controller.test.mjs:228-253` の重複は共有化または最小フィールド化で slim 化する
-- [ ] 変更は `gui/tests/**` に限定する（`gui/dist/**` は不変更。負の検証の一時変更は必ず revert）。`RUSTC_WRAPPER="" make ci` が全緑である
+- [x] `gui/tests/log-cap.test.mjs` に、appendLog 関数本体スコープ内の `trimLogOverflow()` 呼び出しを検出する構造的パース assert を追加する（app.js は DOM 依存で Node では import 不可のため、ソーステキストを関数境界で切り出して判定する。グローバル出現数ではなく関数本体で判定）。負の検証: appendLog から `trimLogOverflow()` 呼び出しを一時削除するとガードが落ちることを実証・記録する
+- [x] appendLogEntries 関数本体スコープ内にも同様の `trimLogOverflow()` 呼び出し assert を設け、どちらか片方の削除でも落ちることを負の検証で実証・記録する
+- [x] scrollTop 更新の pin を関数境界へ移す（appendLog 本体内にちょうど 1 箇所・appendLogEntries 本体内にちょうど 1 箇所）。無関係な関数への scrollTop 追加で誤爆しないことを負の検証（一時追加で緑であること）で実証・記録する
+- [x] `gui/tests/batch_controller.test.mjs:206`（`:255-267` のコントローラ構築）のテスト題目・コメントを、appendLogEntries 未注入 = legacy per-line フォールバック経路（`gui/dist/batch_controller.js:231-240`、本番 `gui/dist/app.js:382-386` は bulk を注入）の検証である旨を明示する形へ更新する（テスト内容・期待値は変更しない）
+- [x] `gui/tests/log-cap.test.mjs:132-158` の題目と assert の整合を修正する: 表示文言（`gui/dist/batch_controller.js:267` が生成）の完全固定 pin は batch_controller.test.mjs 側へ移すか、題目を検証内容（ルーティング契約）に合わせる。文言 assert は識別に必要な最小限（例: 先頭一致）へ緩め、fixture（`:33-58`）と `batch_controller.test.mjs:228-253` の重複は共有化または最小フィールド化で slim 化する
+- [x] 変更は `gui/tests/**` に限定する（`gui/dist/**` は不変更。負の検証の一時変更は必ず revert）。`RUSTC_WRAPPER="" make ci` が全緑である
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -121,8 +121,9 @@ rg -n "appendLogEntries" gui/tests/batch_controller.test.mjs
 - 負の検証は一時的な手元変更で行い、実証後に必ず revert する（`git diff -- gui/dist/` で dist に差分が残っていないことまで確認）
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす（負の検証の実証記録を含む）
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす（負の検証の実証記録を含む。記録は PR 本文「検証証跡」参照）
+- [x] `RUSTC_WRAPPER="" make ci` が全緑（2026-12-29 実行: check 全ステージ通過、Rust 943 passed / 0 skipped、node --test 306 pass / 0 fail）
 - [ ] コードレビュー完了
 - [ ] ユーザー向け変更の有無を判定し README.md・CHANGELOG.md を更新済み（テストのみの変更でユーザー向け動作変更がない場合はその判断を本 PBI へ記録）。完了後 `pbi/archive/` へアーカイブし、台帳のステータス表を更新する
+  - ユーザー向け変更の判定（2026-12-29 実装時）: 本 PBI の変更は `gui/tests/log-cap.test.mjs` と `gui/tests/batch_controller.test.mjs` のテストコードのみで、`gui/dist/**`・`src/**`・`gui/src-tauri/**` などの実行時コードは不変更。ユーザー向け動作変更がないため README.md・CHANGELOG.md の更新は不要と判断した。`pbi/archive/` へのアーカイブと台帳ステータス表の更新は PR マージ後にコーディネータが実施する（本 PR では行わない）
