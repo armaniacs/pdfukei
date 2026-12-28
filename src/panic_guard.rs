@@ -1,10 +1,34 @@
 //! Panic containment shared by every execution boundary that runs untrusted
 //! input. Third-party crates (lopdf, hayro, dct-io, doc-restoration) may panic
-//! on malformed PDFs; every per-file boundary — CLI single input, CLI batch
-//! real-run and `--dry-run` per-file work (`run_batch_files`), and GUI batch
-//! file processing — wraps its untrusted-input processing with these helpers
-//! so one file's panic becomes a regular per-file error instead of aborting
-//! the batch or the process.
+//! on malformed PDFs, so each boundary wraps its untrusted-input processing
+//! with these helpers and one file's panic becomes a regular error instead of
+//! aborting the batch or the process.
+//!
+//! # Containment unit ("untrusted-input processing")
+//!
+//! The unit is exactly the per-file analysis and conversion work that feeds
+//! untrusted bytes into third-party crates: PDF parsing, splitting, OCR,
+//! text/clean layers, AI metadata requests, and document save. Concretely:
+//!
+//! - CLI single input: the two analysis blocks inside `run_single`
+//!   (`inspect_dry_run`, and the split/resolve/save block)
+//! - CLI batch real-run and `--dry-run` per-file work: the `work` closure
+//!   wrapped per file by `run_batch_files`
+//! - GUI batch file processing (`gui/src-tauri/src/batch.rs`): the analysis
+//!   only; GUI reports through ProgressEvent, not CLI streams
+//!
+//! Report rendering and printing are NOT part of the unit and stay outside
+//! every containment. A panic while printing (e.g. EPIPE because the stdout
+//! reader exited first — Rust ignores SIGPIPE, so a broken pipe surfaces as a
+//! write error and `println!` panics) unwinds as a raw panic and exits with
+//! code 101, identically on the single and batch paths. It is deliberately
+//! not converted into a contained error: a user-initiated output close is not
+//! an analysis failure, and wrapping print would report it as the misleading
+//! `unexpected panic while processing` (`PdfukeiError::Panic`). Handling EPIPE
+//! explicitly was rejected as well: it would thread fallible writes through
+//! every print path (Text lines, JSON, stderr notes) to invent new exit
+//! semantics for a closed stream, while the raw panic already surfaces the
+//! real cause (`failed printing to stdout: …`) honestly and consistently.
 
 use crate::error::PdfukeiError;
 

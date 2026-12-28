@@ -930,6 +930,136 @@ fn e2e_cli_batch_dry_run_json_records_broken_file_and_continues() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// Print-time panic boundary (PBI 24).
+//
+// The panic containment wraps only the per-file untrusted-input processing —
+// never report rendering or printing. A stdout reader that exits first
+// (`pdfukei … | head -1`) makes the report print fail with EPIPE (Rust ignores
+// SIGPIPE, so the broken pipe surfaces as a write error and `println!`
+// panics). The documented contract: that panic unwinds as a raw panic and the
+// process exits with code 101, identically on the single and batch paths. It
+// must NOT be converted into the contained analysis error
+// "unexpected panic while processing", which would mislabel a user-initiated
+// output close as a malformed-PDF failure.
+//
+// The reader is closed before the child is spawned (`std::io::pipe` with the
+// receiving end dropped), so the first stdout write fails with a broken pipe
+// deterministically — no dependence on the 64 KiB pipe buffer or on output
+// size.
+// ---------------------------------------------------------------------------
+
+/// Run the CLI with a stdout whose reader is already gone: the first stdout
+/// write fails with a broken pipe deterministically. Returns the exit status
+/// and the captured stderr.
+fn run_cli_with_closed_stdout(args: &[&str]) -> (std::process::ExitStatus, String) {
+    use std::process::Stdio;
+
+    let (_reader, writer) = std::io::pipe().expect("create stdout pipe");
+    drop(_reader); // the reader exits before the child writes: EPIPE is certain
+
+    let child = Command::new(pdfukei_bin())
+        .args(args)
+        .stdout(Stdio::from(writer))
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn pdfukei binary");
+    // `child.stdout` is None (the writer was moved into Stdio), so
+    // `wait_with_output` only drains the captured stderr and waits.
+    let output = child.wait_with_output().expect("wait for pdfukei binary");
+    (
+        output.status,
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+fn assert_print_panic_contract(code: i32, stderr: &str) {
+    assert_eq!(
+        code, 101,
+        "a print panic must stay a raw panic (exit 101): {stderr}"
+    );
+    // The raw panic comes from `println!` itself; this wording is
+    // platform-neutral (the OS error wording after the colon is not).
+    assert!(
+        stderr.contains("failed printing to stdout"),
+        "the raw print panic must be visible on stderr: {stderr}"
+    );
+    assert!(
+        !stderr.contains("unexpected panic while processing"),
+        "a closed stdout must not be misreported as an analysis panic: {stderr}"
+    );
+}
+
+#[test]
+fn e2e_cli_single_closed_stdout_print_panic_is_raw_exit_101_without_false_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("sample.pdf");
+    let output = dir.path().join("sample_single.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    let (status, stderr) = run_cli_with_closed_stdout(&[input.to_str().unwrap()]);
+
+    let code = status
+        .code()
+        .expect("pdfukei must exit normally, not by signal");
+    assert_print_panic_contract(code, &stderr);
+    // The split itself completed; only the report print failed.
+    assert!(
+        output.exists(),
+        "output PDF must exist despite the print panic"
+    );
+}
+
+#[test]
+fn e2e_cli_batch_closed_stdout_print_panic_is_raw_exit_101_without_false_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let out_dir = dir.path().join("out");
+    std::fs::create_dir(&out_dir).unwrap();
+    let good = dir.path().join("good.pdf");
+    let second = dir.path().join("second.pdf");
+    std::fs::write(&good, build_e2e_sample_pdf()).unwrap();
+    std::fs::write(&second, build_e2e_sample_pdf()).unwrap();
+
+    let (status, stderr) = run_cli_with_closed_stdout(&[
+        "--output-dir",
+        out_dir.to_str().unwrap(),
+        good.to_str().unwrap(),
+        second.to_str().unwrap(),
+    ]);
+
+    let code = status
+        .code()
+        .expect("pdfukei must exit normally, not by signal");
+    assert_print_panic_contract(code, &stderr);
+    // File 1 was fully processed before its report print hit EPIPE; the
+    // unwinding print panic aborts the batch loop, so file 2 never runs.
+    assert!(
+        out_dir.join("good_single.pdf").exists(),
+        "file 1's output PDF must exist despite the print panic"
+    );
+    assert!(
+        !out_dir.join("second_single.pdf").exists(),
+        "the print panic must abort the batch loop before file 2 is processed"
+    );
+}
+
+#[test]
+fn e2e_cli_single_json_closed_stdout_print_panic_is_raw_exit_101_without_false_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("sample.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    let (status, stderr) =
+        run_cli_with_closed_stdout(&["--format", "json", input.to_str().unwrap()]);
+
+    let code = status
+        .code()
+        .expect("pdfukei must exit normally, not by signal");
+    // JSON goes through its own print site (`RenderedReport::Json` →
+    // `println!`) and must follow the same print-panic contract.
+    assert_print_panic_contract(code, &stderr);
+}
+
 #[test]
 fn e2e_cli_batch_rejects_single_output_with_multiple_inputs() {
     let dir = tempfile::tempdir().unwrap();
