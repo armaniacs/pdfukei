@@ -38,7 +38,7 @@ use crate::{PdfukeiError, Result};
 
 pub(crate) use cleanup::reachable_objects;
 use raster::{
-    CropInfo, DrawSource, Matrix, VisibleRect, VisibleSet, normalize_inline_image,
+    CropInfo, DrawSource, ImageDraw, Matrix, VisibleRect, VisibleSet, normalize_inline_image,
     parse_image_draws, visible_rect,
 };
 use resources::{
@@ -144,11 +144,22 @@ fn new_inline_resource_name(
     }
 }
 
-fn redact_page(
-    doc: &mut Document,
-    target: &RedactPageTarget,
-    candidates: &mut Vec<ObjectId>,
-) -> Result<()> {
+type ResolvedXObjects = HashMap<Vec<u8>, (Option<ObjectId>, Stream)>;
+
+/// Loaded page metadata, resources, content stream, and image draws.
+struct RedactionContext {
+    page_dict: Dictionary,
+    resources: Dictionary,
+    old_resources_id: Option<ObjectId>,
+    xobjects: Dictionary,
+    old_content_id: ObjectId,
+    content: Content,
+    draws: Vec<ImageDraw>,
+}
+
+/// Read and validate the page dictionary, annotations, resources, content
+/// stream, and image draw statements in the same order as the original pass.
+fn load_redaction_context(doc: &Document, target: &RedactPageTarget) -> Result<RedactionContext> {
     let page_id = target.page_id;
     let page_number = target.page_number;
 
@@ -200,7 +211,20 @@ fn redact_page(
 
     let draws = parse_image_draws(&content.operations, page_number)?;
     ensure_no_pattern_or_soft_mask_resources(doc, &resources, page_number)?;
+    Ok(RedactionContext {
+        page_dict,
+        resources,
+        old_resources_id,
+        xobjects,
+        old_content_id,
+        content,
+        draws,
+    })
+}
 
+/// Clone the page dictionary and drop page thumbnails / XMP metadata, recording
+/// their object ids as cleanup candidates.
+fn strip_page_metadata(page_dict: &Dictionary, candidates: &mut Vec<ObjectId>) -> Dictionary {
     // Always drop page thumbnails and page-level XMP metadata: both can expose
     // hidden-side content independently of the image streams.
     let mut new_page_dict = page_dict.clone();
@@ -210,32 +234,27 @@ fn redact_page(
     if let Some(Object::Reference(id)) = new_page_dict.remove(b"Metadata") {
         candidates.push(id);
     }
+    new_page_dict
+}
 
-    if draws.is_empty() {
-        if !xobjects.is_empty() {
-            return Err(err(
-                page_number,
-                "page has /XObject resources but content draws no direct image; refusing silent success",
-            ));
-        }
-        doc.objects
-            .insert(page_id, Object::Dictionary(new_page_dict));
-        return Ok(());
-    }
-    // The kept CropBox already clips the hidden area; original_box is not
-    // needed for partial/off-page placement (intersection is with kept_box).
-    let _ = target.original_box;
-
+/// Resolve every direct-drawn XObject name to its object/stream and verify that
+/// image resources are fully accounted for.
+fn resolve_drawn_xobjects(
+    doc: &Document,
+    xobjects: &Dictionary,
+    draws: &[ImageDraw],
+    page_number: usize,
+) -> Result<ResolvedXObjects> {
     let mut drawn_names: HashSet<Vec<u8>> = HashSet::new();
-    for draw in &draws {
+    for draw in draws {
         if let DrawSource::XObject(name) = &draw.source {
             drawn_names.insert(name.clone());
         }
     }
-    let mut resolved_xobjects: HashMap<Vec<u8>, (Option<ObjectId>, Stream)> = HashMap::new();
+    let mut resolved_xobjects: ResolvedXObjects = HashMap::new();
     let mut drawn_ids: HashSet<ObjectId> = HashSet::new();
     for name in &drawn_names {
-        let (old_id, stream) = lookup_xobject(doc, &xobjects, name, page_number)?;
+        let (old_id, stream) = lookup_xobject(doc, xobjects, name, page_number)?;
         if stream.dict.get(b"Subtype").and_then(Object::as_name).ok() != Some(b"Image") {
             return Err(err(
                 page_number,
@@ -247,13 +266,22 @@ fn redact_page(
         }
         resolved_xobjects.insert(name.clone(), (old_id, stream));
     }
-    ensure_xobjects_accounted_for(doc, &xobjects, &drawn_names, &drawn_ids, page_number)?;
+    ensure_xobjects_accounted_for(doc, xobjects, &drawn_names, &drawn_ids, page_number)?;
+    Ok(resolved_xobjects)
+}
 
+/// Build draw plans and group repeated draws of the same image into targets.
+fn plan_image_draws(
+    draws: Vec<ImageDraw>,
+    resolved_xobjects: &ResolvedXObjects,
+    kept_box: PdfRect,
+    page_number: usize,
+) -> Result<(Vec<DrawPlan>, Vec<ImageTarget>)> {
     let mut plans: Vec<DrawPlan> = Vec::with_capacity(draws.len());
     let mut targets: Vec<ImageTarget> = Vec::new();
     let mut target_by_key: HashMap<TargetKey, usize> = HashMap::new();
     for draw in draws {
-        let visible = visible_rect(draw.transform, target.kept_box, page_number)?;
+        let visible = visible_rect(draw.transform, kept_box, page_number)?;
         let (key, old_id, old_stream, inline, resource_name) = match draw.source {
             DrawSource::XObject(name) => {
                 let (old_id, stream) = resolved_xobjects
@@ -302,13 +330,24 @@ fn redact_page(
             replacement: None,
         });
     }
+    Ok((plans, targets))
+}
 
+/// Redact each image target's tree and populate the replacement XObject dictionary.
+fn build_redacted_xobjects(
+    doc: &mut Document,
+    page_number: usize,
+    targets: &[ImageTarget],
+    plans: &mut [DrawPlan],
+    xobjects: &Dictionary,
+    candidates: &mut Vec<ObjectId>,
+) -> Result<Dictionary> {
     let mut new_xobjects = Dictionary::new();
     let mut reserved_names: HashSet<Vec<u8>> =
         xobjects.iter().map(|(name, _)| name.clone()).collect();
     let mut generated_counter = 0usize;
 
-    for target_info in &targets {
+    for target_info in targets {
         let retained: Vec<usize> = target_info
             .draw_indices
             .iter()
@@ -356,83 +395,112 @@ fn redact_page(
             }
         }
     }
+    Ok(new_xobjects)
+}
 
-    let needs_rewrite = plans.iter().any(|plan| {
+/// Whether any draw needs content stream rewriting (inline replacement, dropped
+/// draw, or cropped visible region).
+fn page_content_needs_rewrite(plans: &[DrawPlan]) -> bool {
+    plans.iter().any(|plan| {
         plan.was_inline
             || plan.replacement.is_none()
             || plan
                 .replacement
                 .as_ref()
                 .is_some_and(|replacement| replacement.crop.is_some())
-    });
-    if needs_rewrite {
-        let plan_by_op: HashMap<usize, usize> = plans
-            .iter()
-            .enumerate()
-            .map(|(pi, plan)| (plan.op_index, pi))
-            .collect();
-        let mut new_ops = Vec::with_capacity(content.operations.len() + plans.len() * 3);
-        for (idx, op) in content.operations.iter().enumerate() {
-            let Some(&pi) = plan_by_op.get(&idx) else {
-                new_ops.push(op.clone());
-                continue;
-            };
-            let plan = &plans[pi];
-            let Some(replacement) = &plan.replacement else {
-                continue;
-            };
-            let do_op = Operation::new("Do", vec![Object::Name(replacement.name.clone())]);
-            if let Some(crop) = replacement.crop {
-                let old_w = crop.old_width as f64;
-                let old_h = crop.old_height as f64;
-                let du = (crop.col_end - crop.col_start) as f64 / old_w;
-                let dv = (crop.row_end - crop.row_start) as f64 / old_h;
-                let u0 = crop.col_start as f64 / old_w;
-                let v0 = 1.0 - crop.row_end as f64 / old_h;
-                let scale = Matrix {
-                    a: du,
-                    b: 0.0,
-                    c: 0.0,
-                    d: dv,
-                    e: u0,
-                    f: v0,
-                };
-                let new_transform = Matrix::compose(plan.transform, scale);
-                let inv = plan
-                    .transform
-                    .invert()
-                    .ok_or_else(|| err(page_number, "cannot invert image placement matrix"))?;
-                let relative = Matrix::compose(inv, new_transform);
-                new_ops.push(Operation::new("q", vec![]));
-                new_ops.push(Operation::new(
-                    "cm",
-                    vec![
-                        Object::Real(relative.a),
-                        Object::Real(relative.b),
-                        Object::Real(relative.c),
-                        Object::Real(relative.d),
-                        Object::Real(relative.e),
-                        Object::Real(relative.f),
-                    ],
-                ));
-                new_ops.push(do_op);
-                new_ops.push(Operation::new("Q", vec![]));
-            } else {
-                new_ops.push(do_op);
-            }
-        }
-        let encoded = Content {
-            operations: new_ops,
-        }
-        .encode()
-        .map_err(|e| err(page_number, format!("cannot encode page content: {e}")))?;
-        let mut new_stream = Stream::new(Dictionary::new(), encoded);
-        let _ = new_stream.compress();
-        let new_content_id = doc.add_object(Object::Stream(new_stream));
-        new_page_dict.set("Contents", Object::Reference(new_content_id));
-        candidates.push(old_content_id);
-    }
+    })
+}
 
+/// Rebuild and encode the page content stream from draw plans, recording the old
+/// content stream as a cleanup candidate.
+fn rewrite_page_content(
+    doc: &mut Document,
+    page_number: usize,
+    content: &Content,
+    plans: &[DrawPlan],
+    old_content_id: ObjectId,
+    new_page_dict: &mut Dictionary,
+    candidates: &mut Vec<ObjectId>,
+) -> Result<()> {
+    let plan_by_op: HashMap<usize, usize> = plans
+        .iter()
+        .enumerate()
+        .map(|(pi, plan)| (plan.op_index, pi))
+        .collect();
+    let mut new_ops = Vec::with_capacity(content.operations.len() + plans.len() * 3);
+    for (idx, op) in content.operations.iter().enumerate() {
+        let Some(&pi) = plan_by_op.get(&idx) else {
+            new_ops.push(op.clone());
+            continue;
+        };
+        let plan = &plans[pi];
+        let Some(replacement) = &plan.replacement else {
+            continue;
+        };
+        let do_op = Operation::new("Do", vec![Object::Name(replacement.name.clone())]);
+        if let Some(crop) = replacement.crop {
+            let old_w = crop.old_width as f64;
+            let old_h = crop.old_height as f64;
+            let du = (crop.col_end - crop.col_start) as f64 / old_w;
+            let dv = (crop.row_end - crop.row_start) as f64 / old_h;
+            let u0 = crop.col_start as f64 / old_w;
+            let v0 = 1.0 - crop.row_end as f64 / old_h;
+            let scale = Matrix {
+                a: du,
+                b: 0.0,
+                c: 0.0,
+                d: dv,
+                e: u0,
+                f: v0,
+            };
+            let new_transform = Matrix::compose(plan.transform, scale);
+            let inv = plan
+                .transform
+                .invert()
+                .ok_or_else(|| err(page_number, "cannot invert image placement matrix"))?;
+            let relative = Matrix::compose(inv, new_transform);
+            new_ops.push(Operation::new("q", vec![]));
+            new_ops.push(Operation::new(
+                "cm",
+                vec![
+                    Object::Real(relative.a),
+                    Object::Real(relative.b),
+                    Object::Real(relative.c),
+                    Object::Real(relative.d),
+                    Object::Real(relative.e),
+                    Object::Real(relative.f),
+                ],
+            ));
+            new_ops.push(do_op);
+            new_ops.push(Operation::new("Q", vec![]));
+        } else {
+            new_ops.push(do_op);
+        }
+    }
+    let encoded = Content {
+        operations: new_ops,
+    }
+    .encode()
+    .map_err(|e| err(page_number, format!("cannot encode page content: {e}")))?;
+    let mut new_stream = Stream::new(Dictionary::new(), encoded);
+    let _ = new_stream.compress();
+    let new_content_id = doc.add_object(Object::Stream(new_stream));
+    new_page_dict.set("Contents", Object::Reference(new_content_id));
+    candidates.push(old_content_id);
+    Ok(())
+}
+
+/// Install the cloned resources with the replaced XObject dictionary and write
+/// the updated page dictionary back into the document.
+fn install_redacted_page(
+    doc: &mut Document,
+    page_id: ObjectId,
+    resources: &Dictionary,
+    old_resources_id: Option<ObjectId>,
+    new_xobjects: Dictionary,
+    mut new_page_dict: Dictionary,
+    candidates: &mut Vec<ObjectId>,
+) {
     // Clone the resource dictionaries so other pages sharing them keep their
     // original objects.
     if let Some(id) = old_resources_id {
@@ -444,6 +512,71 @@ fn redact_page(
 
     doc.objects
         .insert(page_id, Object::Dictionary(new_page_dict));
+}
+
+fn redact_page(
+    doc: &mut Document,
+    target: &RedactPageTarget,
+    candidates: &mut Vec<ObjectId>,
+) -> Result<()> {
+    let RedactionContext {
+        page_dict,
+        resources,
+        old_resources_id,
+        xobjects,
+        old_content_id,
+        content,
+        draws,
+    } = load_redaction_context(doc, target)?;
+    let page_number = target.page_number;
+
+    let mut new_page_dict = strip_page_metadata(&page_dict, candidates);
+    if draws.is_empty() {
+        if !xobjects.is_empty() {
+            return Err(err(
+                page_number,
+                "page has /XObject resources but content draws no direct image; refusing silent success",
+            ));
+        }
+        doc.objects
+            .insert(target.page_id, Object::Dictionary(new_page_dict));
+        return Ok(());
+    }
+    // The kept CropBox already clips the hidden area; original_box is not
+    // needed for partial/off-page placement (intersection is with kept_box).
+    let _ = target.original_box;
+
+    let resolved_xobjects = resolve_drawn_xobjects(doc, &xobjects, &draws, page_number)?;
+    let (mut plans, targets) =
+        plan_image_draws(draws, &resolved_xobjects, target.kept_box, page_number)?;
+    let new_xobjects = build_redacted_xobjects(
+        doc,
+        page_number,
+        &targets,
+        &mut plans,
+        &xobjects,
+        candidates,
+    )?;
+    if page_content_needs_rewrite(&plans) {
+        rewrite_page_content(
+            doc,
+            page_number,
+            &content,
+            &plans,
+            old_content_id,
+            &mut new_page_dict,
+            candidates,
+        )?;
+    }
+    install_redacted_page(
+        doc,
+        target.page_id,
+        &resources,
+        old_resources_id,
+        new_xobjects,
+        new_page_dict,
+        candidates,
+    );
     Ok(())
 }
 
@@ -467,5 +600,96 @@ mod tests {
 
         let flag_false = AtomicBool::new(false);
         assert!(redact_pages_with_cancel(&mut doc, &[], Some(&flag_false)).is_ok());
+    }
+
+    #[test]
+    fn strip_page_metadata_removes_thumb_and_metadata_in_order() {
+        let mut page = Dictionary::new();
+        page.set("Type", Object::Name(b"Page".to_vec()));
+        page.set("Thumb", Object::Reference((5, 0)));
+        page.set("Metadata", Object::Reference((6, 0)));
+        page.set("Keep", Object::Integer(7));
+
+        let mut candidates = vec![(1, 0)];
+        let stripped = strip_page_metadata(&page, &mut candidates);
+
+        assert!(stripped.get(b"Thumb").is_err());
+        assert!(stripped.get(b"Metadata").is_err());
+        assert_eq!(stripped.get(b"Keep").unwrap(), &Object::Integer(7));
+        assert_eq!(candidates, vec![(1, 0), (5, 0), (6, 0)]);
+    }
+
+    #[test]
+    fn page_content_needs_rewrite_covers_replacement_and_crop_boundaries() {
+        let base_plan = |op_index: usize| DrawPlan {
+            op_index,
+            transform: Matrix {
+                a: 1.0,
+                b: 0.0,
+                c: 0.0,
+                d: 1.0,
+                e: 0.0,
+                f: 0.0,
+            },
+            name: b"Im1".to_vec(),
+            was_inline: false,
+            visible: None,
+            replacement: None,
+        };
+
+        // Missing replacement (dropped draw) or inline draws always rewrite.
+        assert!(page_content_needs_rewrite(&[base_plan(0)]));
+        let mut inline = base_plan(1);
+        inline.was_inline = true;
+        inline.replacement = Some(DrawReplacement {
+            name: b"Im2".to_vec(),
+            crop: None,
+        });
+        assert!(page_content_needs_rewrite(&[inline]));
+
+        // Uncropped XObject replacement alone needs no rewrite; adding any crop does.
+        let mut plain = base_plan(2);
+        plain.replacement = Some(DrawReplacement {
+            name: b"Im3".to_vec(),
+            crop: None,
+        });
+        assert!(!page_content_needs_rewrite(&[plain]));
+
+        let mut cropped = base_plan(3);
+        cropped.replacement = Some(DrawReplacement {
+            name: b"Im4".to_vec(),
+            crop: Some(CropInfo {
+                old_width: 10,
+                old_height: 10,
+                col_start: 0,
+                col_end: 5,
+                row_start: 0,
+                row_end: 10,
+            }),
+        });
+        assert!(page_content_needs_rewrite(&[cropped]));
+    }
+
+    #[test]
+    fn load_redaction_context_rejects_annotations_with_page_error() {
+        let mut doc = Document::new();
+        let mut page = Dictionary::new();
+        page.set("Type", Object::Name(b"Page".to_vec()));
+        page.set("Annots", Object::Array(vec![Object::Null]));
+        let page_id = doc.add_object(Object::Dictionary(page));
+        let target = RedactPageTarget {
+            page_id,
+            page_number: 3,
+            original_box: PdfRect::new(0.0, 0.0, 100.0, 100.0),
+            kept_box: PdfRect::new(0.0, 0.0, 50.0, 100.0),
+        };
+        let err = match load_redaction_context(&doc, &target) {
+            Err(err) => err,
+            Ok(_) => panic!("annotations must be rejected"),
+        };
+        assert_eq!(
+            err.to_string(),
+            "Cannot remove hidden-side image data: page 3: annotations are not supported yet for redaction"
+        );
     }
 }

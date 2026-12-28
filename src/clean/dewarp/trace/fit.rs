@@ -95,10 +95,25 @@ fn fit_quad_3pts(sample: &[(f64, f64); 3], to_t: impl Fn(f64) -> f64) -> Option<
 // Stage 4: Coupled 10-parameter robust surface fitting & margin expansion
 // ---------------------------------------------------------------------------
 
-pub(super) fn fit_and_evaluate_curves(
-    curves: &[CurveSamples],
-    depth_perception: f64,
-) -> Result<DewarpEstimate> {
+/// Validated per-curve inputs for the coupled 10-parameter surface fit.
+struct CurveFitInput {
+    x_lo: f64,
+    x_hi: f64,
+    x_span: f64,
+    lambdas: Vec<f64>,
+    total_pts: usize,
+    y_min: f64,
+    y_max: f64,
+    curve_span_v: f64,
+}
+
+fn to_t(x: f64, x_lo: f64, x_span: f64) -> f64 {
+    2.0 * (x - x_lo) / x_span - 1.0
+}
+
+/// Collect curve x bounds, vertical medians, normalized lambdas, and reject
+/// inputs whose spans are too small for a coupled fit.
+fn prepare_curve_fit(curves: &[CurveSamples]) -> Option<CurveFitInput> {
     let mut x_lo = f64::INFINITY;
     let mut x_hi = f64::NEG_INFINITY;
     let mut mids = Vec::with_capacity(curves.len());
@@ -113,19 +128,146 @@ pub(super) fn fit_and_evaluate_curves(
     }
     let x_span = x_hi - x_lo;
     if !x_span.is_finite() || x_span < 0.30 {
-        return Ok(flat_estimate(DewarpMesh::identity(), 0.0, 0.0, 0.0));
+        return None;
     }
 
     let y_min = mids.iter().copied().fold(f64::INFINITY, f64::min);
     let y_max = mids.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let curve_span_v = y_max - y_min;
     if !curve_span_v.is_finite() || curve_span_v < MIN_CURVE_SPAN_V {
-        return Ok(flat_estimate(DewarpMesh::identity(), 0.0, 0.0, 0.0));
+        return None;
     }
 
-    let mut lambdas: Vec<f64> = mids.iter().map(|&y| (y - y_min) / curve_span_v).collect();
-    let to_t = |x: f64| 2.0 * (x - x_lo) / x_span - 1.0;
+    let lambdas: Vec<f64> = mids.iter().map(|&y| (y - y_min) / curve_span_v).collect();
+    let mut total_pts = 0usize;
+    for c in curves {
+        total_pts += c.len();
+    }
+    if total_pts < 10 {
+        return None;
+    }
+    Some(CurveFitInput {
+        x_lo,
+        x_hi,
+        x_span,
+        lambdas,
+        total_pts,
+        y_min,
+        y_max,
+        curve_span_v,
+    })
+}
 
+/// Accumulate the upper-triangle weighted normal equations for one IRLS iteration.
+fn accumulate_surface_system(
+    curves: &[CurveSamples],
+    lambdas: &[f64],
+    theta: &[f64; 10],
+    x_lo: f64,
+    x_span: f64,
+    iter: usize,
+) -> ([[f64; 10]; 10], [f64; 10]) {
+    let mut ata = [[0.0f64; 10]; 10];
+    let mut atb = [0.0f64; 10];
+    for (ci, curve) in curves.iter().enumerate() {
+        let lam = lambdas[ci];
+        let w_top = 1.0 - lam;
+        for &(x, y) in curve {
+            let t = to_t(x, x_lo, x_span);
+            let phi = poly4_basis(t);
+            let y_hat = dot5(&theta[0..5], &phi) * w_top + dot5(&theta[5..10], &phi) * lam;
+            let weight = if iter == 0 {
+                1.0
+            } else {
+                robust_weight((y - y_hat).abs(), 0.008, iter >= 2)
+            };
+            if weight <= 0.0 {
+                continue;
+            }
+            let mut row = [0.0f64; 10];
+            for j in 0..5 {
+                row[j] = w_top * phi[j];
+                row[5 + j] = lam * phi[j];
+            }
+            for r in 0..10 {
+                let wr = weight * row[r];
+                atb[r] += wr * y;
+                for col in r..10 {
+                    ata[r][col] += wr * row[col];
+                }
+            }
+        }
+    }
+    (ata, atb)
+}
+
+/// Mirror the upper triangle into the lower triangle and add diagonal/ridge terms.
+fn regularize_surface_system(
+    mut ata: [[f64; 10]; 10],
+    d2_pen: &[[f64; 5]; 5],
+    ridge: f64,
+) -> [[f64; 10]; 10] {
+    for r in 0..10 {
+        for col in 0..r {
+            ata[r][col] = ata[col][r];
+        }
+    }
+    for j in 0..5 {
+        ata[j][j] += 1e-6;
+        ata[5 + j][5 + j] += 1e-6;
+        for k in 0..5 {
+            let p = ridge * d2_pen[j][k];
+            ata[j][k] += p;
+            ata[5 + j][5 + k] += p;
+        }
+    }
+    ata
+}
+
+/// Analytically update each curve's vertical coordinate `lambda_c`.
+fn update_curve_lambdas(
+    curves: &[CurveSamples],
+    lambdas: &mut [f64],
+    theta: &[f64; 10],
+    x_lo: f64,
+    x_span: f64,
+    iter: usize,
+) -> (f64, f64) {
+    let mut l_min = f64::INFINITY;
+    let mut l_max = f64::NEG_INFINITY;
+    for (ci, curve) in curves.iter().enumerate() {
+        let mut num = 0.0f64;
+        let mut den = 0.0f64;
+        for &(x, y) in curve {
+            let t = to_t(x, x_lo, x_span);
+            let phi = poly4_basis(t);
+            let tv = dot5(&theta[0..5], &phi);
+            let bv = dot5(&theta[5..10], &phi);
+            let diff = bv - tv;
+            let y_hat = tv + lambdas[ci] * diff;
+            let w = robust_weight((y - y_hat).abs(), 0.008, iter >= 2);
+            num += w * diff * (y - tv);
+            den += w * diff * diff;
+        }
+        if den > 1e-9 {
+            lambdas[ci] = (num / den).clamp(-0.5, 1.5);
+        }
+        l_min = l_min.min(lambdas[ci]);
+        l_max = l_max.max(lambdas[ci]);
+    }
+    (l_min, l_max)
+}
+
+/// Run the 6-iteration robust coupled solve for `theta`, returning `None` on a
+/// singular normal system.
+fn solve_coupled_surface(
+    curves: &[CurveSamples],
+    lambdas: &mut [f64],
+    x_lo: f64,
+    x_span: f64,
+    y_min: f64,
+    y_max: f64,
+) -> Option<[f64; 10]> {
     // 10-parameter coupled model: (1 - lam) * f_top(t) + lam * f_bot(t).
     let d2_pen = poly4_d2_penalty();
     let ridge = 1e-4;
@@ -133,96 +275,26 @@ pub(super) fn fit_and_evaluate_curves(
     theta[0] = y_min;
     theta[5] = y_max;
 
-    let mut total_pts = 0usize;
-    for c in curves {
-        total_pts += c.len();
-    }
-    if total_pts < 10 {
-        return Ok(flat_estimate(DewarpMesh::identity(), 0.0, 0.0, 0.0));
-    }
-
     for iter in 0..6 {
-        let mut ata = [[0.0f64; 10]; 10];
-        let mut atb = [0.0f64; 10];
-        for (ci, curve) in curves.iter().enumerate() {
-            let lam = lambdas[ci];
-            let w_top = 1.0 - lam;
-            for &(x, y) in curve {
-                let t = to_t(x);
-                let phi = poly4_basis(t);
-                let y_hat = dot5(&theta[0..5], &phi) * w_top + dot5(&theta[5..10], &phi) * lam;
-                let weight = if iter == 0 {
-                    1.0
-                } else {
-                    robust_weight((y - y_hat).abs(), 0.008, iter >= 2)
-                };
-                if weight <= 0.0 {
-                    continue;
-                }
-                let mut row = [0.0f64; 10];
-                for j in 0..5 {
-                    row[j] = w_top * phi[j];
-                    row[5 + j] = lam * phi[j];
-                }
-                for r in 0..10 {
-                    let wr = weight * row[r];
-                    atb[r] += wr * y;
-                    for col in r..10 {
-                        ata[r][col] += wr * row[col];
-                    }
-                }
-            }
-        }
-        for r in 0..10 {
-            for col in 0..r {
-                ata[r][col] = ata[col][r];
-            }
-        }
-        for j in 0..5 {
-            ata[j][j] += 1e-6;
-            ata[5 + j][5 + j] += 1e-6;
-            for k in 0..5 {
-                let p = ridge * d2_pen[j][k];
-                ata[j][k] += p;
-                ata[5 + j][5 + k] += p;
-            }
-        }
-        let Some(next_theta) = solve_gauss::<10>(ata, atb) else {
-            return Ok(flat_estimate(DewarpMesh::identity(), 0.0, 0.0, 0.0));
-        };
+        let (ata, atb) = accumulate_surface_system(curves, lambdas, &theta, x_lo, x_span, iter);
+        let ata = regularize_surface_system(ata, &d2_pen, ridge);
+        let next_theta = solve_gauss::<10>(ata, atb)?;
         theta = next_theta;
 
         // Analytically update each curve's vertical coordinate lambda_c.
-        let mut l_min = f64::INFINITY;
-        let mut l_max = f64::NEG_INFINITY;
-        for (ci, curve) in curves.iter().enumerate() {
-            let mut num = 0.0f64;
-            let mut den = 0.0f64;
-            for &(x, y) in curve {
-                let t = to_t(x);
-                let phi = poly4_basis(t);
-                let tv = dot5(&theta[0..5], &phi);
-                let bv = dot5(&theta[5..10], &phi);
-                let diff = bv - tv;
-                let y_hat = tv + lambdas[ci] * diff;
-                let w = robust_weight((y - y_hat).abs(), 0.008, iter >= 2);
-                num += w * diff * (y - tv);
-                den += w * diff * diff;
-            }
-            if den > 1e-9 {
-                lambdas[ci] = (num / den).clamp(-0.5, 1.5);
-            }
-            l_min = l_min.min(lambdas[ci]);
-            l_max = l_max.max(lambdas[ci]);
-        }
+        let (l_min, l_max) = update_curve_lambdas(curves, lambdas, &theta, x_lo, x_span, iter);
         if iter < 5 && (l_max - l_min) > 0.05 {
             let span = l_max - l_min;
-            for lam in &mut lambdas {
+            for lam in lambdas.iter_mut() {
                 *lam = (*lam - l_min) / span;
             }
         }
     }
+    Some(theta)
+}
 
+/// Build top/bottom endpoint polynomial coefficients from the converged model.
+fn endpoint_coefficients(theta: &[f64; 10], lambdas: &[f64]) -> ([f64; 5], [f64; 5]) {
     let l_min = lambdas.iter().copied().fold(f64::INFINITY, f64::min);
     let l_max = lambdas.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let mut top_c = [0.0f64; 5];
@@ -231,14 +303,24 @@ pub(super) fn fit_and_evaluate_curves(
         top_c[j] = (1.0 - l_min) * theta[j] + l_min * theta[5 + j];
         bot_c[j] = (1.0 - l_max) * theta[j] + l_max * theta[5 + j];
     }
+    (top_c, bot_c)
+}
 
-    // Residual & inlier ratio across all traced points.
+/// Residual RMS and inlier ratio across all traced points.
+fn curve_fit_residual(
+    curves: &[CurveSamples],
+    lambdas: &[f64],
+    theta: &[f64; 10],
+    x_lo: f64,
+    x_span: f64,
+    total_pts: usize,
+) -> (f64, f64) {
     let mut sq_sum = 0.0f64;
     let mut inliers = 0usize;
     for (ci, curve) in curves.iter().enumerate() {
         let lam = lambdas[ci];
         for &(x, y) in curve {
-            let phi = poly4_basis(to_t(x));
+            let phi = poly4_basis(to_t(x, x_lo, x_span));
             let y_hat = (1.0 - lam) * dot5(&theta[0..5], &phi) + lam * dot5(&theta[5..10], &phi);
             let res = (y - y_hat).abs();
             if res <= MAX_RESIDUAL_NORM {
@@ -253,18 +335,16 @@ pub(super) fn fit_and_evaluate_curves(
     } else {
         1.0
     };
+    (inlier_ratio, fit_residual)
+}
 
-    let top_poly = CenteredPoly4 {
-        coeffs: top_c,
-        x_lo,
-        x_hi,
-    };
-    let bot_poly = CenteredPoly4 {
-        coeffs: bot_c,
-        x_lo,
-        x_hi,
-    };
-
+/// Expand the fitted top/bottom curves to the `[0, 1]` page span while preserving
+/// curvature, returning `None` if the curves cross or the mesh is invalid.
+fn build_expanded_dewarp_mesh(
+    top_poly: &CenteredPoly4,
+    bot_poly: &CenteredPoly4,
+    depth_perception: f64,
+) -> Option<DewarpMesh> {
     // PBI-30 Pitfall #2: curvature-preserving margin expansion across [0, 1].
     let mut m_top = f64::INFINITY;
     let mut m_bot = f64::INFINITY;
@@ -274,12 +354,7 @@ pub(super) fn fit_and_evaluate_curves(
         let by = bot_poly.eval_extrapolated_damped(x);
         let hc = by - ty;
         if !hc.is_finite() || hc <= 0.05 {
-            return Ok(flat_estimate(
-                DewarpMesh::identity(),
-                0.0,
-                0.0,
-                fit_residual,
-            ));
+            return None;
         }
         m_top = m_top.min(ty / hc);
         m_bot = m_bot.min((1.0 - by) / hc);
@@ -304,14 +379,18 @@ pub(super) fn fit_and_evaluate_curves(
         depth_perception,
     };
     if mesh.validate().is_err() {
-        return Ok(flat_estimate(
-            DewarpMesh::identity(),
-            0.0,
-            0.0,
-            fit_residual,
-        ));
+        return None;
     }
+    Some(mesh)
+}
 
+/// Score a validated mesh with the flat-page safety guard and build the estimate.
+fn evaluate_fitted_mesh(
+    mesh: DewarpMesh,
+    fit_residual: f64,
+    inlier_ratio: f64,
+    curve_span_v: f64,
+) -> DewarpEstimate {
     let sag_ratio = mesh_max_curvature(&mesh);
     let opposite_tilt_ratio = compute_opposite_tilt_ratio(&mesh);
     let min_top_bot_sep = compute_min_separation(&mesh);
@@ -328,13 +407,69 @@ pub(super) fn fit_and_evaluate_curves(
     } else {
         DewarpStatus::FlatSkipped
     };
-    Ok(DewarpEstimate {
+    DewarpEstimate {
         status,
         mesh,
         max_curvature: sag_ratio,
         max_tilt: opposite_tilt_ratio,
         fit_residual,
-    })
+    }
+}
+
+pub(super) fn fit_and_evaluate_curves(
+    curves: &[CurveSamples],
+    depth_perception: f64,
+) -> Result<DewarpEstimate> {
+    let Some(input) = prepare_curve_fit(curves) else {
+        return Ok(flat_estimate(DewarpMesh::identity(), 0.0, 0.0, 0.0));
+    };
+    let mut lambdas = input.lambdas;
+    let Some(theta) = solve_coupled_surface(
+        curves,
+        &mut lambdas,
+        input.x_lo,
+        input.x_span,
+        input.y_min,
+        input.y_max,
+    ) else {
+        return Ok(flat_estimate(DewarpMesh::identity(), 0.0, 0.0, 0.0));
+    };
+
+    let (top_c, bot_c) = endpoint_coefficients(&theta, &lambdas);
+    let (inlier_ratio, fit_residual) = curve_fit_residual(
+        curves,
+        &lambdas,
+        &theta,
+        input.x_lo,
+        input.x_span,
+        input.total_pts,
+    );
+
+    let top_poly = CenteredPoly4 {
+        coeffs: top_c,
+        x_lo: input.x_lo,
+        x_hi: input.x_hi,
+    };
+    let bot_poly = CenteredPoly4 {
+        coeffs: bot_c,
+        x_lo: input.x_lo,
+        x_hi: input.x_hi,
+    };
+
+    let Some(mesh) = build_expanded_dewarp_mesh(&top_poly, &bot_poly, depth_perception) else {
+        return Ok(flat_estimate(
+            DewarpMesh::identity(),
+            0.0,
+            0.0,
+            fit_residual,
+        ));
+    };
+    Ok(evaluate_fitted_mesh(
+        mesh,
+        fit_residual,
+        inlier_ratio,
+        input.curve_span_v,
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -521,4 +656,83 @@ pub(super) fn poly_stats(poly: &CenteredPoly4, pts: &[(f64, f64)]) -> (f64, usiz
         1.0
     };
     (rms, inliers)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn curve(points: &[(f64, f64)]) -> CurveSamples {
+        points.to_vec()
+    }
+
+    #[test]
+    fn prepare_curve_fit_rejects_short_inputs_and_accepts_valid_curves() {
+        assert!(prepare_curve_fit(&[]).is_none());
+        assert!(prepare_curve_fit(&[curve(&[(0.1, 0.2), (0.2, 0.2)])]).is_none());
+
+        let curves = vec![
+            curve(&[(0.1, 0.2), (0.3, 0.2), (0.5, 0.2), (0.7, 0.2), (0.9, 0.2)]),
+            curve(&[(0.1, 0.7), (0.3, 0.7), (0.5, 0.7), (0.7, 0.7), (0.9, 0.7)]),
+        ];
+        let input = prepare_curve_fit(&curves).unwrap();
+        assert_eq!(input.total_pts, 10);
+        assert!((input.x_span - 0.8).abs() < 1e-12);
+        assert!((input.curve_span_v - 0.5).abs() < 1e-12);
+        assert!((input.lambdas[0]).abs() < 1e-12);
+        assert!((input.lambdas[1] - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn fit_and_evaluate_curves_empty_input_returns_zero_flat_estimate() {
+        let estimate = fit_and_evaluate_curves(&[], 0.5).unwrap();
+        assert_eq!(estimate.status, DewarpStatus::FlatSkipped);
+        assert_eq!(estimate.fit_residual, 0.0);
+        assert_eq!(estimate.max_curvature, 0.0);
+        assert_eq!(estimate.max_tilt, 0.0);
+    }
+
+    #[test]
+    fn endpoint_coefficients_use_lambda_extremes() {
+        let mut theta = [0.0f64; 10];
+        for j in 0..5 {
+            theta[j] = j as f64;
+            theta[5 + j] = 100.0 + j as f64;
+        }
+        let (top, bot) = endpoint_coefficients(&theta, &[0.25, 0.75]);
+        assert_eq!(top, [25.0, 26.0, 27.0, 28.0, 29.0]);
+        assert_eq!(bot, [75.0, 76.0, 77.0, 78.0, 79.0]);
+    }
+
+    #[test]
+    fn build_expanded_dewarp_mesh_rejects_crossing_and_builds_parallel_mesh() {
+        let crossing_top = CenteredPoly4 {
+            coeffs: [0.8, 0.0, 0.0, 0.0, 0.0],
+            x_lo: 0.0,
+            x_hi: 1.0,
+        };
+        let crossing_bot = CenteredPoly4 {
+            coeffs: [0.2, 0.0, 0.0, 0.0, 0.0],
+            x_lo: 0.0,
+            x_hi: 1.0,
+        };
+        assert!(build_expanded_dewarp_mesh(&crossing_top, &crossing_bot, 0.5).is_none());
+
+        let top = CenteredPoly4 {
+            coeffs: [0.2, 0.0, 0.0, 0.0, 0.0],
+            x_lo: 0.0,
+            x_hi: 1.0,
+        };
+        let bot = CenteredPoly4 {
+            coeffs: [0.8, 0.0, 0.0, 0.0, 0.0],
+            x_lo: 0.0,
+            x_hi: 1.0,
+        };
+        let mesh = build_expanded_dewarp_mesh(&top, &bot, 0.5).unwrap();
+        assert_eq!(mesh.top_pts.len(), CONTROL_POINTS);
+        assert_eq!(mesh.bottom_pts.len(), CONTROL_POINTS);
+        // Curvature-preserving expansion stretches the parallel band to [0, 1].
+        assert!((mesh.top_pts[0][1]).abs() < 1e-9);
+        assert!((mesh.bottom_pts[0][1] - 1.0).abs() < 1e-9);
+    }
 }

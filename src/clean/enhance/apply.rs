@@ -28,8 +28,8 @@ use super::filters::{
 };
 use super::post_dewarp::apply_post_dewarp_layer1_rgb;
 use super::{
-    Layer2RasterPlan, Layer2RenderPlan, clamp_long_side_to_pixels, estimate_native_dpi,
-    push_pass_through_layer2_dto, push_skipped_layer2_dto,
+    InkContrastOutcome, Layer2RasterPlan, Layer2RenderPlan, clamp_long_side_to_pixels,
+    estimate_native_dpi, push_pass_through_layer2_dto, push_skipped_layer2_dto,
 };
 use crate::clean::compose::unified_target_size_for_layout;
 use crate::clean::dewarp::{
@@ -437,11 +437,27 @@ fn encode_layer2_page(
     out_num: usize,
     target_dpi: f64,
 ) -> Result<EncodedLayer2Page> {
-    let width = page.width;
-    let height = page.height;
+    encode_layer2_page_rgb(
+        &mut page.rgb,
+        page.width,
+        page.height,
+        clean,
+        out_num,
+        target_dpi,
+    )
+}
+
+/// Encode one rendered RGB page buffer through the Layer 2 filter pipeline.
+fn encode_layer2_page_rgb(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    clean: &CleanOptions,
+    out_num: usize,
+    target_dpi: f64,
+) -> Result<EncodedLayer2Page> {
     let w = width as usize;
     let h = height as usize;
-    let rgb: &mut [u8] = &mut page.rgb;
     let effective_dpi = if clean.super_res {
         target_dpi * 2.0
     } else {
@@ -451,99 +467,31 @@ fn encode_layer2_page(
     // when super-resolution is active to prevent double whitening.
     let effective_whiten = clean.whiten && !clean.super_res;
     let enhancement_active = clean.enhance_text && clean.enhance_strength > 0.0;
-    let protection: Option<FigureProtectionMap> =
-        if clean.protect_figures && (effective_whiten || clean.darken_ink || enhancement_active) {
-            Some(SignalFigureProtectionEstimator.estimate(rgb, w, h, effective_dpi))
-        } else {
-            None
-        };
+    let protection = build_protection_map(
+        rgb,
+        w,
+        h,
+        clean,
+        effective_dpi,
+        effective_whiten,
+        enhancement_active,
+    );
     let protect = protection.as_ref();
-    let ink_outcome = if clean.darken_ink {
-        if enhancement_active {
-            // Suppress PBI-11's dark-side 3x3 USM when --enhance-text is active:
-            // the multi-scale enhancement below replaces it in the same Layer 2
-            // RGB pass (no double unsharp mask, single rasterize/encode).
-            Some(darken_ink_rgb_impl(
-                rgb,
-                w,
-                h,
-                effective_whiten,
-                clean.whiten_strength,
-                clean.ink_strength,
-                protect,
-                true,
-            ))
-        } else if effective_whiten {
-            Some(if let Some(map) = protect {
-                whiten_and_darken_ink_rgb_in_place_with_protection(
-                    rgb,
-                    w,
-                    h,
-                    clean.whiten_strength,
-                    clean.ink_strength,
-                    map,
-                )
-            } else {
-                whiten_and_darken_ink_rgb_in_place(
-                    rgb,
-                    w,
-                    h,
-                    clean.whiten_strength,
-                    clean.ink_strength,
-                )
-            })
-        } else if let Some(map) = protect {
-            Some(darken_ink_rgb_in_place_with_protection(
-                rgb,
-                w,
-                h,
-                clean.ink_strength,
-                map,
-            ))
-        } else {
-            Some(darken_ink_rgb_in_place(rgb, w, h, clean.ink_strength))
-        }
-    } else {
-        if effective_whiten {
-            if let Some(map) = protect {
-                whiten_rgb_in_place_with_protection(rgb, w, h, clean.whiten_strength, map);
-            } else {
-                whiten_rgb_in_place(rgb, w, h, clean.whiten_strength);
-            }
-        }
-        None
-    };
-    if enhancement_active {
-        let dark_gain_scale = integrated_enhance_dark_gain_scale(ink_outcome, clean.ink_strength);
-        if dark_gain_scale >= 1.0 {
-            enhance_text_rgb_in_place(rgb, w, h, clean.enhance_strength, protect);
-        } else {
-            enhance_text_rgb_impl(rgb, w, h, clean.enhance_strength, dark_gain_scale, protect);
-        }
-    }
-    if clean.despeckle {
-        despeckle_rgb_in_place(rgb, w, h, effective_dpi);
-    }
+    let ink_outcome = apply_whiten_and_ink_filters(
+        rgb,
+        w,
+        h,
+        clean,
+        effective_whiten,
+        enhancement_active,
+        protect,
+    );
+    apply_enhance_and_despeckle_filters(rgb, w, h, clean, effective_dpi, protect, ink_outcome);
 
     let color_class = classify_color(rgb);
     let mode = effective_mode_for_page(clean, out_num);
-    let (encoded, effective_mode): (EncodedPageImage, CleanMode) = match mode {
-        CleanMode::Auto => match color_class {
-            ColorClass::Gray => (
-                encode_jpeg_gray(&rgb_to_luma(rgb), width, height)?,
-                CleanMode::Gray,
-            ),
-            ColorClass::Color => (encode_jpeg_rgb(rgb, width, height)?, CleanMode::Auto),
-        },
-        CleanMode::Gray => (
-            encode_jpeg_gray(&rgb_to_luma(rgb), width, height)?,
-            CleanMode::Gray,
-        ),
-        CleanMode::Mono => {
-            let dark = sauvola_dark_mask(rgb, w, h, effective_dpi);
-            (encode_ccitt_g4(&dark, width, height)?, CleanMode::Mono)
-        }
-    };
+    let (encoded, effective_mode) =
+        encode_page_image(rgb, width, height, color_class, mode, effective_dpi)?;
     Ok(EncodedLayer2Page {
         encoded,
         effective_mode,
@@ -554,6 +502,153 @@ fn encode_layer2_page(
             .as_ref()
             .map(|m| (m.protected_ratio() * 10_000.0).round() / 10_000.0),
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_protection_map(
+    rgb: &[u8],
+    width: usize,
+    height: usize,
+    clean: &CleanOptions,
+    effective_dpi: f64,
+    effective_whiten: bool,
+    enhancement_active: bool,
+) -> Option<FigureProtectionMap> {
+    if clean.protect_figures && (effective_whiten || clean.darken_ink || enhancement_active) {
+        Some(SignalFigureProtectionEstimator.estimate(rgb, width, height, effective_dpi))
+    } else {
+        None
+    }
+}
+
+pub(super) fn apply_whiten_and_ink_filters(
+    rgb: &mut [u8],
+    width: usize,
+    height: usize,
+    clean: &CleanOptions,
+    effective_whiten: bool,
+    enhancement_active: bool,
+    protect: Option<&FigureProtectionMap>,
+) -> Option<InkContrastOutcome> {
+    if clean.darken_ink {
+        if enhancement_active {
+            // Suppress PBI-11's dark-side 3x3 USM when --enhance-text is active:
+            // the multi-scale enhancement below replaces it in the same Layer 2
+            // RGB pass (no double unsharp mask, single rasterize/encode).
+            Some(darken_ink_rgb_impl(
+                rgb,
+                width,
+                height,
+                effective_whiten,
+                clean.whiten_strength,
+                clean.ink_strength,
+                protect,
+                true,
+            ))
+        } else if effective_whiten {
+            Some(if let Some(map) = protect {
+                whiten_and_darken_ink_rgb_in_place_with_protection(
+                    rgb,
+                    width,
+                    height,
+                    clean.whiten_strength,
+                    clean.ink_strength,
+                    map,
+                )
+            } else {
+                whiten_and_darken_ink_rgb_in_place(
+                    rgb,
+                    width,
+                    height,
+                    clean.whiten_strength,
+                    clean.ink_strength,
+                )
+            })
+        } else if let Some(map) = protect {
+            Some(darken_ink_rgb_in_place_with_protection(
+                rgb,
+                width,
+                height,
+                clean.ink_strength,
+                map,
+            ))
+        } else {
+            Some(darken_ink_rgb_in_place(
+                rgb,
+                width,
+                height,
+                clean.ink_strength,
+            ))
+        }
+    } else {
+        if effective_whiten {
+            if let Some(map) = protect {
+                whiten_rgb_in_place_with_protection(rgb, width, height, clean.whiten_strength, map);
+            } else {
+                whiten_rgb_in_place(rgb, width, height, clean.whiten_strength);
+            }
+        }
+        None
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_enhance_and_despeckle_filters(
+    rgb: &mut [u8],
+    width: usize,
+    height: usize,
+    clean: &CleanOptions,
+    effective_dpi: f64,
+    protect: Option<&FigureProtectionMap>,
+    ink_outcome: Option<InkContrastOutcome>,
+) {
+    if clean.enhance_text && clean.enhance_strength > 0.0 {
+        let dark_gain_scale = integrated_enhance_dark_gain_scale(ink_outcome, clean.ink_strength);
+        if dark_gain_scale >= 1.0 {
+            enhance_text_rgb_in_place(rgb, width, height, clean.enhance_strength, protect);
+        } else {
+            enhance_text_rgb_impl(
+                rgb,
+                width,
+                height,
+                clean.enhance_strength,
+                dark_gain_scale,
+                protect,
+            );
+        }
+    }
+    if clean.despeckle {
+        despeckle_rgb_in_place(rgb, width, height, effective_dpi);
+    }
+}
+
+pub(super) fn encode_page_image(
+    rgb: &[u8],
+    width: u32,
+    height: u32,
+    color_class: ColorClass,
+    mode: CleanMode,
+    effective_dpi: f64,
+) -> Result<(EncodedPageImage, CleanMode)> {
+    let w = width as usize;
+    let h = height as usize;
+    match mode {
+        CleanMode::Auto => match color_class {
+            ColorClass::Gray => Ok((
+                encode_jpeg_gray(&rgb_to_luma(rgb), width, height)?,
+                CleanMode::Gray,
+            )),
+            ColorClass::Color => Ok((encode_jpeg_rgb(rgb, width, height)?, CleanMode::Auto)),
+        },
+        CleanMode::Gray => Ok((
+            encode_jpeg_gray(&rgb_to_luma(rgb), width, height)?,
+            CleanMode::Gray,
+        )),
+        CleanMode::Mono => {
+            let dark = sauvola_dark_mask(rgb, w, h, effective_dpi);
+            Ok((encode_ccitt_g4(&dark, width, height)?, CleanMode::Mono))
+        }
+    }
 }
 
 fn effective_mode_for_page(clean: &CleanOptions, out_num: usize) -> CleanMode {
