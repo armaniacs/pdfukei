@@ -24,10 +24,7 @@ use pdfukei::pipeline::{
     split_pdf_file_with_ocr_and_super_res, suggest_metadata_for_pages,
 };
 use pdfukei::preview::inspect_pdf_file;
-use pdfukei::report::{
-    BatchDryRunOutcome, BatchFileOutcome, RenderedReport, ReportEvent, apply_rename_dry_run_note,
-    render_report,
-};
+use pdfukei::report::{DryRunOutcome, RenderedReport, ReportEvent, RunOutcome, render_report};
 use pdfukei::splitter::{
     SplitOptions, SplitReport, read_input_bytes, split_pdf_bytes_with_cancel_and_super_res,
 };
@@ -307,6 +304,14 @@ fn with_panic_contained<T>(work: impl FnOnce() -> anyhow::Result<T>) -> anyhow::
     }
 }
 
+/// Whether the run requested `--apply-rename` (a rename, not just a plain
+/// suggestion): the fact the dry-run rename note is gated on. The note
+/// wording and placement live in `pdfukei::report`; this is the caller-side
+/// derivation from the parsed AI request.
+fn apply_rename_requested(ai_request: Option<&AiRequest>) -> bool {
+    matches!(ai_request, Some(AiRequest::SuggestAndRename(_)))
+}
+
 fn run_single(
     cli: &Cli,
     options: &SplitOptions,
@@ -321,8 +326,9 @@ fn run_single(
 
     if cli.dry_run {
         // Containment unit: only the untrusted-input processing, the same
-        // seam as the batch `work` closure. The note and the report print
-        // below stay outside it (see `with_panic_contained`).
+        // seam as the batch `work` closure. The report print below (which
+        // carries the apply-rename note) stays outside it (see
+        // `with_panic_contained`).
         let dry_run_outcome = with_panic_contained(|| {
             inspect_dry_run(
                 cli,
@@ -335,12 +341,10 @@ fn run_single(
                 ocr_measurement,
             )
         })?;
-        if let Some(note) = apply_rename_dry_run_note(cli.format, cli.quiet, ai_request.as_ref()) {
-            eprintln!("{note}");
-        }
         emit_report_now(render_report(
             ReportEvent::SingleDryRun {
                 outcome: &dry_run_outcome,
+                apply_rename_requested: apply_rename_requested(ai_request.as_ref()),
             },
             cli.format,
             cli.quiet,
@@ -351,7 +355,7 @@ fn run_single(
     // Containment unit: only the untrusted-input processing (split, OCR, AI
     // metadata, document save) — the same seam as the batch `work` closure.
     // The report print below stays outside it (see `with_panic_contained`).
-    let outcome = with_panic_contained(|| -> Result<BatchFileOutcome> {
+    let outcome = with_panic_contained(|| -> Result<RunOutcome> {
         let (mut doc, report, ocr_result) = split_and_extract_ocr(
             input,
             options,
@@ -388,7 +392,7 @@ fn run_single(
             cli.force,
         )?;
         reservation.commit();
-        Ok(BatchFileOutcome {
+        Ok(RunOutcome {
             report,
             ocr_result,
             metadata,
@@ -542,7 +546,7 @@ fn inspect_dry_run(
     ocr_backend: &mut OcrBackendSlot<'_>,
     super_res_backend: Option<&dyn SuperResBackend>,
     ocr_measurement: &mut Option<OcrMeasurement>,
-) -> Result<BatchDryRunOutcome> {
+) -> Result<DryRunOutcome> {
     let inspection = inspect_pdf_file(input, options)?;
     let (split_doc, ocr_res, text_layer, clean) = if ocr_backend.is_some() {
         let (split_doc, report, ocr_res) = split_and_extract_ocr(
@@ -573,7 +577,7 @@ fn inspect_dry_run(
         (Some(AiRequest::SuggestAndRename(_)), _) => None,
         (None, _) => None,
     };
-    Ok(BatchDryRunOutcome {
+    Ok(DryRunOutcome {
         inspection,
         ocr_result: ocr_res,
         metadata,
@@ -586,8 +590,8 @@ fn inspect_dry_run(
 /// matching per-file report entry from it; the variant records which mode ran
 /// so the loop picks the right event.
 enum BatchWorkOutcome {
-    DryRun(BatchDryRunOutcome),
-    Run(BatchFileOutcome),
+    DryRun(DryRunOutcome),
+    Run(RunOutcome),
 }
 
 /// Counters and per-file JSON entries collected by the batch loop. The batch
@@ -604,8 +608,8 @@ struct BatchTally {
 /// Process every batch input through `work` and collect the per-file report
 /// entries. A per-file error — including a panic from `work`, contained here —
 /// becomes a failure entry and the loop continues with the remaining inputs.
-/// Display (report entries, the apply-rename note) happens outside the
-/// contained work. Returns the tally the batch summary is rendered from.
+/// Display (report entries, including the apply-rename note) happens outside
+/// the contained work. Returns the tally the batch summary is rendered from.
 fn run_batch_files<W>(
     cli: &Cli,
     inputs: &[PathBuf],
@@ -621,6 +625,9 @@ where
         panicked: 0,
         results: Vec::with_capacity(inputs.len()),
     };
+    // The rename note is a dry-run-only display, emitted once per successful
+    // dry-run file as part of that file's rendered report.
+    let apply_rename_requested = apply_rename_requested(ai_request.as_ref());
     for input in inputs {
         // Containment unit: only the per-file untrusted-input processing
         // (`work`) is wrapped; rendering and printing stay outside so a panic
@@ -629,16 +636,12 @@ where
         match outcome {
             Ok(BatchWorkOutcome::DryRun(out)) => {
                 tally.succeeded += 1;
-                if let Some(note) =
-                    apply_rename_dry_run_note(cli.format, cli.quiet, ai_request.as_ref())
-                {
-                    eprintln!("{note}");
-                }
                 emit_batch_entry(
                     render_report(
                         ReportEvent::BatchDryRunFile {
                             input,
                             outcome: &out,
+                            apply_rename_requested,
                         },
                         cli.format,
                         cli.quiet,
@@ -665,9 +668,9 @@ where
                 // A contained panic is tallied separately so the JSON summary
                 // can count it (`panicked`), and its recorded position
                 // travels only in the structured `panic_location` field: the
-                // error string keeps the historical wording, so the Text
-                // `Failed:` line and the JSON `error` value stay
-                // byte-identical (docs/cli.html#json-output).
+                // error message itself is assembled report-side (anyhow
+                // chain format), so the Text `Failed:` line and the JSON
+                // `error` value stay byte-identical (docs/cli.html#json-output).
                 let panic_location = match err.downcast_ref::<pdfukei::PdfukeiError>() {
                     Some(pdfukei::PdfukeiError::Panic { location, .. }) => {
                         tally.panicked += 1;
@@ -675,17 +678,16 @@ where
                     }
                     _ => None,
                 };
-                let error = format!("{err:#}");
                 let event = if cli.dry_run {
                     ReportEvent::BatchDryRunFileFailed {
                         input,
-                        error: &error,
+                        error: &err,
                         panic_location: panic_location.as_deref(),
                     }
                 } else {
                     ReportEvent::BatchRunFileFailed {
                         input,
-                        error: &error,
+                        error: &err,
                         panic_location: panic_location.as_deref(),
                     }
                 };
@@ -782,7 +784,7 @@ fn run_batch(
                 cli.force,
             )?;
             reservation.commit();
-            Ok(BatchWorkOutcome::Run(BatchFileOutcome {
+            Ok(BatchWorkOutcome::Run(RunOutcome {
                 report,
                 ocr_result: ocr_res,
                 metadata,
@@ -942,6 +944,19 @@ mod tests {
     }
 
     #[test]
+    fn apply_rename_requested_covers_the_rename_variant_only() {
+        // The note flag's derivation: a plain suggestion never renames, so
+        // only `SuggestAndRename` turns the dry-run note on.
+        assert!(!apply_rename_requested(None));
+        assert!(!apply_rename_requested(Some(&AiRequest::Suggest(
+            pdfukei::cli::CliAiProvider::Heuristic
+        ))));
+        assert!(apply_rename_requested(Some(&AiRequest::SuggestAndRename(
+            pdfukei::cli::CliAiProvider::Heuristic
+        ))));
+    }
+
+    #[test]
     fn panic_containment_helper_converts_panic_to_regular_error() {
         // Unit test for the with_panic_contained helper itself: an injected
         // panic becomes a regular Err carrying the payload. The run_batch loop
@@ -961,8 +976,8 @@ mod tests {
         assert_eq!(outcome.unwrap(), 42);
     }
 
-    fn loop_test_dry_run_outcome() -> BatchDryRunOutcome {
-        BatchDryRunOutcome {
+    fn loop_test_dry_run_outcome() -> DryRunOutcome {
+        DryRunOutcome {
             inspection: PdfInspection {
                 input_pages: 1,
                 split_count: 0,

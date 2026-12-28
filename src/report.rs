@@ -1,9 +1,23 @@
 //! CLI report assembly: report events rendered as Text lines or JSON values.
 //!
 //! Every piece of Text wording and JSON entry assembly for the CLI lives
-//! here, so adding a report item or format changes one module instead of the
-//! control loops in the binary. [`render_report`] holds the single
-//! [`OutputFormat`] match; callers only emit what it returns.
+//! here: [`render_report`] holds the single [`OutputFormat`] match, the
+//! apply-rename note rides the rendered fragment it precedes, and the
+//! per-file failure message is assembled by `error_chain_message` —
+//! callers hand over events and emit what [`render_report`] returns. Two
+//! boundaries remain in the binary on purpose:
+//!
+//! - Emitting a [`RenderedReport`] is a two-arm match in the binary
+//!   (`emit_report_now` for single runs and the batch summary,
+//!   `emit_batch_entry` for per-file batch entries). A new `RenderedReport`
+//!   variant must add an arm to both; the non-exhaustive matches make the
+//!   compiler point at them.
+//! - [`ReportEvent::BatchSummary`] takes the per-file entries as
+//!   already-rendered [`serde_json::Value`]s, not typed outcomes: the batch
+//!   loop collects each file's JSON entry as it is rendered, so the typed
+//!   data is gone by summary time. The summary folds those values in
+//!   verbatim, which freezes the per-file JSON shape as the interchange
+//!   format between the loop and the summary.
 //!
 //! JSON entries stay assembled with the [`serde_json::json!`] macro rather
 //! than serde structs: optional keys (`ocr` / `metadata` / `text_layer` /
@@ -12,21 +26,32 @@
 //! exists, mirroring the historical contract, and `serde_json`'s default map
 //! keeps the serialized key order stable. The documented key layout lives in
 //! `docs/cli.html` (`#json-output`); update it together with
-//! [`batch_error_json`] / [`split_summary_json`].
+//! `batch_error_json` / `split_summary_json`.
 
 use std::path::Path;
 
+use anyhow::Error;
+
 use crate::ai::MetadataSuggestion;
 use crate::clean::CleanReport;
-use crate::cli::{AiRequest, OutputFormat};
+use crate::cli::OutputFormat;
 use crate::ocr::{OcrDocumentResult, SidecarPaths};
 use crate::output_policy::file_name_of;
 use crate::pdf_text::TextLayerPage;
 use crate::preview::{PdfInspection, inspection_to_json, text_layer_summary_to_json};
 use crate::splitter::SplitReport;
 
-/// Collected per-file result for a real run (single or batch).
-pub struct BatchFileOutcome {
+/// Collected per-file result for a real run: split statistics, OCR result,
+/// metadata suggestion, output path, and sidecar. One real run — single or
+/// batch — processes exactly one file, so both modes share this outcome and
+/// the report events [`ReportEvent::SingleRun`] / [`ReportEvent::BatchRunFile`].
+///
+/// The clean telemetry lives inside [`SplitReport`] (`report.clean`) because
+/// the splitter produces it as part of the split, while the dry-run outcome
+/// keeps its clean report top-level (see [`DryRunOutcome`]); both render to
+/// the same top-level `clean` JSON key, so the asymmetry never shows in the
+/// output contract (`docs/cli.html#json-output`).
+pub struct RunOutcome {
     /// Split statistics for the file (page counts, direction, clean report).
     pub report: SplitReport,
     /// OCR text extraction result when `--ocr` ran.
@@ -41,55 +66,83 @@ pub struct BatchFileOutcome {
 
 /// Best-effort dry-run outcome for one input: inspection, OCR result,
 /// metadata suggestion, embedded-text presence, and scan-cleanup telemetry.
-pub struct BatchDryRunOutcome {
+/// Single and batch dry runs build the same struct, so its two construction
+/// sites produce one shared shape.
+///
+/// The field layout mirrors how the data is produced, not a normalized
+/// schema, and the JSON contract depends on it: `clean` sits top-level
+/// because the dry-run clean analysis comes from a separate best-effort
+/// in-memory split (it never flows through [`SplitReport`]), and
+/// `text_layer` exists only here because embedded-text presence is a
+/// dry-run-only report item — real-run entries never carry the key (see
+/// `run_entry_json`). All optional fields still render at the same
+/// top-level JSON keys for both modes, so this shape is part of the
+/// documented contract (`docs/cli.html#json-output`); do not "symmetrize"
+/// it.
+pub struct DryRunOutcome {
     pub inspection: PdfInspection,
     pub ocr_result: Option<OcrDocumentResult>,
     pub metadata: Option<MetadataSuggestion>,
+    /// Embedded-text presence: a dry-run-only report item by contract.
     pub text_layer: Option<Vec<TextLayerPage>>,
+    /// Scan-cleanup telemetry, collected outside [`SplitReport`] on the
+    /// dry-run path; renders at the same top-level `clean` key as real runs.
     pub clean: Option<CleanReport>,
 }
 
 /// One reportable CLI event, rendered by [`render_report`].
 pub enum ReportEvent<'a> {
     /// Single-input dry run: body lines plus the `Would process` trailer.
-    SingleDryRun { outcome: &'a BatchDryRunOutcome },
-    /// Batch dry-run file success: `inspect ok` header plus body lines.
+    /// `apply_rename_requested` prepends the stderr note that renaming needs
+    /// a real run (see `apply_rename_dry_run_note`).
+    SingleDryRun {
+        outcome: &'a DryRunOutcome,
+        apply_rename_requested: bool,
+    },
+    /// Batch dry-run file success: `inspect ok` header plus body lines. The
+    /// rename note (see `apply_rename_dry_run_note`) precedes each
+    /// successful file's report, so a multi-file batch prints it per file.
     BatchDryRunFile {
         input: &'a Path,
-        outcome: &'a BatchDryRunOutcome,
+        outcome: &'a DryRunOutcome,
+        apply_rename_requested: bool,
     },
     /// Batch dry-run file failure: JSON entry only (dry-run failures print no
-    /// Text output). `panic_location` is the recorded `src/…:line:col` panic
-    /// position when the failure was a contained panic whose position could
-    /// be attributed; Text rendering ignores it.
+    /// Text output). `error` is rendered through `error_chain_message`;
+    /// `panic_location` is the recorded `src/…:line:col` panic position when
+    /// the failure was a contained panic whose position could be attributed;
+    /// Text rendering ignores it.
     BatchDryRunFileFailed {
         input: &'a Path,
-        error: &'a str,
+        error: &'a Error,
         panic_location: Option<&'a str>,
     },
     /// Single real-run success: Direction/detections, Done line, OCR,
     /// metadata, sidecar.
     SingleRun {
         input: &'a Path,
-        outcome: &'a BatchFileOutcome,
+        outcome: &'a RunOutcome,
     },
     /// Batch real-run file success: Done line, OCR, metadata, sidecar.
     BatchRunFile {
         input: &'a Path,
-        outcome: &'a BatchFileOutcome,
+        outcome: &'a RunOutcome,
     },
     /// Batch real-run file failure: JSON entry plus the `Failed:` stderr line.
-    /// `panic_location` carries the recorded panic position for a contained
-    /// panic failure (see [`batch_error_json`]); Text rendering ignores it.
+    /// `error` is rendered through `error_chain_message`; `panic_location`
+    /// carries the recorded panic position for a contained panic failure (see
+    /// `batch_error_json`); Text rendering ignores it.
     BatchRunFileFailed {
         input: &'a Path,
-        error: &'a str,
+        error: &'a Error,
         panic_location: Option<&'a str>,
     },
     /// Final batch summary; JSON mode folds `results` into one document.
-    /// `panicked` counts the failures that were contained panics (a subset of
-    /// `failed`); it is a JSON-only key, omitted when 0, and never changes the
-    /// Text summary line.
+    /// `results` holds the already-rendered per-file JSON entries, not typed
+    /// outcomes (the batch loop collects each entry as it is rendered — see
+    /// the module doc). `panicked` counts the failures that were contained
+    /// panics (a subset of `failed`); it is a JSON-only key, omitted when 0,
+    /// and never changes the Text summary line.
     BatchSummary {
         total_files: usize,
         succeeded: usize,
@@ -120,20 +173,50 @@ pub fn render_report(event: ReportEvent<'_>, format: OutputFormat, quiet: bool) 
     match format {
         OutputFormat::Json => RenderedReport::Json(event_json(&event)),
         OutputFormat::Text => {
-            let (stderr, stdout) = event_text_lines(&event, quiet);
+            let (mut stderr, stdout) = event_text_lines(&event, quiet);
+            // The apply-rename note rides the same rendered fragment as the
+            // report it precedes: `RenderedReport::Text` flushes stderr
+            // before stdout, so making it the fragment's first stderr line
+            // keeps the historical "note → report body" stream order with no
+            // separate print site. JSON mode never renders Text lines, so
+            // the note cannot leak into machine-readable output.
+            if let Some(note) =
+                apply_rename_dry_run_note(format, quiet, event.apply_rename_requested())
+            {
+                stderr.insert(0, note.to_string());
+            }
             RenderedReport::Text { stderr, stdout }
         }
     }
 }
 
-/// The stderr note to print before a dry-run report when `--apply-rename`
-/// was requested: renaming applies to real runs only. `None` when silent.
-pub fn apply_rename_dry_run_note(
+impl ReportEvent<'_> {
+    /// Whether the run behind this event requested `--apply-rename`. Only
+    /// the dry-run success events carry the flag: the note is a dry-run-only
+    /// display and the batch loop emits it once per successful file.
+    fn apply_rename_requested(&self) -> bool {
+        match self {
+            ReportEvent::SingleDryRun {
+                apply_rename_requested,
+                ..
+            }
+            | ReportEvent::BatchDryRunFile {
+                apply_rename_requested,
+                ..
+            } => *apply_rename_requested,
+            _ => false,
+        }
+    }
+}
+
+/// The stderr note printed before a dry-run report when `--apply-rename` was
+/// requested: renaming applies to real runs only. `None` when silent (JSON
+/// mode and quiet Text print nothing).
+fn apply_rename_dry_run_note(
     format: OutputFormat,
     quiet: bool,
-    ai_request: Option<&AiRequest>,
+    rename_requested: bool,
 ) -> Option<&'static str> {
-    let rename_requested = matches!(ai_request, Some(AiRequest::SuggestAndRename(_)));
     (rename_requested && format == OutputFormat::Text && !quiet)
         .then_some("note: --apply-rename applies to real runs only (ignored with --dry-run)")
 }
@@ -144,12 +227,12 @@ fn event_text_lines(event: &ReportEvent<'_>, quiet: bool) -> (Vec<String>, Vec<S
         return (Vec::new(), Vec::new());
     }
     match event {
-        ReportEvent::SingleDryRun { outcome } => {
+        ReportEvent::SingleDryRun { outcome, .. } => {
             let mut stdout = inspection_body_lines(outcome);
             stdout.push(would_process_line(outcome));
             (clean_warning_lines(outcome.clean.as_ref()), stdout)
         }
-        ReportEvent::BatchDryRunFile { input, outcome } => {
+        ReportEvent::BatchDryRunFile { input, outcome, .. } => {
             let mut stdout = vec![format!("== {}: inspect ok ==", input.display())];
             stdout.extend(inspection_body_lines(outcome));
             (clean_warning_lines(outcome.clean.as_ref()), stdout)
@@ -204,7 +287,11 @@ fn event_text_lines(event: &ReportEvent<'_>, quiet: bool) -> (Vec<String>, Vec<S
             (stderr, stdout)
         }
         ReportEvent::BatchRunFileFailed { input, error, .. } => (
-            vec![format!("Failed: {}: {error}", input.display())],
+            vec![format!(
+                "Failed: {}: {}",
+                input.display(),
+                error_chain_message(error)
+            )],
             Vec::new(),
         ),
         ReportEvent::BatchSummary {
@@ -224,8 +311,8 @@ fn event_text_lines(event: &ReportEvent<'_>, quiet: bool) -> (Vec<String>, Vec<S
 /// JSON value for `event`, keeping the historical key contract.
 fn event_json(event: &ReportEvent<'_>) -> serde_json::Value {
     match event {
-        ReportEvent::SingleDryRun { outcome } => inspection_json(outcome),
-        ReportEvent::BatchDryRunFile { input, outcome } => serde_json::json!({
+        ReportEvent::SingleDryRun { outcome, .. } => inspection_json(outcome),
+        ReportEvent::BatchDryRunFile { input, outcome, .. } => serde_json::json!({
             "input": input.to_string_lossy(),
             "file_name": file_name_of(input),
             "ok": true,
@@ -241,7 +328,7 @@ fn event_json(event: &ReportEvent<'_>) -> serde_json::Value {
             input,
             error,
             panic_location,
-        } => batch_error_json(input, error, *panic_location),
+        } => batch_error_json(input, &error_chain_message(error), *panic_location),
         ReportEvent::SingleRun { input, outcome }
         | ReportEvent::BatchRunFile { input, outcome } => run_entry_json(input, outcome),
         ReportEvent::BatchSummary {
@@ -269,8 +356,13 @@ fn event_json(event: &ReportEvent<'_>) -> serde_json::Value {
     }
 }
 
-/// Build the per-file success JSON entry for a real run.
-fn run_entry_json(input: &Path, outcome: &BatchFileOutcome) -> serde_json::Value {
+/// Build the per-file success JSON entry for a real run. `text_layer` is
+/// passed as `None` on purpose: embedded-text presence is a dry-run-only
+/// report item, so real-run entries never carry the key (see
+/// [`DryRunOutcome`]). The optional fields render at the same top-level keys
+/// as dry-run entries; the documented key layout lives in `docs/cli.html`
+/// (`#json-output`).
+fn run_entry_json(input: &Path, outcome: &RunOutcome) -> serde_json::Value {
     let mut entry = split_summary_json(input, &outcome.output_path, &outcome.report);
     attach_optional_report_fields(
         &mut entry,
@@ -301,7 +393,7 @@ fn ocr_sidecar_line(sidecar: &SidecarPaths) -> String {
 
 /// Stdout lines shared by single (`--dry-run`) and batch dry-run text output,
 /// in contract order.
-fn inspection_body_lines(out: &BatchDryRunOutcome) -> Vec<String> {
+fn inspection_body_lines(out: &DryRunOutcome) -> Vec<String> {
     let mut lines = vec![format!("Direction: {}", out.inspection.direction_reason)];
     lines.extend(out.inspection.pages.iter().map(|det| det.log_line.clone()));
     if let Some(ref ocr) = out.ocr_result {
@@ -316,7 +408,7 @@ fn inspection_body_lines(out: &BatchDryRunOutcome) -> Vec<String> {
     lines
 }
 
-fn would_process_line(out: &BatchDryRunOutcome) -> String {
+fn would_process_line(out: &DryRunOutcome) -> String {
     format!(
         "Would process: {} input page(s) -> {} output page(s) ({} spread(s) split, order={})",
         out.inspection.input_pages,
@@ -399,7 +491,7 @@ fn ocr_text_summary_lines(ocr: &OcrDocumentResult) -> Vec<String> {
 }
 
 /// JSON value for dry-run inspection with the same optional report fields.
-fn inspection_json(out: &BatchDryRunOutcome) -> serde_json::Value {
+fn inspection_json(out: &DryRunOutcome) -> serde_json::Value {
     let mut value = inspection_to_json(&out.inspection);
     attach_optional_report_fields(
         &mut value,
@@ -430,6 +522,15 @@ fn attach_optional_report_fields(
     if let Some(clean) = clean {
         target["clean"] = clean.summary.to_json();
     }
+}
+
+/// The failure message for a per-file error: anyhow's alternate Display — the
+/// `cause: root` chain joined with ": ". This is the report-side half of the
+/// error contract: the JSON `error` value and the Text `Failed:` line both
+/// render exactly this string, so the assembly lives here with the rest of
+/// the wording instead of at the call sites.
+fn error_chain_message(err: &Error) -> String {
+    format!("{err:#}")
 }
 
 /// Build the per-file failure entry for batch `--format json` output.
@@ -604,8 +705,8 @@ mod tests {
         }
     }
 
-    fn sample_run_outcome() -> BatchFileOutcome {
-        BatchFileOutcome {
+    fn sample_run_outcome() -> RunOutcome {
+        RunOutcome {
             report: sample_report(),
             ocr_result: Some(sample_ocr_result()),
             metadata: Some(sample_metadata()),
@@ -614,8 +715,8 @@ mod tests {
         }
     }
 
-    fn sample_dry_run_outcome() -> BatchDryRunOutcome {
-        BatchDryRunOutcome {
+    fn sample_dry_run_outcome() -> DryRunOutcome {
+        DryRunOutcome {
             inspection: sample_inspection(),
             ocr_result: Some(sample_ocr_result()),
             metadata: Some(sample_metadata()),
@@ -676,7 +777,7 @@ mod tests {
             "user_override"
         );
 
-        let empty = BatchDryRunOutcome {
+        let empty = DryRunOutcome {
             ocr_result: None,
             metadata: None,
             text_layer: None,
@@ -722,7 +823,7 @@ mod tests {
             "real-run entries never carry a text_layer key"
         );
 
-        let bare = BatchFileOutcome {
+        let bare = RunOutcome {
             report: SplitReport {
                 clean: None,
                 ..sample_report()
@@ -758,6 +859,7 @@ mod tests {
         let entry = event_json(&ReportEvent::BatchDryRunFile {
             input: Path::new("/tmp/in.pdf"),
             outcome: &out,
+            apply_rename_requested: false,
         });
         assert_eq!(entry["input"], "/tmp/in.pdf");
         assert_eq!(entry["file_name"], "in.pdf");
@@ -889,23 +991,25 @@ mod tests {
 
         // Failure wording goes to stderr only. A panic failure with a recorded
         // position keeps the Text Failed line byte-identical (the position is
-        // a JSON-only field).
-        for (error, panic_location) in [
-            ("boom", None),
+        // a JSON-only field). The message is anyhow's alternate chain format,
+        // assembled report-side via `error_chain_message`.
+        for (error, expected_line, panic_location) in [
+            (anyhow::anyhow!("boom"), "Failed: in.pdf: boom", None),
             (
-                "unexpected panic while processing: boom",
+                anyhow::anyhow!("unexpected panic while processing: boom"),
+                "Failed: in.pdf: unexpected panic while processing: boom",
                 Some("src/main.rs:986:17"),
             ),
         ] {
             let (stderr, stdout) = event_text_lines(
                 &ReportEvent::BatchRunFileFailed {
                     input: Path::new("in.pdf"),
-                    error,
+                    error: &error,
                     panic_location,
                 },
                 false,
             );
-            assert_eq!(stderr, vec![format!("Failed: in.pdf: {error}")]);
+            assert_eq!(stderr, vec![expected_line.to_string()]);
             assert!(stdout.is_empty());
         }
 
@@ -942,6 +1046,7 @@ mod tests {
             &ReportEvent::BatchDryRunFile {
                 input: Path::new("in.pdf"),
                 outcome: &out,
+                apply_rename_requested: false,
             },
             false,
         );
@@ -954,7 +1059,7 @@ mod tests {
         let (stderr, stdout) = event_text_lines(
             &ReportEvent::BatchDryRunFileFailed {
                 input: Path::new("in.pdf"),
-                error: "boom",
+                error: &anyhow::anyhow!("boom"),
                 panic_location: Some("src/main.rs:986:17"),
             },
             false,
@@ -964,29 +1069,140 @@ mod tests {
 
     #[test]
     fn apply_rename_note_shows_only_for_unquiet_text_dry_runs() {
-        let rename = Some(AiRequest::SuggestAndRename(
-            crate::cli::CliAiProvider::Heuristic,
-        ));
+        // The pure predicate: rename requested, Text, non-quiet. The
+        // fragment placement (stderr head, before the body) and the JSON
+        // suppression are pinned at the render level by
+        // `dry_run_note_leads_the_stderr_of_the_fragment_it_precedes` and
+        // `dry_run_note_is_never_rendered_in_json_mode`.
         assert_eq!(
-            apply_rename_dry_run_note(OutputFormat::Text, false, rename.as_ref()),
+            apply_rename_dry_run_note(OutputFormat::Text, false, true),
             Some("note: --apply-rename applies to real runs only (ignored with --dry-run)")
         );
         assert_eq!(
-            apply_rename_dry_run_note(OutputFormat::Text, true, rename.as_ref()),
+            apply_rename_dry_run_note(OutputFormat::Text, true, true),
             None
         );
         assert_eq!(
-            apply_rename_dry_run_note(OutputFormat::Json, false, rename.as_ref()),
-            None
-        );
-        let suggest = Some(AiRequest::Suggest(crate::cli::CliAiProvider::Heuristic));
-        assert_eq!(
-            apply_rename_dry_run_note(OutputFormat::Text, false, suggest.as_ref()),
+            apply_rename_dry_run_note(OutputFormat::Json, false, true),
             None
         );
         assert_eq!(
-            apply_rename_dry_run_note(OutputFormat::Text, false, None),
+            apply_rename_dry_run_note(OutputFormat::Text, false, false),
             None
         );
+    }
+
+    #[test]
+    fn dry_run_note_leads_the_stderr_of_the_fragment_it_precedes() {
+        // Timing pin: the note is the first stderr line of the SAME rendered
+        // fragment as the dry-run report (single and batch file alike), so
+        // the historical "note → report body" stream order is structural.
+        // Reverting the note to a caller-side `eprintln!` (the pre-unification
+        // third path) empties the fragment's stderr and fails this test.
+        let out = sample_dry_run_outcome();
+        let note = "note: --apply-rename applies to real runs only (ignored with --dry-run)";
+
+        let rendered = render_report(
+            ReportEvent::SingleDryRun {
+                outcome: &out,
+                apply_rename_requested: true,
+            },
+            OutputFormat::Text,
+            false,
+        );
+        let RenderedReport::Text { stderr, stdout } = rendered else {
+            panic!("text format must render a Text fragment");
+        };
+        assert_eq!(stderr.first().map(String::as_str), Some(note));
+        // The note precedes the rest of the fragment: clean warnings, then
+        // the stdout body with its `Would process` trailer.
+        assert_eq!(stderr.get(1).map(String::as_str), Some("clean warning"));
+        assert_eq!(stdout[0], "Direction: horizontal text");
+        let trailer = stdout.last().expect("body has the trailer");
+        assert!(
+            trailer.starts_with("Would process: "),
+            "the note must precede the report, not sit after it: {trailer}"
+        );
+
+        // Batch: each successful file's report carries the note the same way.
+        let rendered = render_report(
+            ReportEvent::BatchDryRunFile {
+                input: Path::new("in.pdf"),
+                outcome: &out,
+                apply_rename_requested: true,
+            },
+            OutputFormat::Text,
+            false,
+        );
+        let RenderedReport::Text { stderr, stdout } = rendered else {
+            panic!("text format must render a Text fragment");
+        };
+        assert_eq!(stderr.first().map(String::as_str), Some(note));
+        assert_eq!(stdout[0], "== in.pdf: inspect ok ==");
+
+        // Real-run and failure events never carry the note.
+        let run = sample_run_outcome();
+        let rendered = render_report(
+            ReportEvent::BatchRunFile {
+                input: Path::new("in.pdf"),
+                outcome: &run,
+            },
+            OutputFormat::Text,
+            false,
+        );
+        let RenderedReport::Text { stderr, .. } = rendered else {
+            panic!("text format must render a Text fragment");
+        };
+        assert_eq!(stderr, vec!["clean warning".to_string()]);
+    }
+
+    #[test]
+    fn dry_run_note_is_never_rendered_in_json_mode() {
+        // JSON-mode pin: a rename-requested dry run renders a JSON value that
+        // carries no note anywhere, so machine-readable output stays clean
+        // even when the Text note is due.
+        let out = sample_dry_run_outcome();
+        let events = [
+            ReportEvent::SingleDryRun {
+                outcome: &out,
+                apply_rename_requested: true,
+            },
+            ReportEvent::BatchDryRunFile {
+                input: Path::new("in.pdf"),
+                outcome: &out,
+                apply_rename_requested: true,
+            },
+        ];
+        for event in events {
+            let rendered = render_report(event, OutputFormat::Json, false);
+            let RenderedReport::Json(value) = rendered else {
+                panic!("json format must render a JSON fragment");
+            };
+            let serialized = value.to_string();
+            assert!(
+                !serialized.contains("--apply-rename"),
+                "the apply-rename note must not reach JSON output: {serialized}"
+            );
+        }
+    }
+
+    #[test]
+    fn error_chain_message_keeps_the_anyhow_alternate_chain_format() {
+        // The per-file failure message is assembled report-side, in exactly
+        // anyhow's alternate Display (`outer: root` chain joined with ": ").
+        // Swapping it for plain `to_string()` (root only) or any other format
+        // breaks the JSON `error` contract byte-for-byte.
+        let err = anyhow::anyhow!("root cause").context("outer context");
+        assert_eq!(error_chain_message(&err), "outer context: root cause");
+        assert_ne!(error_chain_message(&err), err.to_string());
+
+        // The failure events render the same chain message into the JSON
+        // `error` value (the Text `Failed:` line uses the identical string).
+        let value = event_json(&ReportEvent::BatchRunFileFailed {
+            input: Path::new("in.pdf"),
+            error: &err,
+            panic_location: None,
+        });
+        assert_eq!(value["error"], "outer context: root cause");
     }
 }

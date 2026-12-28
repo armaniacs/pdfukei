@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `src/pdf_text/mod.rs`（1,732 行）を ToUnicode CMap 解析（`cmap.rs`）・抽出/除去（`extract.rs`）・透明テキスト埋め込み（`embed.rs`）・単体テスト（`tests.rs`）へ分割し、`mod.rs` を既存公開 API 再エクスポートの薄いファサードへ整理した（512MiB ストリーム展開上限・インライン `/Resources` 非再利用・CLI/JSON 契約・出力は不変）
 - `pdfukei::cli` 名前空間に残っていた output_policy 互換 re-export（`build_split_options`・`default_output_path`・`ensure_writable_output`・`file_name_of`・`find_duplicate_input`・`resolve_batch_output_path`・`resolve_renamed_output` の 7 関数）を撤去し、公開経路を `pdfukei::output_policy` に統一した。これらの関数は `pdfukei::output_policy` 経由でのみ利用できる（公開 API 面の縮小）。リポジトリ内に当該経路の利用者はなく、CLI の引数・Text/JSON 出力・PDF 出力・エラー文言は 1 バイトも変わらない（golden テストで確認）
+- CLI の報告契約を `src/report.rs` に集約した: `--apply-rename` の dry-run note を `ReportEvent` / `render_report` 経路（描画フラグメントの stderr 先頭）へ統一して main 側の同一 `eprintln!` 重複（2 箇所）を撤去し、バッチ失敗の JSON `error` 文字列組立（anyhow チェーン形式）を report.rs 側ヘルパへ移設した。あわせて単一実行でも使われていた `BatchFileOutcome` / `BatchDryRunOutcome` を `RunOutcome` / `DryRunOutcome` へリネームして名前虚偽を解消し、note 述語 `apply_rename_dry_run_note` を非公開化した（`pdfukei::report` の公開面変更・互換エイリアスなし。CLI の Text/JSON 出力・エラー文言・JSON キー名は 1 バイトも変わらない。golden テスト無編集で全件パス）
 
 ## [0.10.2] - 2026-12-28
 
