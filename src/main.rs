@@ -124,14 +124,16 @@ fn main() -> Result<()> {
 
     let mut ocr_measurement: Option<OcrMeasurement> = None;
     let outcome = if cli.inputs.len() == 1 {
-        run_single(
-            &cli,
-            &options,
-            &ocr_options,
-            ocr_backend.as_deref_mut(),
-            super_res_ref,
-            &mut ocr_measurement,
-        )
+        with_panic_contained(|| {
+            run_single(
+                &cli,
+                &options,
+                &ocr_options,
+                ocr_backend.as_deref_mut(),
+                super_res_ref,
+                &mut ocr_measurement,
+            )
+        })
     } else {
         run_batch(
             &cli,
@@ -156,6 +158,16 @@ fn print_ocr_report(measurement: Option<&OcrMeasurement>) {
             measurement.to_markdown(pdfukei::ocr::measurement::peak_rss_bytes())
         ),
         None => eprintln!("\nOCR measurement: nothing was OCR'd"),
+    }
+}
+
+/// Run one unit of work (single input or one batch file), containing any
+/// panic from third-party crates as a regular error so the batch or process
+/// survives and the panic flows through the existing error path.
+fn with_panic_contained<T>(work: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    match pdfukei::panic_guard::catch_panic(work) {
+        Ok(outcome) => outcome,
+        Err(err) => Err(err.into()),
     }
 }
 
@@ -473,7 +485,7 @@ fn run_batch(
             continue;
         }
 
-        let outcome: anyhow::Result<BatchFileOutcome> = (|| {
+        let outcome: anyhow::Result<BatchFileOutcome> = with_panic_contained(|| {
             let base_output = resolve_batch_output_path(input, cli.output_dir.as_deref());
             let (mut doc, report, ocr_res) = split_and_extract_ocr(
                 input,
@@ -510,7 +522,7 @@ fn run_batch(
                 output_path,
                 sidecar,
             })
-        })();
+        });
         match outcome {
             Ok(BatchFileOutcome {
                 report,
@@ -1080,6 +1092,24 @@ mod tests {
         single.push(would_process_line(&out));
         assert_eq!(single.len(), body.len() + 1);
         assert_eq!(single[..body.len()], body[..]);
+    }
+
+    #[test]
+    fn batch_file_panic_is_contained_as_per_file_error() {
+        // The per-file closure and single-input path route through this helper;
+        // an injected panic must become a regular Err (recorded per-file by
+        // run_batch) instead of unwinding out of the loop.
+        let outcome: anyhow::Result<()> = with_panic_contained(|| {
+            panic!("boom: malformed pdf");
+        });
+        let err = outcome.expect_err("panic must convert to Err");
+        assert!(err.to_string().contains("boom: malformed pdf"));
+    }
+
+    #[test]
+    fn batch_file_success_passes_through_panic_containment_unchanged() {
+        let outcome: anyhow::Result<u32> = with_panic_contained(|| Ok(40 + 2));
+        assert_eq!(outcome.unwrap(), 42);
     }
 
     #[test]

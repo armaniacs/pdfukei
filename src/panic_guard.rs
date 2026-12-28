@@ -1,0 +1,87 @@
+//! Panic containment shared by every execution boundary that runs untrusted
+//! input. Third-party crates (lopdf, hayro, dct-io, doc-restoration) may panic
+//! on malformed PDFs; each boundary wraps its per-file work with these helpers
+//! so one file's panic cannot abort a batch or the process.
+
+use crate::error::PdfukeiError;
+
+/// Run `f`, converting a panic payload into `Err(to_error(message))`.
+///
+/// `AssertUnwindSafe` is required because callers capture `&mut` state that is
+/// not statically unwind-safe; see the existing speculative-layer pattern.
+pub fn catch_panic_with<T, E>(
+    f: impl FnOnce() -> T,
+    to_error: impl FnOnce(String) -> E,
+) -> Result<T, E> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(value) => Ok(value),
+        Err(payload) => Err(to_error(panic_payload_message(payload.as_ref()))),
+    }
+}
+
+/// Run `f`, converting a panic into [`PdfukeiError::Panic`].
+pub fn catch_panic<T>(f: impl FnOnce() -> T) -> Result<T, PdfukeiError> {
+    catch_panic_with(f, PdfukeiError::Panic)
+}
+
+/// Human-readable message for a panic payload (`&str`, `String`, or other).
+pub fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "unknown panic".to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ok_closure_returns_value_unchanged() {
+        assert_eq!(catch_panic(|| 40 + 2).unwrap(), 42);
+    }
+
+    #[test]
+    fn str_payload_becomes_panic_error_with_payload_message() {
+        let err = catch_panic(|| {
+            panic!("hayro render boom");
+        })
+        .unwrap_err();
+        assert!(matches!(err, PdfukeiError::Panic(_)));
+        assert!(err.to_string().contains("hayro render boom"));
+    }
+
+    #[test]
+    fn string_payload_becomes_panic_error_with_payload_message() {
+        let err = catch_panic(|| {
+            std::panic::panic_any("owned payload".to_string());
+        })
+        .unwrap_err();
+        assert!(matches!(err, PdfukeiError::Panic(_)));
+        assert!(err.to_string().contains("owned payload"));
+    }
+
+    #[test]
+    fn non_string_payload_falls_back_to_unknown_panic() {
+        let err = catch_panic(|| {
+            std::panic::panic_any(42_i32);
+        })
+        .unwrap_err();
+        assert!(matches!(err, PdfukeiError::Panic(_)));
+        assert!(err.to_string().contains("unknown panic"));
+    }
+
+    #[test]
+    fn custom_error_mapping_preserves_payload_message() {
+        let result: Result<i32, String> = catch_panic_with(
+            || {
+                panic!("job failed");
+            },
+            |msg| format!("speculative job panicked: {msg}"),
+        );
+        assert_eq!(result.unwrap_err(), "speculative job panicked: job failed");
+    }
+}

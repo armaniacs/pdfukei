@@ -2683,6 +2683,71 @@ fn record_failure_matches_batch_validation_and_processing_failures() {
     assert_eq!(error_events[1].percent, 100);
 }
 
+#[test]
+fn process_single_file_panic_is_recorded_as_japanese_per_file_failure() {
+    // The exact composition used at the process_single_file call site: a panic
+    // from third-party crates is converted by panic_guard, formatted for the
+    // GUI, and recorded per-file without aborting the batch.
+    let outcome: Result<batch::FileSuccess, String> =
+        match pdfukei::panic_guard::catch_panic(|| -> Result<batch::FileSuccess, String> {
+            panic!("simulated third-party panic: bad pdf");
+        }) {
+            Ok(inner) => inner,
+            Err(err) => Err(format_gui_error(err)),
+        };
+    let err_msg = match outcome {
+        Ok(_) => panic!("panic must convert to a per-file error"),
+        Err(msg) => msg,
+    };
+    assert!(
+        err_msg.contains("予期しない問題") && err_msg.contains("simulated third-party panic"),
+        "panic message must be Japanese and carry the payload: {err_msg}"
+    );
+
+    // record_failure then keeps prior successes and appends the failed file.
+    let events = std::cell::RefCell::new(Vec::<batch::ProgressEvent>::new());
+    let emit = |ev| events.borrow_mut().push(ev);
+    let progress = batch::ProgressEmitter::new(&emit);
+    let mut results = vec![batch::FileProcessResult {
+        input_path: "good.pdf".to_string(),
+        output_path: Some("out/good.pdf".to_string()),
+        file_name: "good.pdf".to_string(),
+        ok: true,
+        error: None,
+        input_pages: 2,
+        output_pages: 2,
+        split_count: 0,
+        effective_rtl: false,
+        direction_reason: "horizontal text".to_string(),
+        logs: Vec::new(),
+        metadata: None,
+    }];
+    let mut failed = 0usize;
+    batch::record_failure(
+        &progress,
+        &mut results,
+        &mut failed,
+        1,
+        2,
+        "bad.pdf".to_string(),
+        err_msg,
+    );
+    assert_eq!(failed, 1);
+    assert_eq!(results.len(), 2);
+    assert!(results[0].ok, "prior success must be retained");
+    assert!(!results[1].ok);
+    assert!(
+        results[1]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("予期しない問題")
+    );
+    let events = events.into_inner();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].stage, "error");
+}
+
 fn sample_ocr_document(tag: &str) -> pdfukei::ocr::OcrDocumentResult {
     pdfukei::ocr::OcrDocumentResult {
         engine: "orono-tiny".to_string(),

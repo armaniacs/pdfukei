@@ -213,4 +213,9 @@ pub enum PdfukeiError {
     /// Background speculative execution failed outside a specific processing stage.
     #[error("Speculative execution failed: {0}")]
     Speculative(String),
+
+    /// A panic from untrusted-input processing (third-party crates), contained
+    /// at a per-file execution boundary (CLI batch/single, GUI batch).
+    #[error("unexpected panic while processing: {0}")]
+    Panic(String),
 }

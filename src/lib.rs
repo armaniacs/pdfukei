@@ -41,6 +41,7 @@ pub(crate) mod json_contract;
 pub mod metadata;
 pub(crate) mod net;
 pub mod ocr;
+pub mod panic_guard;
 pub(crate) mod pdf_obj;
 pub mod pdf_text;
 pub mod pipeline;

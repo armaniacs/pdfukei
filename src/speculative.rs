@@ -512,15 +512,11 @@ impl SpeculativeManager {
         let inner = Arc::clone(&self.inner);
         let job_for_task = Arc::clone(&job);
         let run = move || {
-            let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                job_fn(&job_for_task.cancel)
-            })) {
-                Ok(result) => result,
-                Err(payload) => Err(PdfukeiError::Speculative(format!(
-                    "speculative job panicked: {}",
-                    panic_payload_message(payload.as_ref())
-                ))),
-            };
+            let result = crate::panic_guard::catch_panic_with(
+                || job_fn(&job_for_task.cancel),
+                |msg| PdfukeiError::Speculative(format!("speculative job panicked: {msg}")),
+            )
+            .flatten();
             let mut cache_candidate = None;
             let mut outcome = if job_for_task.cancel.load(Ordering::SeqCst) {
                 JobOutcome::Cancelled
@@ -702,16 +698,6 @@ impl SpeculativeManager {
     /// LRU entry and memory caps.
     pub fn insert_cached(&self, key: SpeculativeKey, result: SpeculativeResult) {
         self.lock_inner().cache.insert(key, result);
-    }
-}
-
-fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
-    if let Some(s) = payload.downcast_ref::<&str>() {
-        (*s).to_string()
-    } else if let Some(s) = payload.downcast_ref::<String>() {
-        s.clone()
-    } else {
-        "unknown panic".to_string()
     }
 }
 

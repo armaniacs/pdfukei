@@ -375,24 +375,33 @@ pub(crate) fn process_batch_impl(
             }
         };
 
-        match process_single_file(SingleFileContext {
-            progress,
-            network_sink,
-            speculative,
-            input_path: &input_path,
-            file_str: &file_str,
-            file_name: &file_name,
-            core_opts,
-            out_dir: out_dir_path.as_deref(),
-            idx,
-            total_files,
-            ocr: ocr.as_ref(),
-            ai: ai.as_ref(),
-            force,
-            force_ocr_overrides: force_ocr_overrides.as_ref(),
-            used_names: &mut used_names,
-            ocr_measurement: &mut measurement,
+        // Panic containment: third-party crates may panic on malformed input.
+        // A panic becomes a per-file error string and flows into
+        // record_failure like any other processing failure.
+        let outcome: Result<FileSuccess, String> = match pdfukei::panic_guard::catch_panic(|| {
+            process_single_file(SingleFileContext {
+                progress,
+                network_sink,
+                speculative,
+                input_path: &input_path,
+                file_str: &file_str,
+                file_name: &file_name,
+                core_opts,
+                out_dir: out_dir_path.as_deref(),
+                idx,
+                total_files,
+                ocr: ocr.as_ref(),
+                ai: ai.as_ref(),
+                force,
+                force_ocr_overrides: force_ocr_overrides.as_ref(),
+                used_names: &mut used_names,
+                ocr_measurement: &mut measurement,
+            })
         }) {
+            Ok(inner) => inner,
+            Err(err) => Err(format_gui_error(err)),
+        };
+        match outcome {
             Ok(FileSuccess {
                 output_path,
                 report,

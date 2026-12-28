@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- CLI バッチと GUI バッチの 1 ファイル処理に panic 閉じ込め（`catch_unwind`）を適用し、信頼できない PDF 入力に起因する panic（lopdf・hayro・dct-io・doc-restoration 等の解析中）がプロセス全体を巻き込まないようにした。CLI バッチでは panic したファイルを per-file エラーとして記録して後続ファイルの処理と JSON サマリ出力を継続し、GUI バッチでは成功済み結果を保持したままエラー行を通知する（正常系の出力・契約・既存エラー文言は不変）
+
 ### Changed
 - `src/pdf_text/mod.rs`（1,732 行）を ToUnicode CMap 解析（`cmap.rs`）・抽出/除去（`extract.rs`）・透明テキスト埋め込み（`embed.rs`）・単体テスト（`tests.rs`）へ分割し、`mod.rs` を既存公開 API 再エクスポートの薄いファサードへ整理した（512MiB ストリーム展開上限・インライン `/Resources` 非再利用・CLI/JSON 契約・出力は不変）
 

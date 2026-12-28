@@ -138,6 +138,9 @@ pub(crate) fn format_gui_error(err: PdfukeiError) -> String {
         PdfukeiError::Speculative(msg) => {
             format!("バックグラウンド処理に失敗しました: {msg}")
         }
+        PdfukeiError::Panic(msg) => {
+            format!("処理中に予期しない問題が発生しました: {msg}")
+        }
     }
 }
 
@@ -307,6 +310,10 @@ mod tests {
             (
                 PdfukeiError::Sidecar("directory is not writable".to_string()),
                 "OCR補助テキスト",
+            ),
+            (
+                PdfukeiError::Panic("hayro boom".to_string()),
+                "予期しない問題",
             ),
         ];
         for (err, expected) in cases {
