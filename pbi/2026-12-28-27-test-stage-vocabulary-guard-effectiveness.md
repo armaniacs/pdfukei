@@ -54,14 +54,14 @@ Scenario: 新 stage 値の分類忘れはガードが停止する
 ```
 
 ## 受け入れ基準
-- [ ] `gui/tests/batch_stage_boundary.test.mjs` の `rustBatchStageValues` の抽出を as_str 関数本体に限定し、impl ブロック内のコメントによる duplicate-arm 誤検知をなくす。負の検証: `/// Mapping: Self::Done => "done"` 形式のコメント 1 行を一時追加してもガードが緑であることを実証・記録する
-- [ ] `enum BatchStage` の全 variant が as_str のリテラル腕（`Self::Xxx => "..."`）として扱われていること、または as_str match 内の `_ =>` 腕を禁止することを検証する。負の検証: variant 追加 + ワイルドカード腕の一時変更でガードが落ちることを実証・記録する
-- [ ] 恒真 assert（`gui/tests/batch_stage_boundary.test.mjs:95-100`）を廃止し、(1) decision.rs 由来の全 action code ↔ 期待 log kind の対応表による検証（対応表に無い新コードは「対応表への追加」を促す失敗で止まる）、(2) 「未知コードは keep に落ちる（safe-by-default）」の明示 assert、へ置換する。負の検証: 新コード（例: `split_diag`）の keep 誤分類を一時的に作るとガードが落ちることを実証・記録する
-- [ ] JS stage 分類（TERMINAL/TICKER/それ以外）が全 `BATCH_STAGE` 値を過不足なく記録・カバーする構造的テストを `gui/tests/**` に追加する。`gui/dist/**` は編集しない（Set 初期化式のソースパース、または公開関数 `computeProgressPercent`/`createProgressController` の振る舞い観察で達成）。負の検証: 新 stage 値を分類テーブルへ記録せず追加するとガードが落ちることを実証・記録する
-- [ ] `gui/tests/batch_controller.test.mjs:96-104` の `Object.values(BATCH_STAGE)` とハードコード配列の deepEqual を削除または導出ベースへ変更し、stage 語彙の検証を batch_stage_boundary に一本化する（`Object.isFrozen(BATCH_STAGE)` の検証を維持する場合は移設先を明記する）
-- [ ] `gui/tests/batch_stage_boundary.test.mjs:67-70` の TERMINAL_STAGES 完全一致テキストピンを構造的 assert（解決済み要素の集合比較・要素順と改行整形に非依存）へ置換する。TICKER_STAGES（`:71-74`）も同様に扱う。負の検証: 要素欠落（例: `BATCH_STAGE.error` を一時削除）で落ち、要素順入れ替えでは落ちないことを実証・記録する
-- [ ] `gui/tests/batch_stage_boundary.test.mjs:50` の `stage: &'static str` 型ピンの keep/撤去を判断し、テストコメントに判断根拠（wire 値不変の `String` 化を許すか否かとその理由）を記録する
-- [ ] 変更は `gui/tests/**` に限定する（`gui/dist/**`・`gui/src-tauri/src/**`・`src/**` は不変更。負の検証の一時変更は必ず revert）。`RUSTC_WRAPPER="" make ci` が全緑である
+- [x] `gui/tests/batch_stage_boundary.test.mjs` の `rustBatchStageValues` の抽出を as_str 関数本体に限定し、impl ブロック内のコメントによる duplicate-arm 誤検知をなくす。負の検証: `/// Mapping: Self::Done => "done"` 形式のコメント 1 行を一時追加してもガードが緑であることを実証・記録する
+- [x] `enum BatchStage` の全 variant が as_str のリテラル腕（`Self::Xxx => "..."`）として扱われていること、または as_str match 内の `_ =>` 腕を禁止することを検証する。負の検証: variant 追加 + ワイルドカード腕の一時変更でガードが落ちることを実証・記録する
+- [x] 恒真 assert（`gui/tests/batch_stage_boundary.test.mjs:95-100`）を廃止し、(1) decision.rs 由来の全 action code ↔ 期待 log kind の対応表による検証（対応表に無い新コードは「対応表への追加」を促す失敗で止まる）、(2) 「未知コードは keep に落ちる（safe-by-default）」の明示 assert、へ置換する。負の検証: 新コード（例: `split_diag`）の keep 誤分類を一時的に作るとガードが落ちることを実証・記録する
+- [x] JS stage 分類（TERMINAL/TICKER/それ以外）が全 `BATCH_STAGE` 値を過不足なく記録・カバーする構造的テストを `gui/tests/**` に追加する。`gui/dist/**` は編集しない（Set 初期化式のソースパース、または公開関数 `computeProgressPercent`/`createProgressController` の振る舞い観察で達成）。負の検証: 新 stage 値を分類テーブルへ記録せず追加するとガードが落ちることを実証・記録する
+- [x] `gui/tests/batch_controller.test.mjs:96-104` の `Object.values(BATCH_STAGE)` とハードコード配列の deepEqual を削除または導出ベースへ変更し、stage 語彙の検証を batch_stage_boundary に一本化する（`Object.isFrozen(BATCH_STAGE)` の検証を維持する場合は移設先を明記する）
+- [x] `gui/tests/batch_stage_boundary.test.mjs:67-70` の TERMINAL_STAGES 完全一致テキストピンを構造的 assert（解決済み要素の集合比較・要素順と改行整形に非依存）へ置換する。TICKER_STAGES（`:71-74`）も同様に扱う。負の検証: 要素欠落（例: `BATCH_STAGE.error` を一時削除）で落ち、要素順入れ替えでは落ちないことを実証・記録する
+- [x] `gui/tests/batch_stage_boundary.test.mjs:50` の `stage: &'static str` 型ピンの keep/撤去を判断し、テストコメントに判断根拠（wire 値不変の `String` 化を許すか否かとその理由）を記録する
+- [x] 変更は `gui/tests/**` に限定する（`gui/dist/**`・`gui/src-tauri/src/**`・`src/**` は不変更。負の検証の一時変更は必ず revert）。`RUSTC_WRAPPER="" make ci` が全緑である
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -129,8 +129,30 @@ rg -n "pub fn action_code" src/detector/decision.rs
 - 分類網羅テストの期待テーブルは「dist と同じリストの複製」になりやすいが、目的が違う: こちらは「各値の分類判断の記録」であり、`BATCH_STAGE` に新値が出現したときにテーブル更新を強制する失敗メッセージを添えること
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす（負の検証の実証記録を含む）
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす（負の検証の実証記録を含む）
+- [x] `RUSTC_WRAPPER="" make ci` が全緑（2026-12-28 実施: fmt/clippy/JS・Python・shell・JSON 検査 + nextest 940/940 PASS）
 - [ ] コードレビュー完了
 - [ ] ユーザー向け変更の有無を判定し README.md・CHANGELOG.md を更新済み（テストのみの変更でユーザー向け動作変更がない場合はその判断を本 PBI へ記録）。完了後 `pbi/archive/` へアーカイブし、台帳のステータス表を更新する
+
+## 実装記録（2026-12-28、実装者: PBI 27 担当セッション）
+
+### 負の検証の実証結果（一時変更 → 確認 → 完全 revert、git diff には残さない）
+
+| # | 一時変更 | 旧ガード（HEAD 58839e1） | 新ガード |
+|---|---|---|---|
+| 1 | `impl BatchStage` 内に `/// Mapping: Self::Done => "done"` を 1 行追加 | ✖ 誤検知: `duplicate as_str() match arm` で落下 | ✔ 7/7 緑（as_str 本体内への追加でも緑。コメント除去後の fn 本体限定抽出のため） |
+| 2 | variant `Zombie` 追加 + `_ => "processing"` 腕 | ✔ 素通し（4/4 緑） | ✖ `as_str() must not hide variants behind a \`_ =>\` wildcard arm` で落下（variant↔腕 1:1 突合も失敗） |
+| 3 | decision.rs の `split_tb` 腕を一時的に `"split_diag"` に変更（新コードを JS が keep に誤分類する状態を再現） | ✔ 素通し（恒真 assert は不成立不能） | ✖ `unknown action code "split_diag" ... add it to EXPECTED_LOG_KINDS` で落下 |
+| 4 | 3 に加え対応表へ `split_diag: "split"` を仮記録 | — | ✖ `action code "split_diag" must map to the recorded log kind "split"` で落下（対応表が kind まで検証） |
+| 5 | dist `BATCH_STAGE` に未分類の `zombie` を追加 | ✔ 素通し | ✖ 語彙パリティ＋分類網羅＋実分類一致の 3 テストで落下 |
+| 6 | `TERMINAL_STAGES` から `BATCH_STAGE.error` を一時削除 | ✔ 素通し（テキストピンは一致） | ✖ `the dist TERMINAL/TICKER sets must match the recorded STAGE_CLASSIFICATION` で落下 |
+| 7 | Set 要素順入れ替え＋改行整形 | ✖ 誤検知（完全一致テキストピンが落下） | ✔ 7/7 緑（解決済み集合比較のため） |
+
+すべての一時変更は検証後に revert 済み（`git diff` は `gui/tests/**` 2 ファイルのみ）。
+
+### 判断の記録
+- **`stage: &'static str` 型ピンは撤去**: wire 契約は文字列「値」であり as_str パリティテストが 1:1 で固定する。`&'static str` → `String` は serde 出力が同一のため wire 中立であり、wire 中立な Rust リファクタでガードが落ちるのは誤検知。代わりに JS が構造的に依存する `page_actions: Vec<PageAction>` と `PageAction` の 3 フィールド（喪失すると legacy substring ルールへ静かに退行する）はピンを維持。
+- **`Object.isFrozen(BATCH_STAGE)` は batch_controller.test.mjs に維持**: 語彙の値一覧は batch_stage_boundary に一本化したため、同テスト名に「single-sourced in batch_stage_boundary」と明記。個別 `logKindForPageAction` assert（旧 `:106-110`）は対応表（batch_stage_boundary を正本）と重複するため削除。
+- **action_code 抽出の補強**（落とし穴への対応）: 腕正規表現を `(?:\([^)]*\))?` へ一般化（タプル payload 名に依存しない）+ 本体内 `Self::` 参照数と抽出腕数の一致 assert（or-pattern/guard で抽出漏れが起きたら fail-safe で落下）+ `_ =>` 腕禁止。variant 突合そのものは Rust の網羅性チェックが担保するためテキスト突合はしない。
+- **README/CHANGELOG 判断**: テストのみの変更でユーザー向け動作変更なし → 更新不要。
