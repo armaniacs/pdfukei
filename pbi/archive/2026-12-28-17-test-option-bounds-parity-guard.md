@@ -1,6 +1,6 @@
 # PBI: オプション値域・既定値のクロス言語パリティ Guard を追加する
 
-> ステータス: **READY**
+> ステータス: **DONE**（2026-12-28 実装・検証完了）
 
 ## ユーザーストーリー
 CLI と GUI の両方を保守する開発者として、クリーンアップオプションの既定値と値域がコア（Rust）と GUI（JS）で常に一致することを CI が自動検出してほしい。なぜなら、core 側の値域・既定値の変更が GUI スライダーや実行時バリデーション、UI の未変更判定に静かに波及し、ユーザーが設定できない値や実行時エラーに遭遇するからだ。
@@ -12,7 +12,7 @@ CLI と GUI の両方を保守する開発者として、クリーンアップ�
 - 追加物はガード 2 本（Rust・JS）と JSON フィクスチャ 1 枚のみで、core・DTO・GUI の 3 面一致を継続的に保証し、レビュー時の人眼チェックを置き換える
 
 ## 優先度
-- 順位: 4 / 7（RICE。実行順は Batch 1 先頭側: RICE 順位 3 の [2026-12-28-18-refactor-output-policy-module.md](2026-12-28-18-refactor-output-policy-module.md)（出力ポリシー分離）が panic 閉じ込め PBI（2026-12-28-15）と `src/main.rs`・`gui/src-tauri/src/batch.rs` で隣接するため Batch 2 へ回送された結果、本 PBI が Batch 1 に先行配置（台帳の実行順では 3 番目））（ラウンド台帳: [2026-12-28-00-backlog-holistic-improvement.md](2026-12-28-00-backlog-holistic-improvement.md)）
+- 順位: 4 / 7（RICE。実行順は Batch 1 先頭側: RICE 順位 3 の [2026-12-28-18-refactor-output-policy-module.md](2026-12-28-18-refactor-output-policy-module.md)（出力ポリシー分離）が panic 閉じ込め PBI（2026-12-28-15）と `src/main.rs`・`gui/src-tauri/src/batch.rs` で隣接するため Batch 2 へ回送された結果、本 PBI が Batch 1 に先行配置（台帳の実行順では 3 番目））（ラウンド台帳: [2026-12-28-00-backlog-holistic-improvement.md(../2026-12-28-00-backlog-holistic-improvement.md)）
 - RICE スコア: **2.50**（Reach=5 / Impact=1 / Confidence=1.0 / Effort=2.0 SP）
 - 依存関係: なし（Batch 1 並列）
 
@@ -41,14 +41,14 @@ Feature: オプション値域・既定値のクロス言語パリティ
 ```
 
 ## 受け入れ基準
-- [ ] チェックイン JSON（例: `tests/fixtures/option_bounds.json`）に、`settings.js` の `CLEAN_OPTION_FIELDS` に対応する数値系クリーンオプション（`whitenStrength`・`inkStrength`・`enhanceStrength`・`cleanDpi`・`dewarpDepth`）の default と min と max が定義されている
-- [ ] `tests/guards/` 配下の新規 Rust ガードテストが、`CleanOptions::default()`（`src/clean/mod.rs`）の各数値フィールドの既定値が JSON の default と一致することを検証する
-- [ ] 同 Rust ガードが、`validate()` が JSON の min/max 境界値を受理し、min 未満・max 超の代表値を拒否することを検証する
-- [ ] `gui/tests/option_boundary.test.mjs` が同じ JSON を読み、`settings.js` の `CLEAN_OPTION_FIELDS` の default と min と max、および `DEFAULT_OPTIONS`（`DEFAULT_CLEAN_OPTIONS` を含む）の既定値を assert する
-- [ ] 実行時コード（`src/`・`gui/dist/`・`gui/src-tauri/src/`）を一切変更しない（変更は `tests/`・`gui/tests/`・新規 JSON のみ）
-- [ ] `cliFlag` 文字列の一致は本 PBI の対象外であることをガードテストのコメントまたはドキュメントに明記する（再検討トリガー: CLI 連携変更時）
-- [ ] Rust または JS の値テーブルを JSON から意図的に 1 箇所だけ逸脱させると、対応するガードが `make ci` で失敗することを確認したうえで元に戻す
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] チェックイン JSON（例: `tests/fixtures/option_bounds.json`）に、`settings.js` の `CLEAN_OPTION_FIELDS` に対応する数値系クリーンオプション（`whitenStrength`・`inkStrength`・`enhanceStrength`・`cleanDpi`・`dewarpDepth`）の default と min と max が定義されている
+- [x] `tests/guards/` 配下の新規 Rust ガードテストが、`CleanOptions::default()`（`src/clean/mod.rs`）の各数値フィールドの既定値が JSON の default と一致することを検証する
+- [x] 同 Rust ガードが、`validate()` が JSON の min/max 境界値を受理し、min 未満・max 超の代表値を拒否することを検証する
+- [x] `gui/tests/option_boundary.test.mjs` が同じ JSON を読み、`settings.js` の `CLEAN_OPTION_FIELDS` の default と min と max、および `DEFAULT_OPTIONS`（`DEFAULT_CLEAN_OPTIONS` を含む）の既定値を assert する
+- [x] 実行時コード（`src/`・`gui/dist/`・`gui/src-tauri/src/`）を一切変更しない（変更は `tests/`・`gui/tests/`・新規 JSON のみ）
+- [x] `cliFlag` 文字列の一致は本 PBI の対象外であることをガードテストのコメントまたはドキュメントに明記する（再検討トリガー: CLI 連携変更時）
+- [x] Rust または JS の値テーブルを JSON から意図的に 1 箇所だけ逸脱させると、対応するガードが `make ci` で失敗することを確認したうえで元に戻す
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -120,8 +120,22 @@ Rust 側（正本）:
 - 既存のフィールド名集合テスト（`option_boundary.test.mjs` 35-60 行）は温存し、値テストは新規テスト関数として追加する（既存テストの書き換えによる検証力低下を避ける）
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [ ] コードレビュー完了
 - [ ] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する
+
+## 実装結果メモ（2026-12-28）
+
+### 変更ファイル
+- 新規: `tests/fixtures/option_bounds.json`（`whitenStrength` / `inkStrength` / `enhanceStrength` / `cleanDpi` / `dewarpDepth` の default/min/max 固定スナップショット）
+- 新規: `tests/guards/option_bounds_parity.rs`（6 テスト。default 一致・`validate()` の包含境界受理・min 未満/max 超/NaN 拒否プローブ・`DEFAULT_INK_STRENGTH` 等の名前付き定数照合）
+- 配線: `tests/guards/main.rs`（`mod option_bounds_parity;` の 1 行追加。単一ハーネス方式のため必須）
+- 拡張: `gui/tests/option_boundary.test.mjs`（スナップショット読み込み＋2 テスト追加。既存 3 テスト温存）
+
+### 検証結果
+- `cargo test -p pdfukei --test guards option_bounds`: 6 passed
+- `node --test gui/tests/option_boundary.test.mjs`: 5 pass / 0 fail
+- 負の検証: `cleanDpi.max` を 600→500 に逸脱させると Rust 側 1 失敗（境界外拒否）＋JS 側 1 失敗（max ドリフト）の両側検知を確認後、元に戻して全緑
+- `RUSTC_WRAPPER="" make ci`: 全緑（920 tests passed）

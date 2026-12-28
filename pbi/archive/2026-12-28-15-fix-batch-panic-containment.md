@@ -1,6 +1,6 @@
 # PBI: バッチパイプラインに panic 閉じ込めを適用する
 
-> ステータス: **READY**
+> ステータス: **DONE**（2026-12-28 実装・検証完了）
 
 ## ユーザーストーリー
 信頼できない（第三者由来の）スキャン PDF をまとめて分割する利用者として、1 ファイルの処理中に panic が起きてもバッチ全体が異常終了せず、残りのファイル処理とそれまでの成功結果が守られてほしい。なぜなら、1 件の不定形入力のせいで大量のバッチ処理を最初からやり直すのは受け入れがたいから。
@@ -12,7 +12,7 @@
 - speculative 層にのみ存在する panic 閉じ込め方針が CLI / GUI バッチに揃い、untrusted PDF 由来の第 3 者クレート panic（lopdf / hayro / dct-io / doc-restoration）の影響範囲が 1 ファイルに限定される
 
 ## 優先度
-- 順位: 1 / 7（ラウンド台帳: [2026-12-28-00-backlog-holistic-improvement.md](2026-12-28-00-backlog-holistic-improvement.md)）
+- 順位: 1 / 7（ラウンド台帳: [2026-12-28-00-backlog-holistic-improvement.md(../2026-12-28-00-backlog-holistic-improvement.md)）
 （Reach=7 / Impact=3 / Confidence=0.8 / Effort=3.0 SP）
 - 依存関係: なし（Batch 1 並列）
 
@@ -41,14 +41,14 @@ Scenario: panic ペイロードが人間が読めるエラー文言に変換さ�
 ```
 
 ## 受け入れ基準
-- [ ] `panic_payload_message` が共有モジュール（例: `src/panic_guard.rs`）へ抽出され、`src/speculative.rs` の既存利用も同一ヘルパに統一されている
-- [ ] CLI `run_batch` の per-file クロージャ本体が `catch_unwind(AssertUnwindSafe(...))` で包まれ、panic が panic 系 `PdfukeiError` に変換されて既存 per-file エラー経路（`batch_error_json`）に合流する
-- [ ] CLI 単一入力パスも同様に panic を `Err` へ変換し、既存の単一ファイルエラー経路に合流する
-- [ ] GUI `process_batch_impl` の `process_single_file` 呼び出しが `catch_unwind` で包まれ、panic が `record_failure` による per-file 失敗として記録される
-- [ ] CLI バッチでは panic 発生時も JSON サマリが出力され、後続ファイルが処理される
-- [ ] GUI バッチでは panic 発生時も成功済みファイルの結果が保持され、`run_blocking` が `Task join error` を返さない
-- [ ] `Cargo.toml` に `panic = "abort"` を設定していない（unwind を維持）
-- [ ] 正常系の CLI JSON 契約・既存エラー文言・出力はすべて不変で、`RUSTC_WRAPPER="" make ci` が全緑（GUI 変更を含むため `make e2e-app` も全緑）
+- [x] `panic_payload_message` が共有モジュール（例: `src/panic_guard.rs`）へ抽出され、`src/speculative.rs` の既存利用も同一ヘルパに統一されている
+- [x] CLI `run_batch` の per-file クロージャ本体が `catch_unwind(AssertUnwindSafe(...))` で包まれ、panic が panic 系 `PdfukeiError` に変換されて既存 per-file エラー経路（`batch_error_json`）に合流する
+- [x] CLI 単一入力パスも同様に panic を `Err` へ変換し、既存の単一ファイルエラー経路に合流する
+- [x] GUI `process_batch_impl` の `process_single_file` 呼び出しが `catch_unwind` で包まれ、panic が `record_failure` による per-file 失敗として記録される
+- [x] CLI バッチでは panic 発生時も JSON サマリが出力され、後続ファイルが処理される
+- [x] GUI バッチでは panic 発生時も成功済みファイルの結果が保持され、`run_blocking` が `Task join error` を返さない
+- [x] `Cargo.toml` に `panic = "abort"` を設定していない（unwind を維持）
+- [x] 正常系の CLI JSON 契約・既存エラー文言・出力はすべて不変で、`RUSTC_WRAPPER="" make ci` が全緑（GUI 変更を含むため `make e2e-app` も全緑）
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -132,8 +132,29 @@ panic しうる untrusted 入力サーフェス（第 3 者クレート経由）
 - `Cargo.toml` に `panic = "abort"` を設定してはならない。unwind ベースの閉じ込めが無効化され、この PBI の前提が崩れる
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑（GUI 変更を含む場合は `make e2e-app` も）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす
+- [x] `RUSTC_WRAPPER="" make ci` が全緑（GUI 変更を含む場合は `make e2e-app` も）
 - [ ] コードレビュー完了
 - [ ] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する
+
+## 実装結果メモ（2026-12-28）
+
+### 変更ファイル
+- 新規: `src/panic_guard.rs`（`with_panic_contained` / `catch_panic` と `panic_payload_message` の共有プリミティブ）
+- `src/error.rs`（`PdfukeiError::Panic` バリアント追加）／`src/lib.rs`（mod 登録）
+- `src/speculative.rs`（共有ヘルパへ統一・挙動不変）
+- `src/main.rs`（per-file クロージャ＋単一入力パスを `with_panic_contained` で包む）
+- `gui/src-tauri/src/batch.rs`（`process_single_file` 呼び出しを `catch_panic` で包み `format_gui_error` → `record_failure` へ合流）
+- `gui/src-tauri/src/error_format.rs`（Panic バリアントの日本語文言＋テスト）／`gui/src-tauri/src/tests.rs`（panic → record_failure → results 保持のテスト）
+
+### 検証結果
+- `cargo check -p pdfukei -p pdfukei-gui`: OK／`cargo clippy -p pdfukei -p pdfukei-gui --all-targets`: 違反 0
+- `cargo test -p pdfukei --lib panic_guard`: 5 passed／`cargo test -p pdfukei --bin pdfukei`: 7 passed（CLI panic 注入テスト 2 件含む）／`cargo test -p pdfukei --lib speculative`: 6 passed
+- `cargo test -p pdfukei-gui --bin pdfukei-gui`: 73 passed
+- `RUSTC_WRAPPER="" make ci`: 全緑（920 tests passed）／`make e2e-app`: 全緑
+
+### 注記（実装上の判断）
+- CLI バッチの dry-run 分岐（`inspect_dry_run`）は実行クロージャ外のため未包囲（本 PBI の適用範囲は実行パス）
+- panic 後の `used_names` / `ocr_measurement` は部分更新のまま残る（PBI の落とし穴に記載の想定内）
+- GUI テストは `process_batch_impl` 実経路での panic 注入が不能なため、呼び出し点と同一の構成（`catch_panic` → `format_gui_error` → `record_failure` → results 保持）を直接検証する形にした

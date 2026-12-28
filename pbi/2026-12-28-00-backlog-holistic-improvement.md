@@ -18,9 +18,9 @@
 
 | 順位 | PBI | テーマ | SP | R | I | C | E | RICE | 実行バッチ |
 |---:|---|---|---:|---:|---:|---:|---:|---:|---|
-| 1 | [2026-12-28-15-fix-batch-panic-containment.md](2026-12-28-15-fix-batch-panic-containment.md) | バッチパイプラインへの panic 閉じ込め適用（CLI per-file + GUI `process_single_file`） | 3 | 7 | 3 | 0.8 | 3.0 | **5.60** | Batch 1 |
-| 2 | [2026-12-28-16-fix-gui-log-dom-cap.md](2026-12-28-16-fix-gui-log-dom-cap.md) | GUI ログ DOM の cap とバッチ完了ループの一括追加最適化 | 2 | 5 | 2 | 1.0 | 2.0 | **5.00** | Batch 1 |
-| 3 | [2026-12-28-17-test-option-bounds-parity-guard.md](2026-12-28-17-test-option-bounds-parity-guard.md) | オプション値域・既定値のクロス言語パリティ Guard（JSON フィクスチャ方式） | 2 | 5 | 1 | 1.0 | 2.0 | **2.50** | Batch 1 |
+| 1 | [2026-12-28-15-fix-batch-panic-containment.md](archive/2026-12-28-15-fix-batch-panic-containment.md) | バッチパイプラインへの panic 閉じ込め適用（CLI per-file + GUI `process_single_file`） | 3 | 7 | 3 | 0.8 | 3.0 | **5.60** | Batch 1（DONE） |
+| 2 | [2026-12-28-16-fix-gui-log-dom-cap.md](archive/2026-12-28-16-fix-gui-log-dom-cap.md) | GUI ログ DOM の cap とバッチ完了ループの一括追加最適化 | 2 | 5 | 2 | 1.0 | 2.0 | **5.00** | Batch 1（DONE） |
+| 3 | [2026-12-28-17-test-option-bounds-parity-guard.md](archive/2026-12-28-17-test-option-bounds-parity-guard.md) | オプション値域・既定値のクロス言語パリティ Guard（JSON フィクスチャ方式） | 2 | 5 | 1 | 1.0 | 2.0 | **2.50** | Batch 1（DONE） |
 | 4 | [2026-12-28-18-refactor-output-policy-module.md](2026-12-28-18-refactor-output-policy-module.md) | 出力ポリシーの中立モジュール分離と依存方向の正常化 | 3 | 6 | 2 | 0.8 | 3.0 | **3.20** | Batch 2（15 の後） |
 | 5 | [2026-12-28-19-refactor-metadata-submodules.md](2026-12-28-19-refactor-metadata-submodules.md) | `metadata/` サブモジュール化（info / xmp / os_attrs・純移動） | 2 | 4 | 1 | 1.0 | 2.0 | **2.00** | Batch 2 |
 | 6 | [2026-12-28-20-refactor-cli-report-render-aggregation.md](2026-12-28-20-refactor-cli-report-render-aggregation.md) | CLI レポート組立（Text/JSON）の render 集約 | 3 | 4 | 1 | 0.8 | 3.0 | **1.07** | Batch 3（15・18 の後） |
@@ -57,4 +57,8 @@
 
 ## 実行結果
 
-（実装中に追記）
+### Batch 1（完了・2026-12-28）
+- **15（DONE・`cf43a6c`）**: `src/panic_guard.rs` 新設（`panic_payload_message` 抽出・`with_panic_contained` / `catch_panic`）＋ `PdfukeiError::Panic` 追加。CLI per-file・単一入力、GUI `process_single_file` を包囲し既存 per-file エラー経路へ合流。CLI panic 注入テスト 2 件を含む。
+- **16（DONE・`2f5861b`）**: `appendLog` に DOM 上限 2,000 行（`LOG_DOM_MAX_LINES`）、バッチ完了ループを DocumentFragment 化。純粋関数 `collectLogOverflow` + `gui/tests/log-cap.test.mjs` 9 件追加。
+- **17（DONE・`1fd6f50`）**: `tests/fixtures/option_bounds.json` 固定スナップショット＋Rust ガード 6 テスト＋JS 2 テスト。`cleanDpi.max` 逸脱による両側検知の負の検証込み。
+- バッチ境界検証: `RUSTC_WRAPPER="" make ci` 全緑（920 tests passed）＋ `make e2e-app` 全緑。関連コミット: `cf43a6c` / `2f5861b` / `1fd6f50`（+ `34330a9` chore、`a94c2a6` docs）。

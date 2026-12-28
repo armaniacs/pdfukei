@@ -1,6 +1,6 @@
 # PBI: GUI ログ DOM に上限を設け、一括追加を最適化する
 
-> ステータス: **READY**
+> ステータス: **DONE**（2026-12-28 実装・検証完了）
 
 ## ユーザーストーリー
 大量のスキャン PDF を一括分割するユーザーとして、バッチ完了後に UI が固まらずすぐ次の操作に移りたい、なぜなら数百ファイル・数千ページ規模のバッチでもアプリを快適に使い続けたいから。
@@ -11,7 +11,7 @@
 - バッチ完了後の一括追加で forced reflow（`scrollTop = scrollHeight` の強制更新）を 1 回に削減し、ログ 1 行あたりの再レイアウト費用が DOM 成長に比例して増える現状の劣化を止める
 
 ## 優先度
-- 順位: 2 / 7（ラウンド台帳: [2026-12-28-00-backlog-holistic-improvement.md](2026-12-28-00-backlog-holistic-improvement.md)）
+- 順位: 2 / 7（ラウンド台帳: [2026-12-28-00-backlog-holistic-improvement.md(../2026-12-28-00-backlog-holistic-improvement.md)）
 - RICE スコア: **5.00**（Reach=5 / Impact=2 / Confidence=1.0 / Effort=2.0 SP）
 - 依存関係: なし（Batch 1 並列）
 
@@ -38,14 +38,14 @@ Scenario: エラー履歴の保持件数は従来どおりである
 ```
 
 ## 受け入れ基準
-- [ ] `appendLog`（`gui/dist/app.js`）が DOM 子要素数を名前付き定数化した上限（直近 1,000〜2,000 行）に保ち、超過分を先頭（`firstChild`）から削除する
-- [ ] 上限値はマジックナンバーではなく定数として 1 箇所に定義されている
-- [ ] バッチ完了後のログ一括追加（`gui/dist/batch_controller.js` の `runBatchSplit`）は `DocumentFragment` にまとめて 1 回 append し、`scrollTop` 更新は最後に 1 回だけ行う
-- [ ] 通常の単発 `appendLog` の文言・クラス（`log-line log-*`）・行順は変更前と同一である
-- [ ] `state.recentErrors` の 20 件キャップの挙動は変更されない
-- [ ] Rust 側（`build_logs`・IPC 契約）は一切変更されない
-- [ ] cap 判定ロジックは純粋関数として抽出され、node --test（`gui/tests/`）で自動テストされる
-- [ ] `RUSTC_WRAPPER="" make ci` と `make e2e-app` が全緑
+- [x] `appendLog`（`gui/dist/app.js`）が DOM 子要素数を名前付き定数化した上限（直近 1,000〜2,000 行）に保ち、超過分を先頭（`firstChild`）から削除する
+- [x] 上限値はマジックナンバーではなく定数として 1 箇所に定義されている
+- [x] バッチ完了後のログ一括追加（`gui/dist/batch_controller.js` の `runBatchSplit`）は `DocumentFragment` にまとめて 1 回 append し、`scrollTop` 更新は最後に 1 回だけ行う
+- [x] 通常の単発 `appendLog` の文言・クラス（`log-line log-*`）・行順は変更前と同一である
+- [x] `state.recentErrors` の 20 件キャップの挙動は変更されない
+- [x] Rust 側（`build_logs`・IPC 契約）は一切変更されない
+- [x] cap 判定ロジックは純粋関数として抽出され、node --test（`gui/tests/`）で自動テストされる
+- [x] `RUSTC_WRAPPER="" make ci` と `make e2e-app` が全緑
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -106,9 +106,24 @@ Scenario: エラー履歴の保持件数は従来どおりである
 - Rust 側 `build_logs`（`batch.rs` 827-849 行付近）と IPC 契約には触れない。触れると他 PBI と競合する
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
-- [ ] `make e2e-app` が全緑（GUI 変更を含むため）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] `make e2e-app` が全緑（GUI 変更を含むため）
 - [ ] コードレビュー完了
 - [ ] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する
+
+## 実装結果メモ（2026-12-28）
+
+### 変更ファイル
+- `gui/dist/app.js`（`appendLog` に DOM 子上限（`LOG_DOM_MAX_LINES` = 2000）超過分の先頭削除を追加）
+- `gui/dist/batch_controller.js`（純粋関数 `collectLogOverflow` を追加。バッチ完了ループの一括追加を DocumentFragment 化し scrollTop 更新を最後に 1 回）
+- 新規: `gui/tests/log-cap.test.mjs`（9 テスト）
+
+### 検証結果
+- `node --test gui/tests/log-cap.test.mjs`: 9/9 pass／`node --test gui/tests/batch_controller.test.mjs`: 5/5 pass（回帰）
+- `node --test gui/tests/*.test.mjs`: 293/293 pass
+- `RUSTC_WRAPPER="" make ci`: 全緑（920 tests passed）／`make e2e-app`: 全緑
+
+### 注記（実装上の判断）
+- 純粋関数 `collectLogOverflow` と上限定数は `app.js`（Node で import 不可）ではなく `batch_controller.js` に配置（テスト可能性のため。受入基準の「純粋関数抽出＋node --test」は満たす）
