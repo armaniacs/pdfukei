@@ -1,4 +1,8 @@
-//! XMP (`/Catalog` `/Metadata`) reading, merging and hand-written XML utilities.
+//! XMP (`/Catalog` `/Metadata`) reading, merging and hand-written XML
+//! utilities, plus legacy `/Info` dictionary handling: [`embed_ai_metadata`]
+//! and [`embed_document_keywords_and_summary`] write `/Info` `/Keywords` and
+//! `/Subject` alongside the XMP packet, and [`read_info_metadata_string`]
+//! reads one decoded text string from the `/Info` dictionary.
 
 use lopdf::{Dictionary, Document, Object, Stream};
 
