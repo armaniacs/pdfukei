@@ -846,6 +846,91 @@ fn e2e_cli_batch_continues_past_broken_file() {
 }
 
 #[test]
+fn e2e_cli_batch_dry_run_text_continues_past_broken_file_silently() {
+    let dir = tempfile::tempdir().unwrap();
+    let good = dir.path().join("good.pdf");
+    let broken = dir.path().join("broken.pdf");
+    std::fs::write(&good, build_e2e_sample_pdf()).unwrap();
+    std::fs::write(&broken, b"not a pdf").unwrap();
+
+    let (stdout, stderr, ok) = run_cli_bytes(&[
+        "--dry-run",
+        good.to_str().unwrap(),
+        broken.to_str().unwrap(),
+    ]);
+
+    assert!(
+        !ok,
+        "batch dry-run with a failure must exit non-zero: {}",
+        String::from_utf8_lossy(&stderr)
+    );
+    let stdout = String::from_utf8_lossy(&stdout);
+    // The good file is still inspected and the summary counts the failure.
+    assert!(
+        stdout.contains("good.pdf: inspect ok =="),
+        "subsequent file must still be inspected: {stdout}"
+    );
+    assert!(
+        stdout.contains("Batch: 1/2 succeeded, 1 failed"),
+        "summary must count the dry-run failure: {stdout}"
+    );
+    // Dry-run failures print no Text output at all (report.rs:139 contract):
+    // the broken file gets neither an inspect header nor a Failed: line.
+    assert!(!stdout.contains("broken.pdf"), "stdout: {stdout}");
+    let stderr_str = String::from_utf8_lossy(&stderr);
+    assert!(!stderr_str.contains("broken.pdf"), "stderr: {stderr_str}");
+    assert_eq!(
+        stderr_str, "Error: batch finished with 1 failure(s) out of 2\n",
+        "stderr must carry only the batch error, no per-file Failed: line"
+    );
+}
+
+#[test]
+fn e2e_cli_batch_dry_run_json_records_broken_file_and_continues() {
+    let dir = tempfile::tempdir().unwrap();
+    let good = dir.path().join("good.pdf");
+    let broken = dir.path().join("broken.pdf");
+    std::fs::write(&good, build_e2e_sample_pdf()).unwrap();
+    std::fs::write(&broken, b"not a pdf").unwrap();
+
+    let (stdout, stderr, ok) = run_cli_bytes(&[
+        "--dry-run",
+        "--format",
+        "json",
+        good.to_str().unwrap(),
+        broken.to_str().unwrap(),
+    ]);
+
+    assert!(!ok, "batch dry-run with a failure must exit non-zero");
+    let v: serde_json::Value =
+        serde_json::from_slice(&stdout).expect("batch dry-run output must be valid JSON");
+    assert_eq!(v["total_files"], 2);
+    assert_eq!(v["succeeded"], 1);
+    assert_eq!(v["failed"], 1);
+    let results = v["results"].as_array().expect("results must be an array");
+    assert_eq!(results.len(), 2);
+    // The good file still carries its full inspection entry.
+    assert_eq!(results[0]["ok"], true);
+    assert_eq!(results[0]["file_name"], "good.pdf");
+    assert!(results[0]["inspection"].is_object());
+    // The broken file uses the shared per-file failure shape
+    // (batch_error_json), same as real-run failures.
+    assert_eq!(results[1]["ok"], false);
+    assert_eq!(results[1]["file_name"], "broken.pdf");
+    assert_eq!(results[1]["output"], serde_json::Value::Null);
+    assert!(
+        !results[1]["error"].as_str().unwrap_or_default().is_empty(),
+        "failure entry must carry the error: {}",
+        results[1]["error"]
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&stderr),
+        "Error: batch finished with 1 failure(s) out of 2\n",
+        "stderr must carry only the batch error"
+    );
+}
+
+#[test]
 fn e2e_cli_batch_rejects_single_output_with_multiple_inputs() {
     let dir = tempfile::tempdir().unwrap();
     let input_a = dir.path().join("a.pdf");
