@@ -2257,3 +2257,480 @@ fn e2e_cli_figure_protection_preserves_photo_reports_ratio_and_toggles_off() {
         "protected photo ({prot_photo}) must stay significantly brighter than crushed unprotected photo ({unprot_photo})"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Golden pinning for the CLI Text/JSON report contract (PBI 20).
+//
+// These tests pin the byte-exact report output (Text wording, JSON key
+// layout, stdout/stderr split, sequential vs batched emission timing) as of
+// the report aggregation refactor. The run's temp dir prefix is normalized to
+// `@@TMP@@` so the goldens carry no environment-specific absolute paths.
+// stdout and stderr are compared separately, including their exact emptiness.
+// ---------------------------------------------------------------------------
+
+/// Normalize process output for golden comparison: replace the run's temp dir
+/// with a stable placeholder.
+fn golden_normalize(bytes: &[u8], dir: &std::path::Path) -> String {
+    String::from_utf8_lossy(bytes).replace(dir.to_str().unwrap(), "@@TMP@@")
+}
+
+fn run_cli_bytes(args: &[&str]) -> (Vec<u8>, Vec<u8>, bool) {
+    let out = Command::new(pdfukei_bin())
+        .args(args)
+        .output()
+        .expect("run pdfukei binary");
+    (out.stdout, out.stderr, out.status.success())
+}
+
+fn assert_golden_streams(
+    label: &str,
+    golden_stdout: &str,
+    golden_stderr: &str,
+    dir: &std::path::Path,
+    stdout: &[u8],
+    stderr: &[u8],
+) {
+    assert_eq!(
+        golden_normalize(stdout, dir),
+        golden_stdout,
+        "{label}: stdout bytes"
+    );
+    assert_eq!(
+        golden_normalize(stderr, dir),
+        golden_stderr,
+        "{label}: stderr bytes"
+    );
+}
+
+/// Single real run, Text: Direction, per-page logs, Done line (stdout).
+const GOLDEN_SINGLE_RUN_TEXT: &str = r#"Direction: 横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）
+Page    1: KEEP  (ratio=0.67, below threshold)
+Page    2: SPLIT (ratio=1.67, gutter detected: min_col_stddev=0.00, page_stddev=94.81)
+Page    3: KEEP  (ratio=1.67, content across center: min_col_stddev=116.62, page_stddev=104.28)
+Done: 3 input page(s) -> 4 output page(s) (1 spread(s) split, order=LTR) -> @@TMP@@/out.pdf
+"#;
+
+/// Single real run, JSON: one sorted-key summary entry printed immediately.
+const GOLDEN_SINGLE_RUN_JSON: &str = r#"{"direction_reason":"横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）","effective_rtl":false,"error":null,"file_name":"sample.pdf","input":"@@TMP@@/sample.pdf","input_pages":3,"ok":true,"output":"@@TMP@@/out.pdf","output_pages":4,"split_count":1}
+"#;
+
+/// Single dry run, Text: body lines plus the Would process trailer (stdout).
+const GOLDEN_SINGLE_DRY_RUN_TEXT: &str = r#"Direction: 横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）
+Page    1: KEEP  (ratio=0.67, below threshold)
+Page    2: SPLIT (ratio=1.67, gutter detected: min_col_stddev=0.00, page_stddev=94.81)
+Page    3: KEEP  (ratio=1.67, content across center: min_col_stddev=116.62, page_stddev=104.28)
+Text layer: 0/4 output page(s) have embedded text
+Would process: 3 input page(s) -> 4 output page(s) (1 spread(s) split, order=LTR)
+"#;
+
+/// Single dry run, JSON: inspection with the text_layer summary attached.
+const GOLDEN_SINGLE_DRY_RUN_JSON: &str = r#"{"detected_direction":"horizontal_ltr","direction_reason":"横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）","dropped_count":0,"effective_rtl":false,"input_pages":3,"output_pages":4,"pages":[{"action":"keep","aspect_ratio":0.6666666666666666,"auto_action":"keep","auto_should_split":false,"bottom_half_blank":false,"display_height":600.0,"display_width":400.0,"left_half_blank":false,"manual_override":null,"page_number":1,"reason_code":"keep_ratio","reason_text":"単ページ維持（アスペクト比がしきい値未満）","right_half_blank":false,"rotation_degrees":0,"should_split":false,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false},{"action":"split","aspect_ratio":1.6666666666666667,"auto_action":"split","auto_should_split":true,"bottom_half_blank":false,"display_height":600.0,"display_width":1000.0,"left_half_blank":false,"manual_override":null,"page_number":2,"reason_code":"split_gutter","reason_text":"見開き分割（ノド検出: 最小列σ=0.0, 全体σ=94.8）","right_half_blank":false,"rotation_degrees":0,"should_split":true,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false},{"action":"keep","aspect_ratio":1.6666666666666667,"auto_action":"keep","auto_should_split":false,"bottom_half_blank":false,"display_height":600.0,"display_width":1000.0,"left_half_blank":false,"manual_override":null,"page_number":3,"reason_code":"keep_figure","reason_text":"横長図表として維持（中央に描画あり: 最小列σ=116.6, 全体σ=104.3）","right_half_blank":false,"rotation_degrees":0,"should_split":false,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false}],"split_count":1,"text_layer":{"pages":[],"pages_with_text":0,"total_output_pages":4}}
+"#;
+
+/// Batch real run, Text: per-file Done lines emitted sequentially, then the Batch summary line.
+const GOLDEN_BATCH_SUCCESS_TEXT: &str = r#"Done: @@TMP@@/sample.pdf (3p -> 4p, 1 split) -> @@TMP@@/odir/sample_single.pdf
+Done: @@TMP@@/first.pdf (3p -> 4p, 1 split) -> @@TMP@@/odir/first_single.pdf
+Batch: 2/2 succeeded, 0 failed
+"#;
+
+/// Batch real run, JSON: the whole document is printed once at the end.
+const GOLDEN_BATCH_SUCCESS_JSON: &str = r#"{"failed":0,"results":[{"direction_reason":"横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）","effective_rtl":false,"error":null,"file_name":"sample.pdf","input":"@@TMP@@/sample.pdf","input_pages":3,"ok":true,"output":"@@TMP@@/odir/sample_single.pdf","output_pages":4,"split_count":1},{"direction_reason":"横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）","effective_rtl":false,"error":null,"file_name":"first.pdf","input":"@@TMP@@/first.pdf","input_pages":3,"ok":true,"output":"@@TMP@@/odir/first_single.pdf","output_pages":4,"split_count":1}],"succeeded":2,"total_files":2}
+"#;
+
+/// Batch with a broken file, Text stdout: good file lines plus the summary.
+const GOLDEN_BATCH_MIXED_TEXT_STDOUT: &str = r#"Done: @@TMP@@/first.pdf (3p -> 4p, 1 split) -> @@TMP@@/odir/first_single.pdf
+Batch: 1/2 succeeded, 1 failed
+"#;
+
+/// Batch with a broken file, Text stderr: the Failed line, then the process error.
+const GOLDEN_BATCH_MIXED_TEXT_STDERR: &str = r#"Failed: @@TMP@@/broken.pdf: Failed to parse input PDF with lopdf: couldn't parse input: couldn't parse input: invalid file header
+Error: batch finished with 1 failure(s) out of 2
+"#;
+
+/// Batch with a broken file, JSON: success entry plus the failure entry contract.
+const GOLDEN_BATCH_MIXED_JSON: &str = r#"{"failed":1,"results":[{"direction_reason":"横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）","effective_rtl":false,"error":null,"file_name":"first.pdf","input":"@@TMP@@/first.pdf","input_pages":3,"ok":true,"output":"@@TMP@@/odir/first_single.pdf","output_pages":4,"split_count":1},{"direction_reason":"","effective_rtl":false,"error":"Failed to parse input PDF with lopdf: couldn't parse input: couldn't parse input: invalid file header","file_name":"broken.pdf","input":"@@TMP@@/broken.pdf","input_pages":0,"ok":false,"output":null,"output_pages":0,"split_count":0}],"succeeded":1,"total_files":2}
+"#;
+
+/// Batch with a broken file, JSON stderr: only the process error (JSON stays machine-readable).
+const GOLDEN_BATCH_MIXED_JSON_STDERR: &str = r#"Error: batch finished with 1 failure(s) out of 2
+"#;
+
+/// Batch dry run, Text: per-file inspect-ok headers plus bodies, then the summary line.
+const GOLDEN_BATCH_DRY_RUN_TEXT: &str = r#"== @@TMP@@/first.pdf: inspect ok ==
+Direction: 横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）
+Page    1: KEEP  (ratio=0.67, below threshold)
+Page    2: SPLIT (ratio=1.67, gutter detected: min_col_stddev=0.00, page_stddev=94.81)
+Page    3: KEEP  (ratio=1.67, content across center: min_col_stddev=116.62, page_stddev=104.28)
+Text layer: 0/4 output page(s) have embedded text
+== @@TMP@@/second.pdf: inspect ok ==
+Direction: 横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）
+Page    1: KEEP  (ratio=0.67, below threshold)
+Page    2: SPLIT (ratio=1.67, gutter detected: min_col_stddev=0.00, page_stddev=94.81)
+Page    3: KEEP  (ratio=1.67, content across center: min_col_stddev=116.62, page_stddev=104.28)
+Text layer: 0/4 output page(s) have embedded text
+Batch: 2/2 succeeded, 0 failed
+"#;
+
+/// Batch dry run, JSON: per-file entries carrying the full inspection.
+const GOLDEN_BATCH_DRY_RUN_JSON: &str = r#"{"failed":0,"results":[{"error":null,"file_name":"first.pdf","input":"@@TMP@@/first.pdf","inspection":{"detected_direction":"horizontal_ltr","direction_reason":"横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）","dropped_count":0,"effective_rtl":false,"input_pages":3,"output_pages":4,"pages":[{"action":"keep","aspect_ratio":0.6666666666666666,"auto_action":"keep","auto_should_split":false,"bottom_half_blank":false,"display_height":600.0,"display_width":400.0,"left_half_blank":false,"manual_override":null,"page_number":1,"reason_code":"keep_ratio","reason_text":"単ページ維持（アスペクト比がしきい値未満）","right_half_blank":false,"rotation_degrees":0,"should_split":false,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false},{"action":"split","aspect_ratio":1.6666666666666667,"auto_action":"split","auto_should_split":true,"bottom_half_blank":false,"display_height":600.0,"display_width":1000.0,"left_half_blank":false,"manual_override":null,"page_number":2,"reason_code":"split_gutter","reason_text":"見開き分割（ノド検出: 最小列σ=0.0, 全体σ=94.8）","right_half_blank":false,"rotation_degrees":0,"should_split":true,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false},{"action":"keep","aspect_ratio":1.6666666666666667,"auto_action":"keep","auto_should_split":false,"bottom_half_blank":false,"display_height":600.0,"display_width":1000.0,"left_half_blank":false,"manual_override":null,"page_number":3,"reason_code":"keep_figure","reason_text":"横長図表として維持（中央に描画あり: 最小列σ=116.6, 全体σ=104.3）","right_half_blank":false,"rotation_degrees":0,"should_split":false,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false}],"split_count":1,"text_layer":{"pages":[],"pages_with_text":0,"total_output_pages":4}},"ok":true},{"error":null,"file_name":"second.pdf","input":"@@TMP@@/second.pdf","inspection":{"detected_direction":"horizontal_ltr","direction_reason":"横書き検出（左開き: 左 → 右 / 横スコア=2.5, 縦スコア=0.1）","dropped_count":0,"effective_rtl":false,"input_pages":3,"output_pages":4,"pages":[{"action":"keep","aspect_ratio":0.6666666666666666,"auto_action":"keep","auto_should_split":false,"bottom_half_blank":false,"display_height":600.0,"display_width":400.0,"left_half_blank":false,"manual_override":null,"page_number":1,"reason_code":"keep_ratio","reason_text":"単ページ維持（アスペクト比がしきい値未満）","right_half_blank":false,"rotation_degrees":0,"should_split":false,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false},{"action":"split","aspect_ratio":1.6666666666666667,"auto_action":"split","auto_should_split":true,"bottom_half_blank":false,"display_height":600.0,"display_width":1000.0,"left_half_blank":false,"manual_override":null,"page_number":2,"reason_code":"split_gutter","reason_text":"見開き分割（ノド検出: 最小列σ=0.0, 全体σ=94.8）","right_half_blank":false,"rotation_degrees":0,"should_split":true,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false},{"action":"keep","aspect_ratio":1.6666666666666667,"auto_action":"keep","auto_should_split":false,"bottom_half_blank":false,"display_height":600.0,"display_width":1000.0,"left_half_blank":false,"manual_override":null,"page_number":3,"reason_code":"keep_figure","reason_text":"横長図表として維持（中央に描画あり: 最小列σ=116.6, 全体σ=104.3）","right_half_blank":false,"rotation_degrees":0,"should_split":false,"split_axis":"lr","split_frac":null,"top_half_blank":false,"whole_page_blank":false}],"split_count":1,"text_layer":{"pages":[],"pages_with_text":0,"total_output_pages":4}},"ok":true}],"succeeded":2,"total_files":2}
+"#;
+
+/// stderr note printed before a dry-run report when `--apply-rename` was requested.
+const GOLDEN_APPLY_RENAME_DRY_RUN_NOTE: &str = r#"note: --apply-rename applies to real runs only (ignored with --dry-run)
+"#;
+
+#[test]
+fn e2e_cli_golden_single_run_text_bytes_are_pinned() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("sample.pdf");
+    let output = dir.path().join("out.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    let (stdout, stderr, ok) =
+        run_cli_bytes(&[input.to_str().unwrap(), "-o", output.to_str().unwrap()]);
+    assert!(ok, "stderr: {}", String::from_utf8_lossy(&stderr));
+    assert_golden_streams(
+        "single run text",
+        GOLDEN_SINGLE_RUN_TEXT,
+        "",
+        dir.path(),
+        &stdout,
+        &stderr,
+    );
+}
+
+#[test]
+fn e2e_cli_golden_single_run_json_bytes_are_pinned() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("sample.pdf");
+    let output = dir.path().join("out.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    let (stdout, stderr, ok) = run_cli_bytes(&[
+        "--format",
+        "json",
+        input.to_str().unwrap(),
+        "-o",
+        output.to_str().unwrap(),
+    ]);
+    assert!(ok, "stderr: {}", String::from_utf8_lossy(&stderr));
+    assert_golden_streams(
+        "single run json",
+        GOLDEN_SINGLE_RUN_JSON,
+        "",
+        dir.path(),
+        &stdout,
+        &stderr,
+    );
+    let v: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    assert_eq!(v["ok"], true);
+    assert!(
+        v.get("total_files").is_none(),
+        "single run JSON has no batch summary keys"
+    );
+}
+
+#[test]
+fn e2e_cli_golden_single_dry_run_text_bytes_are_pinned() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("sample.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    let (stdout, stderr, ok) = run_cli_bytes(&["--dry-run", input.to_str().unwrap()]);
+    assert!(ok, "stderr: {}", String::from_utf8_lossy(&stderr));
+    assert_golden_streams(
+        "single dry-run text",
+        GOLDEN_SINGLE_DRY_RUN_TEXT,
+        "",
+        dir.path(),
+        &stdout,
+        &stderr,
+    );
+}
+
+#[test]
+fn e2e_cli_golden_single_dry_run_json_bytes_are_pinned() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("sample.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    let (stdout, stderr, ok) =
+        run_cli_bytes(&["--dry-run", "--format", "json", input.to_str().unwrap()]);
+    assert!(ok, "stderr: {}", String::from_utf8_lossy(&stderr));
+    assert_golden_streams(
+        "single dry-run json",
+        GOLDEN_SINGLE_DRY_RUN_JSON,
+        "",
+        dir.path(),
+        &stdout,
+        &stderr,
+    );
+}
+
+#[test]
+fn e2e_cli_golden_batch_success_bytes_are_pinned() {
+    let dir = tempfile::tempdir().unwrap();
+    let input_a = dir.path().join("sample.pdf");
+    let input_b = dir.path().join("first.pdf");
+    let raw = build_e2e_sample_pdf();
+    std::fs::write(&input_a, &raw).unwrap();
+    std::fs::write(&input_b, &raw).unwrap();
+    let out_dir = dir.path().join("odir");
+    std::fs::create_dir(&out_dir).unwrap();
+
+    let (stdout, stderr, ok) = run_cli_bytes(&[
+        input_a.to_str().unwrap(),
+        input_b.to_str().unwrap(),
+        "--output-dir",
+        out_dir.to_str().unwrap(),
+    ]);
+    assert!(ok, "stderr: {}", String::from_utf8_lossy(&stderr));
+    assert_golden_streams(
+        "batch success text",
+        GOLDEN_BATCH_SUCCESS_TEXT,
+        "",
+        dir.path(),
+        &stdout,
+        &stderr,
+    );
+}
+
+#[test]
+fn e2e_cli_golden_batch_success_json_bytes_are_pinned() {
+    let dir = tempfile::tempdir().unwrap();
+    let input_a = dir.path().join("sample.pdf");
+    let input_b = dir.path().join("first.pdf");
+    let raw = build_e2e_sample_pdf();
+    std::fs::write(&input_a, &raw).unwrap();
+    std::fs::write(&input_b, &raw).unwrap();
+    let out_dir = dir.path().join("odir");
+    std::fs::create_dir(&out_dir).unwrap();
+
+    let (stdout, stderr, ok) = run_cli_bytes(&[
+        "--format",
+        "json",
+        input_a.to_str().unwrap(),
+        input_b.to_str().unwrap(),
+        "--output-dir",
+        out_dir.to_str().unwrap(),
+    ]);
+    assert!(ok, "stderr: {}", String::from_utf8_lossy(&stderr));
+    assert_golden_streams(
+        "batch success json",
+        GOLDEN_BATCH_SUCCESS_JSON,
+        "",
+        dir.path(),
+        &stdout,
+        &stderr,
+    );
+    let v: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    assert_eq!(v["total_files"], 2);
+    assert_eq!(v["succeeded"], 2);
+    assert_eq!(v["failed"], 0);
+    assert_eq!(v["results"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn e2e_cli_golden_batch_mixed_text_bytes_are_pinned() {
+    let dir = tempfile::tempdir().unwrap();
+    let good = dir.path().join("first.pdf");
+    let broken = dir.path().join("broken.pdf");
+    std::fs::write(&good, build_e2e_sample_pdf()).unwrap();
+    std::fs::write(&broken, b"not a pdf").unwrap();
+    let out_dir = dir.path().join("odir");
+    std::fs::create_dir(&out_dir).unwrap();
+
+    let (stdout, stderr, ok) = run_cli_bytes(&[
+        good.to_str().unwrap(),
+        broken.to_str().unwrap(),
+        "--output-dir",
+        out_dir.to_str().unwrap(),
+    ]);
+    assert!(!ok, "batch with a failure must exit non-zero");
+    assert_golden_streams(
+        "batch mixed text",
+        GOLDEN_BATCH_MIXED_TEXT_STDOUT,
+        GOLDEN_BATCH_MIXED_TEXT_STDERR,
+        dir.path(),
+        &stdout,
+        &stderr,
+    );
+}
+
+#[test]
+fn e2e_cli_golden_batch_mixed_json_bytes_are_pinned() {
+    let dir = tempfile::tempdir().unwrap();
+    let good = dir.path().join("first.pdf");
+    let broken = dir.path().join("broken.pdf");
+    std::fs::write(&good, build_e2e_sample_pdf()).unwrap();
+    std::fs::write(&broken, b"not a pdf").unwrap();
+    let out_dir = dir.path().join("odir");
+    std::fs::create_dir(&out_dir).unwrap();
+
+    let (stdout, stderr, ok) = run_cli_bytes(&[
+        "--format",
+        "json",
+        good.to_str().unwrap(),
+        broken.to_str().unwrap(),
+        "--output-dir",
+        out_dir.to_str().unwrap(),
+    ]);
+    assert!(!ok, "batch with a failure must exit non-zero");
+    assert_golden_streams(
+        "batch mixed json",
+        GOLDEN_BATCH_MIXED_JSON,
+        GOLDEN_BATCH_MIXED_JSON_STDERR,
+        dir.path(),
+        &stdout,
+        &stderr,
+    );
+    let v: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    assert_eq!(v["succeeded"], 1);
+    assert_eq!(v["failed"], 1);
+    let failed_entry = v["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["ok"] == false)
+        .expect("failure entry");
+    assert_eq!(failed_entry["output"], serde_json::Value::Null);
+    assert_eq!(failed_entry["input_pages"], 0);
+    assert_eq!(failed_entry["output_pages"], 0);
+    assert_eq!(failed_entry["split_count"], 0);
+    assert_eq!(failed_entry["effective_rtl"], false);
+    assert_eq!(failed_entry["direction_reason"], "");
+    assert!(!failed_entry["error"].as_str().unwrap().is_empty());
+}
+
+#[test]
+fn e2e_cli_golden_batch_dry_run_bytes_are_pinned() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first.pdf");
+    let second = dir.path().join("second.pdf");
+    let raw = build_e2e_sample_pdf();
+    std::fs::write(&first, &raw).unwrap();
+    std::fs::write(&second, &raw).unwrap();
+
+    let (stdout, stderr, ok) = run_cli_bytes(&[
+        "--dry-run",
+        first.to_str().unwrap(),
+        second.to_str().unwrap(),
+    ]);
+    assert!(ok, "stderr: {}", String::from_utf8_lossy(&stderr));
+    assert_golden_streams(
+        "batch dry-run text",
+        GOLDEN_BATCH_DRY_RUN_TEXT,
+        "",
+        dir.path(),
+        &stdout,
+        &stderr,
+    );
+
+    let (stdout, stderr, ok) = run_cli_bytes(&[
+        "--dry-run",
+        "--format",
+        "json",
+        first.to_str().unwrap(),
+        second.to_str().unwrap(),
+    ]);
+    assert!(ok, "stderr: {}", String::from_utf8_lossy(&stderr));
+    assert_golden_streams(
+        "batch dry-run json",
+        GOLDEN_BATCH_DRY_RUN_JSON,
+        "",
+        dir.path(),
+        &stdout,
+        &stderr,
+    );
+}
+
+#[test]
+fn e2e_cli_golden_quiet_suppresses_text_but_not_json() {
+    // Text mode: quiet silences stdout and stderr for single and batch runs.
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("sample.pdf");
+    let second = dir.path().join("first.pdf");
+    let raw = build_e2e_sample_pdf();
+    std::fs::write(&input, &raw).unwrap();
+    std::fs::write(&second, &raw).unwrap();
+    let out_dir = dir.path().join("odir");
+    std::fs::create_dir(&out_dir).unwrap();
+
+    let (stdout, stderr, ok) = run_cli_bytes(&[
+        "-q",
+        input.to_str().unwrap(),
+        "-o",
+        dir.path().join("out.pdf").to_str().unwrap(),
+    ]);
+    assert!(ok);
+    assert!(stdout.is_empty(), "quiet single stdout: {stdout:?}");
+    assert!(stderr.is_empty(), "quiet single stderr: {stderr:?}");
+
+    let (stdout, stderr, ok) = run_cli_bytes(&[
+        "-q",
+        input.to_str().unwrap(),
+        second.to_str().unwrap(),
+        "--output-dir",
+        out_dir.to_str().unwrap(),
+    ]);
+    assert!(ok);
+    assert!(stdout.is_empty(), "quiet batch stdout: {stdout:?}");
+    assert!(stderr.is_empty(), "quiet batch stderr: {stderr:?}");
+
+    // JSON mode: quiet has no effect (machine-readable output is preserved).
+    // Fresh temp dir so the JSON runs may write their default-named outputs.
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("sample.pdf");
+    std::fs::write(&input, &raw).unwrap();
+
+    let (stdout, _stderr, ok) = run_cli_bytes(&[
+        "-q",
+        "--format",
+        "json",
+        input.to_str().unwrap(),
+        "-o",
+        dir.path().join("out.pdf").to_str().unwrap(),
+    ]);
+    assert!(ok);
+    assert_eq!(
+        golden_normalize(&stdout, dir.path()),
+        GOLDEN_SINGLE_RUN_JSON
+    );
+
+    let (stdout, _stderr, ok) = run_cli_bytes(&[
+        "--dry-run",
+        "--format",
+        "json",
+        "-q",
+        input.to_str().unwrap(),
+    ]);
+    assert!(ok);
+    assert_eq!(
+        golden_normalize(&stdout, dir.path()),
+        GOLDEN_SINGLE_DRY_RUN_JSON
+    );
+}
+
+#[test]
+fn e2e_cli_golden_apply_rename_dry_run_note_bytes_are_pinned() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("sample.pdf");
+    std::fs::write(&input, build_e2e_sample_pdf()).unwrap();
+
+    let (stdout, stderr, ok) = run_cli_bytes(&[
+        "--dry-run",
+        "--suggest-metadata",
+        "--apply-rename",
+        input.to_str().unwrap(),
+    ]);
+    assert!(ok, "stderr: {}", String::from_utf8_lossy(&stderr));
+    // The note is a stderr-only addition; stdout matches the plain dry run.
+    assert_golden_streams(
+        "apply-rename dry-run note",
+        GOLDEN_SINGLE_DRY_RUN_TEXT,
+        GOLDEN_APPLY_RENAME_DRY_RUN_NOTE,
+        dir.path(),
+        &stdout,
+        &stderr,
+    );
+}

@@ -49,6 +49,7 @@ pub mod pdf_text;
 pub mod pipeline;
 pub mod preview;
 mod redact;
+pub mod report;
 pub(crate) mod safe_fs;
 pub mod speculative;
 pub mod splitter;

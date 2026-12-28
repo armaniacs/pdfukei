@@ -8,7 +8,7 @@ use pdfukei::ai::{AiProvider, MetadataSuggestion, OpenAiCompatRequest, Suggestio
 use pdfukei::clean::CleanReport;
 use pdfukei::clean::super_res::{DocRestorationBackend, SuperResBackend, resolve_cached_backend};
 use pdfukei::cli::{
-    AiRequest, Cli, OutputFormat, ensure_writable_output, file_name_of, resolve_batch_output_path,
+    AiRequest, Cli, ensure_writable_output, file_name_of, resolve_batch_output_path,
 };
 use pdfukei::ocr::measurement::OcrMeasurement;
 use pdfukei::ocr::{
@@ -20,6 +20,10 @@ use pdfukei::pipeline::{
     split_pdf_file_with_ocr_and_super_res, suggest_metadata_for_pages,
 };
 use pdfukei::preview::inspect_pdf_file;
+use pdfukei::report::{
+    BatchDryRunOutcome, BatchFileOutcome, RenderedReport, ReportEvent, apply_rename_dry_run_note,
+    render_report,
+};
 use pdfukei::splitter::{
     SplitOptions, SplitReport, read_input_bytes, split_pdf_bytes_with_cancel_and_super_res,
 };
@@ -194,7 +198,16 @@ fn run_single(
             super_res_backend,
             ocr_measurement,
         )?;
-        print_inspection(&dry_run_outcome, cli.format, cli.quiet);
+        if let Some(note) = apply_rename_dry_run_note(cli.format, cli.quiet, ai_request.as_ref()) {
+            eprintln!("{note}");
+        }
+        emit_report_now(render_report(
+            ReportEvent::SingleDryRun {
+                outcome: &dry_run_outcome,
+            },
+            cli.format,
+            cli.quiet,
+        ));
         return Ok(());
     }
 
@@ -229,52 +242,50 @@ fn run_single(
         cli.force,
     )?;
 
-    match cli.format {
-        OutputFormat::Json => {
-            let mut summary = split_summary_json(input, &output_path, &report);
-            attach_optional_report_fields(
-                &mut summary,
-                ocr_result.as_ref(),
-                metadata.as_ref(),
-                None,
-                report.clean.as_ref(),
-            );
-            println!("{summary}");
-        }
-        OutputFormat::Text => {
-            if !cli.quiet {
-                if let Some(ref clean) = report.clean {
-                    print_clean_warnings(clean);
-                }
-                println!("Direction: {}", report.direction_reason);
-                for det in &report.detections {
-                    println!("{}", det.format_log());
-                }
-                if let Some(ref ocr) = ocr_result {
-                    print_ocr_text_summary(ocr);
-                }
-                if let Some(ref meta) = metadata {
-                    print_metadata_summary(meta);
-                }
-                println!(
-                    "Done: {} input page(s) -> {} output page(s) ({} spread(s) split, order={}) -> {}",
-                    report.input_pages,
-                    report.output_pages,
-                    report.split_count,
-                    if report.effective_rtl { "RTL" } else { "LTR" },
-                    output_path.display()
-                );
-                if let Some(ref sidecar) = sidecar {
-                    println!(
-                        "OCR sidecar: {} , {}",
-                        sidecar.markdown.display(),
-                        sidecar.html.display()
-                    );
-                }
-            }
-        }
-    }
+    let outcome = BatchFileOutcome {
+        report,
+        ocr_result,
+        metadata,
+        output_path,
+        sidecar,
+    };
+    emit_report_now(render_report(
+        ReportEvent::SingleRun {
+            input,
+            outcome: &outcome,
+        },
+        cli.format,
+        cli.quiet,
+    ));
     Ok(())
+}
+
+/// Print rendered Text lines: stderr first, then stdout (historical order).
+fn print_report_lines(stderr: &[String], stdout: &[String]) {
+    for line in stderr {
+        eprintln!("{line}");
+    }
+    for line in stdout {
+        println!("{line}");
+    }
+}
+
+/// Emit a fully rendered report: Text lines to their streams, JSON values
+/// straight to stdout (single runs and the batch summary print immediately).
+fn emit_report_now(rendered: RenderedReport) {
+    match rendered {
+        RenderedReport::Text { stderr, stdout } => print_report_lines(&stderr, &stdout),
+        RenderedReport::Json(value) => println!("{value}"),
+    }
+}
+
+/// Emit one per-file batch report: Text lines to their streams, JSON entries
+/// collected into `results` for the final batch document.
+fn emit_batch_entry(rendered: RenderedReport, results: &mut Vec<serde_json::Value>) {
+    match rendered {
+        RenderedReport::Text { stderr, stdout } => print_report_lines(&stderr, &stdout),
+        RenderedReport::Json(value) => results.push(value),
+    }
 }
 
 /// stderr live indicator for explicit OpenAI-compatible requests.
@@ -361,17 +372,9 @@ fn resolve_real_output(
     Ok((Some(suggestion), renamed))
 }
 
-/// Best-effort dry-run outcome for one batch input: inspection, OCR result,
-/// metadata suggestion, embedded-text presence, and scan-cleanup telemetry.
-struct BatchDryRunOutcome {
-    inspection: pdfukei::preview::PdfInspection,
-    ocr_result: Option<OcrDocumentResult>,
-    metadata: Option<MetadataSuggestion>,
-    text_layer: Option<Vec<TextLayerPage>>,
-    clean: Option<CleanReport>,
-}
-
-/// Shared dry-run inspection path for single and batch runs.
+/// Shared dry-run inspection path for single and batch runs. Pure data:
+/// display (format, quiet, note wording) is the caller's job via
+/// `pdfukei::report`.
 #[allow(clippy::too_many_arguments)]
 fn inspect_dry_run(
     cli: &Cli,
@@ -410,14 +413,7 @@ fn inspect_dry_run(
             };
             Some(resolve_suggestion(cli, provider.into(), input, &pages)?)
         }
-        (Some(AiRequest::SuggestAndRename(_)), _) => {
-            if cli.format == OutputFormat::Text && !cli.quiet {
-                eprintln!(
-                    "note: --apply-rename applies to real runs only (ignored with --dry-run)"
-                );
-            }
-            None
-        }
+        (Some(AiRequest::SuggestAndRename(_)), _) => None,
         (None, _) => None,
     };
     Ok(BatchDryRunOutcome {
@@ -463,23 +459,36 @@ fn run_batch(
             match dry_outcome {
                 Ok(out) => {
                     succeeded += 1;
-                    if cli.format == OutputFormat::Text && !cli.quiet {
-                        print_inspection_leading_notes(&out);
-                        println!("== {}: inspect ok ==", input.display());
-                        print_inspection_body(&out);
+                    if let Some(note) =
+                        apply_rename_dry_run_note(cli.format, cli.quiet, ai_request.as_ref())
+                    {
+                        eprintln!("{note}");
                     }
-                    let insp_json = inspection_json(&out);
-                    results.push(serde_json::json!({
-                        "input": input.to_string_lossy(),
-                        "file_name": file_name_of(input),
-                        "ok": true,
-                        "error": serde_json::Value::Null,
-                        "inspection": insp_json,
-                    }));
+                    emit_batch_entry(
+                        render_report(
+                            ReportEvent::BatchDryRunFile {
+                                input,
+                                outcome: &out,
+                            },
+                            cli.format,
+                            cli.quiet,
+                        ),
+                        &mut results,
+                    );
                 }
                 Err(err) => {
                     failed += 1;
-                    results.push(batch_error_json(input, &format!("{err:#}")));
+                    emit_batch_entry(
+                        render_report(
+                            ReportEvent::BatchDryRunFileFailed {
+                                input,
+                                error: &format!("{err:#}"),
+                            },
+                            cli.format,
+                            cli.quiet,
+                        ),
+                        &mut results,
+                    );
                 }
             }
             continue;
@@ -517,85 +526,54 @@ fn run_batch(
             )?;
             Ok(BatchFileOutcome {
                 report,
-                ocr_res,
+                ocr_result: ocr_res,
                 metadata,
                 output_path,
                 sidecar,
             })
         });
         match outcome {
-            Ok(BatchFileOutcome {
-                report,
-                ocr_res,
-                metadata,
-                output_path,
-                sidecar,
-            }) => {
+            Ok(out) => {
                 succeeded += 1;
-                if cli.format == OutputFormat::Text && !cli.quiet {
-                    if let Some(ref clean) = report.clean {
-                        print_clean_warnings(clean);
-                    }
-                    println!(
-                        "Done: {} ({}p -> {}p, {} split) -> {}",
-                        input.display(),
-                        report.input_pages,
-                        report.output_pages,
-                        report.split_count,
-                        output_path.display()
-                    );
-                    if let Some(ref ocr) = ocr_res {
-                        print_ocr_text_summary(ocr);
-                    }
-                    if let Some(ref meta) = metadata {
-                        print_metadata_summary(meta);
-                    }
-                    if let Some(ref sidecar) = sidecar {
-                        println!(
-                            "OCR sidecar: {} , {}",
-                            sidecar.markdown.display(),
-                            sidecar.html.display()
-                        );
-                    }
-                }
-                let mut entry = split_summary_json(input, &output_path, &report);
-                attach_optional_report_fields(
-                    &mut entry,
-                    ocr_res.as_ref(),
-                    metadata.as_ref(),
-                    None,
-                    report.clean.as_ref(),
+                emit_batch_entry(
+                    render_report(
+                        ReportEvent::BatchRunFile {
+                            input,
+                            outcome: &out,
+                        },
+                        cli.format,
+                        cli.quiet,
+                    ),
+                    &mut results,
                 );
-                results.push(entry);
             }
             Err(err) => {
                 failed += 1;
-                results.push(batch_error_json(input, &format!("{err:#}")));
-                if cli.format == OutputFormat::Text && !cli.quiet {
-                    eprintln!("Failed: {}: {err:#}", input.display());
-                }
+                emit_batch_entry(
+                    render_report(
+                        ReportEvent::BatchRunFileFailed {
+                            input,
+                            error: &format!("{err:#}"),
+                        },
+                        cli.format,
+                        cli.quiet,
+                    ),
+                    &mut results,
+                );
             }
         }
     }
 
-    match cli.format {
-        OutputFormat::Json => {
-            println!(
-                "{}",
-                serde_json::json!({
-                    "total_files": total_files,
-                    "succeeded": succeeded,
-                    "failed": failed,
-                    "results": results,
-                })
-            );
-        }
-        OutputFormat::Text => {
-            if !cli.quiet {
-                println!("Batch: {succeeded}/{total_files} succeeded, {failed} failed");
-            }
-        }
-    }
+    emit_report_now(render_report(
+        ReportEvent::BatchSummary {
+            total_files,
+            succeeded,
+            failed,
+            results: &results,
+        },
+        cli.format,
+        cli.quiet,
+    ));
 
     if failed > 0 {
         return Err(anyhow::anyhow!(
@@ -603,15 +581,6 @@ fn run_batch(
         ));
     }
     Ok(())
-}
-
-/// Collected per-file result for a real batch run.
-struct BatchFileOutcome {
-    report: SplitReport,
-    ocr_res: Option<OcrDocumentResult>,
-    metadata: Option<MetadataSuggestion>,
-    output_path: std::path::PathBuf,
-    sidecar: Option<pdfukei::ocr::SidecarPaths>,
 }
 
 /// Split `input` and optionally run OCR extraction (no embedding, no saving).
@@ -683,232 +652,6 @@ fn best_effort_text_layer_and_clean(
     (text_layer, report.clean)
 }
 
-fn print_clean_warnings(clean: &CleanReport) {
-    for w in &clean.warnings {
-        eprintln!("{w}");
-    }
-}
-
-fn print_lines(lines: &[String]) {
-    for line in lines {
-        println!("{line}");
-    }
-}
-
-/// Print stderr warnings (if any) shared by single and batch dry-run displays.
-fn print_inspection_leading_notes(out: &BatchDryRunOutcome) {
-    if let Some(ref clean) = out.clean {
-        print_clean_warnings(clean);
-    }
-}
-
-/// Stdout lines shared by single and batch dry-run text output, in contract order.
-fn inspection_body_lines(out: &BatchDryRunOutcome) -> Vec<String> {
-    let mut lines = vec![format!("Direction: {}", out.inspection.direction_reason)];
-    lines.extend(out.inspection.pages.iter().map(|det| det.log_line.clone()));
-    if let Some(ref ocr) = out.ocr_result {
-        lines.extend(ocr_text_summary_lines(ocr));
-    }
-    if let Some(ref pages) = out.text_layer {
-        lines.extend(text_layer_summary_lines(pages));
-    }
-    if let Some(ref meta) = out.metadata {
-        lines.extend(metadata_summary_lines(meta));
-    }
-    lines
-}
-
-/// Common stdout body for single (`--dry-run`) and batch dry-run text output.
-fn print_inspection_body(out: &BatchDryRunOutcome) {
-    print_lines(&inspection_body_lines(out));
-}
-
-fn would_process_line(out: &BatchDryRunOutcome) -> String {
-    format!(
-        "Would process: {} input page(s) -> {} output page(s) ({} spread(s) split, order={})",
-        out.inspection.input_pages,
-        out.inspection.output_pages,
-        out.inspection.split_count,
-        if out.inspection.effective_rtl {
-            "RTL"
-        } else {
-            "LTR"
-        },
-    )
-}
-
-/// JSON value for dry-run inspection with the same optional report fields.
-fn inspection_json(out: &BatchDryRunOutcome) -> serde_json::Value {
-    let mut value = pdfukei::preview::inspection_to_json(&out.inspection);
-    attach_optional_report_fields(
-        &mut value,
-        out.ocr_result.as_ref(),
-        out.metadata.as_ref(),
-        out.text_layer.as_deref(),
-        out.clean.as_ref(),
-    );
-    value
-}
-
-fn attach_optional_report_fields(
-    target: &mut serde_json::Value,
-    ocr: Option<&OcrDocumentResult>,
-    meta: Option<&MetadataSuggestion>,
-    text_layer: Option<&[TextLayerPage]>,
-    clean: Option<&CleanReport>,
-) {
-    if let Some(ocr) = ocr {
-        target["ocr"] = ocr.to_json();
-    }
-    if let Some(meta) = meta {
-        target["metadata"] = meta.to_json();
-    }
-    if let Some(pages) = text_layer {
-        target["text_layer"] = pdfukei::preview::text_layer_summary_to_json(pages);
-    }
-    if let Some(clean) = clean {
-        target["clean"] = clean.summary.to_json();
-    }
-}
-
-fn print_inspection(out: &BatchDryRunOutcome, format: OutputFormat, quiet: bool) {
-    match format {
-        OutputFormat::Json => {
-            println!("{}", inspection_json(out));
-        }
-        OutputFormat::Text => {
-            if !quiet {
-                print_inspection_leading_notes(out);
-                print_inspection_body(out);
-                println!("{}", would_process_line(out));
-            }
-        }
-    }
-}
-
-/// One-line embedded-text presence summary for dry-run text output.
-fn text_layer_summary_lines(pages: &[TextLayerPage]) -> Vec<String> {
-    let with_text: Vec<usize> = pages
-        .iter()
-        .filter(|p| p.has_text_layer)
-        .map(|p| p.output_page_number)
-        .collect();
-    if with_text.is_empty() {
-        vec![format!(
-            "Text layer: 0/{} output page(s) have embedded text",
-            pages.len()
-        )]
-    } else {
-        let list = with_text
-            .iter()
-            .map(|n| format!("#{n}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        vec![format!(
-            "Text layer: {}/{} output page(s) have embedded text ({list})",
-            with_text.len(),
-            pages.len()
-        )]
-    }
-}
-
-fn metadata_summary_lines(meta: &MetadataSuggestion) -> Vec<String> {
-    let mut lines = vec![format!(
-        "Metadata: {} [{}] (provider={})",
-        meta.suggested_filename, meta.category, meta.provider_used,
-    )];
-    if !meta.summary.is_empty() {
-        lines.push(format!("  Summary: {}", meta.summary));
-    }
-    if let Some(ref reason) = meta.fallback_reason {
-        lines.push(format!("  Fallback: {reason}"));
-    }
-    lines
-}
-
-fn print_metadata_summary(meta: &MetadataSuggestion) {
-    print_lines(&metadata_summary_lines(meta));
-}
-
-fn ocr_text_summary_lines(ocr: &OcrDocumentResult) -> Vec<String> {
-    let mut lines = vec![format!(
-        "OCR: engine={} model={} (source={}, min_score={:.2}, total_lines={})",
-        ocr.engine,
-        ocr.model,
-        ocr.model_source.as_code(),
-        ocr.min_score,
-        ocr.total_lines,
-    )];
-    for pg in &ocr.pages {
-        lines.push(format!(
-            "  Output page {:>4} (from input page {}): {} line(s){}",
-            pg.output_page_number,
-            pg.source_input_page,
-            pg.lines.len(),
-            if pg.vertical_layout {
-                " [vertical]"
-            } else {
-                ""
-            },
-        ));
-        for line in &pg.lines {
-            lines.push(format!("    [{:.2}] {}", line.confidence, line.text));
-        }
-    }
-    lines
-}
-
-fn print_ocr_text_summary(ocr: &OcrDocumentResult) {
-    print_lines(&ocr_text_summary_lines(ocr));
-}
-
-/// Build the per-file failure entry for batch `--format json` output.
-///
-/// Contract: same keys as [`split_summary_json`] with `output: null`,
-/// `ok: false`, an `error` message, zero counts, `effective_rtl: false` and
-/// an empty `direction_reason`. The documented key layout lives in
-/// `docs/cli.html` (`#json-output`); update it together with this function.
-fn batch_error_json(input: &std::path::Path, error: &str) -> serde_json::Value {
-    serde_json::json!({
-        "input": input.to_string_lossy(),
-        "file_name": file_name_of(input),
-        "output": serde_json::Value::Null,
-        "ok": false,
-        "error": error,
-        "input_pages": 0,
-        "output_pages": 0,
-        "split_count": 0,
-        "effective_rtl": false,
-        "direction_reason": "",
-    })
-}
-
-/// Build the per-file success entry for batch `--format json` output.
-///
-/// Contract: `input` / `file_name` / `output` / `ok: true` / `error: null` /
-/// counts / `effective_rtl` / `direction_reason`. The documented key layout
-/// lives in `docs/cli.html` (`#json-output`); update it together with this
-/// function. Dry-run results carry `inspection` (see
-/// [`pdfukei::preview::inspection_to_json`]) instead and have no `output` key.
-fn split_summary_json(
-    input: &std::path::Path,
-    output: &std::path::Path,
-    report: &pdfukei::splitter::SplitReport,
-) -> serde_json::Value {
-    serde_json::json!({
-        "input": input.to_string_lossy(),
-        "file_name": file_name_of(input),
-        "output": output.to_string_lossy(),
-        "ok": true,
-        "error": serde_json::Value::Null,
-        "input_pages": report.input_pages,
-        "output_pages": report.output_pages,
-        "split_count": report.split_count,
-        "effective_rtl": report.effective_rtl,
-        "direction_reason": report.direction_reason,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -963,137 +706,6 @@ mod tests {
         );
     }
 
-    fn sample_dry_run_outcome() -> BatchDryRunOutcome {
-        use pdfukei::clean::{CleanPageDto, CleanSummaryDto};
-        use pdfukei::detector::DetectedDirection;
-        use pdfukei::geometry::PdfRect;
-        use pdfukei::ocr::model_store::OcrModelSource;
-        use pdfukei::ocr::{OcrPageResult, OcrTextLine};
-        use pdfukei::preview::{PageInspection, PdfInspection};
-
-        BatchDryRunOutcome {
-            inspection: PdfInspection {
-                input_pages: 2,
-                split_count: 1,
-                dropped_count: 0,
-                output_pages: 3,
-                detected_direction: DetectedDirection::HorizontalLtr,
-                effective_rtl: false,
-                direction_reason: "horizontal text".to_string(),
-                pages: vec![PageInspection {
-                    page_number: 1,
-                    display_width: 400.0,
-                    display_height: 300.0,
-                    aspect_ratio: 400.0 / 300.0,
-                    rotation_degrees: 0,
-                    should_split: true,
-                    auto_should_split: true,
-                    action: "split",
-                    auto_action: "split",
-                    whole_page_blank: false,
-                    left_half_blank: false,
-                    right_half_blank: false,
-                    top_half_blank: false,
-                    bottom_half_blank: false,
-                    split_axis: "lr",
-                    split_frac: Some(0.5),
-                    manual_override: None,
-                    reason_code: "wide",
-                    reason_text: "wide page".to_string(),
-                    log_line: "Page    1: SPLIT".to_string(),
-                }],
-            },
-            ocr_result: Some(OcrDocumentResult {
-                engine: "custom".to_string(),
-                model: "custom".to_string(),
-                model_source: OcrModelSource::CustomBackend,
-                min_score: 0.85,
-                total_lines: 1,
-                pages: vec![OcrPageResult {
-                    output_page_number: 1,
-                    source_input_page: 1,
-                    image_width_px: 100,
-                    image_height_px: 100,
-                    crop_box: PdfRect::new(0.0, 0.0, 100.0, 100.0),
-                    rotation_degrees: 0,
-                    vertical_layout: false,
-                    lines: vec![OcrTextLine {
-                        text: "hello".to_string(),
-                        confidence: 0.9,
-                        quad: [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-                        polygon: vec![],
-                        vertical: false,
-                    }],
-                }],
-            }),
-            metadata: Some(MetadataSuggestion {
-                suggested_filename: "invoice".to_string(),
-                category: "請求書".to_string(),
-                summary: "請求書の要約".to_string(),
-                provider_used: "heuristic".to_string(),
-                fallback_reason: Some("offline".to_string()),
-            }),
-            text_layer: Some(vec![TextLayerPage {
-                output_page_number: 1,
-                source_input_page: 1,
-                has_text_layer: true,
-            }]),
-            clean: Some(CleanReport {
-                summary: CleanSummaryDto {
-                    layer1_enabled: false,
-                    layer2_enabled: false,
-                    pages: vec![CleanPageDto {
-                        output_page_number: 1,
-                        source_input_page: 1,
-                        skew_deg: 0.0,
-                        content_box: None,
-                        detected_color_space: None,
-                        effective_clean_mode: None,
-                        skipped_reason: Some(pdfukei::clean::CleanSkipReason::UserOverride),
-                        dewarp_status: None,
-                        dewarp_curvature: None,
-                        dewarp_mesh: None,
-                        ink_black_point: None,
-                        ink_applied: None,
-                        figure_protected_ratio: None,
-                    }],
-                },
-                warnings: vec!["clean warning".to_string()],
-            }),
-        }
-    }
-
-    #[test]
-    fn dry_run_body_lines_keep_single_and_batch_text_contract() {
-        let out = sample_dry_run_outcome();
-        let body = inspection_body_lines(&out);
-        assert_eq!(
-            body,
-            vec![
-                "Direction: horizontal text".to_string(),
-                "Page    1: SPLIT".to_string(),
-                "OCR: engine=custom model=custom (source=custom_backend, min_score=0.85, total_lines=1)"
-                    .to_string(),
-                "  Output page    1 (from input page 1): 1 line(s)".to_string(),
-                "    [0.90] hello".to_string(),
-                "Text layer: 1/1 output page(s) have embedded text (#1)".to_string(),
-                "Metadata: invoice [請求書] (provider=heuristic)".to_string(),
-                "  Summary: 請求書の要約".to_string(),
-                "  Fallback: offline".to_string(),
-            ]
-        );
-        assert_eq!(
-            would_process_line(&out),
-            "Would process: 2 input page(s) -> 3 output page(s) (1 spread(s) split, order=LTR)"
-        );
-        // Batch output is the same body (with its per-file header before it);
-        // single output appends the Would process line after the body.
-        let mut single = body.clone();
-        single.push(would_process_line(&out));
-        assert_eq!(single.len(), body.len() + 1);
-        assert_eq!(single[..body.len()], body[..]);
-    }
-
     #[test]
     fn batch_file_panic_is_contained_as_per_file_error() {
         // The per-file closure and single-input path route through this helper;
@@ -1110,43 +722,5 @@ mod tests {
     fn batch_file_success_passes_through_panic_containment_unchanged() {
         let outcome: anyhow::Result<u32> = with_panic_contained(|| Ok(40 + 2));
         assert_eq!(outcome.unwrap(), 42);
-    }
-
-    #[test]
-    fn dry_run_json_helper_attaches_optional_fields_in_contract_shape() {
-        let out = sample_dry_run_outcome();
-        let value = inspection_json(&out);
-        assert_eq!(value["direction_reason"], "horizontal text");
-        assert_eq!(value["pages"][0]["action"], "split");
-        assert!(value["pages"][0].get("log_line").is_none());
-        assert_eq!(value["ocr"]["engine"], "custom");
-        assert_eq!(value["ocr"]["pages"][0]["text"], "hello");
-        assert_eq!(value["metadata"]["suggested_filename"], "invoice");
-        assert_eq!(value["text_layer"]["pages_with_text"], 1);
-        assert_eq!(value["text_layer"]["total_output_pages"], 1);
-        assert_eq!(
-            value["clean"]["pages"][0]["skipped_reason"],
-            "user_override"
-        );
-
-        let empty = BatchDryRunOutcome {
-            ocr_result: None,
-            metadata: None,
-            text_layer: None,
-            clean: None,
-            ..sample_dry_run_outcome()
-        };
-        let value = inspection_json(&empty);
-        assert!(value.get("ocr").is_none());
-        assert!(value.get("metadata").is_none());
-        assert!(value.get("text_layer").is_none());
-        assert!(value.get("clean").is_none());
-        assert_eq!(
-            inspection_body_lines(&empty),
-            vec![
-                "Direction: horizontal text".to_string(),
-                "Page    1: SPLIT".to_string(),
-            ]
-        );
     }
 }
