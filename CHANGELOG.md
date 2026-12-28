@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-12-29
+
 ### Added
 - バッチ `--format json` で panic 由来の失敗を機械可読に識別できるようにした。サマリに `panicked`（panic で失敗したファイルの件数）を追加し、panic 由来の失敗エントリには発生位置 `panic_location`（`src/…:line:col` 形式、位置を特定できた場合のみ）を含める。panic が 0 件のバッチでは `panicked` キー自体を出力せず、従来どおりのキー構成でバイト一致する。GUI の panic エラー文言にも発生位置を表示する（CLI の Text 出力・既存のエラー文言は不変）
 
