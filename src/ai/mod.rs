@@ -20,7 +20,6 @@ pub use heuristic::refine_with_heuristic;
 use openai_compat::{NetworkReporter, OpenAiCompatAdvisor, OpenAiCompatConfig};
 use serde::Serialize;
 
-use crate::cli::CliAiProvider;
 use crate::{PdfukeiError, Result};
 
 /// Shared error message when `openai-compat` is selected without endpoint
@@ -29,17 +28,6 @@ const OPENAI_COMPAT_ENDPOINT_ERROR: &str = "openai-compat requires endpoint conf
 
 fn openai_compat_endpoint_error() -> PdfukeiError {
     PdfukeiError::AiMetadata(OPENAI_COMPAT_ENDPOINT_ERROR.to_string())
-}
-
-impl From<CliAiProvider> for AiProvider {
-    fn from(value: CliAiProvider) -> Self {
-        match value {
-            CliAiProvider::Auto => Self::Auto,
-            CliAiProvider::Apple => Self::Apple,
-            CliAiProvider::OpenAiCompat => Self::OpenAiCompat,
-            CliAiProvider::Heuristic => Self::Heuristic,
-        }
-    }
 }
 
 /// Metadata proposal for one document.
@@ -687,20 +675,6 @@ mod tests {
     fn production_apple_provider_matches_apple_advisor_availability() {
         let provider: &dyn AppleProvider = &AppleAdvisor;
         assert_eq!(provider.is_available(), AppleAdvisor::is_available());
-    }
-
-    #[test]
-    fn cli_provider_variants_map_to_ai_providers() {
-        assert_eq!(AiProvider::from(CliAiProvider::Auto), AiProvider::Auto);
-        assert_eq!(AiProvider::from(CliAiProvider::Apple), AiProvider::Apple);
-        assert_eq!(
-            AiProvider::from(CliAiProvider::OpenAiCompat),
-            AiProvider::OpenAiCompat
-        );
-        assert_eq!(
-            AiProvider::from(CliAiProvider::Heuristic),
-            AiProvider::Heuristic
-        );
     }
 
     #[test]

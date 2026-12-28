@@ -1,10 +1,10 @@
 //! Output-policy unification parity tests (PBI 2026-12-09-01).
 //!
 //! Pins that the CLI and GUI batch paths share one core policy:
-//! - [`pdfukei::cli::resolve_batch_output_path`] naming (default + `--output-dir`),
-//! - [`pdfukei::cli::file_name_of`] display names,
-//! - [`pdfukei::cli::ensure_writable_output`] overwrite guard,
-//! - [`pdfukei::cli::build_split_options`] option assembly.
+//! - [`pdfukei::output_policy::resolve_batch_output_path`] naming (default + `--output-dir`),
+//! - [`pdfukei::output_policy::file_name_of`] display names,
+//! - [`pdfukei::output_policy::ensure_writable_output`] overwrite guard,
+//! - [`pdfukei::output_policy::build_split_options`] option assembly.
 //!
 //! Layer pin: [`pdfukei::splitter::split_pdf_file`] itself overwrites an
 //! existing output without complaint (by design — the guard lives in the
@@ -18,10 +18,11 @@ use std::path::Path;
 use clap::Parser;
 use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, Stream, dictionary};
-use pdfukei::cli::{
-    Cli, build_split_options, ensure_writable_output, file_name_of, resolve_batch_output_path,
-};
+use pdfukei::cli::Cli;
 use pdfukei::detector::DirectionMode;
+use pdfukei::output_policy::{
+    build_split_options, ensure_writable_output, file_name_of, resolve_batch_output_path,
+};
 use pdfukei::splitter::{SplitOptions, split_pdf_file};
 
 /// Single portrait page (400x600): always kept, never split.

@@ -9,10 +9,12 @@ use pdfukei::ai::AiProvider;
 use pdfukei::clean::{
     CleanMode, CleanOptions, MarginMode, NormalizedRect, PageCleanModeOverride, PageDewarpOverride,
 };
-use pdfukei::cli::{build_split_options, ensure_writable_output, resolve_batch_output_path};
 use pdfukei::detector::{DirectionMode, PageOverride, SplitAxisMode, VerticalOrder};
 use pdfukei::geometry::Rotation;
 use pdfukei::ocr::ModelDownloadProgress;
+use pdfukei::output_policy::{
+    build_split_options, ensure_writable_output, resolve_batch_output_path,
+};
 use pdfukei::pdf_text::TextEmbedMode;
 use pdfukei::pipeline::RenameAction;
 
@@ -93,9 +95,9 @@ fn gui_options_validation_accepts_defaults_and_rejects_out_of_range() {
 
 #[test]
 fn resolve_batch_output_path_uses_shared_core_policy() {
-    // Parity pin: the GUI must resolve through the core
-    // `pdfukei::cli::resolve_batch_output_path` (no local duplicate), so
-    // CLI and GUI agree on default and `--output-dir` naming.
+    // Parity pin: the GUI must resolve through the shared core policy
+    // `pdfukei::output_policy::resolve_batch_output_path` (no local
+    // duplicate), so CLI and GUI agree on default and `--output-dir` naming.
     let input = Path::new("/tmp/books/vol01.pdf");
     assert_eq!(
         resolve_batch_output_path(input, None),
@@ -107,7 +109,7 @@ fn resolve_batch_output_path_uses_shared_core_policy() {
     );
     assert_eq!(
         resolve_batch_output_path(input, None),
-        pdfukei::cli::resolve_batch_output_path(input, None),
+        pdfukei::output_policy::resolve_batch_output_path(input, None),
     );
     assert_eq!(file_name_of(input), "vol01.pdf");
 }

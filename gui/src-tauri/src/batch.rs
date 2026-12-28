@@ -13,11 +13,11 @@ use std::sync::Mutex;
 use lopdf::Document;
 use pdfukei::PdfukeiError;
 use pdfukei::ai::MetadataSuggestion;
-use pdfukei::cli::{
-    ensure_writable_output, file_name_of, find_duplicate_input, resolve_batch_output_path,
-};
 use pdfukei::ocr::measurement::OcrMeasurement;
 use pdfukei::ocr::{ModelDownloadProgress, OcrDocumentResult, OcrOptions, SidecarPaths};
+use pdfukei::output_policy::{
+    ensure_writable_output, file_name_of, find_duplicate_input, resolve_batch_output_path,
+};
 use pdfukei::pipeline::{
     RenameAction, commit_document_with_sidecar, metadata_pages, resolve_output_path,
     resolve_rename_decision, suggest_metadata_for_pages,

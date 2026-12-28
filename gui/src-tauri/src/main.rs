@@ -8,8 +8,8 @@ use std::sync::Arc;
 use pdfukei::PdfukeiError;
 use pdfukei::ai::MetadataSuggestion;
 use pdfukei::ai::openai_compat::{AiCommLogger, CommLogTarget, default_comm_log_dir};
-use pdfukei::cli::file_name_of;
 use pdfukei::ocr::OcrOptions;
+use pdfukei::output_policy::file_name_of;
 use pdfukei::preview::{
     InspectResponseDto, estimate_cleaned_page_dewarp, inspect_pdf_file_with_text_layer,
 };

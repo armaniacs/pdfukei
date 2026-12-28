@@ -10,6 +10,7 @@
 //! - [`metadata`]: PDF `/Producer` stamping and OS extended metadata preservation.
 //! - [`preview`]: Non-destructive inspection and PNG preview rendering for UIs.
 //! - [`pipeline`]: Shared split/OCR/embed/save steps used by the CLI and GUI.
+//! - [`output_policy`]: Shared output-path naming and overwrite-guard policy for the CLI and GUI.
 //! - [`ocr`]: On-device Japanese OCR (`pure-onnx-ocr`) and 3-tier PP-OCRv6 model resolution.
 //! - [`ai`]: AI metadata suggestions (Apple Intelligence + heuristic fallback).
 //! - [`pdf_text`]: Lossless transparent-text embedding (glyphless font + `ToUnicode`).
@@ -41,6 +42,7 @@ pub(crate) mod json_contract;
 pub mod metadata;
 pub(crate) mod net;
 pub mod ocr;
+pub mod output_policy;
 pub mod panic_guard;
 pub(crate) mod pdf_obj;
 pub mod pdf_text;

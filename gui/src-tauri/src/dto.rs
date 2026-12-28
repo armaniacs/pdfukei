@@ -10,11 +10,11 @@ use pdfukei::clean::{
     CleanMode, CleanOptions, DewarpMesh, MarginMode, NormalizedRect, PageCleanModeOverride,
     PageCleanOverride, PageDewarpOverride,
 };
-use pdfukei::cli::build_split_options;
 use pdfukei::detector::{DirectionMode, PageOverride, SplitAxisMode, VerticalOrder};
 use pdfukei::geometry::Rotation;
 use pdfukei::ocr::OcrOptions;
 use pdfukei::ocr::engine::DEFAULT_ENGINE_ID;
+use pdfukei::output_policy::build_split_options;
 use pdfukei::splitter::SplitOptions;
 use serde::{Deserialize, Serialize};
 

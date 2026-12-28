@@ -14,7 +14,6 @@ use crate::PdfukeiError;
 use crate::Result;
 use crate::ai::heuristic::sanitize_filename;
 use crate::ai::{MetadataSuggestion, SuggestionRequest, metadata_context, suggest_for_request};
-use crate::cli::{ensure_writable_output, resolve_renamed_output};
 use crate::metadata::embed_ai_metadata;
 use crate::ocr::measurement::OcrMeasurement;
 use crate::ocr::sidecar::{
@@ -23,6 +22,7 @@ use crate::ocr::sidecar::{
 use crate::ocr::{
     OcrBackend, OcrDocumentResult, OcrOptions, extract_ocr_on_split_document_with_progress,
 };
+use crate::output_policy::{ensure_writable_output, resolve_renamed_output};
 use crate::pdf_text::{TextEmbedMode, embed_transparent_text_layer, extract_document_text};
 use crate::safe_fs::OutputBackup;
 
