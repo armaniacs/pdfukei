@@ -144,13 +144,20 @@ test("Numeric clean option defaults and bounds match the shared option bounds sn
   }
 });
 
-test("DEFAULT_CLEAN_OPTIONS and DEFAULT_OPTIONS.clean defaults match the snapshot", () => {
+test("DEFAULT_CLEAN_OPTIONS matches the snapshot and DEFAULT_OPTIONS.clean is that same object", () => {
+  // DEFAULT_CLEAN_OPTIONS is *derived* in gui/dist/settings.js via
+  // Object.fromEntries(CLEAN_OPTION_FIELDS...), so this loop detects a broken
+  // derivation (wrong keys or values feeding the defaults map). It is not a
+  // second copy of the per-field table check in the test above, which pins
+  // CLEAN_OPTION_FIELDS itself.
   for (const [key, expected] of Object.entries(optionBoundsSnapshot.fields)) {
-    assert.equal(
-      DEFAULT_CLEAN_OPTIONS[key],
-      expected.default,
-      `DEFAULT_CLEAN_OPTIONS drift for ${key}`
-    );
-    assert.equal(DEFAULT_OPTIONS.clean[key], expected.default, `DEFAULT_OPTIONS.clean drift for ${key}`);
+    assert.equal(DEFAULT_CLEAN_OPTIONS[key], expected.default, `derived default drift for ${key}`);
   }
+  // DEFAULT_OPTIONS.clean must be the same object reference as
+  // DEFAULT_CLEAN_OPTIONS (settings.js wires `clean: DEFAULT_CLEAN_OPTIONS`),
+  // so one reference assert replaces the former per-key loop over
+  // DEFAULT_OPTIONS.clean, which re-asserted the very same data. A copied or
+  // re-created `clean` object (even with identical values), or a missing
+  // `clean` key, all fail here.
+  assert.equal(DEFAULT_OPTIONS.clean, DEFAULT_CLEAN_OPTIONS);
 });
