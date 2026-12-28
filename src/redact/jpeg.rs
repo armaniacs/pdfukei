@@ -16,6 +16,7 @@ struct JpegComponentMeta {
     quant: [u16; 64], // natural order (row*8+col)
 }
 
+#[derive(Debug)]
 struct JpegMeta {
     width: usize,
     height: usize,
@@ -29,6 +30,123 @@ const ZIGZAG: [usize; 64] = [
     52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
 ];
 
+#[derive(Clone, Copy, Debug)]
+struct JpegSegment<'a> {
+    marker: u8,
+    /// Offset of the first `0xFF` of the marker prefix.
+    start: usize,
+    /// Offset just past the marker code byte.
+    marker_end: usize,
+    /// Offset just past the segment (`marker_end` for standalone markers).
+    end: usize,
+    /// Payload after the 2-byte length field (empty for standalone markers).
+    payload: &'a [u8],
+}
+
+fn is_standalone_marker(marker: u8) -> bool {
+    marker == 0xD8 || marker == 0xD9 || marker == 0x01 || (0xD0..=0xD7).contains(&marker)
+}
+
+impl JpegSegment<'_> {
+    fn is_standalone(&self) -> bool {
+        is_standalone_marker(self.marker)
+    }
+
+    fn is_metadata(&self) -> bool {
+        (0xE0..=0xEF).contains(&self.marker) || self.marker == 0xFE
+    }
+}
+
+/// Shared JPEG marker scanner for metadata parsing and metadata stripping.
+///
+/// `lenient` preserves `parse_jpeg_meta` behavior (stray bytes between markers
+/// are skipped and a missing length field reports "truncated JPEG marker").
+/// Strict mode preserves `strip_jpeg_metadata_segments` behavior (every
+/// segment must start at `0xFF` and a missing length field reports "truncated
+/// JPEG segment").
+struct JpegSegments<'a> {
+    jpeg: &'a [u8],
+    pos: usize,
+    lenient: bool,
+}
+
+impl<'a> JpegSegments<'a> {
+    fn new(jpeg: &'a [u8], pos: usize, lenient: bool) -> Self {
+        Self { jpeg, pos, lenient }
+    }
+}
+
+impl<'a> Iterator for JpegSegments<'a> {
+    type Item = Result<JpegSegment<'a>>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let jpeg = self.jpeg;
+        if self.lenient {
+            while self.pos + 1 < jpeg.len() && jpeg[self.pos] != 0xFF {
+                self.pos += 1;
+            }
+            if self.pos + 1 >= jpeg.len() {
+                return None;
+            }
+        } else if self.pos >= jpeg.len() {
+            return None;
+        } else if jpeg[self.pos] != 0xFF {
+            return Some(Err(PdfukeiError::Redact(
+                "malformed JPEG marker stream".to_string(),
+            )));
+        }
+        let start = self.pos;
+        while self.pos < jpeg.len() && jpeg[self.pos] == 0xFF {
+            self.pos += 1;
+        }
+        if self.pos >= jpeg.len() {
+            return if self.lenient {
+                None
+            } else {
+                Some(Err(PdfukeiError::Redact(
+                    "truncated JPEG marker".to_string(),
+                )))
+            };
+        }
+        let marker = jpeg[self.pos];
+        self.pos += 1;
+        let marker_end = self.pos;
+        if is_standalone_marker(marker) {
+            return Some(Ok(JpegSegment {
+                marker,
+                start,
+                marker_end,
+                end: marker_end,
+                payload: &[],
+            }));
+        }
+        if self.pos + 2 > jpeg.len() {
+            let message = if self.lenient {
+                "truncated JPEG marker"
+            } else {
+                "truncated JPEG segment"
+            };
+            return Some(Err(PdfukeiError::Redact(message.to_string())));
+        }
+        let len = u16::from_be_bytes([jpeg[self.pos], jpeg[self.pos + 1]]) as usize;
+        if len < 2 || self.pos + len > jpeg.len() {
+            return Some(Err(PdfukeiError::Redact(
+                "truncated JPEG segment".to_string(),
+            )));
+        }
+        let end = self.pos + len;
+        let payload = &jpeg[self.pos + 2..end];
+        self.pos = end;
+        Some(Ok(JpegSegment {
+            marker,
+            start,
+            marker_end,
+            end,
+            payload,
+        }))
+    }
+}
+
 fn parse_jpeg_meta(jpeg: &[u8]) -> Result<JpegMeta> {
     if jpeg.len() < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8 {
         return Err(PdfukeiError::Redact("not a JPEG stream".to_string()));
@@ -37,31 +155,10 @@ fn parse_jpeg_meta(jpeg: &[u8]) -> Result<JpegMeta> {
     let mut sampling: Vec<(u8, usize, usize, usize)> = Vec::new();
     let mut width = 0usize;
     let mut height = 0usize;
-    let mut pos = 2usize;
-    while pos + 1 < jpeg.len() {
-        if jpeg[pos] != 0xFF {
-            pos += 1;
-            continue;
-        }
-        while pos < jpeg.len() && jpeg[pos] == 0xFF {
-            pos += 1;
-        }
-        if pos >= jpeg.len() {
-            break;
-        }
-        let marker = jpeg[pos];
-        pos += 1;
-        if marker == 0xD8 || marker == 0xD9 || (0xD0..=0xD7).contains(&marker) || marker == 0x01 {
-            continue;
-        }
-        if pos + 2 > jpeg.len() {
-            return Err(PdfukeiError::Redact("truncated JPEG marker".to_string()));
-        }
-        let len = u16::from_be_bytes([jpeg[pos], jpeg[pos + 1]]) as usize;
-        if len < 2 || pos + len > jpeg.len() {
-            return Err(PdfukeiError::Redact("truncated JPEG segment".to_string()));
-        }
-        let seg = &jpeg[pos + 2..pos + len];
+    for segment in JpegSegments::new(jpeg, 2, true) {
+        let segment = segment?;
+        let marker = segment.marker;
+        let seg = segment.payload;
         match marker {
             0xC0 | 0xC1 => {
                 if seg.len() < 6 {
@@ -135,7 +232,6 @@ fn parse_jpeg_meta(jpeg: &[u8]) -> Result<JpegMeta> {
             0xDA => break,
             _ => {}
         }
-        pos += len;
     }
     if width == 0 || height == 0 || sampling.is_empty() {
         return Err(PdfukeiError::Redact(
@@ -318,20 +414,22 @@ fn redact_jpeg_coefficients(
                 // with copies of visible samples, forward DCT and quantize.
                 let original = comp.blocks[idx];
                 let pixels = idct_block(&original, &spec.quant, &cos);
+                // Compare in full-resolution coordinates (component sample
+                // centers scale by max_h/h). Compute per-sample visibility once.
+                let mut is_visible = [[false; 8]; 8];
                 let mut visible_samples: Vec<(usize, usize, u8)> = Vec::new();
                 for y in 0..8 {
                     for x in 0..8 {
-                        // Compare in full-resolution coordinates (component
-                        // sample centers scale by max_h/h).
                         let full_cx = ((bx * 8 + x) as f64 + 0.5) * max_h as f64 / h as f64;
                         let full_cy = ((by * 8 + y) as f64 + 0.5) * max_v as f64 / v as f64;
-                        let is_visible = rects.iter().any(|&(x0f, y0f, x1f, y1f)| {
+                        let visible = rects.iter().any(|&(x0f, y0f, x1f, y1f)| {
                             full_cx >= x0f - eps
                                 && full_cx <= x1f + eps
                                 && full_cy >= y0f - eps
                                 && full_cy <= y1f + eps
                         });
-                        if is_visible {
+                        is_visible[y][x] = visible;
+                        if visible {
                             visible_samples.push((x, y, pixels[y][x]));
                         }
                     }
@@ -343,16 +441,8 @@ fn redact_jpeg_coefficients(
                 let mut modified = pixels;
                 for y in 0..8 {
                     for x in 0..8 {
-                        let full_cx = ((bx * 8 + x) as f64 + 0.5) * max_h as f64 / h as f64;
-                        let full_cy = ((by * 8 + y) as f64 + 0.5) * max_v as f64 / v as f64;
-                        let is_visible = rects.iter().any(|&(x0f, y0f, x1f, y1f)| {
-                            full_cx >= x0f - eps
-                                && full_cx <= x1f + eps
-                                && full_cy >= y0f - eps
-                                && full_cy <= y1f + eps
-                        });
-                        if !is_visible {
-                            let (nx, ny, val) = *visible_samples
+                        if !is_visible[y][x] {
+                            let (_, _, val) = *visible_samples
                                 .iter()
                                 .min_by_key(|(vx, vy, _)| {
                                     let dx = *vx as isize - x as isize;
@@ -360,7 +450,6 @@ fn redact_jpeg_coefficients(
                                     dx * dx + dy * dy
                                 })
                                 .expect("visible_samples is non-empty");
-                            let _ = (nx, ny);
                             modified[y][x] = val;
                         }
                     }
@@ -396,47 +485,23 @@ fn strip_jpeg_metadata_segments(jpeg: &[u8]) -> Result<Vec<u8>> {
     }
     let mut out = Vec::with_capacity(jpeg.len());
     out.extend_from_slice(&jpeg[..2]);
-    let mut pos = 2usize;
-    while pos < jpeg.len() {
-        if jpeg[pos] != 0xFF {
-            return Err(PdfukeiError::Redact(
-                "malformed JPEG marker stream".to_string(),
-            ));
-        }
-        let marker_start = pos;
-        while pos < jpeg.len() && jpeg[pos] == 0xFF {
-            pos += 1;
-        }
-        if pos >= jpeg.len() {
-            return Err(PdfukeiError::Redact("truncated JPEG marker".to_string()));
-        }
-        let marker = jpeg[pos];
-        pos += 1;
-        if marker == 0xD9 {
-            out.extend_from_slice(&jpeg[marker_start..pos]);
+    for segment in JpegSegments::new(jpeg, 2, false) {
+        let segment = segment?;
+        if segment.marker == 0xD9 {
+            out.extend_from_slice(&jpeg[segment.start..segment.marker_end]);
             break;
         }
-        if marker == 0xD8 || (0xD0..=0xD7).contains(&marker) || marker == 0x01 {
-            out.extend_from_slice(&jpeg[marker_start..pos]);
+        if segment.is_standalone() {
+            out.extend_from_slice(&jpeg[segment.start..segment.marker_end]);
             continue;
         }
-        if pos + 2 > jpeg.len() {
-            return Err(PdfukeiError::Redact("truncated JPEG segment".to_string()));
+        if !segment.is_metadata() {
+            out.extend_from_slice(&jpeg[segment.start..segment.end]);
         }
-        let len = u16::from_be_bytes([jpeg[pos], jpeg[pos + 1]]) as usize;
-        if len < 2 || pos + len > jpeg.len() {
-            return Err(PdfukeiError::Redact("truncated JPEG segment".to_string()));
-        }
-        let seg_end = pos + len;
-        let is_metadata = (0xE0..=0xEF).contains(&marker) || marker == 0xFE;
-        if !is_metadata {
-            out.extend_from_slice(&jpeg[marker_start..seg_end]);
-        }
-        if marker == 0xDA {
-            out.extend_from_slice(&jpeg[seg_end..]);
+        if segment.marker == 0xDA {
+            out.extend_from_slice(&jpeg[segment.end..]);
             break;
         }
-        pos = seg_end;
     }
     Ok(out)
 }
@@ -468,4 +533,258 @@ pub(super) fn redact_jpeg_stream(
     let mut new_stream = stream.clone();
     new_stream.set_content(bytes);
     Ok(new_stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::raster::VisibleRect;
+    use super::*;
+
+    fn redact_msg(err: PdfukeiError) -> String {
+        match err {
+            PdfukeiError::Redact(message) => message,
+            other => panic!("expected Redact error, got {other}"),
+        }
+    }
+
+    fn marker_segment(marker: u8, payload: &[u8]) -> Vec<u8> {
+        let mut out = vec![0xFF, marker];
+        out.extend_from_slice(&((payload.len() + 2) as u16).to_be_bytes());
+        out.extend_from_slice(payload);
+        out
+    }
+
+    fn dqt_payload() -> Vec<u8> {
+        let mut dqt = vec![0u8];
+        dqt.extend_from_slice(&[1u8; 64]);
+        dqt
+    }
+
+    fn sof0_payload() -> [u8; 9] {
+        [8, 0, 8, 0, 8, 1, 1, 0x11, 0]
+    }
+
+    fn visible(rects: &[(f64, f64, f64, f64)]) -> VisibleSet {
+        VisibleSet::new(
+            rects
+                .iter()
+                .map(|&(u0, u1, t0, t1)| VisibleRect { u0, u1, t0, t1 })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn parse_jpeg_meta_handles_padding_and_standalone_markers() {
+        let mut jpeg = vec![0xFF, 0xD8];
+        jpeg.extend_from_slice(&marker_segment(0xE0, b"JFIF"));
+        // RST0, nested SOI and TEM have no length field.
+        jpeg.extend_from_slice(&[0xFF, 0xD0, 0xFF, 0xD8, 0xFF, 0x01]);
+        // Extra 0xFF padding before the DQT marker.
+        jpeg.extend_from_slice(&[0xFF, 0xFF]);
+        jpeg.extend_from_slice(&marker_segment(0xDB, &dqt_payload()));
+        // Lenient parsing skips stray bytes between markers.
+        jpeg.extend_from_slice(&[0x00, 0x7F]);
+        jpeg.extend_from_slice(&marker_segment(0xFE, b"comment"));
+        jpeg.extend_from_slice(&marker_segment(0xC0, &sof0_payload()));
+        jpeg.extend_from_slice(&marker_segment(0xDA, &[]));
+        jpeg.extend_from_slice(&[0x12, 0xFF, 0x00, 0x34, 0xFF, 0xD9]);
+
+        let meta = parse_jpeg_meta(&jpeg).unwrap();
+        assert_eq!((meta.width, meta.height), (8, 8));
+        assert_eq!(meta.components.len(), 1);
+        assert_eq!(meta.components[0].id, 1);
+        assert_eq!((meta.components[0].h, meta.components[0].v), (1, 1));
+        assert_eq!(meta.components[0].quant, [1u16; 64]);
+    }
+
+    #[test]
+    fn parse_jpeg_meta_preserves_error_messages_and_bounds() {
+        assert_eq!(
+            redact_msg(parse_jpeg_meta(&[]).unwrap_err()),
+            "not a JPEG stream"
+        );
+        assert_eq!(
+            redact_msg(parse_jpeg_meta(&[0xFF, 0xD8]).unwrap_err()),
+            "not a JPEG stream"
+        );
+        // Missing length field (only marker byte remains).
+        assert_eq!(
+            redact_msg(parse_jpeg_meta(&[0xFF, 0xD8, 0xFF, 0xE0]).unwrap_err()),
+            "truncated JPEG marker"
+        );
+        // Length smaller than 2.
+        assert_eq!(
+            redact_msg(parse_jpeg_meta(&[0xFF, 0xD8, 0xFF, 0xDB, 0x00, 0x01]).unwrap_err()),
+            "truncated JPEG segment"
+        );
+        // Length runs past the end of the stream.
+        assert_eq!(
+            redact_msg(parse_jpeg_meta(&[0xFF, 0xD8, 0xFF, 0xDB, 0x00, 0x10, 0x00]).unwrap_err()),
+            "truncated JPEG segment"
+        );
+        // Unterminated 0xFF run after SOI is ignored until SOF validation.
+        assert_eq!(
+            redact_msg(parse_jpeg_meta(&[0xFF, 0xD8, 0xFF, 0xFF]).unwrap_err()),
+            "JPEG lacks a baseline SOF frame"
+        );
+    }
+
+    #[test]
+    fn strip_jpeg_metadata_segments_uses_the_same_boundaries_as_parsing() {
+        let mut jpeg = vec![0xFF, 0xD8];
+        jpeg.extend_from_slice(&marker_segment(0xE0, b"APP0-secret"));
+        jpeg.extend_from_slice(&marker_segment(0xE1, b"APP1-secret"));
+        // 0xFF padding + standalone RST0 before DQT.
+        jpeg.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0xD0]);
+        jpeg.extend_from_slice(&marker_segment(0xDB, &dqt_payload()));
+        jpeg.extend_from_slice(&marker_segment(0xC0, &sof0_payload()));
+        jpeg.extend_from_slice(&marker_segment(0xFE, b"COM-secret"));
+        jpeg.extend_from_slice(&marker_segment(0xDA, &[]));
+        let scan = [0x12, 0xFF, 0x00, 0x34, 0xFF, 0xD9];
+        jpeg.extend_from_slice(&scan);
+
+        let stripped = strip_jpeg_metadata_segments(&jpeg).unwrap();
+        assert!(
+            !stripped
+                .windows(b"APP0-secret".len())
+                .any(|w| w == b"APP0-secret")
+        );
+        assert!(
+            !stripped
+                .windows(b"APP1-secret".len())
+                .any(|w| w == b"APP1-secret")
+        );
+        assert!(
+            !stripped
+                .windows(b"COM-secret".len())
+                .any(|w| w == b"COM-secret")
+        );
+
+        let mut expected = vec![0xFF, 0xD8];
+        expected.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0xD0]);
+        expected.extend_from_slice(&marker_segment(0xDB, &dqt_payload()));
+        expected.extend_from_slice(&marker_segment(0xC0, &sof0_payload()));
+        expected.extend_from_slice(&marker_segment(0xDA, &[]));
+        expected.extend_from_slice(&scan);
+        assert_eq!(stripped, expected);
+
+        let meta = parse_jpeg_meta(&stripped).unwrap();
+        assert_eq!((meta.width, meta.height, meta.components.len()), (8, 8, 1));
+    }
+
+    #[test]
+    fn strip_jpeg_metadata_segments_stops_at_eoi_and_rejects_malformed_input() {
+        let mut jpeg = vec![0xFF, 0xD8];
+        jpeg.extend_from_slice(&marker_segment(0xFE, b"xy"));
+        jpeg.extend_from_slice(&[0xFF, 0xFD, 0x00, 0x04, b'z', b'w']);
+        jpeg.extend_from_slice(&[0xFF, 0xD9, 0x01, 0x02, 0x03]);
+        let expected = vec![0xFF, 0xD8, 0xFF, 0xFD, 0x00, 0x04, b'z', b'w', 0xFF, 0xD9];
+        assert_eq!(strip_jpeg_metadata_segments(&jpeg).unwrap(), expected);
+
+        assert_eq!(
+            redact_msg(strip_jpeg_metadata_segments(&[]).unwrap_err()),
+            "not a JPEG stream"
+        );
+        // SOI alone is accepted unchanged, matching the previous stripper.
+        assert_eq!(
+            strip_jpeg_metadata_segments(&[0xFF, 0xD8]).unwrap(),
+            vec![0xFF, 0xD8]
+        );
+        assert_eq!(
+            redact_msg(strip_jpeg_metadata_segments(&[0xFF, 0xD8, 0x00, 0xFF, 0xD9]).unwrap_err()),
+            "malformed JPEG marker stream"
+        );
+        assert_eq!(
+            redact_msg(strip_jpeg_metadata_segments(&[0xFF, 0xD8, 0xFF, 0xFF]).unwrap_err()),
+            "truncated JPEG marker"
+        );
+        assert_eq!(
+            redact_msg(strip_jpeg_metadata_segments(&[0xFF, 0xD8, 0xFF, 0xE0]).unwrap_err()),
+            "truncated JPEG segment"
+        );
+        assert_eq!(
+            redact_msg(
+                strip_jpeg_metadata_segments(&[0xFF, 0xD8, 0xFF, 0xDB, 0x00, 0x01]).unwrap_err()
+            ),
+            "truncated JPEG segment"
+        );
+        assert_eq!(
+            redact_msg(
+                strip_jpeg_metadata_segments(&[0xFF, 0xD8, 0xFF, 0xDB, 0x00, 0x10, 0x00])
+                    .unwrap_err()
+            ),
+            "truncated JPEG segment"
+        );
+    }
+
+    const GRAY_JPEG: &[u8] = include_bytes!("../../tests/fixtures/redact_gray.jpg");
+
+    fn redact_blocks(rects: &[(f64, f64, f64, f64)]) -> JpegCoefficients {
+        let bytes = redact_jpeg_coefficients(GRAY_JPEG, &visible(rects), 1).unwrap();
+        read_coefficients(&bytes).unwrap()
+    }
+
+    #[test]
+    fn visible_blocks_align_to_block_boundaries() {
+        // Fixture is 100x40 grayscale: 13x5 8x8 blocks.
+        let original = read_coefficients(GRAY_JPEG).unwrap();
+        let after = redact_blocks(&[(0.0, 0.32, 0.0, 1.0)]);
+        assert_eq!(after.components[0].blocks.len(), 13 * 5);
+        for by in 0..5 {
+            for bx in 0..13 {
+                let idx = block_vec_index(bx, by, 1, 1, 13);
+                if bx < 4 {
+                    assert_eq!(
+                        after.components[0].blocks[idx], original.components[0].blocks[idx],
+                        "fully visible block ({bx},{by}) must be unchanged"
+                    );
+                } else {
+                    assert_eq!(
+                        after.components[0].blocks[idx], [0i16; 64],
+                        "hidden block ({bx},{by}) must be zeroed"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn visible_blocks_span_multiple_rects_and_partial_boundaries() {
+        let original = read_coefficients(GRAY_JPEG).unwrap();
+        // Visible columns [0,16) and [32,48) plus a partial block column ending at 30.
+        let after = redact_blocks(&[(0.0, 0.16, 0.0, 1.0), (0.30, 0.48, 0.0, 1.0)]);
+        for by in 0..5 {
+            for bx in 0..13 {
+                let idx = block_vec_index(bx, by, 1, 1, 13);
+                match bx {
+                    0 | 1 | 4 | 5 => assert_eq!(
+                        after.components[0].blocks[idx], original.components[0].blocks[idx],
+                        "fully visible block ({bx},{by}) must be unchanged"
+                    ),
+                    3 => {
+                        // Block 3 (x=24..32) is split at x=30: re-encoded with visible samples kept.
+                        assert_ne!(
+                            after.components[0].blocks[idx], [0i16; 64],
+                            "boundary block ({bx},{by}) must keep visible samples"
+                        );
+                    }
+                    _ => assert_eq!(
+                        after.components[0].blocks[idx], [0i16; 64],
+                        "hidden block ({bx},{by}) must be zeroed"
+                    ),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn visible_blocks_outside_image_are_all_hidden() {
+        let after = redact_blocks(&[(1.1, 1.2, 0.0, 1.0)]);
+        assert!(
+            after
+                .components
+                .iter()
+                .all(|c| c.blocks.iter().all(|b| *b == [0i16; 64]))
+        );
+    }
 }

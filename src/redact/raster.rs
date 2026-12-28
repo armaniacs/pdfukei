@@ -528,8 +528,6 @@ fn color_components(doc: &Document, obj: &Object) -> Result<usize> {
                     };
                     count.ok_or_else(|| PdfukeiError::Redact("invalid DeviceN names".to_string()))
                 }
-                b"CalGray" => Ok(1),
-                b"CalRGB" | b"Lab" => Ok(3),
                 other => color_space_name_components(other),
             }
         }
@@ -915,5 +913,109 @@ mod tests {
         assert!(matches!(err, PdfukeiError::Redact(_)), "{err}");
         let msg = format!("{err}");
         assert!(msg.contains("page 9") && msg.contains("overflows"), "{msg}");
+    }
+
+    #[test]
+    fn color_space_name_components_resolves_every_supported_name() {
+        for (name, expected) in [
+            (b"DeviceGray".as_slice(), 1usize),
+            (b"G", 1),
+            (b"CalGray", 1),
+            (b"DeviceRGB", 3),
+            (b"RGB", 3),
+            (b"CalRGB", 3),
+            (b"Lab", 3),
+            (b"DeviceCMYK", 4),
+            (b"CMYK", 4),
+        ] {
+            assert_eq!(
+                color_space_name_components(name).unwrap(),
+                expected,
+                "{}",
+                String::from_utf8_lossy(name)
+            );
+        }
+        let err = color_space_name_components(b"Unknown").unwrap_err();
+        let msg = format!("{err}");
+        assert!(msg.contains("unsupported /ColorSpace /Unknown"), "{msg}");
+    }
+
+    #[test]
+    fn color_components_array_delegates_cal_and_lab_and_keeps_special_cases() {
+        let mut doc = Document::new();
+        let icc_id = doc.add_object(Object::Dictionary(dictionary! { "N" => 4 }));
+        let icc_missing_n = doc.add_object(Object::Dictionary(dictionary! {}));
+
+        for (first, expected) in [
+            (b"CalGray".as_slice(), 1usize),
+            (b"CalRGB", 3),
+            (b"Lab", 3),
+            (b"DeviceGray", 1),
+            (b"DeviceRGB", 3),
+            (b"DeviceCMYK", 4),
+            (b"Indexed", 1),
+            (b"I", 1),
+            (b"Separation", 1),
+        ] {
+            let cs = Object::Array(vec![Object::Name(first.to_vec())]);
+            assert_eq!(
+                color_components(&doc, &cs).unwrap(),
+                expected,
+                "{}",
+                String::from_utf8_lossy(first)
+            );
+        }
+
+        assert_eq!(
+            color_components(
+                &doc,
+                &Object::Array(vec![
+                    Object::Name(b"ICCBased".to_vec()),
+                    Object::Reference(icc_id),
+                ])
+            )
+            .unwrap(),
+            4
+        );
+        let err = color_components(
+            &doc,
+            &Object::Array(vec![
+                Object::Name(b"ICCBased".to_vec()),
+                Object::Reference(icc_missing_n),
+            ]),
+        )
+        .unwrap_err();
+        assert!(format!("{err}").contains("invalid ICCBased /N"), "{err}");
+
+        let devicen = Object::Array(vec![
+            Object::Name(b"DeviceN".to_vec()),
+            Object::Array(vec![
+                Object::Name(b"Cyan".to_vec()),
+                Object::Name(b"Magenta".to_vec()),
+            ]),
+        ]);
+        assert_eq!(color_components(&doc, &devicen).unwrap(), 2);
+        let err = color_components(
+            &doc,
+            &Object::Array(vec![Object::Name(b"DeviceN".to_vec())]),
+        )
+        .unwrap_err();
+        assert!(format!("{err}").contains("invalid DeviceN names"), "{err}");
+
+        // Bare names use the same name resolution helper.
+        assert_eq!(
+            color_components(&doc, &Object::Name(b"CalGray".to_vec())).unwrap(),
+            1
+        );
+        assert_eq!(
+            color_components(&doc, &Object::Name(b"CalRGB".to_vec())).unwrap(),
+            3
+        );
+        let err = color_components(&doc, &Object::Array(vec![Object::Name(b"Bogus".to_vec())]))
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("unsupported /ColorSpace /Bogus"),
+            "{err}"
+        );
     }
 }
