@@ -157,6 +157,14 @@ pub fn ensure_writable_output(input: &Path, output: &Path, force: bool) -> Resul
 /// two similar documents never claim the same name. A candidate resolving to
 /// the input itself is refused outright (never suffixed): renaming onto the
 /// source would destroy it.
+///
+/// The reservation made here is *provisional*: it exists from resolve time so
+/// same-suggestion files in one batch can never claim the same name, and the
+/// caller must bracket the document write in a [`RenamedReservation`] and
+/// [`commit`](RenamedReservation::commit) it after the write succeeds. A
+/// reservation whose file never gets written (any `Err`, or a panic unwinding
+/// through the panic containment) is released on drop, so failed files cannot
+/// leave ghost names that force needless `_2` suffixes onto later files.
 pub fn resolve_renamed_output(
     input: &Path,
     base_output: &Path,
@@ -192,6 +200,71 @@ pub fn resolve_renamed_output(
                 counter += 1;
             }
             Err(other) => return Err(other),
+        }
+    }
+}
+
+/// A provisional rename reservation from [`resolve_renamed_output`] that is
+/// released unless the caller confirms it after a successful write.
+///
+/// # Design: reserve at resolve time, release when the write never happens
+///
+/// `resolve_renamed_output` inserts the candidate into `used_names` the
+/// moment it is resolved. Reserving early is what keeps two files with the
+/// same suggestion in one batch from claiming the same name, and it needs no
+/// coordination with the write path. The cost is that a file which reserves
+/// and then never writes — any `Err` after the resolve, or a panic unwinding
+/// through the panic containment — would otherwise leave a ghost reservation:
+/// a name no output ever uses, forcing a needless `_2` suffix onto later
+/// files with the same suggestion.
+///
+/// The write path therefore brackets the document write with this guard:
+/// [`RenamedReservation::commit`] keeps the reservation after the write
+/// succeeded, while dropping the guard without committing — including during
+/// panic unwinding — removes exactly the reserved name (lowercase, matching
+/// the insert normalization) and leaves every other reservation untouched.
+///
+/// Responsibility split: this module owns the reservation lifecycle (insert
+/// at resolve time, release here); the CLI batch loop owns the write and
+/// commits/releases the reservation around `embed_and_save`. The GUI batch
+/// currently keeps resolve-time reservations as-is on failure; adopting the
+/// guard there is a possible follow-up.
+pub struct RenamedReservation<'a> {
+    reserved: Option<String>,
+    used_names: &'a mut std::collections::HashSet<String>,
+}
+
+impl<'a> RenamedReservation<'a> {
+    /// Track the reservation for `output_path` when it was a rename
+    /// (`renamed`); non-renamed outputs never reserve a name.
+    pub fn acquire(
+        renamed: bool,
+        output_path: &Path,
+        used_names: &'a mut std::collections::HashSet<String>,
+    ) -> Self {
+        let reserved = if renamed {
+            output_path
+                .file_name()
+                .map(|name| name.to_string_lossy().to_lowercase())
+        } else {
+            None
+        };
+        Self {
+            reserved,
+            used_names,
+        }
+    }
+
+    /// Keep the reservation: the document was written under this name.
+    pub fn commit(mut self) {
+        self.reserved = None;
+    }
+}
+
+impl Drop for RenamedReservation<'_> {
+    fn drop(&mut self) {
+        if let Some(name) = self.reserved.take() {
+            self.used_names.remove(&name);
         }
     }
 }
@@ -249,5 +322,70 @@ mod tests {
         // Renaming onto the input itself is refused, never suffixed.
         let same = resolve_renamed_output(&input, &input, "scan", &mut used, true);
         assert!(matches!(same, Err(PdfukeiError::OutputSameAsInput { .. })));
+    }
+
+    #[test]
+    fn renamed_reservation_commit_keeps_name_for_later_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let input = dir.path().join("scan.pdf");
+        std::fs::write(&input, b"dummy").expect("write input");
+        let base = dir.path().join("scan_single.pdf");
+        let mut used = std::collections::HashSet::new();
+
+        let first = resolve_renamed_output(&input, &base, "請求書", &mut used, false).unwrap();
+        {
+            let reservation = RenamedReservation::acquire(true, &first, &mut used);
+            // The write succeeded: the reservation survives the guard.
+            reservation.commit();
+        }
+        // The committed reservation keeps protecting the name: the same
+        // suggestion still gets a numeric suffix (existing collision contract).
+        let second = resolve_renamed_output(&input, &base, "請求書", &mut used, false).unwrap();
+        assert_eq!(second.file_name().unwrap(), "請求書_2.pdf");
+    }
+
+    #[test]
+    fn renamed_reservation_drop_releases_only_the_reserved_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let input = dir.path().join("scan.pdf");
+        std::fs::write(&input, b"dummy").expect("write input");
+        let base = dir.path().join("scan_single.pdf");
+        let mut used = std::collections::HashSet::new();
+
+        let failed = resolve_renamed_output(&input, &base, "請求書", &mut used, false).unwrap();
+        resolve_renamed_output(&input, &base, "見積", &mut used, false).unwrap();
+        {
+            // The write for `failed` never happens: dropping without commit
+            // releases exactly its name and keeps every other reservation.
+            let _reservation = RenamedReservation::acquire(true, &failed, &mut used);
+        }
+        assert!(
+            !used.contains("請求書.pdf"),
+            "the failed name must be freed"
+        );
+        assert!(used.contains("見積.pdf"), "other reservations must survive");
+        // The freed name is reusable without a suffix.
+        let retry = resolve_renamed_output(&input, &base, "請求書", &mut used, false).unwrap();
+        assert_eq!(retry.file_name().unwrap(), "請求書.pdf");
+    }
+
+    #[test]
+    fn renamed_reservation_releases_during_panic_unwind() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let input = dir.path().join("scan.pdf");
+        std::fs::write(&input, b"dummy").expect("write input");
+        let base = dir.path().join("scan_single.pdf");
+        let mut used = std::collections::HashSet::new();
+
+        let first = resolve_renamed_output(&input, &base, "請求書", &mut used, false).unwrap();
+        let caught = crate::panic_guard::catch_panic(|| {
+            let _reservation = RenamedReservation::acquire(true, &first, &mut used);
+            panic!("boom: write panicked");
+        });
+        assert!(caught.is_err(), "the panic must propagate as an error");
+        assert!(
+            !used.contains("請求書.pdf"),
+            "a panic unwinding past the write must release the reservation"
+        );
     }
 }
