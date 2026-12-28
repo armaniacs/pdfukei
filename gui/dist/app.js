@@ -1,6 +1,7 @@
 // pdfukei Tauri v2 frontend (zero-build ES module)
 
 import {
+  CLEAN_OPTION_FIELDS,
   DEFAULT_CLEAN_OPTIONS,
   DEFAULT_GUI_PREFERENCES,
   DEFAULT_OPTIONS,
@@ -32,6 +33,8 @@ import { DEFAULT_PREVIEW_RENDER_WIDTH } from "./preview_view.js";
 import { createDewarpOverlay } from "./dewarp_overlay.js";
 import { createPreviewLayout } from "./preview_layout.js";
 import {
+  afterSlotBaseKeyForState,
+  cleanPreviewSignatureForState,
   createBoundedPreviewCache,
   createPreviewController,
 } from "./preview_controller.js";
@@ -117,6 +120,9 @@ const state = {
   /** In-flight estimate requests (key set) so pointer moves never duplicate IPC. */
   dewarpEstimatePending: new Set(),
 };
+
+const cleanPreviewSignatureForPage = cleanPreviewSignatureForState.bind(null, state);
+const afterSlotBaseKey = afterSlotBaseKeyForState.bind(null, state);
 
 // DOM references
 const el = {
@@ -546,14 +552,6 @@ const {
   refreshAfterCleanOverride,
 } = pageControls;
 
-function cleanPreviewSignatureForPage(item, outputPageNumber) {
-  return previewController.cleanPreviewSignature(item, outputPageNumber);
-}
-
-function afterSlotBaseKey(item, inputPageNumber, outputPageNumber) {
-  return previewController.afterSlotBaseKey(item, inputPageNumber, outputPageNumber);
-}
-
 function scheduleReinspect() {
   speculativeScheduler.cancelForPath();
   inspectionController.scheduleReinspect();
@@ -802,11 +800,15 @@ function registerAppChromeEvents() {
   });
 }
 
-function bindCleanRangeSlider(inputEl, valueEl, fieldKey, digits) {
+function bindCleanRangeSlider(field) {
+  const inputEl = document.getElementById(field.domId);
+  const valueEl = field.outputId ? document.getElementById(field.outputId) : null;
   inputEl?.addEventListener("input", () => {
     state.options.clean = readCleanOptionsFromDom();
     if (valueEl) {
-      valueEl.textContent = Number(state.options.clean[fieldKey]).toFixed(digits);
+      valueEl.textContent = Number(state.options.clean[field.key]).toFixed(
+        field.outputDecimals ?? 2
+      );
     }
     ensureComparisonPreviewForCleanEdit();
     persistSettings();
@@ -850,10 +852,11 @@ function registerCleanOptionEvents() {
     speculativeScheduler.setEnabled(state.guiPreferences.speculativeBackground);
   });
 
-  bindCleanRangeSlider(el.optCleanWhitenStrength, el.valCleanWhitenStrength, "whitenStrength", 2);
-  bindCleanRangeSlider(el.optCleanInkStrength, el.valCleanInkStrength, "inkStrength", 2);
-  bindCleanRangeSlider(el.optCleanEnhanceStrength, el.valCleanEnhanceStrength, "enhanceStrength", 2);
-  bindCleanRangeSlider(el.optCleanDewarpDepth, el.valCleanDewarpDepth, "dewarpDepth", 1);
+  for (const field of CLEAN_OPTION_FIELDS) {
+    if (field.kind === "number" && field.outputId) {
+      bindCleanRangeSlider(field);
+    }
+  }
 
   el.optCleanDpi?.addEventListener("change", onCleanOptionChange);
 
@@ -894,32 +897,19 @@ function registerAiEvents() {
   });
 
   el.optOcrModel.addEventListener("change", () => {
-    readAiSettingsFromDom();
-    persistAiSettings();
+    persistAiSettingsFromDom();
     speculativeScheduler.reschedule();
   });
 
-  el.optForceOcr.addEventListener("change", () => {
-    readAiSettingsFromDom();
-    persistAiSettings();
-  });
+  el.optForceOcr.addEventListener("change", persistAiSettingsFromDom);
 
   el.optOcrSidecar?.addEventListener("change", () => {
-    readAiSettingsFromDom();
-    persistAiSettings();
+    persistAiSettingsFromDom();
   });
 
-  el.optSuggest.addEventListener("change", () => {
-    readAiSettingsFromDom();
-    persistAiSettings();
-    syncAiVisibility();
-  });
+  el.optSuggest.addEventListener("change", syncAiSettingsFromDom);
 
-  el.aiProvider.addEventListener("change", () => {
-    readAiSettingsFromDom();
-    persistAiSettings();
-    syncAiVisibility();
-  });
+  el.aiProvider.addEventListener("change", syncAiSettingsFromDom);
 
   for (const input of [
     el.aiBaseUrl,
@@ -928,10 +918,7 @@ function registerAiEvents() {
     el.optApplyRename,
     el.optAiHeuristicRefine,
   ]) {
-    input?.addEventListener("change", () => {
-      readAiSettingsFromDom();
-      persistAiSettings();
-    });
+    input?.addEventListener("change", persistAiSettingsFromDom);
   }
 
   el.aiKeySession.addEventListener("input", () => {
@@ -960,6 +947,16 @@ function registerAiEvents() {
     state.renameDecisions = setRenameDecision(state.renameDecisions, item.path, "rejected");
     setAiStatus("却下しました: 既定のファイル名で出力します");
   });
+
+  function persistAiSettingsFromDom() {
+    readAiSettingsFromDom();
+    persistAiSettings();
+  }
+
+  function syncAiSettingsFromDom() {
+    persistAiSettingsFromDom();
+    syncAiVisibility();
+  }
 }
 
 function registerSplitOptionEvents() {
@@ -975,20 +972,17 @@ function registerSplitOptionEvents() {
 
   el.optDropBlank.addEventListener("change", () => {
     state.options.dropBlankPages = el.optDropBlank.checked;
-    persistSettings();
-    scheduleReinspect();
+    commitSplitOptionChange();
   });
 
   el.optPruneDroppedPages.addEventListener("change", () => {
     state.options.pruneDroppedPages = el.optPruneDroppedPages.checked;
-    persistSettings();
-    speculativeScheduler.reschedule();
+    commitSplitOptionChange({ reschedule: true });
   });
 
   el.optRedactHidden.addEventListener("change", () => {
     state.options.redactHidden = el.optRedactHidden.checked;
-    persistSettings();
-    speculativeScheduler.reschedule();
+    commitSplitOptionChange({ reschedule: true });
   });
 
   // Session-only: never persisted (see `state.allowOverwrite`).
@@ -1013,51 +1007,32 @@ function registerSplitOptionEvents() {
 
   el.optSplitAxis.addEventListener("change", () => {
     state.options.splitAxis = el.optSplitAxis.value;
-    syncOptionLabels();
-    persistSettings();
-    speculativeScheduler.cancelForPath();
-    scheduleReinspect();
+    commitSplitOptionChange({ syncLabels: true, cancelForPath: true });
   });
 
   el.optVerticalOrder.addEventListener("change", () => {
     state.options.verticalOrder = el.optVerticalOrder.value;
-    syncOptionLabels();
-    persistSettings();
-    speculativeScheduler.reschedule();
-    const item = selectedItem();
-    const pg = selectedPage(item);
-    updateSplitOverlay(item, pg);
+    commitSplitOptionChange({ syncLabels: true, reschedule: true, refreshOverlay: true });
   });
 
   el.optOverlap.addEventListener("input", () => {
     state.options.overlap = Number(el.optOverlap.value);
-    syncOptionLabels();
-    persistSettings();
-    speculativeScheduler.reschedule();
-    const item = selectedItem();
-    const pg = selectedPage(item);
-    updateSplitOverlay(item, pg);
+    commitSplitOptionChange({ syncLabels: true, reschedule: true, refreshOverlay: true });
   });
 
   el.optVisual.addEventListener("change", () => {
     state.options.noVisual = !el.optVisual.checked;
-    syncOptionLabels();
-    persistSettings();
-    scheduleReinspect();
+    commitSplitOptionChange({ syncLabels: true });
   });
 
   el.optRatio.addEventListener("input", () => {
     state.options.ratio = Number(el.optRatio.value);
-    syncOptionLabels();
-    persistSettings();
-    scheduleReinspect();
+    commitSplitOptionChange({ syncLabels: true });
   });
 
   el.optGutter.addEventListener("input", () => {
     state.options.gutterThreshold = Number(el.optGutter.value);
-    syncOptionLabels();
-    persistSettings();
-    scheduleReinspect();
+    commitSplitOptionChange({ syncLabels: true });
   });
 
   el.btnChooseOutput.addEventListener("click", () => chooseOutputDir());
@@ -1066,6 +1041,24 @@ function registerSplitOptionEvents() {
     applyOutputDirToDom();
     persistSettings();
   });
+
+  function commitSplitOptionChange({
+    syncLabels = false,
+    reschedule = false,
+    cancelForPath = false,
+    refreshOverlay = false,
+  } = {}) {
+    if (syncLabels) syncOptionLabels();
+    persistSettings();
+    if (reschedule) speculativeScheduler.reschedule();
+    if (cancelForPath) speculativeScheduler.cancelForPath();
+    if (refreshOverlay) {
+      const item = selectedItem();
+      const pg = selectedPage(item);
+      updateSplitOverlay(item, pg);
+    }
+    if (!reschedule) scheduleReinspect();
+  }
 }
 
 function registerPageAndPreviewEvents() {

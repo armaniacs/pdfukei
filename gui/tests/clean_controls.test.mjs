@@ -28,6 +28,7 @@ import {
   resetContentBox,
   resetPageDewarp,
   rotatePage,
+  selectedOutputPageForState,
   setCleanModePage,
   setContentBox,
   setNoCleanPage,
@@ -463,4 +464,78 @@ test("hasPageCleanOverrides detects rotation and per-output-page overrides and r
   assert.equal(hasPageCleanOverrides(resetContentBox(box, FILE, 2), FILE, 1, splitOutputs), false);
 
   assert.equal(hasPageCleanOverrides(base, FILE, 1, [0, -1, null]), false);
+});
+
+test("removing page entries cleans empty file maps while keeping other pages intact", () => {
+  let state = createCleanState();
+  state = setPageRotation(state, FILE, 1, 90);
+  state = setPageRotation(state, FILE, 2, 180);
+  state = setContentBox(state, FILE, 1, { x0: 0.1, y0: 0.1, x1: 0.9, y1: 0.9 });
+  state = setContentBox(state, FILE, 2, { x0: 0.2, y0: 0.2, x1: 0.8, y1: 0.8 });
+  state = setCleanModePage(state, FILE, 1, "mono");
+  state = setCleanModePage(state, FILE, 2, "gray");
+
+  state = setPageRotation(state, FILE, 1, 0);
+  assert.equal(state.rotatePages[FILE][1], undefined);
+  assert.equal(getPageRotation(state, FILE, 2), 180);
+  state = setPageRotation(state, FILE, 2, 0);
+  assert.equal(state.rotatePages[FILE], undefined);
+
+  state = setContentBox(state, FILE, 1, { ...DEFAULT_CONTENT_BOX });
+  assert.equal(state.contentBoxes[FILE][1], undefined);
+  assert.equal(state.contentBoxes[FILE][2].x0, 0.2);
+  state = resetContentBox(state, FILE, 2);
+  assert.equal(state.contentBoxes[FILE], undefined);
+
+  state = setCleanModePage(state, FILE, 1, "");
+  assert.equal(state.cleanModePages[FILE][1], undefined);
+  assert.equal(getCleanModePage(state, FILE, 2), "gray");
+  state = setCleanModePage(state, FILE, 2, "default");
+  assert.equal(state.cleanModePages[FILE], undefined);
+
+  const mesh = createDewarpMesh(2.0);
+  state = setPageDewarpMode(state, FILE, 1, "auto");
+  state = setPageDewarpMesh(state, FILE, 2, mesh);
+  assert.ok(state.dewarpModePages[FILE]);
+  assert.ok(state.dewarpMeshes[FILE]);
+  state = setPageDewarpMode(state, FILE, 1, "");
+  assert.equal(state.dewarpModePages[FILE], undefined);
+  assert.ok(state.dewarpMeshes[FILE]);
+  state = setPageDewarpMesh(state, FILE, 2, null);
+  assert.equal(state.dewarpMeshes[FILE], undefined);
+
+  state = setPageDewarpMode(state, FILE, 1, "auto");
+  state = setPageDewarpMesh(state, FILE, 6, mesh);
+  state = setPageDewarpMesh(state, FILE, 8, mesh);
+  const resetOne = resetPageDewarp(state, FILE, 8);
+  assert.equal(resetOne.dewarpMeshes[FILE][8], undefined);
+  assert.ok(resetOne.dewarpMeshes[FILE][6]);
+  assert.equal(getPageDewarpMode(resetOne, FILE, 1), "auto");
+  const resetRest = resetPageDewarp(resetOne, FILE, 6);
+  assert.equal(resetRest.dewarpMeshes[FILE], undefined);
+  assert.ok(resetRest.dewarpModePages[FILE]);
+});
+
+test("selectedOutputPageForState is defined once and shared with page_controls", async () => {
+  const item = {
+    path: FILE,
+    inspection: {
+      pages: [
+        { pageNumber: 1, action: "keep" },
+        { pageNumber: 2, action: "split" },
+      ],
+    },
+  };
+  const state = { selectedOutputPages: { [`${FILE}::2`]: 3 } };
+  assert.equal(selectedOutputPageForState(state, item, { pageNumber: 2 }), 3);
+  assert.equal(selectedOutputPageForState(state, item, { pageNumber: 1 }), 1);
+  assert.equal(
+    selectedOutputPageForState({ selectedOutputPages: { [`${FILE}::1`]: 99 } }, item, {
+      pageNumber: 1,
+    }),
+    1
+  );
+  assert.equal(selectedOutputPageForState(state, null, { pageNumber: 1 }), null);
+  const pageControlsModule = await import("../dist/page_controls.js");
+  assert.equal(pageControlsModule.selectedOutputPageForState, selectedOutputPageForState);
 });

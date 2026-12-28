@@ -182,28 +182,35 @@ export function createPreviewLayout({
 
   function applyPreviewLayout({ preserveCenter = false, resetScroll = false } = {}) {
     const stage = el.previewScroll;
-    if (!stage || !el.previewCanvasWrap) {
+    const finalizeLayout = () => {
       updatePreviewZoomControls();
+    };
+    if (!stage || !el.previewCanvasWrap) {
+      finalizeLayout();
       return;
     }
     const computeCenter = () => {
-      let centerX = 0.5;
-      let centerY = 0.5;
-      if (preserveCenter && !el.previewCanvasWrap.hidden) {
-        const stageRect = stage.getBoundingClientRect();
-        const rect = el.previewCanvasWrap.getBoundingClientRect();
-        ({ centerX, centerY } = previewCenterAnchor({
-          preserveCenter: true,
-          hidden: false,
-          stageRect,
-          stageClientWidth: stage.clientWidth,
-          stageClientHeight: stage.clientHeight,
-          rect,
-        }));
+      if (!preserveCenter || el.previewCanvasWrap.hidden) {
+        return { centerX: 0.5, centerY: 0.5 };
       }
-      return { centerX, centerY };
+      const stageRect = stage.getBoundingClientRect();
+      const rect = el.previewCanvasWrap.getBoundingClientRect();
+      return previewCenterAnchor({
+        preserveCenter: true,
+        hidden: false,
+        stageRect,
+        stageClientWidth: stage.clientWidth,
+        stageClientHeight: stage.clientHeight,
+        rect,
+      });
     };
-    const scrollToPreservedCenter = ({ centerX, centerY }) => {
+    const applyScrollPosition = ({ centerX, centerY }) => {
+      if (resetScroll) {
+        stage.scrollLeft = 0;
+        stage.scrollTop = 0;
+        return;
+      }
+      if (!preserveCenter) return;
       const stageRect = stage.getBoundingClientRect();
       const rect = el.previewCanvasWrap.getBoundingClientRect();
       const { deltaX, deltaY } = preserveCenterScrollDelta({
@@ -222,7 +229,7 @@ export function createPreviewLayout({
     if (afterState && afterState.slots.length > 0) {
       const pages = afterState.slots.map((slot) => slot.pageSize);
       if (pages.some((p) => !(p.widthPt > 0) || !(p.heightPt > 0))) {
-        updatePreviewZoomControls();
+        finalizeLayout();
         return;
       }
       let spread;
@@ -246,10 +253,10 @@ export function createPreviewLayout({
         });
       }
       if (spread.items.length === 0) {
-        updatePreviewZoomControls();
+        finalizeLayout();
         return;
       }
-      const { centerX, centerY } = computeCenter();
+      const center = computeCenter();
       el.previewCanvasWrap.style.width = `${spread.width}px`;
       el.previewCanvasWrap.style.height = `${spread.height}px`;
       if (el.afterSpreadWrap) {
@@ -263,19 +270,14 @@ export function createPreviewLayout({
           }
         });
       }
-      if (resetScroll) {
-        stage.scrollLeft = 0;
-        stage.scrollTop = 0;
-      } else if (preserveCenter) {
-        scrollToPreservedCenter({ centerX, centerY });
-      }
-      updatePreviewZoomControls();
+      applyScrollPosition(center);
+      finalizeLayout();
       return;
     }
 
     const size = state.previewPageSize;
     if (!(size.widthPt > 0) || !(size.heightPt > 0)) {
-      updatePreviewZoomControls();
+      finalizeLayout();
       return;
     }
     if (state.previewZoom.mode === "fit") {
@@ -290,7 +292,7 @@ export function createPreviewLayout({
       state.previewZoom.percent = fit.percent;
     }
 
-    const { centerX, centerY } = computeCenter();
+    const center = computeCenter();
 
     const css = pageCssSize(size.widthPt, size.heightPt, state.previewZoom.percent);
     if (css.width > 0 && css.height > 0) {
@@ -298,13 +300,8 @@ export function createPreviewLayout({
       el.previewCanvasWrap.style.height = `${css.height}px`;
     }
 
-    if (resetScroll) {
-      stage.scrollLeft = 0;
-      stage.scrollTop = 0;
-    } else if (preserveCenter) {
-      scrollToPreservedCenter({ centerX, centerY });
-    }
-    updatePreviewZoomControls();
+    applyScrollPosition(center);
+    finalizeLayout();
   }
 
   function finishPreviewPan() {

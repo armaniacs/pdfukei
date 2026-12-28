@@ -6,8 +6,8 @@
 
 import { getEffectiveRtl, getFilteredPages } from "./queue.js";
 import {
-  normalizeSelectedOutputPage,
   outputPagesForInputPage,
+  selectedOutputPageForState,
   toCleanBackendPayload,
 } from "./clean_controls.js";
 import { afterPreviewSlots } from "./split_controls.js";
@@ -195,12 +195,6 @@ export function comparisonBaseKeyForState(state, item, inputPageNumber, outputPa
   )}`;
 }
 
-function selectedOutputPageForState(state, item, pageInfo) {
-  const pages = outputPagesForInputPage(item.inspection, pageInfo.pageNumber);
-  const key = `${item.path}::${pageInfo.pageNumber}`;
-  return normalizeSelectedOutputPage(pages, state.selectedOutputPages?.[key]);
-}
-
 const noop = () => {};
 
 export function createPreviewController({
@@ -255,29 +249,6 @@ export function createPreviewController({
     return keys;
   }
 
-  function cacheHas(key) {
-    return previewCache.has(key);
-  }
-
-  function cacheGet(key) {
-    return previewCache.get(key);
-  }
-
-  function cacheSet(key, value) {
-    if (value === undefined || value === null) return;
-    previewCache.set(key, value, {
-      preserveKeys: [key, ...activePreviewCacheKeys()],
-    });
-  }
-
-  function cacheDelete(key) {
-    previewCache.delete(key);
-  }
-
-  function cacheClear() {
-    previewCache.clear();
-  }
-
   function clearHighResTimer() {
     if (previewHighResTimer !== null) {
       clearTimeoutFn(previewHighResTimer);
@@ -291,10 +262,16 @@ export function createPreviewController({
     state.previewRenderBucket = initialBucket;
   }
 
-  function clearActivePreview() {
+  function clearActivePreview({ clearAfterState = true } = {}) {
     state.previewBaseKey = null;
     state.previewContext = null;
-    state.previewAfterState = null;
+    if (clearAfterState) state.previewAfterState = null;
+  }
+
+  function invalidateRequests({ clearAfterState = false } = {}) {
+    ++previewRequestSeq;
+    clearHighResTimer();
+    clearActivePreview({ clearAfterState });
   }
 
   // Single staleness predicate for both initial and high-resolution requests.
@@ -332,7 +309,10 @@ export function createPreviewController({
   }) {
     if (!isPreviewCurrent(token)) return false;
     for (const [key, value] of cacheEntries) {
-      cacheSet(key, value);
+      if (value === undefined || value === null) continue;
+      previewCache.set(key, value, {
+        preserveKeys: [key, ...activePreviewCacheKeys()],
+      });
     }
     apply();
     if (scheduleHighRes) schedulePreviewHighRes();
@@ -406,8 +386,8 @@ export function createPreviewController({
           const missing = [];
           for (const slot of slots) {
             const bucketKey = `${slot.baseKey}::w${needed}`;
-            if (cacheHas(bucketKey)) {
-              ready.push(cacheGet(bucketKey));
+            if (previewCache.has(bucketKey)) {
+              ready.push(previewCache.get(bucketKey));
             } else {
               missing.push(slot);
             }
@@ -451,9 +431,9 @@ export function createPreviewController({
 
       scheduleHighResTimer(token, async () => {
         const bucketKey = `${baseKey}::w${needed}`;
-        if (cacheHas(bucketKey)) {
+        if (previewCache.has(bucketKey)) {
           if (isPreviewCurrent(token)) {
-            cb.onCompareHighRes(cacheGet(bucketKey), baseKey, needed);
+            cb.onCompareHighRes(previewCache.get(bucketKey), baseKey, needed);
           }
           return;
         }
@@ -487,9 +467,9 @@ export function createPreviewController({
 
     scheduleHighResTimer(token, async () => {
       const bucketKey = `${baseKey}::w${needed}`;
-      if (cacheHas(bucketKey)) {
+      if (previewCache.has(bucketKey)) {
         if (isPreviewCurrent(token)) {
-          cb.onHighResBefore(cacheGet(bucketKey), baseKey, needed);
+          cb.onHighResBefore(previewCache.get(bucketKey), baseKey, needed);
         }
         return;
       }
@@ -506,6 +486,135 @@ export function createPreviewController({
         onError: highResErrorLogger(ctx),
         scheduleHighRes: false,
       });
+    });
+  }
+
+  function planAfterPreview({
+    item,
+    pageInfo,
+    slotSpec,
+    requestContext,
+    initialBucket,
+  }) {
+    const slotKeys = slotSpec.slots.map((slot) =>
+      afterSlotBaseKeyForState(state, item, pageInfo.pageNumber, slot.outputPageNumber)
+    );
+    const baseKey = `${item.path}::${pageInfo.pageNumber}::after::${slotSpec.layout}::${slotKeys.join("|")}`;
+    requestContext.baseKey = baseKey;
+    const responses = new Array(slotSpec.slots.length);
+    const missing = [];
+    slotSpec.slots.forEach((slot, idx) => {
+      const cacheKey = `${slotKeys[idx]}::w${initialBucket}`;
+      if (previewCache.has(cacheKey)) {
+        responses[idx] = previewCache.get(cacheKey);
+      } else {
+        missing.push({ idx, slot, cacheKey });
+      }
+    });
+    const applyResponses = (fetched) => {
+      if (fetched) {
+        missing.forEach((m, i) => {
+          if (fetched[i]) responses[m.idx] = fetched[i];
+        });
+      }
+      setActivePreview(baseKey, requestContext, initialBucket);
+      cb.onAfterRender(responses, slotSpec, item, pageInfo);
+    };
+    return {
+      baseKey,
+      cacheHit: missing.length === 0,
+      apply: applyResponses,
+      fetch: () =>
+        invoke("render_cleaned_pages_preview", {
+          path: requestContext.path,
+          outputPageNumbers: missing.map((m) => m.slot.outputPageNumber),
+          options: requestContext.options,
+          pageOverrides: requestContext.pageOverrides,
+          cleanOverrides: requestContext.cleanOverrides,
+          maxWidth: initialBucket,
+        }),
+      toCacheEntries: (fetched) =>
+        missing.map((m, i) => [m.cacheKey, fetched[i]]),
+    };
+  }
+
+  function planSinglePreview({
+    baseKey,
+    cacheKey,
+    requestContext,
+    initialBucket,
+    command,
+    invokeArgs,
+    render,
+  }) {
+    requestContext.baseKey = baseKey;
+    if (previewCache.has(cacheKey)) {
+      return {
+        baseKey,
+        cacheHit: true,
+        apply: () => {
+          setActivePreview(baseKey, requestContext, initialBucket);
+          render(previewCache.get(cacheKey));
+        },
+      };
+    }
+    return {
+      baseKey,
+      cacheHit: false,
+      fetch: () => invoke(command, invokeArgs()),
+      toCacheEntries: (res) => [[cacheKey, res]],
+      apply: (res) => {
+        setActivePreview(baseKey, requestContext, initialBucket);
+        render(res);
+      },
+    };
+  }
+
+  function planComparePreview({
+    item,
+    pageInfo,
+    compareOutputPage,
+    requestContext,
+    initialBucket,
+  }) {
+    const baseKey = comparisonBaseKeyForState(
+      state,
+      item,
+      pageInfo.pageNumber,
+      compareOutputPage
+    );
+    return planSinglePreview({
+      baseKey,
+      cacheKey: `${baseKey}::w${initialBucket}`,
+      requestContext,
+      initialBucket,
+      command: "render_cleaned_comparison_preview",
+      invokeArgs: () => ({
+        path: requestContext.path,
+        outputPageNumber: compareOutputPage,
+        options: requestContext.options,
+        pageOverrides: requestContext.pageOverrides,
+        cleanOverrides: requestContext.cleanOverrides,
+        maxWidth: initialBucket,
+      }),
+      render: (res) => cb.onCompareRender(res, item, pageInfo),
+    });
+  }
+
+  function planBeforePreview({ item, pageInfo, requestContext, initialBucket }) {
+    const baseKey = `${item.path}::${pageInfo.pageNumber}::before`;
+    return planSinglePreview({
+      baseKey,
+      cacheKey: `${baseKey}::w${initialBucket}`,
+      requestContext,
+      initialBucket,
+      command: "render_page_preview",
+      invokeArgs: () => ({
+        path: requestContext.path,
+        pageNumber: requestContext.pageNumber,
+        maxWidth: initialBucket,
+      }),
+      render: (res) => cb.onBeforeRender(res, item, pageInfo),
     });
   }
 
@@ -545,144 +654,32 @@ export function createPreviewController({
     };
     cb.onPreviewRequestStarted(item, pageInfo);
 
-    const loadToken = (baseKey) => ({
+    const plan =
+      effectiveMode === "after"
+        ? planAfterPreview({ item, pageInfo, slotSpec, requestContext, initialBucket })
+        : effectiveMode === "compare"
+          ? planComparePreview({
+              item,
+              pageInfo,
+              compareOutputPage,
+              requestContext,
+              initialBucket,
+            })
+          : planBeforePreview({ item, pageInfo, requestContext, initialBucket });
+    const token = {
       kind: "load",
       requestSeq,
-      baseKey,
+      baseKey: plan.baseKey,
       modeAtRequest,
       effectiveMode,
       compareOutputPage,
       item,
       pageInfo,
-    });
-
-    let plan;
-    if (effectiveMode === "after") {
-      const slotKeys = slotSpec.slots.map((slot) =>
-        afterSlotBaseKeyForState(state, item, pageInfo.pageNumber, slot.outputPageNumber)
-      );
-      const baseKey = `${item.path}::${pageInfo.pageNumber}::after::${slotSpec.layout}::${slotKeys.join("|")}`;
-      requestContext.baseKey = baseKey;
-      const responses = new Array(slotSpec.slots.length);
-      const missing = [];
-      slotSpec.slots.forEach((slot, idx) => {
-        const ck = `${slotKeys[idx]}::w${initialBucket}`;
-        if (cacheHas(ck)) {
-          responses[idx] = cacheGet(ck);
-        } else {
-          missing.push({ idx, slot, cacheKey: ck });
-        }
-      });
-      const token = loadToken(baseKey);
-      const applyResponses = (fetched) => {
-        if (fetched) {
-          missing.forEach((m, i) => {
-            if (fetched[i]) responses[m.idx] = fetched[i];
-          });
-        }
-        setActivePreview(baseKey, requestContext, initialBucket);
-        cb.onAfterRender(responses, slotSpec, item, pageInfo);
-      };
-      if (missing.length === 0) {
-        plan = { baseKey, token, cacheHit: true, apply: () => applyResponses() };
-      } else {
-        plan = {
-          baseKey,
-          token,
-          cacheHit: false,
-          fetch: () =>
-            invoke("render_cleaned_pages_preview", {
-              path: requestContext.path,
-              outputPageNumbers: missing.map((m) => m.slot.outputPageNumber),
-              options: requestContext.options,
-              pageOverrides: requestContext.pageOverrides,
-              cleanOverrides: requestContext.cleanOverrides,
-              maxWidth: initialBucket,
-            }),
-          toCacheEntries: (fetched) =>
-            missing.map((m, i) => [m.cacheKey, fetched[i]]),
-          apply: applyResponses,
-        };
-      }
-    } else if (effectiveMode === "compare") {
-      const baseKey = comparisonBaseKeyForState(
-        state,
-        item,
-        pageInfo.pageNumber,
-        compareOutputPage
-      );
-      const cacheKey = `${baseKey}::w${initialBucket}`;
-      requestContext.baseKey = baseKey;
-      const token = loadToken(baseKey);
-      if (cacheHas(cacheKey)) {
-        plan = {
-          baseKey,
-          token,
-          cacheHit: true,
-          apply: () => {
-            setActivePreview(baseKey, requestContext, initialBucket);
-            cb.onCompareRender(cacheGet(cacheKey), item, pageInfo);
-          },
-        };
-      } else {
-        plan = {
-          baseKey,
-          token,
-          cacheHit: false,
-          fetch: () =>
-            invoke("render_cleaned_comparison_preview", {
-              path: requestContext.path,
-              outputPageNumber: compareOutputPage,
-              options: requestContext.options,
-              pageOverrides: requestContext.pageOverrides,
-              cleanOverrides: requestContext.cleanOverrides,
-              maxWidth: initialBucket,
-            }),
-          toCacheEntries: (res) => [[cacheKey, res]],
-          apply: (res) => {
-            setActivePreview(baseKey, requestContext, initialBucket);
-            cb.onCompareRender(res, item, pageInfo);
-          },
-        };
-      }
-    } else {
-      const baseKey = `${item.path}::${pageInfo.pageNumber}::before`;
-      const cacheKey = `${baseKey}::w${initialBucket}`;
-      requestContext.baseKey = baseKey;
-      const token = loadToken(baseKey);
-      if (cacheHas(cacheKey)) {
-        plan = {
-          baseKey,
-          token,
-          cacheHit: true,
-          apply: () => {
-            setActivePreview(baseKey, requestContext, initialBucket);
-            cb.onBeforeRender(cacheGet(cacheKey), item, pageInfo);
-          },
-        };
-      } else {
-        plan = {
-          baseKey,
-          token,
-          cacheHit: false,
-          fetch: () =>
-            invoke("render_page_preview", {
-              path: requestContext.path,
-              pageNumber: requestContext.pageNumber,
-              maxWidth: initialBucket,
-            }),
-          toCacheEntries: (res) => [[cacheKey, res]],
-          apply: (res) => {
-            setActivePreview(baseKey, requestContext, initialBucket);
-            cb.onBeforeRender(res, item, pageInfo);
-          },
-        };
-      }
-    }
+    };
 
     if (plan.cacheHit) {
       completePreviewRequest({
-        token: plan.token,
+        token,
         apply: plan.apply,
         scheduleHighRes: true,
       });
@@ -692,12 +689,12 @@ export function createPreviewController({
     clearActivePreview();
     cb.onLoading(item, pageInfo);
     await runPreviewRequest({
-      token: plan.token,
+      token,
       fetch: plan.fetch,
       toCacheEntries: plan.toCacheEntries,
       apply: plan.apply,
       onError: (err) => {
-        if (plan.token.requestSeq === previewRequestSeq && state.selectedPath === item.path) {
+        if (token.requestSeq === previewRequestSeq && state.selectedPath === item.path) {
           cb.onLoadingError(item, pageInfo);
         }
         cb.onLog(`[プレビュー失敗] ${item.name} P.${pageInfo.pageNumber}: ${err}`, "error");
@@ -707,31 +704,24 @@ export function createPreviewController({
   }
 
   function resetPreviewState({ resetPageSize = true } = {}) {
-    ++previewRequestSeq;
-    clearHighResTimer();
-    state.previewBaseKey = null;
-    state.previewContext = null;
-    state.previewAfterState = null;
+    invalidateRequests({ clearAfterState: true });
     if (resetPageSize) {
       state.previewPageSize = { widthPt: 0, heightPt: 0, hasPhysicalSize: false };
     }
   }
 
   function cancelPendingPreview() {
-    ++previewRequestSeq;
-    clearHighResTimer();
-    state.previewBaseKey = null;
-    state.previewContext = null;
+    invalidateRequests();
   }
 
   function removePathFromCache(path) {
     for (const key of [...previewCache.keys()]) {
-      if (key.startsWith(`${path}::`)) cacheDelete(key);
+      if (key.startsWith(`${path}::`)) previewCache.delete(key);
     }
   }
 
   function clearCache() {
-    cacheClear();
+    previewCache.clear();
   }
 
   return {
@@ -742,14 +732,5 @@ export function createPreviewController({
     cancelPendingPreview,
     removePathFromCache,
     clearCache,
-    cleanPreviewSignature(item, outputPageNumber) {
-      return cleanPreviewSignatureForState(state, item, outputPageNumber);
-    },
-    afterSlotBaseKey(item, inputPageNumber, outputPageNumber) {
-      return afterSlotBaseKeyForState(state, item, inputPageNumber, outputPageNumber);
-    },
-    comparisonBaseKey(item, inputPageNumber, outputPageNumber) {
-      return comparisonBaseKeyForState(state, item, inputPageNumber, outputPageNumber);
-    },
   };
 }

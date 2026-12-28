@@ -78,12 +78,16 @@ test("clean setting edits switch the preview to Compare so sliders update visibl
   );
   assert.match(
     appJs,
-    /function bindCleanRangeSlider\(inputEl, valueEl, fieldKey, digits\) \{[\s\S]*?readCleanOptionsFromDom\(\)[\s\S]*?ensureComparisonPreviewForCleanEdit\(\)[\s\S]*?persistSettings\(\)[\s\S]*?scheduleReinspect\(\)/
+    /function bindCleanRangeSlider\(field\) \{[\s\S]*?field\.domId[\s\S]*?field\.outputId[\s\S]*?field\.outputDecimals[\s\S]*?readCleanOptionsFromDom\(\)[\s\S]*?ensureComparisonPreviewForCleanEdit\(\)[\s\S]*?persistSettings\(\)[\s\S]*?scheduleReinspect\(\)/
   );
   assert.match(
     appJs,
-    /bindCleanRangeSlider\(el\.optCleanInkStrength,\s*el\.valCleanInkStrength,\s*"inkStrength",\s*2\)/
+    /for \(const field of CLEAN_OPTION_FIELDS\) \{[\s\S]*?field\.kind === "number" && field\.outputId[\s\S]*?bindCleanRangeSlider\(field\)/
   );
+  const inkField = CLEAN_OPTION_FIELDS.find((field) => field.key === "inkStrength");
+  assert.equal(inkField?.domId, "opt-clean-ink-strength");
+  assert.equal(inkField?.outputId, "val-clean-ink-strength");
+  assert.equal(inkField?.outputDecimals, 2);
 });
 
 test("clean advanced settings include enhance text checkbox, slider, and wiring", () => {
@@ -104,10 +108,12 @@ test("clean advanced settings include enhance text checkbox, slider, and wiring"
     appJs,
     /optCleanEnhanceStrength:\s*document\.getElementById\("opt-clean-enhance-strength"\)/
   );
-  assert.match(
-    appJs,
-    /bindCleanRangeSlider\(el\.optCleanEnhanceStrength,\s*el\.valCleanEnhanceStrength,\s*"enhanceStrength",\s*2\)/
+  const enhanceStrengthField = CLEAN_OPTION_FIELDS.find(
+    (field) => field.key === "enhanceStrength"
   );
+  assert.equal(enhanceStrengthField?.domId, "opt-clean-enhance-strength");
+  assert.equal(enhanceStrengthField?.outputId, "val-clean-enhance-strength");
+  assert.equal(enhanceStrengthField?.outputDecimals, 2);
   const enhanceField = CLEAN_OPTION_FIELDS.find((field) => field.key === "enhanceText");
   assert.equal(enhanceField?.domId, "opt-clean-enhance-text");
   assert.equal(
