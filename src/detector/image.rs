@@ -1,3 +1,5 @@
+use crate::clean::enhance::raster::luma_rgb;
+
 use super::grid::{PixelRegion, analyze_grid_structure, has_structured_ink_components};
 use super::{BLANK_PAGE_STDDEV_THRESHOLD, KeepReason, RegionBlankness, SplitDecision, SplitReason};
 
@@ -12,7 +14,7 @@ pub fn rgba_premul_to_grayscale_on_white(rgba: &[u8]) -> Vec<f64> {
         let r = (px[0] as f64 + inv_a).min(255.0);
         let g = (px[1] as f64 + inv_a).min(255.0);
         let b = (px[2] as f64 + inv_a).min(255.0);
-        gray.push(0.299 * r + 0.587 * g + 0.114 * b);
+        gray.push(luma_rgb(r, g, b));
     }
     gray
 }

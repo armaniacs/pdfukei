@@ -22,7 +22,7 @@ use super::{CleanOptions, CleanPageDto, CleanReport, CleanSkipReason, CleanSumma
 mod apply;
 mod filters;
 mod post_dewarp;
-mod raster;
+pub(crate) mod raster;
 
 use self::apply::{Layer2Job, apply_layer2_pages};
 
@@ -32,8 +32,9 @@ const MAX_RENDER_LONG_SIDE_PX: f64 = 4200.0;
 const MAX_SUPER_RES_INPUT_LONG_SIDE_PX: f64 = MAX_RENDER_LONG_SIDE_PX / 2.0;
 /// Lower bound for 2x super-resolution input DPI (prevents pathological sub-36 DPI inputs).
 const MIN_SUPER_RES_INPUT_DPI: f64 = 36.0;
-/// Maximum long side for post-dewarp Layer 1 analysis grayscale downscaling.
-const MAX_ANALYSIS_DIM_PX: f64 = 2048.0;
+/// Maximum long side for post-dewarp Layer 1 analysis grayscale downscaling
+/// and the detector's visual render pass (single source of truth).
+pub(crate) const MAX_ANALYSIS_DIM_PX: f64 = 2048.0;
 /// Estimated native DPI below which upscaling is allowed (and above which it is capped).
 const NATIVE_DPI_CAP_THRESHOLD: f64 = 150.0;
 /// Maximum Layer 2 requested DPI (mirrors `CleanOptions::validate`).
@@ -398,6 +399,32 @@ impl Layer2RenderPlan {
     }
 }
 
+/// Shared DPI selection skeleton: optionally cap at `native_dpi * 1.15` when
+/// `native_dpi` is positive and at least `native_min_dpi`, optionally apply a
+/// DPI floor, then cap the long side to `max_long_side_px` and floor at 18 DPI.
+fn effective_dpi_capped(
+    requested_dpi: f64,
+    native_dpi: Option<f64>,
+    max_side_pt: f64,
+    native_min_dpi: f64,
+    min_dpi: f64,
+    max_long_side_px: f64,
+) -> f64 {
+    let mut target = match native_dpi {
+        Some(native) if native > 0.0 && native >= native_min_dpi => {
+            requested_dpi.min(native * 1.15)
+        }
+        _ => requested_dpi,
+    };
+    if min_dpi > 0.0 {
+        target = target.max(min_dpi);
+    }
+    if max_side_pt > 0.0 {
+        target = target.min(max_long_side_px / max_side_pt * 72.0);
+    }
+    target.max(18.0)
+}
+
 /// Compute the render DPI for a page, suppressing pointless upscaling and capping
 /// the rendered long side to `MAX_RENDER_LONG_SIDE_PX`.
 pub(crate) fn effective_target_dpi(
@@ -405,14 +432,14 @@ pub(crate) fn effective_target_dpi(
     native_dpi: Option<f64>,
     max_side_pt: f64,
 ) -> f64 {
-    let mut target = match native_dpi {
-        Some(native) if native >= NATIVE_DPI_CAP_THRESHOLD => requested_dpi.min(native * 1.15),
-        _ => requested_dpi,
-    };
-    if max_side_pt > 0.0 {
-        target = target.min(MAX_RENDER_LONG_SIDE_PX / max_side_pt * 72.0);
-    }
-    target.max(18.0)
+    effective_dpi_capped(
+        requested_dpi,
+        native_dpi,
+        max_side_pt,
+        NATIVE_DPI_CAP_THRESHOLD,
+        0.0,
+        MAX_RENDER_LONG_SIDE_PX,
+    )
 }
 
 /// Compute the input render DPI for 2x super-resolution: targets half of the
@@ -424,16 +451,31 @@ pub(crate) fn effective_super_res_input_dpi(
     native_dpi: Option<f64>,
     max_side_pt: f64,
 ) -> f64 {
-    let requested_in = requested_output_dpi / 2.0;
-    let mut target = match native_dpi {
-        Some(native) if native > 0.0 => requested_in.min(native * 1.15),
-        _ => requested_in,
-    };
-    target = target.max(MIN_SUPER_RES_INPUT_DPI);
-    if max_side_pt > 0.0 {
-        target = target.min(MAX_SUPER_RES_INPUT_LONG_SIDE_PX / max_side_pt * 72.0);
+    effective_dpi_capped(
+        requested_output_dpi / 2.0,
+        native_dpi,
+        max_side_pt,
+        0.0,
+        MIN_SUPER_RES_INPUT_DPI,
+        MAX_SUPER_RES_INPUT_LONG_SIDE_PX,
+    )
+}
+
+/// Uniformly scale `(w, h)` down when its long side exceeds `max_long_side_px`,
+/// then return rounded, `[1, max_long_side_px]`-clamped pixel dimensions.
+pub(crate) fn clamp_long_side_to_pixels(w: f64, h: f64, max_long_side_px: f64) -> (f64, f64) {
+    let mut w = w;
+    let mut h = h;
+    let long_side = w.max(h);
+    if long_side > max_long_side_px {
+        let scale = max_long_side_px / long_side;
+        w *= scale;
+        h *= scale;
     }
-    target.max(18.0)
+    (
+        w.round().clamp(1.0, max_long_side_px),
+        h.round().clamp(1.0, max_long_side_px),
+    )
 }
 
 /// Convert a target DPI into a hayro render scale, bounded by the `--clean-dpi`

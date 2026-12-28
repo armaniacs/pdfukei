@@ -1,7 +1,9 @@
 //! Pure Layer 2 pixel filters (color classification, whitening, ink darkening,
 //! text readability enhancement, despeckling). No PDF, filesystem, or network I/O.
 
-use super::raster::{clamp_u8, estimate_illumination_map, sample_bilinear};
+use super::raster::{
+    clamp_u8, estimate_illumination_map, for_each_component_4, luma_rgb, sample_bilinear,
+};
 use super::{
     COLOR_RATIO_THRESHOLD, ENHANCE_DARK_GAIN, ENHANCE_DETAIL_LARGE_WEIGHT,
     ENHANCE_DETAIL_NOISE_FLOOR, ENHANCE_DETAIL_RADIUS_LARGE, ENHANCE_DETAIL_RADIUS_SMALL,
@@ -132,78 +134,40 @@ pub(crate) fn despeckle_rgb_in_place(rgb: &mut [u8], width: usize, height: usize
     let max_dim = (3.0 * scale).round() as usize;
     let ring = ((8.0 * scale).round() as usize).max(4);
 
-    let mut visited = vec![false; width * height];
     let mut to_remove: Vec<usize> = Vec::new();
-    let mut stack: Vec<usize> = Vec::new();
-    for start in 0..width * height {
-        if !dark[start] || visited[start] {
-            continue;
-        }
-        let mut component = Vec::new();
-        let (mut min_x, mut min_y, mut max_x, mut max_y) = (width, height, 0, 0);
-        visited[start] = true;
-        stack.push(start);
-        while let Some(idx) = stack.pop() {
-            component.push(idx);
-            let (x, y) = (idx % width, idx / width);
-            min_x = min_x.min(x);
-            max_x = max_x.max(x);
-            min_y = min_y.min(y);
-            max_y = max_y.max(y);
-            if x > 0 {
-                let n = idx - 1;
-                if dark[n] && !visited[n] {
-                    visited[n] = true;
-                    stack.push(n);
+    for_each_component_4(
+        width,
+        height,
+        |idx| dark[idx],
+        |bounds, component| {
+            let bw = bounds.width();
+            let bh = bounds.height();
+            if bw > max_dim || bh > max_dim {
+                return;
+            }
+            let (min_x, min_y, max_x, max_y) =
+                (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y);
+            let rx0 = min_x.saturating_sub(ring);
+            let rx1 = (max_x + ring).min(width - 1);
+            let ry0 = min_y.saturating_sub(ring);
+            let ry1 = (max_y + ring).min(height - 1);
+            let mut isolated = true;
+            'ring: for ry in ry0..=ry1 {
+                for rx in rx0..=rx1 {
+                    if rx >= min_x && rx <= max_x && ry >= min_y && ry <= max_y {
+                        continue;
+                    }
+                    if dark[ry * width + rx] {
+                        isolated = false;
+                        break 'ring;
+                    }
                 }
             }
-            if x + 1 < width {
-                let n = idx + 1;
-                if dark[n] && !visited[n] {
-                    visited[n] = true;
-                    stack.push(n);
-                }
+            if isolated {
+                to_remove.extend_from_slice(component);
             }
-            if y > 0 {
-                let n = idx - width;
-                if dark[n] && !visited[n] {
-                    visited[n] = true;
-                    stack.push(n);
-                }
-            }
-            if y + 1 < height {
-                let n = idx + width;
-                if dark[n] && !visited[n] {
-                    visited[n] = true;
-                    stack.push(n);
-                }
-            }
-        }
-        let bw = max_x - min_x + 1;
-        let bh = max_y - min_y + 1;
-        if bw > max_dim || bh > max_dim {
-            continue;
-        }
-        let rx0 = min_x.saturating_sub(ring);
-        let rx1 = (max_x + ring).min(width - 1);
-        let ry0 = min_y.saturating_sub(ring);
-        let ry1 = (max_y + ring).min(height - 1);
-        let mut isolated = true;
-        'ring: for ry in ry0..=ry1 {
-            for rx in rx0..=rx1 {
-                if rx >= min_x && rx <= max_x && ry >= min_y && ry <= max_y {
-                    continue;
-                }
-                if dark[ry * width + rx] {
-                    isolated = false;
-                    break 'ring;
-                }
-            }
-        }
-        if isolated {
-            to_remove.extend(component);
-        }
-    }
+        },
+    );
     for idx in to_remove {
         dark[idx] = false;
         let base = idx * 3;
@@ -217,7 +181,7 @@ pub(crate) fn despeckle_rgb_in_place(rgb: &mut [u8], width: usize, height: usize
 pub(crate) fn rgb_to_luma(rgb: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(rgb.len() / 3);
     for px in rgb.as_chunks::<3>().0 {
-        let y = 0.299 * f64::from(px[0]) + 0.587 * f64::from(px[1]) + 0.114 * f64::from(px[2]);
+        let y = luma_rgb(f64::from(px[0]), f64::from(px[1]), f64::from(px[2]));
         out.push(y.round().clamp(0.0, 255.0) as u8);
     }
     out
@@ -338,6 +302,36 @@ pub(super) fn chroma_ink_weight(r: f64, g: f64, b: f64) -> f64 {
     ((56.0 - chroma) / 36.0).clamp(0.15, 1.0)
 }
 
+/// Chroma gate for the high-luma guard: neutral pixels (`chroma <= 16`) get
+/// weight `1.0`, saturated pixels (`chroma >= 40`) get `0.0`.
+pub(super) fn high_luma_chroma_gate(chroma: f64) -> f64 {
+    ((40.0 - chroma) / 24.0).clamp(0.0, 1.0)
+}
+
+/// High-luma chroma guard weight `t` toward neutral luminance.
+pub(super) fn high_luma_guard_weight(y_out: f64, chroma: f64) -> f64 {
+    high_luma_ramp(y_out) * high_luma_chroma_gate(chroma)
+}
+
+/// Raw high-luma ramp `((y_out - 238) / 17).clamp(0, 1)` without chroma gate.
+fn high_luma_ramp(y_out: f64) -> f64 {
+    ((y_out - 238.0) / 17.0).clamp(0.0, 1.0)
+}
+
+/// Blend original `(r, g, b)` with processed `(tr, tg, tb)` by protection
+/// weight `p`: `original * p + processed * (1 - p)`.
+fn blend_with_protection(
+    original: (f64, f64, f64),
+    processed: (f64, f64, f64),
+    p: f64,
+) -> (f64, f64, f64) {
+    (
+        original.0 * p + processed.0 * (1.0 - p),
+        original.1 * p + processed.1 * (1.0 - p),
+        original.2 * p + processed.2 * (1.0 - p),
+    )
+}
+
 /// Separable box mean over a `width x height` f32 buffer with clamped edges.
 /// Uses per-row prefix sums plus a vertical sliding window so total work is
 /// `O(W * H)` and only one output buffer is allocated.
@@ -409,8 +403,7 @@ pub(super) fn paper_candidate_fraction(rgb: &[u8], width: usize, height: usize) 
         let max = px[0].max(px[1]).max(px[2]);
         let min = px[0].min(px[1]).min(px[2]);
         if max - min <= 24 {
-            let luma =
-                0.299 * f64::from(px[0]) + 0.587 * f64::from(px[1]) + 0.114 * f64::from(px[2]);
+            let luma = luma_rgb(f64::from(px[0]), f64::from(px[1]), f64::from(px[2]));
             if luma >= 100.0 {
                 paper += 1;
             }
@@ -459,7 +452,7 @@ pub(super) fn whiten_rgb_impl(
             let r = f64::from(rgb[idx]);
             let g = f64::from(rgb[idx + 1]);
             let b = f64::from(rgb[idx + 2]);
-            let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+            let luma = luma_rgb(r, g, b);
             let bg = sample_bilinear(&background, w8, h8, x, y).max(32.0);
             let y_norm = (luma * 255.0 / bg).min(255.0);
             let y_out = soft_tone_curve(y_norm, strength);
@@ -468,23 +461,17 @@ pub(super) fn whiten_rgb_impl(
             let rn = r * scale;
             let gn = g * scale;
             let bn = b * scale;
-            let gate = if use_chroma_guard {
-                let chroma = r.max(g).max(b) - r.min(g).min(b);
-                ((40.0 - chroma) / 24.0).clamp(0.0, 1.0)
+            let t = if use_chroma_guard {
+                high_luma_guard_weight(y_out, r.max(g).max(b) - r.min(g).min(b))
             } else {
-                1.0
+                high_luma_ramp(y_out)
             };
-            let t = ((y_out - 238.0) / 17.0).clamp(0.0, 1.0) * gate;
             let wr = rn * (1.0 - t) + y_out * t;
             let wg = gn * (1.0 - t) + y_out * t;
             let wb = bn * (1.0 - t) + y_out * t;
             let (out_r, out_g, out_b) = if let Some(map) = active_map {
                 let p = f64::from(map.sample_bilinear(x, y, width, height));
-                (
-                    r * p + wr * (1.0 - p),
-                    g * p + wg * (1.0 - p),
-                    b * p + wb * (1.0 - p),
-                )
+                blend_with_protection((r, g, b), (wr, wg, wb), p)
             } else {
                 (wr, wg, wb)
             };
@@ -597,9 +584,11 @@ pub(super) fn darken_ink_rgb_impl(
         for x in 0..width {
             let i = y * width + x;
             let idx = i * 3;
-            let luma = 0.299 * f64::from(rgb[idx])
-                + 0.587 * f64::from(rgb[idx + 1])
-                + 0.114 * f64::from(rgb[idx + 2]);
+            let luma = luma_rgb(
+                f64::from(rgb[idx]),
+                f64::from(rgb[idx + 1]),
+                f64::from(rgb[idx + 2]),
+            );
             let bg = sample_bilinear(&background, w8, h8, x, y).max(32.0);
             y_norm[i] = (luma * 255.0 / bg).min(255.0) as f32;
         }
@@ -670,7 +659,7 @@ pub(super) fn darken_ink_rgb_impl(
             let r = f64::from(rgb[idx]);
             let g = f64::from(rgb[idx + 1]);
             let b = f64::from(rgb[idx + 2]);
-            let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+            let luma = luma_rgb(r, g, b);
             let chroma = r.max(g).max(b) - r.min(g).min(b);
             let ink_weight = chroma_ink_weight(r, g, b);
             let yn = f64::from(y_norm[i]);
@@ -692,8 +681,7 @@ pub(super) fn darken_ink_rgb_impl(
 
             // High-luma chromatic guard: neutral paper is pushed to pure white
             // while bright colored graphics (e.g. high-luma yellow) keep chroma.
-            let gate = ((40.0 - chroma) / 24.0).clamp(0.0, 1.0);
-            let t = ((y_out - 238.0) / 17.0).clamp(0.0, 1.0) * gate;
+            let t = high_luma_guard_weight(y_out, chroma);
             let (tr, tg, tb) = if luma < 1e-6 || (r == g && g == b) {
                 (y_out, y_out, y_out)
             } else {
@@ -710,11 +698,7 @@ pub(super) fn darken_ink_rgb_impl(
 
             let (out_r, out_g, out_b) = if let Some(map) = active_map {
                 let p = f64::from(map.sample_bilinear(x, y, width, height));
-                (
-                    r * p + tr * (1.0 - p),
-                    g * p + tg * (1.0 - p),
-                    b * p + tb * (1.0 - p),
-                )
+                blend_with_protection((r, g, b), (tr, tg, tb), p)
             } else {
                 (tr, tg, tb)
             };
@@ -770,9 +754,11 @@ pub(super) fn enhance_text_rgb_impl(
         for x in 0..width {
             let i = y * width + x;
             let idx = i * 3;
-            let luma = 0.299 * f64::from(rgb[idx])
-                + 0.587 * f64::from(rgb[idx + 1])
-                + 0.114 * f64::from(rgb[idx + 2]);
+            let luma = luma_rgb(
+                f64::from(rgb[idx]),
+                f64::from(rgb[idx + 1]),
+                f64::from(rgb[idx + 2]),
+            );
             let bg = sample_bilinear(&background, w8, h8, x, y).max(ENHANCE_MIN_BG);
             y_norm[i] = (luma * 255.0 / bg) as f32;
         }
@@ -792,7 +778,7 @@ pub(super) fn enhance_text_rgb_impl(
             let r = f64::from(rgb[idx]);
             let g = f64::from(rgb[idx + 1]);
             let b = f64::from(rgb[idx + 2]);
-            let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+            let luma = luma_rgb(r, g, b);
             // Preserve a pure-black pixel and avoid division by zero.
             if luma < 1e-6 {
                 continue;
@@ -821,11 +807,7 @@ pub(super) fn enhance_text_rgb_impl(
             };
             let (out_r, out_g, out_b) = if let Some(map) = active_map {
                 let p = f64::from(map.sample_bilinear(x, y, width, height));
-                (
-                    r * p + tr * (1.0 - p),
-                    g * p + tg * (1.0 - p),
-                    b * p + tb * (1.0 - p),
-                )
+                blend_with_protection((r, g, b), (tr, tg, tb), p)
             } else {
                 (tr, tg, tb)
             };
@@ -840,5 +822,46 @@ pub(super) fn enhance_text_rgb_impl(
                 rgb[idx + 2] = clamp_u8(out_b);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn high_luma_chroma_gate_and_weight_match_boundaries() {
+        assert_eq!(high_luma_chroma_gate(0.0), 1.0);
+        assert_eq!(high_luma_chroma_gate(16.0), 1.0);
+        assert_eq!(high_luma_chroma_gate(28.0), 0.5);
+        assert_eq!(high_luma_chroma_gate(40.0), 0.0);
+        assert_eq!(high_luma_chroma_gate(100.0), 0.0);
+
+        assert_eq!(high_luma_guard_weight(238.0, 16.0), 0.0);
+        assert_eq!(high_luma_guard_weight(200.0, 16.0), 0.0);
+        assert_eq!(high_luma_guard_weight(246.5, 16.0), 0.5);
+        assert_eq!(high_luma_guard_weight(255.0, 16.0), 1.0);
+        assert_eq!(high_luma_guard_weight(255.0, 28.0), 0.5);
+        assert_eq!(high_luma_guard_weight(255.0, 40.0), 0.0);
+        assert_eq!(high_luma_guard_weight(246.5, 28.0), 0.25);
+    }
+
+    #[test]
+    fn blend_with_protection_honors_p_zero_half_one() {
+        let original = (10.0, 20.0, 30.0);
+        let processed = (100.0, 200.0, 250.0);
+        assert_eq!(blend_with_protection(original, processed, 0.0), processed);
+        assert_eq!(blend_with_protection(original, processed, 1.0), original);
+        assert_eq!(
+            blend_with_protection(original, processed, 0.5),
+            (55.0, 110.0, 140.0)
+        );
+    }
+
+    #[test]
+    fn rgb_to_luma_uses_shared_rec601_formula() {
+        assert_eq!(rgb_to_luma(&[0, 0, 0, 255, 255, 255]), vec![0, 255]);
+        assert_eq!(rgb_to_luma(&[128, 128, 128]), vec![128]);
+        assert_eq!(rgb_to_luma(&[255, 0, 0]), vec![76]);
     }
 }

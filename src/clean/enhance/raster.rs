@@ -7,6 +7,279 @@ pub(super) fn clamp_u8(v: f64) -> u8 {
     v.round().clamp(0.0, 255.0) as u8
 }
 
+/// Rec.601 luminance `0.299 R + 0.587 G + 0.114 B` in `f64`.
+#[inline]
+pub(crate) fn luma_rgb(r: f64, g: f64, b: f64) -> f64 {
+    0.299 * r + 0.587 * g + 0.114 * b
+}
+
+/// Solve `a x = b` by partial-pivoted Gauss-Jordan elimination.
+///
+/// Returns `None` for a singular or non-finite system. The pivot choice,
+/// zero threshold (`1e-12`), normalization and elimination order match the
+/// legacy per-module solvers exactly so numeric results stay bit-identical.
+pub(crate) fn solve_gauss<const N: usize>(
+    mut a: [[f64; N]; N],
+    mut b: [f64; N],
+) -> Option<[f64; N]> {
+    for col in 0..N {
+        let mut piv = col;
+        let mut max_v = a[col][col].abs();
+        for (row, rvals) in a.iter().enumerate().skip(col + 1) {
+            let v = rvals[col].abs();
+            if v > max_v {
+                max_v = v;
+                piv = row;
+            }
+        }
+        if !max_v.is_finite() || max_v < 1e-12 {
+            return None;
+        }
+        if piv != col {
+            a.swap(col, piv);
+            b.swap(col, piv);
+        }
+        let denom = a[col][col];
+        for slot in &mut a[col][col..] {
+            *slot /= denom;
+        }
+        b[col] /= denom;
+        for row in 0..N {
+            if row == col {
+                continue;
+            }
+            let factor = a[row][col];
+            if factor.abs() > 0.0 {
+                for k in col..N {
+                    a[row][k] -= factor * a[col][k];
+                }
+                b[row] -= factor * b[col];
+            }
+        }
+    }
+    b.iter().all(|v| v.is_finite()).then_some(b)
+}
+
+/// Neighborhood connectivity for connected-component traversal.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ComponentConnectivity {
+    Four,
+    Eight,
+}
+
+#[derive(Clone, Copy)]
+enum FrontierOrder {
+    Stack,
+    Queue,
+}
+
+/// Bounding box of one connected component in pixel coordinates (inclusive).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ComponentBounds {
+    pub min_x: usize,
+    pub min_y: usize,
+    pub max_x: usize,
+    pub max_y: usize,
+}
+
+impl ComponentBounds {
+    pub(crate) fn width(self) -> usize {
+        self.max_x - self.min_x + 1
+    }
+
+    pub(crate) fn height(self) -> usize {
+        self.max_y - self.min_y + 1
+    }
+}
+
+fn for_each_component_inner<E>(
+    width: usize,
+    height: usize,
+    connectivity: ComponentConnectivity,
+    frontier_order: FrontierOrder,
+    is_active: impl Fn(usize) -> bool,
+    mut before_start: impl FnMut(usize) -> std::result::Result<(), E>,
+    mut on_component: impl FnMut(ComponentBounds, &[usize]) -> std::result::Result<(), E>,
+) -> std::result::Result<(), E> {
+    let n = width.saturating_mul(height);
+    let mut visited = vec![false; n];
+    let mut frontier = VecDeque::new();
+    let mut pixels = Vec::new();
+    for start in 0..n {
+        if !is_active(start) || visited[start] {
+            continue;
+        }
+        before_start(start)?;
+        visited[start] = true;
+        frontier.push_back(start);
+        pixels.clear();
+        let (mut min_x, mut min_y, mut max_x, mut max_y) = (width, height, 0usize, 0usize);
+        loop {
+            let idx = match frontier_order {
+                FrontierOrder::Stack => frontier.pop_back(),
+                FrontierOrder::Queue => frontier.pop_front(),
+            };
+            let Some(idx) = idx else {
+                break;
+            };
+            let x = idx % width;
+            let y = idx / width;
+            pixels.push(idx);
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+            match connectivity {
+                ComponentConnectivity::Four => {
+                    // Legacy push order: left, right, up, down.
+                    if x > 0 {
+                        let n = idx - 1;
+                        if is_active(n) && !visited[n] {
+                            visited[n] = true;
+                            frontier.push_back(n);
+                        }
+                    }
+                    if x + 1 < width {
+                        let n = idx + 1;
+                        if is_active(n) && !visited[n] {
+                            visited[n] = true;
+                            frontier.push_back(n);
+                        }
+                    }
+                    if y > 0 {
+                        let n = idx - width;
+                        if is_active(n) && !visited[n] {
+                            visited[n] = true;
+                            frontier.push_back(n);
+                        }
+                    }
+                    if y + 1 < height {
+                        let n = idx + width;
+                        if is_active(n) && !visited[n] {
+                            visited[n] = true;
+                            frontier.push_back(n);
+                        }
+                    }
+                }
+                ComponentConnectivity::Eight => {
+                    // Legacy push order: top-to-bottom rows, left-to-right columns.
+                    let x0 = x.saturating_sub(1);
+                    let x1 = (x + 1).min(width - 1);
+                    let y0 = y.saturating_sub(1);
+                    let y1 = (y + 1).min(height - 1);
+                    for ny in y0..=y1 {
+                        let row = ny * width;
+                        for nx in x0..=x1 {
+                            let n = row + nx;
+                            if n == idx {
+                                continue;
+                            }
+                            if is_active(n) && !visited[n] {
+                                visited[n] = true;
+                                frontier.push_back(n);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        on_component(
+            ComponentBounds {
+                min_x,
+                min_y,
+                max_x,
+                max_y,
+            },
+            &pixels,
+        )?;
+    }
+    Ok(())
+}
+
+/// Visit every 8-connected component in row-major start order using the legacy
+/// LIFO DFS and neighbor order (top-to-bottom, left-to-right).
+pub(crate) fn for_each_component_8(
+    width: usize,
+    height: usize,
+    is_active: impl Fn(usize) -> bool,
+    mut on_component: impl FnMut(ComponentBounds, &[usize]),
+) {
+    let _ = try_for_each_component_8::<()>(
+        width,
+        height,
+        is_active,
+        |_| Ok(()),
+        |bounds, pixels| {
+            on_component(bounds, pixels);
+            Ok(())
+        },
+    );
+}
+
+/// Cancellable variant of [`for_each_component_8`]; `before_start` runs for each
+/// new component start (used for periodic cancellation checks).
+pub(crate) fn try_for_each_component_8<E>(
+    width: usize,
+    height: usize,
+    is_active: impl Fn(usize) -> bool,
+    before_start: impl FnMut(usize) -> std::result::Result<(), E>,
+    on_component: impl FnMut(ComponentBounds, &[usize]) -> std::result::Result<(), E>,
+) -> std::result::Result<(), E> {
+    for_each_component_inner(
+        width,
+        height,
+        ComponentConnectivity::Eight,
+        FrontierOrder::Stack,
+        is_active,
+        before_start,
+        on_component,
+    )
+}
+
+/// Visit every 4-connected component in row-major start order using LIFO DFS
+/// with the legacy left/right/up/down push order.
+pub(crate) fn for_each_component_4(
+    width: usize,
+    height: usize,
+    is_active: impl Fn(usize) -> bool,
+    mut on_component: impl FnMut(ComponentBounds, &[usize]),
+) {
+    let _ = for_each_component_inner::<()>(
+        width,
+        height,
+        ComponentConnectivity::Four,
+        FrontierOrder::Stack,
+        is_active,
+        |_| Ok(()),
+        |bounds, pixels| {
+            on_component(bounds, pixels);
+            Ok(())
+        },
+    );
+}
+
+/// Visit every 4-connected component using FIFO BFS with the legacy
+/// left/right/up/down push order.
+pub(crate) fn for_each_component_4_bfs(
+    width: usize,
+    height: usize,
+    is_active: impl Fn(usize) -> bool,
+    mut on_component: impl FnMut(ComponentBounds, &[usize]),
+) {
+    let _ = for_each_component_inner::<()>(
+        width,
+        height,
+        ComponentConnectivity::Four,
+        FrontierOrder::Queue,
+        is_active,
+        |_| Ok(()),
+        |bounds, pixels| {
+            on_component(bounds, pixels);
+            Ok(())
+        },
+    );
+}
+
 /// Build the 1/8-scale illumination map `B(x, y)` using a separable monotonic-deque
 /// morphological closing (dilation then erosion) of the downscaled luminance.
 pub(crate) fn estimate_illumination_map(
@@ -23,9 +296,11 @@ pub(crate) fn estimate_illumination_map(
         for x in 0..width {
             let bx = x / 8;
             let idx = (y * width + x) * 3;
-            let luma = 0.299 * f64::from(rgb[idx])
-                + 0.587 * f64::from(rgb[idx + 1])
-                + 0.114 * f64::from(rgb[idx + 2]);
+            let luma = luma_rgb(
+                f64::from(rgb[idx]),
+                f64::from(rgb[idx + 1]),
+                f64::from(rgb[idx + 2]),
+            );
             sums[by * w8 + bx] += luma;
             counts[by * w8 + bx] += 1;
         }
@@ -88,41 +363,10 @@ pub(super) fn norm_coord(index: usize, len: usize) -> f64 {
 }
 
 pub(super) fn solve_surface_system(
-    mut a: [[f64; SURFACE_TERMS]; SURFACE_TERMS],
-    mut b: [f64; SURFACE_TERMS],
+    a: [[f64; SURFACE_TERMS]; SURFACE_TERMS],
+    b: [f64; SURFACE_TERMS],
 ) -> Option<[f64; SURFACE_TERMS]> {
-    for col in 0..SURFACE_TERMS {
-        let mut pivot = col;
-        for row in (col + 1)..SURFACE_TERMS {
-            if a[row][col].abs() > a[pivot][col].abs() {
-                pivot = row;
-            }
-        }
-        if a[pivot][col].abs() < 1e-12 {
-            return None;
-        }
-        a.swap(col, pivot);
-        b.swap(col, pivot);
-        let diag = a[col][col];
-        for cell in &mut a[col][col..] {
-            *cell /= diag;
-        }
-        b[col] /= diag;
-        for row in 0..SURFACE_TERMS {
-            if row == col {
-                continue;
-            }
-            let factor = a[row][col];
-            if factor == 0.0 {
-                continue;
-            }
-            for c in col..SURFACE_TERMS {
-                a[row][c] -= factor * a[col][c];
-            }
-            b[row] -= factor * b[col];
-        }
-    }
-    Some(b)
+    solve_gauss(a, b)
 }
 
 /// Repair large dark/colored foreground regions (thicker than the closing kernel)
@@ -340,4 +584,283 @@ pub(crate) fn sample_bilinear(map: &[f32], w8: usize, h8: usize, x: usize, y: us
     let top = v00 * (1.0 - tx) + v10 * tx;
     let bottom = v01 * (1.0 - tx) + v11 * tx;
     top * (1.0 - ty) + bottom * ty
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clean::enhance::{
+        MAX_ANALYSIS_DIM_PX, MAX_RENDER_LONG_SIDE_PX, MAX_SUPER_RES_INPUT_LONG_SIDE_PX,
+        MIN_SUPER_RES_INPUT_DPI, NATIVE_DPI_CAP_THRESHOLD, clamp_long_side_to_pixels,
+        effective_super_res_input_dpi, effective_target_dpi,
+    };
+
+    #[test]
+    fn luma_rgb_matches_rec601_for_extremes_midtones_gray_and_color() {
+        assert_eq!(luma_rgb(0.0, 0.0, 0.0), 0.0);
+        assert!((luma_rgb(255.0, 255.0, 255.0) - 255.0).abs() < 1e-9);
+        assert!((luma_rgb(128.0, 128.0, 128.0) - 128.0).abs() < 1e-9);
+        assert_eq!(luma_rgb(255.0, 0.0, 0.0), 0.299 * 255.0);
+        assert_eq!(luma_rgb(0.0, 255.0, 0.0), 0.587 * 255.0);
+        assert_eq!(luma_rgb(0.0, 0.0, 255.0), 0.114 * 255.0);
+        let mid = luma_rgb(123.0, 45.0, 200.0);
+        let legacy: f64 = 0.299 * 123.0 + 0.587 * 45.0 + 0.114 * 200.0;
+        assert_eq!(mid.to_bits(), legacy.to_bits());
+    }
+
+    #[test]
+    fn solve_gauss_solves_known_systems_and_uses_partial_pivoting() {
+        // Known 2x2 solution with zero diagonal forces a pivot swap.
+        let solved = solve_gauss::<2>([[0.0, 1.0], [1.0, 0.0]], [2.0, 3.0]).unwrap();
+        assert_eq!(solved, [3.0, 2.0]);
+
+        // 3x3 known integer solution.
+        let a3 = [[2.0, 1.0, -1.0], [-3.0, -1.0, 2.0], [-2.0, 1.0, 2.0]];
+        let b3 = [8.0, -11.0, -3.0];
+        let x3 = solve_gauss::<3>(a3, b3).unwrap();
+        for (got, want) in x3.iter().zip([2.0, 3.0, -1.0]) {
+            assert!((got - want).abs() < 1e-12, "got={got} want={want}");
+        }
+    }
+
+    #[test]
+    fn solve_gauss_handles_singular_and_non_finite_systems() {
+        assert!(solve_gauss::<2>([[1.0, 2.0], [2.0, 4.0]], [1.0, 2.0]).is_none());
+        assert!(solve_gauss::<1>([[0.0]], [1.0]).is_none());
+        assert!(solve_gauss::<1>([[f64::NAN]], [1.0]).is_none());
+        assert!(solve_gauss::<1>([[2.0]], [f64::INFINITY]).is_none());
+    }
+
+    #[test]
+    fn solve_gauss_supports_8_and_10_degree_systems() {
+        // 8x8 system (homography solver size).
+        let mut a8 = [[0.0f64; 8]; 8];
+        for (i, row) in a8.iter_mut().enumerate() {
+            for (j, cell) in row.iter_mut().enumerate() {
+                *cell = if i == j {
+                    4.0
+                } else {
+                    0.5 / (i + j + 1) as f64
+                };
+            }
+        }
+        let x8 = [1.0, -2.0, 3.0, -4.0, 5.0, -6.0, 7.0, -8.0];
+        let mut b8 = [0.0f64; 8];
+        for i in 0..8 {
+            for j in 0..8 {
+                b8[i] += a8[i][j] * x8[j];
+            }
+        }
+        let got8 = solve_gauss::<8>(a8, b8).unwrap();
+        for (got, want) in got8.iter().zip(x8) {
+            assert!((got - want).abs() < 1e-10, "8x8 got={got} want={want}");
+        }
+
+        // 10x10 system (surface polynomial solver size).
+        let mut a10 = [[0.0f64; 10]; 10];
+        for (i, row) in a10.iter_mut().enumerate() {
+            for (j, cell) in row.iter_mut().enumerate() {
+                *cell = if i == j {
+                    5.0
+                } else {
+                    0.25 / (i + j + 1) as f64
+                };
+            }
+        }
+        let x10 = [1.0, -1.5, 2.0, -2.5, 3.0, -3.5, 4.0, -4.5, 5.0, -5.5];
+        let mut b10 = [0.0f64; 10];
+        for i in 0..10 {
+            for j in 0..10 {
+                b10[i] += a10[i][j] * x10[j];
+            }
+        }
+        let got10 = solve_gauss::<10>(a10, b10).unwrap();
+        for (got, want) in got10.iter().zip(x10) {
+            assert!((got - want).abs() < 1e-9, "10x10 got={got} want={want}");
+        }
+    }
+
+    fn collect_components_8(
+        width: usize,
+        height: usize,
+        mask: &[u8],
+    ) -> Vec<(ComponentBounds, Vec<usize>)> {
+        let mut out = Vec::new();
+        for_each_component_8(
+            width,
+            height,
+            |idx| mask[idx] != 0,
+            |bounds, pixels| out.push((bounds, pixels.to_vec())),
+        );
+        out
+    }
+
+    #[test]
+    fn for_each_component_8_handles_diagonal_isolated_boundary_and_empty() {
+        // 4x4 mask: diagonal chain (0,0)-(1,1)-(2,2), isolated (3,0), boundary (0,3).
+        let mask: [u8; 16] = [
+            1, 0, 0, 1, //
+            0, 1, 0, 0, //
+            0, 0, 1, 0, //
+            1, 0, 0, 0,
+        ];
+        let comps = collect_components_8(4, 4, &mask);
+        assert_eq!(comps.len(), 3);
+        assert_eq!(
+            comps[0].0,
+            ComponentBounds {
+                min_x: 0,
+                min_y: 0,
+                max_x: 2,
+                max_y: 2
+            }
+        );
+        let mut first = comps[0].1.clone();
+        first.sort_unstable();
+        assert_eq!(first, vec![0, 5, 10]);
+        assert_eq!(
+            comps[1],
+            (
+                ComponentBounds {
+                    min_x: 3,
+                    min_y: 0,
+                    max_x: 3,
+                    max_y: 0
+                },
+                vec![3]
+            )
+        );
+        assert_eq!(
+            comps[2],
+            (
+                ComponentBounds {
+                    min_x: 0,
+                    min_y: 3,
+                    max_x: 0,
+                    max_y: 3
+                },
+                vec![12]
+            )
+        );
+
+        // Empty input and zero dimensions yield no components.
+        assert!(collect_components_8(4, 4, &[0u8; 16]).is_empty());
+        assert!(collect_components_8(0, 0, &[]).is_empty());
+    }
+
+    #[test]
+    fn for_each_component_4_separates_diagonals_and_bfs_matches_stack_membership() {
+        let mask: [u8; 16] = [
+            1, 0, 0, 1, //
+            0, 1, 0, 0, //
+            0, 0, 1, 0, //
+            1, 0, 0, 0,
+        ];
+        let mut four = Vec::new();
+        for_each_component_4(
+            4,
+            4,
+            |idx| mask[idx] != 0,
+            |bounds, pixels| four.push((bounds, pixels.len())),
+        );
+        // Diagonal chain splits into three isolated pixels; (3,0) and (0,3) add two more.
+        assert_eq!(four.len(), 5);
+        assert!(four.iter().all(|(_, len)| *len == 1));
+
+        let mut bfs = Vec::new();
+        for_each_component_4_bfs(
+            4,
+            4,
+            |idx| mask[idx] != 0,
+            |bounds, pixels| bfs.push((bounds, pixels.len())),
+        );
+        assert_eq!(four, bfs);
+    }
+
+    #[test]
+    fn try_for_each_component_8_propagates_cancel_before_next_component() {
+        let mask = [1u8, 0, 1];
+        let mut seen = Vec::new();
+        let result = try_for_each_component_8::<()>(
+            3,
+            1,
+            |idx| mask[idx] != 0,
+            |start| {
+                if start == 2 {
+                    return Err(());
+                }
+                Ok(())
+            },
+            |bounds, pixels| {
+                seen.push((bounds, pixels.to_vec()));
+                Ok(())
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].1, vec![0]);
+    }
+
+    #[test]
+    fn long_side_clamp_matches_legacy_rounding_and_cap() {
+        assert_eq!(
+            clamp_long_side_to_pixels(100.0, 50.0, MAX_RENDER_LONG_SIDE_PX),
+            (100.0, 50.0)
+        );
+        assert_eq!(
+            clamp_long_side_to_pixels(0.2, 0.1, MAX_RENDER_LONG_SIDE_PX),
+            (1.0, 1.0)
+        );
+        // 8400x4200 at 4200 cap -> 4200x2100.
+        assert_eq!(
+            clamp_long_side_to_pixels(8400.0, 4200.0, MAX_RENDER_LONG_SIDE_PX),
+            (4200.0, 2100.0)
+        );
+        // Super-res input cap 2100.
+        assert_eq!(
+            clamp_long_side_to_pixels(6300.0, 3150.0, MAX_SUPER_RES_INPUT_LONG_SIDE_PX),
+            (2100.0, 1050.0)
+        );
+    }
+
+    #[test]
+    fn effective_dpi_helpers_preserve_native_floor_cap_and_super_res_rules() {
+        // Native cap applies at >= 150 DPI.
+        assert!((effective_target_dpi(600.0, Some(300.0), 842.0) - 345.0).abs() < 1e-6);
+        assert_eq!(
+            effective_target_dpi(300.0, Some(NATIVE_DPI_CAP_THRESHOLD), 842.0),
+            300.0f64.min(NATIVE_DPI_CAP_THRESHOLD * 1.15)
+        );
+        assert_eq!(effective_target_dpi(300.0, Some(149.9), 842.0), 300.0);
+        assert_eq!(effective_target_dpi(300.0, Some(0.0), 842.0), 300.0);
+        assert_eq!(effective_target_dpi(300.0, Some(-10.0), 842.0), 300.0);
+        // Long-side cap wins and 18 DPI floor always applies.
+        assert!((effective_target_dpi(300.0, None, 4200.0) - 72.0).abs() < 1e-9);
+        assert_eq!(effective_target_dpi(10.0, None, 842.0), 18.0);
+        assert_eq!(effective_target_dpi(10.0, Some(300.0), 842.0), 18.0);
+
+        // Super-res input halves output DPI and floors at 36 DPI.
+        assert!((effective_super_res_input_dpi(300.0, None, 842.0) - 150.0).abs() < 1e-9);
+        assert_eq!(
+            effective_super_res_input_dpi(300.0, Some(20.0), 842.0),
+            MIN_SUPER_RES_INPUT_DPI
+        );
+        assert_eq!(
+            effective_super_res_input_dpi(300.0, Some(0.0), 842.0),
+            150.0
+        );
+        assert!(
+            (effective_super_res_input_dpi(600.0, None, 2000.0)
+                - MAX_SUPER_RES_INPUT_LONG_SIDE_PX / 2000.0 * 72.0)
+                .abs()
+                < 1e-9
+        );
+        assert_eq!(effective_super_res_input_dpi(10.0, None, 842.0), 36.0);
+    }
+
+    #[test]
+    fn max_analysis_dim_constant_matches_legacy_2048_cap() {
+        assert_eq!(MAX_ANALYSIS_DIM_PX, 2048.0);
+        assert_eq!(MAX_ANALYSIS_DIM_PX as f32, 2048.0f32);
+    }
 }

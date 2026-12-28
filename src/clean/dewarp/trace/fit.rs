@@ -1,6 +1,7 @@
 //! Robust curve/envelope fitting helpers and Stage 4 coupled surface fitting.
 
 use crate::Result;
+use crate::clean::enhance::raster::solve_gauss;
 
 use super::super::{DewarpEstimate, DewarpMesh, DewarpStatus};
 use super::curves::CurveSamples;
@@ -520,43 +521,4 @@ pub(super) fn poly_stats(poly: &CenteredPoly4, pts: &[(f64, f64)]) -> (f64, usiz
         1.0
     };
     (rms, inliers)
-}
-
-fn solve_gauss<const N: usize>(mut a: [[f64; N]; N], mut b: [f64; N]) -> Option<[f64; N]> {
-    for col in 0..N {
-        let mut piv = col;
-        let mut max_v = a[col][col].abs();
-        for (row, rvals) in a.iter().enumerate().skip(col + 1) {
-            let v = rvals[col].abs();
-            if v > max_v {
-                max_v = v;
-                piv = row;
-            }
-        }
-        if !max_v.is_finite() || max_v < 1e-12 {
-            return None;
-        }
-        if piv != col {
-            a.swap(col, piv);
-            b.swap(col, piv);
-        }
-        let denom = a[col][col];
-        for slot in &mut a[col][col..] {
-            *slot /= denom;
-        }
-        b[col] /= denom;
-        for row in 0..N {
-            if row == col {
-                continue;
-            }
-            let factor = a[row][col];
-            if factor.abs() > 0.0 {
-                for k in col..N {
-                    a[row][k] -= factor * a[col][k];
-                }
-                b[row] -= factor * b[col];
-            }
-        }
-    }
-    b.iter().all(|v| v.is_finite()).then_some(b)
 }

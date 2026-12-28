@@ -5,6 +5,8 @@
 //! sustained color graphics from text strokes, thin black-and-white line art,
 //! thin colored text, and paper grain. Apache-2.0 clean-room (`std` only).
 
+use crate::clean::enhance::raster::for_each_component_8;
+
 /// Target physical resolution (DPI) for multiscale low-pass downscaling.
 /// Turns 150–300 DPI offset halftone dot grids into continuous midtones.
 const ANALYSIS_DPI: f64 = 75.0;
@@ -467,143 +469,88 @@ fn score_tile(
 /// Suppress smooth border-touching radial vignetting triggered solely by `gray_fill`.
 /// Crisp bounded shaded diagrams touching a page margin remain protected.
 fn suppress_border_vignette_gray_fill(tiles: &mut [TileScore], gw: usize, gh: usize) {
+    let active: Vec<bool> = tiles
+        .iter()
+        .map(|t| t.gray_fill >= CANDIDATE_THRESHOLD && t.primary < CANDIDATE_THRESHOLD)
+        .collect();
     let mut comp_id = vec![0usize; gw * gh];
     let mut next_id = 1usize;
-    let mut stack = Vec::new();
-    let mut comp = Vec::new();
 
-    for start in 0..(gw * gh) {
-        if comp_id[start] != 0
-            || tiles[start].gray_fill < CANDIDATE_THRESHOLD
-            || tiles[start].primary >= CANDIDATE_THRESHOLD
-        {
-            continue;
-        }
-        let cur_id = next_id;
-        next_id += 1;
-        comp_id[start] = cur_id;
-        stack.push(start);
-        comp.clear();
-        let (mut min_x, mut min_y, mut max_x, mut max_y) = (gw, gh, 0usize, 0usize);
-        while let Some(idx) = stack.pop() {
-            comp.push(idx);
-            let x = idx % gw;
-            let y = idx / gw;
-            min_x = min_x.min(x);
-            max_x = max_x.max(x);
-            min_y = min_y.min(y);
-            max_y = max_y.max(y);
-            for dy in -1isize..=1 {
-                for dx in -1isize..=1 {
-                    if dx == 0 && dy == 0 {
-                        continue;
-                    }
+    for_each_component_8(
+        gw,
+        gh,
+        |idx| active[idx],
+        |bounds, comp| {
+            let cur_id = next_id;
+            next_id += 1;
+            for &idx in comp {
+                comp_id[idx] = cur_id;
+            }
+            if bounds.min_x > 0
+                && bounds.max_x + 1 < gw
+                && bounds.min_y > 0
+                && bounds.max_y + 1 < gh
+            {
+                return;
+            }
+            let mut brighter_edges = 0usize;
+            let mut crisp_edges = 0usize;
+            for &idx in comp {
+                let x = idx % gw;
+                let y = idx / gw;
+                let cur_lum = tiles[idx].mean_luma;
+                let cur_step = tiles[idx].step_px_cnt;
+                for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
                     let nx = x as isize + dx;
                     let ny = y as isize + dy;
-                    if nx >= 0 && ny >= 0 && (nx as usize) < gw && (ny as usize) < gh {
-                        let n = ny as usize * gw + nx as usize;
-                        if comp_id[n] == 0
-                            && tiles[n].gray_fill >= CANDIDATE_THRESHOLD
-                            && tiles[n].primary < CANDIDATE_THRESHOLD
+                    if nx < 0 || ny < 0 || (nx as usize) >= gw || (ny as usize) >= gh {
+                        continue;
+                    }
+                    let n = ny as usize * gw + nx as usize;
+                    if comp_id[n] == cur_id || tiles[n].primary >= CANDIDATE_THRESHOLD {
+                        continue;
+                    }
+                    let nb_lum = tiles[n].mean_luma;
+                    if nb_lum > cur_lum {
+                        brighter_edges += 1;
+                        if cur_step.saturating_add(tiles[n].step_px_cnt)
+                            >= VIGNETTE_BOUNDARY_STEP_PX
+                            || (nb_lum - cur_lum) >= VIGNETTE_BOUNDARY_LUMA_JUMP
                         {
-                            comp_id[n] = cur_id;
-                            stack.push(n);
+                            crisp_edges += 1;
                         }
                     }
                 }
             }
-        }
-        if min_x > 0 && max_x + 1 < gw && min_y > 0 && max_y + 1 < gh {
-            continue;
-        }
-        let mut brighter_edges = 0usize;
-        let mut crisp_edges = 0usize;
-        for &idx in &comp {
-            let x = idx % gw;
-            let y = idx / gw;
-            let cur_lum = tiles[idx].mean_luma;
-            let cur_step = tiles[idx].step_px_cnt;
-            for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
-                let nx = x as isize + dx;
-                let ny = y as isize + dy;
-                if nx < 0 || ny < 0 || (nx as usize) >= gw || (ny as usize) >= gh {
-                    continue;
-                }
-                let n = ny as usize * gw + nx as usize;
-                if comp_id[n] == cur_id || tiles[n].primary >= CANDIDATE_THRESHOLD {
-                    continue;
-                }
-                let nb_lum = tiles[n].mean_luma;
-                if nb_lum > cur_lum {
-                    brighter_edges += 1;
-                    if cur_step.saturating_add(tiles[n].step_px_cnt) >= VIGNETTE_BOUNDARY_STEP_PX
-                        || (nb_lum - cur_lum) >= VIGNETTE_BOUNDARY_LUMA_JUMP
-                    {
-                        crisp_edges += 1;
-                    }
+            if brighter_edges > 0 && crisp_edges * 2 < brighter_edges {
+                for &idx in comp {
+                    tiles[idx].gray_fill = 0.0;
                 }
             }
-        }
-        if brighter_edges > 0 && crisp_edges * 2 < brighter_edges {
-            for &idx in &comp {
-                tiles[idx].gray_fill = 0.0;
-            }
-        }
-    }
+        },
+    );
 }
 
 /// Retain only 8-connected components meeting both minimum tile count and 2D extent.
 fn filter_components_2d(raw: &mut [f32], gw: usize, gh: usize) {
     let cand: Vec<bool> = raw.iter().map(|&v| v >= CANDIDATE_THRESHOLD).collect();
-    let mut visited = vec![false; gw * gh];
     let mut keep = vec![false; gw * gh];
-    let mut stack = Vec::new();
-    let mut comp = Vec::new();
 
-    for start in 0..(gw * gh) {
-        if !cand[start] || visited[start] {
-            continue;
-        }
-        visited[start] = true;
-        stack.push(start);
-        comp.clear();
-        let (mut min_x, mut min_y, mut max_x, mut max_y) = (gw, gh, 0usize, 0usize);
-        while let Some(idx) = stack.pop() {
-            comp.push(idx);
-            let x = idx % gw;
-            let y = idx / gw;
-            min_x = min_x.min(x);
-            max_x = max_x.max(x);
-            min_y = min_y.min(y);
-            max_y = max_y.max(y);
-            for dy in -1isize..=1 {
-                for dx in -1isize..=1 {
-                    if dx == 0 && dy == 0 {
-                        continue;
-                    }
-                    let nx = x as isize + dx;
-                    let ny = y as isize + dy;
-                    if nx >= 0 && ny >= 0 && (nx as usize) < gw && (ny as usize) < gh {
-                        let n = ny as usize * gw + nx as usize;
-                        if cand[n] && !visited[n] {
-                            visited[n] = true;
-                            stack.push(n);
-                        }
-                    }
+    for_each_component_8(
+        gw,
+        gh,
+        |idx| cand[idx],
+        |bounds, comp| {
+            if comp.len() >= MIN_COMPONENT_TILES
+                && bounds.width() >= MIN_COMPONENT_EXTENT
+                && bounds.height() >= MIN_COMPONENT_EXTENT
+            {
+                for &idx in comp {
+                    keep[idx] = true;
                 }
             }
-        }
-        let bw = max_x - min_x + 1;
-        let bh = max_y - min_y + 1;
-        if comp.len() >= MIN_COMPONENT_TILES
-            && bw >= MIN_COMPONENT_EXTENT
-            && bh >= MIN_COMPONENT_EXTENT
-        {
-            for &idx in &comp {
-                keep[idx] = true;
-            }
-        }
-    }
+        },
+    );
 
     for (slot, &ok) in raw.iter_mut().zip(keep.iter()) {
         *slot = if ok { (*slot * 1.25).min(1.0) } else { 0.0 };

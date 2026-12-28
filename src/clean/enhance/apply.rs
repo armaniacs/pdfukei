@@ -28,8 +28,8 @@ use super::filters::{
 };
 use super::post_dewarp::apply_post_dewarp_layer1_rgb;
 use super::{
-    Layer2RasterPlan, Layer2RenderPlan, estimate_native_dpi, push_pass_through_layer2_dto,
-    push_skipped_layer2_dto,
+    Layer2RasterPlan, Layer2RenderPlan, clamp_long_side_to_pixels, estimate_native_dpi,
+    push_pass_through_layer2_dto, push_skipped_layer2_dto,
 };
 use crate::clean::compose::unified_target_size_for_layout;
 use crate::clean::dewarp::{
@@ -370,16 +370,13 @@ fn apply_dewarp_to_rgb(
     let mut status = resolved.map(|d| d.status);
     if dewarp_applied && let Some(mesh) = resolved.and_then(|d| d.mesh.as_ref()) {
         let model = CylindricalDewarpModel::new(mesh, page.width, page.height)?;
-        let mut dw_f = (f64::from(page.height) * model.out_aspect_wh).max(1.0);
-        let mut dh_f = f64::from(page.height).max(1.0);
-        let long_side = dw_f.max(dh_f);
-        if long_side > max_in_long_side {
-            let cap_scale = max_in_long_side / long_side;
-            dw_f *= cap_scale;
-            dh_f *= cap_scale;
-        }
-        let dw = dw_f.round().clamp(1.0, max_in_long_side) as u32;
-        let dh = dh_f.round().clamp(1.0, max_in_long_side) as u32;
+        let (dw, dh) = clamp_long_side_to_pixels(
+            (f64::from(page.height) * model.out_aspect_wh).max(1.0),
+            f64::from(page.height).max(1.0),
+            max_in_long_side,
+        );
+        let dw = dw as u32;
+        let dh = dh as u32;
         let warped = dewarp_rgb_catmull_rom(
             &page.rgb,
             page.width as usize,

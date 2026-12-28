@@ -1,7 +1,7 @@
 //! Post-dewarp Layer 1 raster adaptation for Layer 2 pages.
 
-use super::raster::clamp_u8;
-use super::{MAX_ANALYSIS_DIM_PX, MAX_RENDER_LONG_SIDE_PX};
+use super::raster::{clamp_u8, luma_rgb};
+use super::{MAX_ANALYSIS_DIM_PX, MAX_RENDER_LONG_SIDE_PX, clamp_long_side_to_pixels};
 use crate::clean::geometry_plan::{Layer1Mode, plan_layer1, should_apply_skew};
 use crate::clean::{CleanOptions, NormalizedRect};
 
@@ -93,16 +93,13 @@ pub(super) fn apply_post_dewarp_layer1_rgb(
             let crop_pw = px1 - px0;
             let crop_ph = py1 - py0;
             let px_per_pt = (h_us as f64) / original_disp_h.max(1e-6);
-            let mut cw_f = (geom.out_w * px_per_pt).max(1.0);
-            let mut ch_f = (geom.out_h * px_per_pt).max(1.0);
-            let long_side = cw_f.max(ch_f);
-            if long_side > MAX_RENDER_LONG_SIDE_PX {
-                let s = MAX_RENDER_LONG_SIDE_PX / long_side;
-                cw_f *= s;
-                ch_f *= s;
-            }
-            let canvas_w = cw_f.round().clamp(1.0, MAX_RENDER_LONG_SIDE_PX) as usize;
-            let canvas_h = ch_f.round().clamp(1.0, MAX_RENDER_LONG_SIDE_PX) as usize;
+            let (canvas_w, canvas_h) = clamp_long_side_to_pixels(
+                (geom.out_w * px_per_pt).max(1.0),
+                (geom.out_h * px_per_pt).max(1.0),
+                MAX_RENDER_LONG_SIDE_PX,
+            );
+            let canvas_w = canvas_w as usize;
+            let canvas_h = canvas_h as usize;
             let drawn_w = ((geom.clip_w) / geom.out_w.max(1e-6) * canvas_w as f64)
                 .round()
                 .clamp(1.0, canvas_w as f64) as usize;
@@ -169,11 +166,11 @@ pub(super) fn downscale_rgb_to_analysis_gray(
                 .floor()
                 .clamp(0.0, (width - 1) as f64) as usize;
             let i = (sy * width + sx) * 3;
-            gray.push(
-                0.299 * f64::from(rgb[i])
-                    + 0.587 * f64::from(rgb[i + 1])
-                    + 0.114 * f64::from(rgb[i + 2]),
-            );
+            gray.push(luma_rgb(
+                f64::from(rgb[i]),
+                f64::from(rgb[i + 1]),
+                f64::from(rgb[i + 2]),
+            ));
         }
     }
     (gray, aw, ah)

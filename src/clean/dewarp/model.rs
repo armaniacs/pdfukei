@@ -6,6 +6,7 @@
 
 use std::cmp::Ordering;
 
+use crate::clean::enhance::raster::solve_gauss;
 use crate::{PdfukeiError, Result};
 
 use super::DewarpMesh;
@@ -133,49 +134,22 @@ impl Homography {
     ) -> Result<Self> {
         let src = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
         let dst = [tl, tr, br, bl];
-        let mut a = [[0.0f64; 9]; 8];
+        let mut a = [[0.0f64; 8]; 8];
+        let mut b = [0.0f64; 8];
         for (i, (&[u, v], &[x, y])) in src.iter().zip(dst.iter()).enumerate() {
             let r0 = i * 2;
             let r1 = i * 2 + 1;
-            a[r0] = [u, v, 1.0, 0.0, 0.0, 0.0, -x * u, -x * v, x];
-            a[r1] = [0.0, 0.0, 0.0, u, v, 1.0, -y * u, -y * v, y];
+            a[r0] = [u, v, 1.0, 0.0, 0.0, 0.0, -x * u, -x * v];
+            a[r1] = [0.0, 0.0, 0.0, u, v, 1.0, -y * u, -y * v];
+            b[r0] = x;
+            b[r1] = y;
         }
-        for col in 0..8 {
-            let mut piv = col;
-            let mut max_val = a[col][col].abs();
-            for (row, rvals) in a.iter().enumerate().skip(col + 1) {
-                let val = rvals[col].abs();
-                if val > max_val {
-                    max_val = val;
-                    piv = row;
-                }
-            }
-            if max_val < 1e-12 {
-                return Err(PdfukeiError::InvalidDewarpMeshSpec(
-                    "degenerate quad corners for perspective mapping".to_string(),
-                ));
-            }
-            if piv != col {
-                a.swap(col, piv);
-            }
-            let denom = a[col][col];
-            for val in a[col].iter_mut().skip(col) {
-                *val /= denom;
-            }
-            for row in 0..8 {
-                if row != col {
-                    let factor = a[row][col];
-                    if factor.abs() > 0.0 {
-                        for k in col..9 {
-                            a[row][k] -= factor * a[col][k];
-                        }
-                    }
-                }
-            }
-        }
-        let m = [
-            a[0][8], a[1][8], a[2][8], a[3][8], a[4][8], a[5][8], a[6][8], a[7][8], 1.0,
-        ];
+        let h = solve_gauss::<8>(a, b).ok_or_else(|| {
+            PdfukeiError::InvalidDewarpMeshSpec(
+                "degenerate quad corners for perspective mapping".to_string(),
+            )
+        })?;
+        let m = [h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], 1.0];
         for (u, v) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
             if m[6] * u + m[7] * v + m[8] <= 1e-3 {
                 return Err(PdfukeiError::InvalidDewarpMeshSpec(
@@ -434,5 +408,16 @@ mod tests {
             sx_mid < 0.5,
             "expected left-compressed sx_mid < 0.5, got {sx_mid}"
         );
+    }
+
+    #[test]
+    fn homography_rejects_singular_corner_configuration() {
+        let err = Homography::unit_square_to_quad([0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0])
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            PdfukeiError::InvalidDewarpMeshSpec(ref msg)
+                if msg == "degenerate quad corners for perspective mapping"
+        ));
     }
 }
