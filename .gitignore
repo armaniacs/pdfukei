@@ -30,3 +30,6 @@ graphify-out/
 
 # Local code-review scratch and cache (checking-team)
 .checking-team-tmp/
+
+# Local holistic-review scratch and cache (holistic-code-improvement)
+.holistic-review-tmp/
