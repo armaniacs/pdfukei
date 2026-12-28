@@ -11,7 +11,7 @@
 - 既存の出力 PDF・JSON・エラー文言・ログは完全に不変（測定方法: 既存テスト全緑 + 追加単体テスト）
 
 ## 優先度
-- 順位: 1 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](2026-12-28-00-backlog-code-simplification.md)）
+- 順位: 1 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](../2026-12-28-00-backlog-code-simplification.md)）
 - RICE スコア: **5.70**（Reach=9 / Impact=2 / Confidence=0.95 / Effort=3.0 SP）
 - 依存関係: なし（Batch 1 先頭）
 

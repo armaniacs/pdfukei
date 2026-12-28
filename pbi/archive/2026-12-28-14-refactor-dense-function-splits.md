@@ -10,7 +10,7 @@
 - 既存の出力 PDF・画素・エラー文言・ログ・公開 API は完全に不変（測定方法: 関連統合/E2E テスト全緑 + 必要に応じた特性テスト追加）
 
 ## 優先度
-- 順位: 12 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](2026-12-28-00-backlog-code-simplification.md)）
+- 順位: 12 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](../2026-12-28-00-backlog-code-simplification.md)）
 - RICE スコア: **1.02**（Reach=6 / Impact=1 / Confidence=0.85 / Effort=5.0 SP）
 - 依存関係: PBI 03・05・09 完了後推奨（`clean/enhance/apply.rs`・`filters.rs`・`dewarp/trace/fit.rs`・`redact/mod.rs` を共有するため）
 
@@ -126,7 +126,7 @@ rg -n "fn encode_layer2_page|fn darken_ink_rgb_impl" src/clean/enhance/apply.rs 
 - `src/clean/enhance/filters.rs`: `darken_ink_rgb_impl` を `normalize_illumination_luma` / `estimate_darken_ink_black_point` / `usm_pre_ink_luma` / `tone_map_ink_luma` / `guard_ink_rgb_chroma` / `apply_darken_ink_tone_pass` に分割。
 - `src/clean/enhance/mod.rs`: `#[cfg(test)] mod split_tests;` を登録。
 - `src/clean/enhance/split_tests.rs`: Layer 2 の保護マップ生成条件・フィルタ単独/併用・保護マップあり・無効化・寸法 0/不一致のエンコード失敗伝播の特性テストを追加。
-- `pbi/2026-12-28-14-refactor-dense-function-splits.md`: 本ファイルのステータス・受け入れ基準・実装結果メモを更新。
+- 本ファイル（`pbi/archive/2026-12-28-14-refactor-dense-function-splits.md`）のステータス・受け入れ基準・実装結果メモを更新。
 
 ### 検証結果
 - `RUSTC_WRAPPER="" CARGO_TARGET_DIR=/Users/yaar/Playground/pdfukei/target make ci`: **全緑**（fmt / clippy `-D warnings` / ユニット・統合・ガード・CLI E2E・GUI バックエンド 903 テストすべてパス）。

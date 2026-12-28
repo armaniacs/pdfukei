@@ -59,7 +59,7 @@
 - **Wave 1（完了）**: 03 / 05 / 07 を並列 worktree で実装し、PR #162（07）→ #164（03）→ #163（05）の順で CI 全緑確認後に `main` へマージ。PR #163 は macOS ジョブのインフラキャンセルを 1 回再実行して全緑化。
 - マージ後の `main`（`7c9ffc2`）で `RUSTC_WRAPPER="" make ci` を再実行し、Rust 822 passed / Node 265 passed / Python 20 passed を確認。
 - Wave 1 の PBI ファイルは `pbi/archive/` へ移動済み。
-- **Wave 2（完了）**: 04 / 06 / 08 を並列実装。PR #166（04）→ #167（06、macOS ジョブを 1 回再実行）→ #168（08）の順で CI 全緑確認後に `main` へマージ。
+- **Wave 2（完了）**: 04 / 06 / 08 を並列実装。PR #166（04）→ #168（08）の順で CI 全緑確認後に `main` へマージ。#167（06）は macOS ジョブを 1 回再実行した影響でマージが遅延し、Wave 3 の #169・#170 の後にマージ。
 - **Wave 3（完了）**: 09 / 10 / 11 を並列実装。PR #169（11）→ #170（09）→ #171（10）の順で CI 全緑確認後に `main` へマージ。
 - **Wave 4/5（完了）**: 13（PR #172）と 12（PR #173）をマージし、最後に 14（PR #174）をマージ。PR #174 は GitHub macOS runner のキュー待ち 15 分キャンセルが 3 回続いたが、復旧後の再実行で全緑を確認。最終マージは `a342058`（14 マージ時点の `main`）。
 - 最終 `main`（`a342058`）で `RUSTC_WRAPPER="" make ci` を実行し、Rust 906 passed / 0 skipped（fmt / clippy / JS / Python / shell / JSON 検査含む）を確認。`make e2e-app` はビルド・バンドル検証までは成功したが、外部 Hugging Face の HTTP 502 により OCR モデルのステージングで失敗（コード起因ではない。各 GUI 変更 PR のワーカー実行時には `make e2e-app` 全緑を確認済み）。

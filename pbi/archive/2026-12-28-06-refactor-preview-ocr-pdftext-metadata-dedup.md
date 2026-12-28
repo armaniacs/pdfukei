@@ -10,7 +10,7 @@ OCR・テキスト埋め込み・プレビュー保守担当として、sidecar 
 - 既存の出力 Markdown/HTML/PDF/PNG、ログ、エラー文言は完全に不変（測定方法: 既存 OCR/E2E/統合テスト全緑 + 追加単体テスト）
 
 ## 優先度
-- 順位: 4 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](2026-12-28-00-backlog-code-simplification.md)）
+- 順位: 4 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](../2026-12-28-00-backlog-code-simplification.md)）
 - RICE スコア: **3.15**（Reach=7 / Impact=2 / Confidence=0.90 / Effort=4.0 SP）
 - 依存関係: PBI 03 完了後推奨（`src/ocr/mod.rs` のキャンセル判定を 03 が触るため）
 

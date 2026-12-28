@@ -10,7 +10,7 @@
 - CLI 引数仕様・usage・出力ファイル・スクリーンショット内容は完全に不変（測定方法: Python unittest・`py_compile`・`bash -n`・既存スクリプト実行結果の一致）
 
 ## 優先度
-- 順位: 9 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](2026-12-28-00-backlog-code-simplification.md)）
+- 順位: 9 / 12（ラウンド台帳: [2026-12-28-00-backlog-code-simplification.md](../2026-12-28-00-backlog-code-simplification.md)）
 - RICE スコア: **1.90**（Reach=4 / Impact=1 / Confidence=0.95 / Effort=2.0 SP）
 - 依存関係: なし（Batch 2）
 
