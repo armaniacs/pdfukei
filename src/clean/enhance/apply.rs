@@ -572,31 +572,17 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::AtomicBool;
 
-    use lopdf::{Object, Stream, dictionary};
+    use crate::test_support::{PageSpec, single_page_document};
 
     fn session_test_doc() -> Document {
-        let mut doc = Document::with_version("1.5");
-        let pages_id = doc.new_object_id();
-        let content = b"q 0.95 g 0 0 72 72 re f Q\n".to_vec();
-        let content_id = doc.add_object(Stream::new(dictionary! {}, content));
-        let page_id = doc.add_object(dictionary! {
-            "Type" => "Page",
-            "Parent" => pages_id,
-            "MediaBox" => vec![0.into(), 0.0.into(), 72.0.into(), 72.0.into()],
-            "Contents" => content_id,
-            "Resources" => dictionary! {},
-        });
-        doc.objects.insert(
-            pages_id,
-            Object::Dictionary(dictionary! {
-                "Type" => "Pages",
-                "Kids" => vec![Object::Reference(page_id)],
-                "Count" => 1,
-            }),
-        );
-        let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-        doc.trailer.set("Root", catalog_id);
-        doc
+        single_page_document(
+            "1.5",
+            PageSpec::new(72, 72)
+                .media_box(vec![0.into(), 0.0.into(), 72.0.into(), 72.0.into()])
+                .content(b"q 0.95 g 0 0 72 72 re f Q\n".to_vec())
+                .empty_resources(),
+        )
+        .0
     }
 
     fn session_test_layout() -> OutputPageLayout {

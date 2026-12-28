@@ -754,6 +754,7 @@ pub(crate) fn fmt_pdf_num(v: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{PageSpec, PdfBuilder};
 
     fn pdf_user_to_upright(ux: f64, uy: f64, crop: PdfRect, rot: Rotation) -> (f64, f64) {
         let (_disp_w, disp_h) = crop.display_size(rot);
@@ -853,55 +854,43 @@ mod tests {
     }
 
     fn build_layer1_pin_doc() -> Document {
-        let mut doc = Document::with_version("1.5");
-        let pages_id = doc.new_object_id();
-        let metadata_id = doc.add_object(Stream::new(dictionary! {}, b"meta".to_vec()));
+        let mut builder = PdfBuilder::new("1.5");
+        let metadata_id = builder.add_object(Stream::new(dictionary! {}, b"meta".to_vec()));
         let section = b"q 0.85 g 0 0 300 400 re f Q\nq 0 0 0 rg 30 80 240 240 re f Q\n".to_vec();
-        let mut kids = Vec::new();
-        for index in 0..3 {
-            let content_id = doc.add_object(Stream::new(dictionary! {}, section.clone()));
-            let mut page = dictionary! {
-                "Type" => "Page",
-                "Parent" => pages_id,
-                "MediaBox" => vec![0.into(), 0.into(), 300.into(), 400.into()],
-                "Contents" => content_id,
-                "Resources" => dictionary! {},
-            };
-            if index == 0 {
-                page.set(
+        builder.add_page(
+            PageSpec::new(300, 400)
+                .content(section.clone())
+                .empty_resources()
+                .extra(
                     "Group",
                     dictionary! {
                         "Type" => "Group",
                         "S" => "Transparency",
                         "CS" => "DeviceRGB",
                     },
-                );
-                page.set("Thumb", dictionary! { "Thumb" => 1i64 });
-                page.set("TrimBox", vec![0.into(), 0.into(), 300.into(), 400.into()]);
-                page.set("BleedBox", vec![0.into(), 0.into(), 300.into(), 400.into()]);
-                page.set("ArtBox", vec![0.into(), 0.into(), 300.into(), 400.into()]);
-                page.set("Trans", dictionary! { "D" => "1" });
-                page.set("Metadata", Object::Reference(metadata_id));
-            } else if index == 1 {
-                let annot_id = doc.add_object(dictionary! { "Subtype" => "Text" });
-                page.set("Annots", vec![Object::Reference(annot_id)]);
-            } else if index == 2 {
-                page.set("UserUnit", Object::Real(2.0));
-            }
-            let page_id = doc.add_object(page);
-            kids.push(Object::Reference(page_id));
-        }
-        doc.objects.insert(
-            pages_id,
-            Object::Dictionary(dictionary! {
-                "Type" => "Pages",
-                "Kids" => kids,
-                "Count" => 3,
-            }),
+                )
+                .extra("Thumb", dictionary! { "Thumb" => 1i64 })
+                .extra("TrimBox", vec![0.into(), 0.into(), 300.into(), 400.into()])
+                .extra("BleedBox", vec![0.into(), 0.into(), 300.into(), 400.into()])
+                .extra("ArtBox", vec![0.into(), 0.into(), 300.into(), 400.into()])
+                .extra("Trans", dictionary! { "D" => "1" })
+                .extra("Metadata", Object::Reference(metadata_id)),
         );
-        let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-        doc.trailer.set("Root", catalog_id);
-        doc
+        let content_id = builder.add_object(Stream::new(dictionary! {}, section.clone()));
+        let annot_id = builder.add_object(dictionary! { "Subtype" => "Text" });
+        builder.add_page(
+            PageSpec::new(300, 400)
+                .content_id(content_id)
+                .empty_resources()
+                .extra("Annots", vec![Object::Reference(annot_id)]),
+        );
+        builder.add_page(
+            PageSpec::new(300, 400)
+                .content(section)
+                .empty_resources()
+                .extra("UserUnit", Object::Real(2.0)),
+        );
+        builder.finish()
     }
 
     fn pin_layout() -> Vec<OutputPageLayout> {

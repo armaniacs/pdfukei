@@ -1146,29 +1146,15 @@ fn super_res_input_dpi_budget_halves_output_and_caps_long_side() {
 // --- Layer 2 job/session behavior pin (added before refactor) ---
 
 fn layer2_golden_doc() -> lopdf::Document {
-    use lopdf::{Document, Object, Stream, dictionary};
-    let mut doc = Document::with_version("1.5");
-    let pages_id = doc.new_object_id();
-    let content = b"q 0.95 g 0 0 72 72 re f Q\nq 0.2 g 10 10 20 20 re f Q\n".to_vec();
-    let content_id = doc.add_object(Stream::new(dictionary! {}, content));
-    let page_id = doc.add_object(dictionary! {
-        "Type" => "Page",
-        "Parent" => pages_id,
-        "MediaBox" => vec![0.into(), 0.into(), 72.into(), 72.into()],
-        "Contents" => content_id,
-        "Resources" => dictionary! {},
-    });
-    doc.objects.insert(
-        pages_id,
-        Object::Dictionary(dictionary! {
-            "Type" => "Pages",
-            "Kids" => vec![Object::Reference(page_id)],
-            "Count" => 1,
-        }),
-    );
-    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-    doc.trailer.set("Root", catalog_id);
-    doc
+    use crate::test_support::{PageSpec, document_with_pages};
+    document_with_pages(
+        "1.5",
+        vec![
+            PageSpec::new(72, 72)
+                .content(b"q 0.95 g 0 0 72 72 re f Q\nq 0.2 g 10 10 20 20 re f Q\n".to_vec())
+                .empty_resources(),
+        ],
+    )
 }
 
 fn layer2_golden_layout() -> crate::splitter::OutputPageLayout {

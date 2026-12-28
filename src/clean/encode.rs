@@ -206,6 +206,7 @@ pub(crate) fn dict_image_dimension(dict: &Dictionary, key: &[u8]) -> Option<u32>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{PageSpec, single_page_document};
     use lopdf::content::Content;
 
     #[test]
@@ -304,34 +305,20 @@ mod tests {
 
     #[test]
     fn replace_page_with_image_rewrites_contents_and_boxes() {
-        let mut doc = Document::with_version("1.5");
-        let pages_id = doc.new_object_id();
-        let old_content = doc.add_object(Stream::new(Dictionary::new(), b"0 0 1 rg".to_vec()));
-        let page_id = doc.add_object(dictionary! {
-            "Type" => "Page",
-            "Parent" => pages_id,
-            "MediaBox" => vec![0.into(), 0.0.into(), 100.into(), 200.into()],
-            "Contents" => old_content,
-            "Resources" => dictionary! {},
-            "Group" => dictionary! { "S" => "Transparency" },
-            "Thumb" => 1i64,
-            "TrimBox" => vec![0.into(), 0.into(), 100.into(), 200.into()],
-            "BleedBox" => vec![0.into(), 0.into(), 100.into(), 200.into()],
-            "ArtBox" => vec![0.into(), 0.into(), 100.into(), 200.into()],
-            "Trans" => dictionary! { "D" => 1i64 },
-            "Metadata" => 2i64,
-        });
-        doc.objects.insert(
-            pages_id,
-            Object::Dictionary(dictionary! {
-                "Type" => "Pages",
-                "Kids" => vec![Object::Reference(page_id)],
-                "Count" => 1,
-            }),
+        let (mut doc, page_id) = single_page_document(
+            "1.5",
+            PageSpec::new(100, 200)
+                .media_box(vec![0.into(), 0.0.into(), 100.into(), 200.into()])
+                .content(b"0 0 1 rg".to_vec())
+                .empty_resources()
+                .extra("Group", dictionary! { "S" => "Transparency" })
+                .extra("Thumb", 1i64)
+                .extra("TrimBox", vec![0.into(), 0.into(), 100.into(), 200.into()])
+                .extra("BleedBox", vec![0.into(), 0.into(), 100.into(), 200.into()])
+                .extra("ArtBox", vec![0.into(), 0.into(), 100.into(), 200.into()])
+                .extra("Trans", dictionary! { "D" => 1i64 })
+                .extra("Metadata", 2i64),
         );
-        let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-        doc.trailer.set("Root", catalog_id);
-
         let image = encode_jpeg_gray(&[255u8; 10 * 10], 10, 10).unwrap();
         replace_page_with_image(&mut doc, page_id, 100.0, 200.0, &image).unwrap();
 

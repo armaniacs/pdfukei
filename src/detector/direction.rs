@@ -279,26 +279,12 @@ mod tests {
 
     #[test]
     fn metadata_detects_vertical_cmap_font() {
-        let mut doc = Document::with_version("1.5");
-        let pages_id = doc.new_object_id();
-        doc.objects.insert(
-            pages_id,
-            Object::Dictionary(dictionary! {
-                "Type" => "Pages",
-                "Kids" => Vec::<Object>::new(),
-                "Count" => 0,
-            }),
-        );
+        let mut doc = crate::test_support::empty_document("1.5");
         doc.add_object(dictionary! {
             "Type" => "Font",
             "Subtype" => "Type0",
             "Encoding" => Object::Name(b"Identity-V".to_vec()),
         });
-        let catalog_id = doc.add_object(dictionary! {
-            "Type" => "Catalog",
-            "Pages" => pages_id,
-        });
-        doc.trailer.set("Root", catalog_id);
 
         let detected = detect_direction_from_pdf_metadata(&doc);
         assert!(matches!(

@@ -691,30 +691,11 @@ mod macos_xattr {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{PageSpec, single_page_document};
     use lopdf::dictionary;
 
     fn minimal_doc() -> Document {
-        let mut doc = Document::with_version("1.7");
-        let pages_id = doc.new_object_id();
-        let page_id = doc.add_object(dictionary! {
-            "Type" => "Page",
-            "Parent" => pages_id,
-            "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
-        });
-        doc.objects.insert(
-            pages_id,
-            Object::Dictionary(dictionary! {
-                "Type" => "Pages",
-                "Kids" => vec![Object::Reference(page_id)],
-                "Count" => 1,
-            }),
-        );
-        let catalog_id = doc.add_object(dictionary! {
-            "Type" => "Catalog",
-            "Pages" => pages_id,
-        });
-        doc.trailer.set("Root", catalog_id);
-        doc
+        single_page_document("1.7", PageSpec::new(600, 800)).0
     }
 
     #[test]

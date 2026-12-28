@@ -50,4 +50,7 @@ pub(crate) mod safe_fs;
 pub mod speculative;
 pub mod splitter;
 
+#[cfg(test)]
+mod test_support;
+
 pub use error::{PdfukeiError, Result};

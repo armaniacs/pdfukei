@@ -149,8 +149,9 @@ mod tests {
     use super::*;
     use crate::detector::DirectionMode;
     use crate::splitter::{SplitOptions, split_pdf_bytes};
+    use crate::test_support::{PageSpec, single_page_document_bytes};
+    use lopdf::Object;
     use lopdf::content::{Content, Operation};
-    use lopdf::{Object, Stream, dictionary};
 
     /// Build a single spread PDF rotated by `rotate_deg` (`0`, `90`, `180`, `270`) where:
     /// - The visual TOP-LEFT corner of the LEFT page has a dark red marker;
@@ -227,41 +228,13 @@ mod tests {
         ));
         ops.push(Operation::new("f", vec![]));
 
-        let mut doc = Document::with_version("1.5");
-        let pages_id = doc.new_object_id();
-        let content_id = doc.add_object(Stream::new(
-            dictionary! {},
-            Content { operations: ops }.encode().unwrap(),
-        ));
-        let page_id = doc.add_object(dictionary! {
-            "Type" => "Page",
-            "Parent" => pages_id,
-            "MediaBox" => vec![
-                0.into(),
-                0.into(),
-                Object::Real(f64::from(raw_w)),
-                Object::Real(f64::from(raw_h)),
-            ],
-            "Rotate" => Object::Integer(rotate_deg),
-            "Contents" => content_id,
-            "Resources" => dictionary! {},
-        });
-        doc.objects.insert(
-            pages_id,
-            Object::Dictionary(dictionary! {
-                "Type" => "Pages",
-                "Kids" => vec![Object::Reference(page_id)],
-                "Count" => 1,
-            }),
-        );
-        let catalog_id = doc.add_object(dictionary! {
-            "Type" => "Catalog",
-            "Pages" => pages_id,
-        });
-        doc.trailer.set("Root", catalog_id);
-        let mut buf = Vec::new();
-        doc.save_to(&mut buf).unwrap();
-        buf
+        single_page_document_bytes(
+            "1.5",
+            PageSpec::real_size(f64::from(raw_w), f64::from(raw_h))
+                .content(Content { operations: ops }.encode().unwrap())
+                .empty_resources()
+                .extra("Rotate", Object::Integer(rotate_deg)),
+        )
     }
 
     #[test]
