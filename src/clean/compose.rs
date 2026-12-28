@@ -19,6 +19,7 @@ use crate::{PdfukeiError, Result};
 use super::border::detect_content_box;
 use super::deskew::{detect_skew_deg, rotate_gray_upright};
 use super::dewarp::ResolvedPageDewarp;
+use super::enhance::MAX_ANALYSIS_DIM_PX;
 use super::geometry_plan::{
     FULL_CONTENT_BOX, plan_layer1, should_apply_skew, unified_target_size_for_pages,
 };
@@ -33,7 +34,6 @@ use super::{
 pub(crate) type Affine2D = [f64; 6];
 
 pub(crate) const ANALYSIS_DPI: f32 = 150.0;
-const MAX_ANALYSIS_DIM_PX: f32 = 2048.0;
 /// Upper bound for a single decompressed page content stream (memory/DoS guard).
 const MAX_DECOMPRESSED_PAGE_BYTES: usize = 512 * 1024 * 1024;
 
@@ -511,7 +511,7 @@ pub(crate) fn analysis_render_scale(max_side_pt: f32, base_scale: f32) -> f32 {
     if !max_side_pt.is_finite() || max_side_pt <= 0.0 {
         return base_scale;
     }
-    let cap = (f64::from(MAX_ANALYSIS_DIM_PX) / max_side_pt).min(f64::from(base_scale));
+    let cap = (MAX_ANALYSIS_DIM_PX / max_side_pt).min(f64::from(base_scale));
     let at_least_one_px = (1.0 / max_side_pt).min(f64::from(base_scale));
     cap.max(at_least_one_px) as f32
 }
@@ -833,7 +833,7 @@ mod tests {
         let huge_pt = 100_000.0f32;
         let scale = analysis_render_scale(huge_pt, base);
         assert!(
-            huge_pt * scale <= MAX_ANALYSIS_DIM_PX + 1e-3,
+            huge_pt * scale <= MAX_ANALYSIS_DIM_PX as f32 + 1e-3,
             "analysis long side exceeds cap: {}",
             huge_pt * scale
         );

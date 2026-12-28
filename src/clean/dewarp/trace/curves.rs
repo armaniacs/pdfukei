@@ -3,6 +3,7 @@
 use std::sync::atomic::AtomicBool;
 
 use crate::Result;
+use crate::clean::enhance::raster::try_for_each_component_8;
 
 use super::fit::fit_robust_envelope;
 use super::guard::check_cancel;
@@ -61,78 +62,57 @@ pub(super) fn extract_horizontal_curves(
         mark_long_thin_horizontal_runs(ink, width, height, &mut rule_mask);
     }
 
-    let mut visited = vec![false; n];
-    let mut stack = Vec::new();
     let mut curves = Vec::new();
     let min_comp_w = ((width as f64) * min_comp_w_frac).round() as usize;
     let max_comp_h = ((height as f64) * max_comp_h_frac).round() as usize;
     let max_med_thick = ((height as f64) * max_med_thick_frac).max(3.0);
 
-    for start in 0..n {
-        if !rlsa[start] || visited[start] {
-            continue;
-        }
-        if start.is_multiple_of(16_384) {
-            check_cancel(cancel)?;
-        }
-        visited[start] = true;
-        stack.push(start);
-        let mut min_x = width;
-        let mut max_x = 0usize;
-        let mut min_y = height;
-        let mut max_y = 0usize;
-        let mut comp_ink = Vec::new();
-        while let Some(idx) = stack.pop() {
-            let x = idx % width;
-            let y = idx / width;
-            min_x = min_x.min(x);
-            max_x = max_x.max(x);
-            min_y = min_y.min(y);
-            max_y = max_y.max(y);
-            if ink[idx] {
-                comp_ink.push((x, y));
+    try_for_each_component_8(
+        width,
+        height,
+        |idx| rlsa[idx],
+        |start| {
+            if start.is_multiple_of(16_384) {
+                check_cancel(cancel)?;
             }
-            let x0 = x.saturating_sub(1);
-            let x1 = (x + 1).min(width - 1);
-            let y0 = y.saturating_sub(1);
-            let y1 = (y + 1).min(height - 1);
-            for ny in y0..=y1 {
-                let row = ny * width;
-                for nx in x0..=x1 {
-                    let ni = row + nx;
-                    if rlsa[ni] && !visited[ni] {
-                        visited[ni] = true;
-                        stack.push(ni);
+            Ok(())
+        },
+        |bounds, pixels| {
+            let min_x = bounds.min_x;
+            let cw = bounds.width();
+            let ch = bounds.height();
+            let mut comp_ink = Vec::new();
+            for &idx in pixels {
+                if ink[idx] {
+                    comp_ink.push((idx % width, idx / width));
+                }
+            }
+            if cw < min_comp_w || ch > max_comp_h || comp_ink.len() < 16 {
+                return Ok(());
+            }
+
+            let med_thick = median_column_ink_thickness(&comp_ink, min_x, cw);
+            if med_thick > max_med_thick {
+                return Ok(());
+            }
+
+            // Mask accepted thin horizontal rules before vertical RLSA so columns never fuse.
+            if is_vertical {
+                for &(x, y) in &comp_ink {
+                    let y0 = y.saturating_sub(2);
+                    let y1 = (y + 2).min(height - 1);
+                    for my in y0..=y1 {
+                        rule_mask[my * width + x] = true;
                     }
                 }
             }
-        }
-        let cw = max_x - min_x + 1;
-        let ch = max_y - min_y + 1;
-        if cw < min_comp_w || ch > max_comp_h || comp_ink.len() < 16 {
-            continue;
-        }
 
-        let med_thick = median_column_ink_thickness(&comp_ink, min_x, cw);
-        if med_thick > max_med_thick {
-            continue;
-        }
-
-        // Mask accepted thin horizontal rules before vertical RLSA so columns never fuse.
-        if is_vertical {
-            for &(x, y) in &comp_ink {
-                let y0 = y.saturating_sub(2);
-                let y1 = (y + 2).min(height - 1);
-                for my in y0..=y1 {
-                    rule_mask[my * width + x] = true;
-                }
+            if let Some(trace) = trace_component_centerline(&comp_ink, min_x, cw, width, height) {
+                curves.push(trace);
             }
-        }
-
-        if let Some(trace) = trace_component_centerline(&comp_ink, min_x, cw, width, height) {
-            curves.push(trace);
-        }
-    }
+            Ok(())
+        },
+    )?;
 
     Ok((curves, rule_mask))
 }
@@ -298,79 +278,59 @@ pub(super) fn extract_vertical_envelopes(
 
     let min_ch = ((height as f64) * 0.25).round() as usize;
     let max_cw = ((width as f64) * 0.08).round().max(4.0) as usize;
-    let mut visited = vec![false; n];
-    let mut stack = Vec::new();
     let mut top_pts = Vec::new();
     let mut bot_pts = Vec::new();
     let w_f = width as f64;
     let h_f = height as f64;
 
-    for start in 0..n {
-        if !rlsa[start] || visited[start] {
-            continue;
-        }
-        if start.is_multiple_of(16_384) {
-            check_cancel(cancel)?;
-        }
-        visited[start] = true;
-        stack.push(start);
-        let mut min_x = width;
-        let mut max_x = 0usize;
-        let mut min_y = height;
-        let mut max_y = 0usize;
-        let mut col_ink = Vec::new();
-        while let Some(idx) = stack.pop() {
-            let x = idx % width;
-            let y = idx / width;
-            min_x = min_x.min(x);
-            max_x = max_x.max(x);
-            min_y = min_y.min(y);
-            max_y = max_y.max(y);
-            if vert_ink[idx] {
-                col_ink.push((x, y));
+    try_for_each_component_8(
+        width,
+        height,
+        |idx| rlsa[idx],
+        |start| {
+            if start.is_multiple_of(16_384) {
+                check_cancel(cancel)?;
             }
-            let x0 = x.saturating_sub(1);
-            let x1 = (x + 1).min(width - 1);
-            let y0 = y.saturating_sub(1);
-            let y1 = (y + 1).min(height - 1);
-            for ny in y0..=y1 {
-                let row = ny * width;
-                for nx in x0..=x1 {
-                    let ni = row + nx;
-                    if rlsa[ni] && !visited[ni] {
-                        visited[ni] = true;
-                        stack.push(ni);
+            Ok(())
+        },
+        |bounds, pixels| {
+            let min_x = bounds.min_x;
+            let max_x = bounds.max_x;
+            let cw = bounds.width();
+            let ch = bounds.height();
+            let mut col_ink = Vec::new();
+            for &idx in pixels {
+                if vert_ink[idx] {
+                    col_ink.push((idx % width, idx / width));
+                }
+            }
+            if ch < min_ch || cw > max_cw || ch < cw * 3 || col_ink.is_empty() {
+                return Ok(());
+            }
+            let ink_min_y = col_ink.iter().map(|&(_, y)| y).min().unwrap();
+            let ink_max_y = col_ink.iter().map(|&(_, y)| y).max().unwrap();
+            let top_band = ink_min_y + (ch / 12).max(4);
+            let bot_band = ink_max_y.saturating_sub((ch / 12).max(4));
+            let mean_x = |pred: &dyn Fn(usize) -> bool| -> f64 {
+                let mut sx = 0.0;
+                let mut cnt = 0usize;
+                for &(x, y) in &col_ink {
+                    if pred(y) {
+                        sx += x as f64;
+                        cnt += 1;
                     }
                 }
-            }
-        }
-        let cw = max_x - min_x + 1;
-        let ch = max_y - min_y + 1;
-        if ch < min_ch || cw > max_cw || ch < cw * 3 || col_ink.is_empty() {
-            continue;
-        }
-        let ink_min_y = col_ink.iter().map(|&(_, y)| y).min().unwrap();
-        let ink_max_y = col_ink.iter().map(|&(_, y)| y).max().unwrap();
-        let top_band = ink_min_y + (ch / 12).max(4);
-        let bot_band = ink_max_y.saturating_sub((ch / 12).max(4));
-        let mean_x = |pred: &dyn Fn(usize) -> bool| -> f64 {
-            let mut sx = 0.0;
-            let mut cnt = 0usize;
-            for &(x, y) in &col_ink {
-                if pred(y) {
-                    sx += x as f64;
-                    cnt += 1;
+                if cnt > 0 {
+                    sx / (cnt as f64)
+                } else {
+                    0.5 * ((min_x + max_x) as f64)
                 }
-            }
-            if cnt > 0 {
-                sx / (cnt as f64)
-            } else {
-                0.5 * ((min_x + max_x) as f64)
-            }
-        };
-        top_pts.push((mean_x(&|y| y <= top_band) / w_f, (ink_min_y as f64) / h_f));
-        bot_pts.push((mean_x(&|y| y >= bot_band) / w_f, (ink_max_y as f64) / h_f));
-    }
+            };
+            top_pts.push((mean_x(&|y| y <= top_band) / w_f, (ink_min_y as f64) / h_f));
+            bot_pts.push((mean_x(&|y| y >= bot_band) / w_f, (ink_max_y as f64) / h_f));
+            Ok(())
+        },
+    )?;
 
     if top_pts.len() < 5 {
         return Ok(Vec::new());

@@ -261,11 +261,9 @@ pub fn analyze_document_with_cancel(
     })
 }
 
-/// Long-side pixel cap for the detector's visual pass. Normal pages render at
-/// 1px/pt; only pathologically large `/MediaBox` pages are downscaled so the
-/// renderer never allocates or addresses out-of-range pixel coordinates.
-const MAX_VISUAL_RENDER_DIM_PX: f32 = 2048.0;
-
+/// Long-side pixel cap for the detector's visual pass is shared with the
+/// clean analysis path (`MAX_ANALYSIS_DIM_PX`). Normal pages render at 1px/pt;
+/// only pathologically large `/MediaBox` pages are downscaled.
 struct VisualRenderContext<'a> {
     pdf: Option<&'a Pdf>,
     interpreter: InterpreterSettings,
@@ -286,8 +284,9 @@ impl<'a> VisualRenderContext<'a> {
             .ok_or_else(|| format!("page index {idx} out of range"))?;
         let (w_pt, h_pt) = page.render_dimensions();
         let max_side = w_pt.max(h_pt);
-        let pixmap_settings = if max_side.is_finite() && max_side > MAX_VISUAL_RENDER_DIM_PX {
-            let scale = (MAX_VISUAL_RENDER_DIM_PX / max_side).max(1.0 / max_side);
+        let max_render_dim = crate::clean::enhance::MAX_ANALYSIS_DIM_PX as f32;
+        let pixmap_settings = if max_side.is_finite() && max_side > max_render_dim {
+            let scale = (max_render_dim / max_side).max(1.0 / max_side);
             PixmapSettings {
                 x_scale: self.pixmap.x_scale * scale,
                 y_scale: self.pixmap.y_scale * scale,

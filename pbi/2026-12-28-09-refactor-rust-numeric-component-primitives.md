@@ -1,6 +1,6 @@
 # PBI: ガウス消去・8 連結成分・輝度/クロマ・DPI 計算の共有プリミティブを整備する
 
-> ステータス: **READY**（2026-12-28 起票・挙動不変リファクタリング）
+> ステータス: **DONE**（2026-12-28 完了・挙動不変リファクタリング）
 
 ## ユーザーストーリー
 画像処理・清書・dewarp 保守担当として、3 箇所に重複するガウス消去法、複数再実装の 8 連結成分 BFS、10 箇所に散在する輝度式、3 関数で重複するクロマガード/保護ブレンド、重複する DPI/長辺クランプと解析上限定数を共有プリミティブに整理したい、なぜなら数値アルゴリズムの修正・境界調整がコピーごとにずれ、画質や性能の差異を生むから
@@ -34,14 +34,14 @@ Scenario: 解析用画像サイズ上限が全経路で同じ値を使う
 ```
 
 ## 受け入れ基準
-- [ ] 部分ピボット付きガウス消去法を共通ソルバ（例: `solve_gauss<const N: usize>`）へ統合し、`src/clean/enhance/raster.rs:90-126`、`src/clean/dewarp/trace/fit.rs:525-562`、`src/clean/dewarp/model.rs:143-175` を移行する（精度・加算順・特異行列時の挙動維持）
-- [ ] 8 連結成分 BFS を共通イテレータ／ヘルパ（例: `for_each_component_8(...)`）へ抽出し、`src/clean/protect.rs:469-553`, `556-611`、`src/clean/dewarp/trace/curves.rs:71-135`, `308-373` の重複を解消する。必要に応じ `src/clean/enhance/filters.rs:135-206`、`src/clean/border.rs:75-178` も共通化する（探索順・成分の扱いを変えない）
-- [ ] 輝度式 `0.299*r + 0.587*g + 0.114*b` を共有 `luma_rgb(r,g,b)`（既存 `rgb_to_luma` と整合）へ統一し、`src/clean/enhance/filters.rs:220,413,462,600-602,673,773-775,795`、`src/clean/enhance/raster.rs:26-28`、`post_dewarp.rs:173-175`、`src/detector/image.rs:15` を移行する（f64/f32 の型・演算順維持）
-- [ ] 高輝度クロマガード（`((40 - chroma) / 24).clamp(0,1)` と `t = ((y_out-238)/17).clamp(0,1) * gate`）と保護マップブレンド `c*p + out*(1-p)` を `src/clean/enhance/filters.rs:471-490`, `693-720`, `811-831` から共通ヘルパへ抽出する
-- [ ] 長辺上限クランプ（`src/clean/enhance/apply.rs:377-386`、`post_dewarp.rs:95-105`）と、`effective_target_dpi` / `effective_super_res_input_dpi`（`src/clean/enhance/mod.rs:431-465`）のほぼ同骨格を、差分（native 下限・36DPI 下限・上限値）引数化した共有ヘルパへ統合する
-- [ ] `MAX_ANALYSIS_DIM_PX = 2048.0` の重複定義（`src/clean/compose.rs:33`、`src/clean/enhance/mod.rs:35`、`src/detector/analyze.rs:270`）を単一定数に統合する
-- [ ] 公開挙動・PDF 出力・画素値・ログ/エラー文言を変更しない
-- [ ] 数値ソルバ・成分抽出・luma・chroma guard・DPI の単体テストを追加し、既存 clean 系統合テストを含め `RUSTC_WRAPPER="" make ci` が全緑である
+- [x] 部分ピボット付きガウス消去法を共通ソルバ（例: `solve_gauss<const N: usize>`）へ統合し、`src/clean/enhance/raster.rs:90-126`、`src/clean/dewarp/trace/fit.rs:525-562`、`src/clean/dewarp/model.rs:143-175` を移行する（精度・加算順・特異行列時の挙動維持）
+- [x] 8 連結成分 BFS を共通イテレータ／ヘルパ（例: `for_each_component_8(...)`）へ抽出し、`src/clean/protect.rs:469-553`, `556-611`、`src/clean/dewarp/trace/curves.rs:71-135`, `308-373` の重複を解消する。必要に応じ `src/clean/enhance/filters.rs:135-206`、`src/clean/border.rs:75-178` も共通化する（探索順・成分の扱いを変えない）
+- [x] 輝度式 `0.299*r + 0.587*g + 0.114*b` を共有 `luma_rgb(r,g,b)`（既存 `rgb_to_luma` と整合）へ統一し、`src/clean/enhance/filters.rs:220,413,462,600-602,673,773-775,795`、`src/clean/enhance/raster.rs:26-28`、`post_dewarp.rs:173-175`、`src/detector/image.rs:15` を移行する（f64/f32 の型・演算順維持）
+- [x] 高輝度クロマガード（`((40 - chroma) / 24).clamp(0,1)` と `t = ((y_out-238)/17).clamp(0,1) * gate`）と保護マップブレンド `c*p + out*(1-p)` を `src/clean/enhance/filters.rs:471-490`, `693-720`, `811-831` から共通ヘルパへ抽出する
+- [x] 長辺上限クランプ（`src/clean/enhance/apply.rs:377-386`、`post_dewarp.rs:95-105`）と、`effective_target_dpi` / `effective_super_res_input_dpi`（`src/clean/enhance/mod.rs:431-465`）のほぼ同骨格を、差分（native 下限・36DPI 下限・上限値）引数化した共有ヘルパへ統合する
+- [x] `MAX_ANALYSIS_DIM_PX = 2048.0` の重複定義（`src/clean/compose.rs:33`、`src/clean/enhance/mod.rs:35`、`src/detector/analyze.rs:270`）を単一定数に統合する
+- [x] 公開挙動・PDF 出力・画素値・ログ/エラー文言を変更しない
+- [x] 数値ソルバ・成分抽出・luma・chroma guard・DPI の単体テストを追加し、既存 clean 系統合テストを含め `RUSTC_WRAPPER="" make ci` が全緑である
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -111,9 +111,20 @@ rg -n "effective_target_dpi|effective_super_res_input_dpi|long_side" src/clean/e
 - キャンセル判定は 03 のヘルパを使い、独自実装を増やさない
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [ ] コードレビュー完了（画素/PDF 出力一致の確認を含む）
-- [ ] リファクタリング完了（グリーン後）
-- [ ] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する
+- [x] リファクタリング完了（グリーン後）
+- [ ] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する（別 PBI・アーカイブ操作は今回の所有範囲外のため未実施）
+
+## 実装結果メモ（2026-12-28）
+- 変更ファイル: `src/clean/enhance/raster.rs`, `filters.rs`, `post_dewarp.rs`, `apply.rs`, `mod.rs`, `src/clean/dewarp/model.rs`, `trace/fit.rs`, `trace/curves.rs`, `src/clean/protect.rs`, `src/clean/border.rs`, `src/clean/compose.rs`, `src/detector/image.rs`, `src/detector/analyze.rs`
+- 共通プリミティブ:
+  - `src/clean/enhance/raster.rs` に `solve_gauss<const N: usize>`（部分ピボット・`1e-12` 特異判定・有限性検証）を置き、surface 10 次・dewarp fit 2/3/5/10 次・homography 4 隅 8 次連立の 3 実装を移行
+  - 同ファイルに `luma_rgb(r,g,b)` と `for_each_component_8` / `try_for_each_component_8` / `for_each_component_4` / `for_each_component_4_bfs` を追加し、`filters.rs`・`raster.rs`・`post_dewarp.rs`・`detector/image.rs` の輝度式と `protect.rs` 2 箇所・`curves.rs` 2 箇所・`filters.rs` の孤立点探索・`border.rs` の 4 連結 BFS を移行（探索順・近傍順を維持）
+  - `filters.rs` に `high_luma_chroma_gate` / `high_luma_guard_weight` / `high_luma_ramp` / `blend_with_protection` を追加し、whiten・darken ink・enhance text の 3 経路から利用
+  - `enhance/mod.rs` に `effective_dpi_capped` と `clamp_long_side_to_pixels` を追加し、`effective_target_dpi` / `effective_super_res_input_dpi` / `apply.rs` / `post_dewarp.rs` の差分を引数化
+  - `MAX_ANALYSIS_DIM_PX`（f64 `2048.0`）を `enhance/mod.rs` に単一化し、`compose.rs` と `detector/analyze.rs` はそこを参照
+- 追加単体テスト: `solver` の既知解・部分ピボット・特異/非有限・8x8/10x10、8 連結/4 連結成分の斜め連結・孤立・境界・空入力・キャンセル伝播、`luma_rgb` の 0/255/中間/グレー/カラー、chroma guard 境界（16/28/40・238/246.5/255）、blend の p=0/0.5/1、DPI/長辺クランプ/超解像入力/解析上限
+- 検証: `RUSTC_WRAPPER="" CARGO_TARGET_DIR=/Users/yaar/Playground/pdfukei/target make ci` 全緑（Rust nextest 836 passed / 0 skipped、既存 integration/e2e/guard、GUI バックエンド、JS 265 tests、Python/shell/JSON 検査すべて成功）

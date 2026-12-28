@@ -1,9 +1,8 @@
 //! Outer black-border / spine-streak removal and answer-sheet-safe content box detection.
 
-use std::collections::VecDeque;
-
 use super::NormalizedRect;
 use super::deskew::{INNER_STATS_MARGIN_FRAC, adaptive_dark_threshold, inner_margin_region};
+use super::enhance::raster::for_each_component_4_bfs;
 use super::geometry_plan::FULL_CONTENT_BOX;
 
 const MIN_DIM_PX: usize = 32;
@@ -59,68 +58,29 @@ pub fn detect_content_box(
     let min_body_dust = if effective_dpi < 120.0 { 4 } else { 8 };
     let min_outer_dust = if effective_dpi < 120.0 { 8 } else { 16 };
 
-    let mut visited = vec![false; width * height];
-    let mut queue = VecDeque::new();
     let mut kept_bbox: Option<(usize, usize, usize, usize)> = None;
 
-    for sy in 0..height {
-        for sx in 0..width {
-            let start = sy * width + sx;
-            if !is_dark[start] || visited[start] {
-                continue;
-            }
-            visited[start] = true;
-            queue.push_back((sx, sy));
-
-            let mut area = 0usize;
-            let mut min_x = sx;
-            let mut max_x = sx;
-            let mut min_y = sy;
-            let mut max_y = sy;
+    for_each_component_4_bfs(
+        width,
+        height,
+        |idx| is_dark[idx],
+        |bounds, pixels| {
+            let min_x = bounds.min_x;
+            let max_x = bounds.max_x;
+            let min_y = bounds.min_y;
+            let max_y = bounds.max_y;
+            let area = pixels.len();
             let mut inner_cnt = 0usize;
-
-            while let Some((x, y)) = queue.pop_front() {
-                area += 1;
-                min_x = min_x.min(x);
-                max_x = max_x.max(x);
-                min_y = min_y.min(y);
-                max_y = max_y.max(y);
+            for &idx in pixels {
+                let x = idx % width;
+                let y = idx / width;
                 if (inner_x0..inner_x1).contains(&x) && (inner_y0..inner_y1).contains(&y) {
                     inner_cnt += 1;
                 }
-
-                if x > 0 {
-                    let n = y * width + (x - 1);
-                    if is_dark[n] && !visited[n] {
-                        visited[n] = true;
-                        queue.push_back((x - 1, y));
-                    }
-                }
-                if x + 1 < width {
-                    let n = y * width + (x + 1);
-                    if is_dark[n] && !visited[n] {
-                        visited[n] = true;
-                        queue.push_back((x + 1, y));
-                    }
-                }
-                if y > 0 {
-                    let n = (y - 1) * width + x;
-                    if is_dark[n] && !visited[n] {
-                        visited[n] = true;
-                        queue.push_back((x, y - 1));
-                    }
-                }
-                if y + 1 < height {
-                    let n = (y + 1) * width + x;
-                    if is_dark[n] && !visited[n] {
-                        visited[n] = true;
-                        queue.push_back((x, y + 1));
-                    }
-                }
             }
 
-            let bw = max_x - min_x + 1;
-            let bh = max_y - min_y + 1;
+            let bw = bounds.width();
+            let bh = bounds.height();
             let fill = (area as f64) / ((bw * bh) as f64);
             let inner_frac = (inner_cnt as f64) / (area as f64);
             let touches_border =
@@ -132,19 +92,19 @@ pub fn detect_content_box(
                 inner_frac > PROTECT_FRAME_MIN_INNER_FRAC && fill < PROTECT_FRAME_MAX_FILL;
 
             if touches_border && !is_protected_frame {
-                continue;
+                return;
             }
 
             let inside_stripped_band =
                 max_x < strip_l || min_x >= strip_r || max_y < strip_t || min_y >= strip_b;
             if !is_protected_frame && inside_stripped_band {
-                continue;
+                return;
             }
 
             // Exclude narrow vertical spine streaks inside outer 5% horizontal bands.
             let in_gutter_band = max_x < gutter_l_end || min_x >= gutter_r_start;
             if in_gutter_band && bh >= min_gutter_streak_h && bh > 6 * bw {
-                continue;
+                return;
             }
 
             // Exclude isolated speck dust (stricter inside outer 4% band).
@@ -153,7 +113,7 @@ pub fn detect_content_box(
                 || max_y < outer_dust_y
                 || min_y >= height.saturating_sub(outer_dust_y);
             if area <= min_body_dust || (in_outer_4pct && area <= min_outer_dust) {
-                continue;
+                return;
             }
 
             kept_bbox = Some(match kept_bbox {
@@ -165,8 +125,8 @@ pub fn detect_content_box(
                     by1.max(max_y + 1),
                 ),
             });
-        }
-    }
+        },
+    );
 
     let Some((bx0, by0, bx1, by1)) = kept_bbox else {
         return full;
