@@ -2,6 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=scripts/_cargo-version.sh
+source "$ROOT_DIR/scripts/_cargo-version.sh"
 APP_BUNDLE="$ROOT_DIR/dist/pdfukei.app"
 
 echo "==> [GUI Bundle 1/3] Checking frontend assets exist..."
@@ -22,16 +24,7 @@ ICON_FILE="$APP_BUNDLE/Contents/Resources/icon.icns"
 
 plutil -lint "$PLIST"
 
-EXPECTED_VERSION="$(awk '
-  /^\[package\]$/ { in_pkg = 1; next }
-  /^\[/ { in_pkg = 0 }
-  in_pkg && /^version[[:space:]]*=[[:space:]]*"/ {
-    sub(/^[^"]*"/, "")
-    sub(/".*$/, "")
-    print
-    exit
-  }
-' "$ROOT_DIR/Cargo.toml")"
+EXPECTED_VERSION="$(cargo_package_version "$ROOT_DIR/Cargo.toml")"
 ACTUAL_VERSION="$(plutil -extract CFBundleShortVersionString raw "$PLIST")"
 if [[ -z "$EXPECTED_VERSION" || "$ACTUAL_VERSION" != "$EXPECTED_VERSION" ]]; then
   echo "FAIL: Info.plist CFBundleShortVersionString ($ACTUAL_VERSION) != Cargo.toml ($EXPECTED_VERSION)" >&2

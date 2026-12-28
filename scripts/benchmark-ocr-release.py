@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import hashlib
 import json
 import os
 import platform
@@ -24,19 +23,17 @@ import tempfile
 import time
 from pathlib import Path
 
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from _hash import sha256_file  # noqa: E402
+
 OCR_ENV_VARS = (
     "PDFUKEI_OCR_ENGINE",
     "PDFUKEI_OCR_MODEL_DIR",
     "PDFUKEI_OCR_MODEL_BASE_URL",
 )
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def clean_text(text: str) -> str:
