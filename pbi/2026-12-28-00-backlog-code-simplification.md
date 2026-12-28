@@ -16,11 +16,11 @@
 
 | 順位 | PBI | テーマ | SP | R | I | C | E | RICE | 依存 |
 |---:|---|---|---:|---:|---:|---:|---:|---:|---|
-| 1 | [2026-12-28-03-refactor-rust-shared-simplification-helpers.md](2026-12-28-03-refactor-rust-shared-simplification-helpers.md) | キャンセル判定・`CleanPageDto` 生成・dewarp 状態・境界定数の共有ヘルパ化 | 3 | 9 | 2 | 0.95 | 3.0 | **5.70** | なし |
+| 1 | [2026-12-28-03-refactor-rust-shared-simplification-helpers.md](archive/2026-12-28-03-refactor-rust-shared-simplification-helpers.md) | キャンセル判定・`CleanPageDto` 生成・dewarp 状態・境界定数の共有ヘルパ化 | 3 | 9 | 2 | 0.95 | 3.0 | **5.70** | なし（DONE・PR #164） |
 | 2 | [2026-12-28-04-refactor-cli-pipeline-speculative-cleanup.md](2026-12-28-04-refactor-cli-pipeline-speculative-cleanup.md) | `main`/`cli`/`pipeline`/`speculative`/`splitter` の重複・冗長コード整理 | 3 | 8 | 2 | 0.95 | 3.0 | **5.07** | なし |
-| 3 | [2026-12-28-05-refactor-redact-jpeg-tree-simplification.md](2026-12-28-05-refactor-redact-jpeg-tree-simplification.md) | `redact` の JPEG マーカー走査・画像 dispatch・CCITT/色空間整理 | 3 | 6 | 2 | 0.90 | 3.0 | **3.60** | なし |
+| 3 | [2026-12-28-05-refactor-redact-jpeg-tree-simplification.md](archive/2026-12-28-05-refactor-redact-jpeg-tree-simplification.md) | `redact` の JPEG マーカー走査・画像 dispatch・CCITT/色空間整理 | 3 | 6 | 2 | 0.90 | 3.0 | **3.60** | なし（DONE・PR #163） |
 | 4 | [2026-12-28-06-refactor-preview-ocr-pdftext-metadata-dedup.md](2026-12-28-06-refactor-preview-ocr-pdftext-metadata-dedup.md) | `preview`/`ocr`/`pdf_text`/`metadata` の重複ヘルパ・薄いラッパ整理 | 4 | 7 | 2 | 0.90 | 4.0 | **3.15** | 03 完了後推奨（`ocr/mod.rs` 共有） |
-| 5 | [2026-12-28-07-refactor-gui-js-shared-helpers-dead-code-css.md](2026-12-28-07-refactor-gui-js-shared-helpers-dead-code-css.md) | GUI JS 共通ヘルパ・デッドコード削除・CSS 重複宣言整理 | 2 | 6 | 1 | 0.95 | 2.0 | **2.85** | なし |
+| 5 | [2026-12-28-07-refactor-gui-js-shared-helpers-dead-code-css.md](archive/2026-12-28-07-refactor-gui-js-shared-helpers-dead-code-css.md) | GUI JS 共通ヘルパ・デッドコード削除・CSS 重複宣言整理 | 2 | 6 | 1 | 0.95 | 2.0 | **2.85** | なし（DONE・PR #162） |
 | 6 | [2026-12-28-08-refactor-gui-js-preview-workflow-simplification.md](2026-12-28-08-refactor-gui-js-preview-workflow-simplification.md) | プレビュー 3 モード処理・レイアウト・清書/設定ハンドラの重複整理 | 5 | 8 | 2 | 0.85 | 5.0 | **2.72** | 07 とファイル所有権非重複（並列可） |
 | 7 | [2026-12-28-09-refactor-rust-numeric-component-primitives.md](2026-12-28-09-refactor-rust-numeric-component-primitives.md) | ガウス消去・8 連結成分・輝度/クロマ・DPI 計算の共有プリミティブ化 | 5 | 7 | 2 | 0.85 | 5.0 | **2.38** | 03 完了後推奨（`border.rs` 共有） |
 | 8 | [2026-12-28-10-refactor-gui-tauri-batch-main-simplification.md](2026-12-28-10-refactor-gui-tauri-batch-main-simplification.md) | `process_single_file` 分割・Tauri `spawn_blocking`/進捗定型の共通化 | 5 | 7 | 2 | 0.85 | 5.0 | **2.38** | なし |
@@ -53,6 +53,12 @@
 - **Batch 1**: 03 → 04 → 05（Rust コアの独立領域。ファイル所有権は概ね非重複）
 - **Batch 2**: 07 / 08（GUI JS）、10（Tauri）、11（scripts）、12（tests）は並列可。06 は 03 完了後に実行（`ocr/mod.rs` と `clean` 系の共有のため）
 - **Batch 3**: 09（03 完了後）、13（AI）、14（03/05/09 完了後）。14 は 03・05・09 が触るファイル（`redact/mod.rs`、`enhance/apply.rs`、`dewarp/trace/fit.rs` 等）に跨るため最後に置く。
+
+## 実行結果
+
+- **Wave 1（完了）**: 03 / 05 / 07 を並列 worktree で実装し、PR #162（07）→ #164（03）→ #163（05）の順で CI 全緑確認後に `main` へマージ。PR #163 は macOS ジョブのインフラキャンセルを 1 回再実行して全緑化。
+- マージ後の `main`（`7c9ffc2`）で `RUSTC_WRAPPER="" make ci` を再実行し、Rust 822 passed / Node 265 passed / Python 20 passed を確認。
+- Wave 1 の PBI ファイルは `pbi/archive/` へ移動済み。
 
 ## 完了条件（ラウンド全体）
 
