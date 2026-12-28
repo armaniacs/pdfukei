@@ -38,13 +38,18 @@ Scenario: ログ cap ヘルパは中立モジュールから直接検証でき�
 ```
 
 ## 受け入れ基準
-- [ ] `appendFileLogEntries` から `line.includes("SPLIT")` フォールバック分岐（`gui/dist/batch_controller.js:211-216`）を削除する。pageActions 非在時は全行 `kind: "keep"` の防御動作として処理される
-- [ ] `gui/dist/batch_controller.js:182-189` の doc コメントを現実に合わせ更新し、`gui/src-tauri/src/batch.rs:899-902` の doc と矛盾がなくなる（Rust コード・serialize 挙動自体は変更しない）
-- [ ] 撤去後の残存結合面（`pageActions.action` ↔ `logKindForPageAction`）を guard テストで pin する。または `action_label()` 文言との暗黙結合が解消されたことを doc かテストコメントで明記する
-- [ ] `LOG_DOM_MAX_LINES` と `collectLogOverflow` を中立モジュール（例: `gui/dist/log_overflow.js`・新規可・DOM 不使用）へ移動し、`batch_controller.js` からは削除する。`gui/dist/app.js` とテストは新モジュールから import する
-- [ ] node --test から新モジュールを直接 import して純粋関数の境界テスト（cap 未満・超過・0・非数・null・array-like）が成立する（app.js 側の regex ピンに依存しない）
-- [ ] JS 側の挙動・見た目・DOM 構造・ログ文言は不変である（デッドコード撤去とモジュール移動のみ。`batch_controller.js` の DOM-free も維持）
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑であり、`make e2e-app` も成功する
+- [x] `appendFileLogEntries` から `line.includes("SPLIT")` フォールバック分岐（`gui/dist/batch_controller.js:211-216`）を削除する。pageActions 非在時は全行 `kind: "keep"` の防御動作として処理される
+- [x] `gui/dist/batch_controller.js:182-189` の doc コメントを現実に合わせ更新し、`gui/src-tauri/src/batch.rs:899-902` の doc と矛盾がなくなる（Rust コード・serialize 挙動自体は変更しない）
+  - 実装メモ: 撤去により batch.rs の doc「the GUI never re-parses display text」が現実と一致したため、Rust 側は無変更で矛盾解消（doc 同期のみ可の範囲で不要と判断）
+- [x] 撤去後の残存結合面（`pageActions.action` ↔ `logKindForPageAction`）を guard テストで pin する。または `action_label()` 文言との暗黙結合が解消されたことを doc かテストコメントで明記する
+  - 実装メモ: 両方実施。pin テスト `logKindForPageAction pins the remaining coupling surface` に加え、`includes("SPLIT")` の不在を pin するソースガード（`appendFileLogEntries has no substring fallback left`）と `action_label()` 非依存を明記したテストコメントを追加
+- [x] `LOG_DOM_MAX_LINES` と `collectLogOverflow` を中立モジュール（例: `gui/dist/log_overflow.js`・新規可・DOM 不使用）へ移動し、`batch_controller.js` からは削除する。`gui/dist/app.js` とテストは新モジュールから import する
+  - 実装メモ: 878 byte の移動ブロック（doc コメント込み）は移動前後で byte 等価を機械検証済み。`batch_controller.js` からの定義消失と `log_overflow.js` の DOM-free は pin テスト化
+- [x] node --test から新モジュールを直接 import して純粋関数の境界テスト（cap 未満・超過・0・非数・null・array-like）が成立する（app.js 側の regex ピンに依存しない）
+  - 実装メモ: 既存 5 境界テスト（cap 未満・超過・0/負数・NaN/null/undefined・array-like・cap 模擬連続 append）は内容無変更で `../dist/log_overflow.js` からの直接 import に移行
+- [x] JS 側の挙動・見た目・DOM 構造・ログ文言は不変である（デッドコード撤去とモジュール移動のみ。`batch_controller.js` の DOM-free も維持）
+- [x] `RUSTC_WRAPPER="" make ci` が全緑であり、`make e2e-app` も成功する
+  - 証跡: make ci = fmt/clippy(-D warnings)/JS 検査（node --check + node --test 315 件）/Rust 955 テスト（cargo-nextest `955 passed, 0 skipped`）まで完走。make e2e-app = `GUI E2E passed: dist/pdfukei.app`。なお release ビルドの Tauri 生成コンテキストに `log_overflow.js` の埋め込みアセットパスがあることを strings で確認（初回 make ci はコールドビルド 10 分でタイムアウトのため再実行して完走）
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -111,8 +116,12 @@ rg -n "action_label|action_code" src/detector/decision.rs
 - `gui/dist/app.js` は Node で import できないため、新モジュールの単体検証は必ず直接 import で行う（app.js 経由の regex ピンだけに頼らない）
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑（かつ `make e2e-app` 成功）
-- [ ] ドキュメント更新済み（ユーザー向け変更の有無を確認し、README.md・CHANGELOG.md の要否判断とその根拠を明記）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+  - Scenario 1（構造化経路の色分けは不変）: 既存テスト `structured pageActions color result logs without re-parsing display text`・`batch controller colors result logs from structured pageActions end to end` が無変更で green
+  - Scenario 2（pageActions 非在時は全行 keep）: 新規テスト `missing pageActions keeps every line (defensive, no substring re-parsing)`（RED 確認済み）
+  - Scenario 3（ログ cap ヘルパの中立モジュール直接検証）: log-cap.test.mjs の境界テスト群を `../dist/log_overflow.js` 直接 import に移行し green
+- [x] 受け入れ基準をすべて満たす
+- [x] `RUSTC_WRAPPER="" make ci` が全緑（かつ `make e2e-app` 成功）
+- [x] ドキュメント更新済み（ユーザー向け変更の有無を確認し、README.md・CHANGELOG.md の要否判断とその根拠を明記）
+  - 判断: README.md・CHANGELOG.md は更新不要。理由: ユーザー向けの挙動変更がなく、到達不能デッドコードの撤去と内部モジュール移動のみで、ログの見た目・文言・DOM 構造・CLI/JSON 契約・出力バイトはすべて不変
 - [ ] 完了後 `pbi/archive/` へアーカイブし、台帳のステータスを更新する
