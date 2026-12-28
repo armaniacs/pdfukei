@@ -159,14 +159,14 @@ mod tests {
     use lopdf::{Dictionary, Document, Object, ObjectId};
 
     fn doc_with_object(obj: Object) -> (Document, ObjectId) {
-        let mut doc = Document::with_version("1.7");
-        let id = doc.add_object(obj);
-        (doc, id)
+        let mut builder = crate::test_support::PdfBuilder::new("1.7");
+        let id = builder.add_object(obj);
+        (builder.finish(), id)
     }
 
     #[test]
     fn strict_and_best_effort_differ_on_missing_reference() {
-        let doc = Document::with_version("1.7");
+        let doc = crate::test_support::empty_document("1.7");
         let missing_id = (99, 0);
         let reference = Object::Reference(missing_id);
 

@@ -286,7 +286,6 @@ pub fn commit_document_with_sidecar(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lopdf::dictionary;
 
     #[test]
     fn rename_decision_override_and_sanitization() {
@@ -317,18 +316,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("in.pdf");
         let output = dir.path().join("out.pdf");
-        let mut doc = Document::with_version("1.7");
-        let pages_id = doc.new_object_id();
-        doc.objects.insert(
-            pages_id,
-            lopdf::Object::Dictionary(dictionary! {
-                "Type" => "Pages",
-                "Kids" => Vec::<lopdf::Object>::new(),
-                "Count" => 0,
-            }),
-        );
-        let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-        doc.trailer.set("Root", catalog_id);
+        let mut doc = crate::test_support::empty_document("1.7");
         std::fs::write(&input, b"%PDF-1.7 placeholder").unwrap();
         let report = crate::splitter::SplitReport {
             input_pages: 0,
@@ -388,7 +376,7 @@ mod tests {
 
         // Empty document: layout references output page 1, so transparent text
         // embedding fails after sidecar staging and backup capture.
-        let doc = Document::with_version("1.7");
+        let doc = crate::test_support::empty_document("1.7");
         let report = SplitReport {
             input_pages: 1,
             output_pages: 1,
@@ -481,26 +469,13 @@ mod tests {
     #[test]
     fn successful_sidecar_commit_discards_backup_and_replaces_files() {
         let (dir, input, output, sidecar_dir, _doc, report, ocr) = failing_sidecar_fixture();
-        let mut doc = Document::with_version("1.7");
-        let pages_id = doc.new_object_id();
-        let content_id = doc.add_object(lopdf::Stream::new(dictionary! {}, Vec::new()));
-        let page_id = doc.add_object(dictionary! {
-            "Type" => "Page",
-            "Parent" => pages_id,
-            "MediaBox" => vec![0.into(), 0.into(), 100.into(), 100.into()],
-            "Contents" => content_id,
-            "Resources" => dictionary! {},
-        });
-        doc.objects.insert(
-            pages_id,
-            lopdf::Object::Dictionary(dictionary! {
-                "Type" => "Pages",
-                "Kids" => vec![lopdf::Object::Reference(page_id)],
-                "Count" => 1,
-            }),
-        );
-        let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-        doc.trailer.set("Root", catalog_id);
+        let mut doc = crate::test_support::single_page_document(
+            "1.7",
+            crate::test_support::PageSpec::new(100, 100)
+                .empty_content()
+                .empty_resources(),
+        )
+        .0;
 
         let paths = commit_document_with_sidecar(
             &input,

@@ -327,10 +327,10 @@ fn classify_vote_ratio(vertical_score: f64, horizontal_score: f64) -> Option<Tex
 #[cfg(test)]
 mod tests {
     use lopdf::content::{Content, Operation};
-    use lopdf::{Stream, dictionary};
 
     use crate::splitter::SplitOptions;
     use crate::splitter::split_pdf_bytes;
+    use crate::test_support::{PageSpec, PdfBuilder, document_bytes};
 
     use super::*;
 
@@ -375,41 +375,16 @@ mod tests {
     }
 
     fn build_doc_from_pages(specs: Vec<(i64, i64, Option<i64>, Vec<Operation>)>) -> Vec<u8> {
-        let mut doc = Document::with_version("1.5");
-        let pages_id = doc.new_object_id();
-        let mut kids = Vec::new();
+        let mut builder = PdfBuilder::new("1.5");
         for (w, h, rot, ops) in specs {
             let bytes = Content { operations: ops }.encode().unwrap();
-            let content_id = doc.add_object(Stream::new(dictionary! {}, bytes));
-            let mut page_dict = dictionary! {
-                "Type" => "Page",
-                "Parent" => pages_id,
-                "MediaBox" => vec![0.into(), 0.into(), w.into(), h.into()],
-                "Contents" => content_id,
-                "Resources" => dictionary! {},
-            };
+            let mut page = PageSpec::new(w, h).content(bytes).empty_resources();
             if let Some(r) = rot {
-                page_dict.set("Rotate", r);
+                page = page.extra("Rotate", r);
             }
-            let page_id = doc.add_object(page_dict);
-            kids.push(Object::Reference(page_id));
+            builder.add_page(page);
         }
-        doc.objects.insert(
-            pages_id,
-            Object::Dictionary(dictionary! {
-                "Type" => "Pages",
-                "Kids" => kids.clone(),
-                "Count" => kids.len() as i64,
-            }),
-        );
-        let catalog_id = doc.add_object(dictionary! {
-            "Type" => "Catalog",
-            "Pages" => pages_id,
-        });
-        doc.trailer.set("Root", catalog_id);
-        let mut buf = Vec::new();
-        doc.save_to(&mut buf).unwrap();
-        buf
+        document_bytes(&builder.finish())
     }
 
     #[test]

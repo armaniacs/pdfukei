@@ -6,6 +6,7 @@ use super::*;
 use crate::detector::{DetectedDirection, PageOverride};
 use crate::pdf_text::TextLayerPage;
 use crate::splitter::SplitOptions;
+use crate::test_support::{PageSpec, single_page_document_bytes};
 use crate::{PdfukeiError, Result};
 
 fn sample_inspection() -> PdfInspection {
@@ -136,11 +137,9 @@ fn text_layer_summary_uses_one_mapping_for_cli_and_gui() {
 }
 
 fn build_inspect_pdf(with_text: bool) -> Vec<u8> {
+    use lopdf::Object;
     use lopdf::content::{Content, Operation};
-    use lopdf::{Document, Object, Stream, dictionary};
 
-    let mut doc = Document::with_version("1.5");
-    let pages_id = doc.new_object_id();
     let mut ops = Vec::new();
     if with_text {
         ops.push(Operation::new("BT", vec![]));
@@ -165,33 +164,12 @@ fn build_inspect_pdf(with_text: bool) -> Vec<u8> {
         ));
         ops.push(Operation::new("f", vec![]));
     }
-    let content_id = doc.add_object(Stream::new(
-        dictionary! {},
-        Content { operations: ops }.encode().unwrap(),
-    ));
-    let page_id = doc.add_object(dictionary! {
-        "Type" => "Page",
-        "Parent" => pages_id,
-        "MediaBox" => vec![0.into(), 0.into(), 400.into(), 600.into()],
-        "Contents" => content_id,
-        "Resources" => dictionary! {},
-    });
-    doc.objects.insert(
-        pages_id,
-        Object::Dictionary(dictionary! {
-            "Type" => "Pages",
-            "Kids" => vec![Object::Reference(page_id)],
-            "Count" => 1,
-        }),
-    );
-    let catalog_id = doc.add_object(dictionary! {
-        "Type" => "Catalog",
-        "Pages" => pages_id,
-    });
-    doc.trailer.set("Root", catalog_id);
-    let mut buf = Vec::new();
-    doc.save_to(&mut buf).unwrap();
-    buf
+    single_page_document_bytes(
+        "1.5",
+        PageSpec::new(400, 600)
+            .content(Content { operations: ops }.encode().unwrap())
+            .empty_resources(),
+    )
 }
 
 #[test]
@@ -296,11 +274,9 @@ fn estimate_cleaned_page_dewarp_returns_manual_mesh_and_rejects_bad_pages() {
 
 #[test]
 fn render_cleaned_pages_preview_matches_single_and_preserves_caller_order() {
+    use lopdf::Object;
     use lopdf::content::{Content, Operation};
-    use lopdf::{Document, Object, Stream, dictionary};
 
-    let mut doc = Document::with_version("1.5");
-    let pages_id = doc.new_object_id();
     let ops = vec![
         Operation::new("g", vec![Object::Real(0.1)]),
         Operation::new(
@@ -325,29 +301,12 @@ fn render_cleaned_pages_preview_matches_single_and_preserves_caller_order() {
         ),
         Operation::new("f", vec![]),
     ];
-    let content_id = doc.add_object(Stream::new(
-        dictionary! {},
-        Content { operations: ops }.encode().unwrap(),
-    ));
-    let page_id = doc.add_object(dictionary! {
-        "Type" => "Page",
-        "Parent" => pages_id,
-        "MediaBox" => vec![0.into(), 0.into(), 800.into(), 500.into()],
-        "Contents" => content_id,
-        "Resources" => dictionary! {},
-    });
-    doc.objects.insert(
-        pages_id,
-        Object::Dictionary(dictionary! {
-            "Type" => "Pages",
-            "Kids" => vec![Object::Reference(page_id)],
-            "Count" => 1,
-        }),
+    let spread_pdf = single_page_document_bytes(
+        "1.5",
+        PageSpec::new(800, 500)
+            .content(Content { operations: ops }.encode().unwrap())
+            .empty_resources(),
     );
-    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-    doc.trailer.set("Root", catalog_id);
-    let mut spread_pdf = Vec::new();
-    doc.save_to(&mut spread_pdf).unwrap();
 
     let mut opts = SplitOptions {
         no_visual: true,
@@ -606,11 +565,9 @@ fn pre_layer_split_options_keep_only_pre_layer_flags() {
 }
 
 fn build_tone_spread_pdf() -> Vec<u8> {
+    use lopdf::Object;
     use lopdf::content::{Content, Operation};
-    use lopdf::{Document, Object, Stream, dictionary};
 
-    let mut doc = Document::with_version("1.5");
-    let pages_id = doc.new_object_id();
     let ops = vec![
         // Light gray paper background with two darker halves for tone/geometry tests.
         Operation::new("g", vec![Object::Real(0.85)]),
@@ -647,30 +604,12 @@ fn build_tone_spread_pdf() -> Vec<u8> {
         ),
         Operation::new("f", vec![]),
     ];
-    let content_id = doc.add_object(Stream::new(
-        dictionary! {},
-        Content { operations: ops }.encode().unwrap(),
-    ));
-    let page_id = doc.add_object(dictionary! {
-        "Type" => "Page",
-        "Parent" => pages_id,
-        "MediaBox" => vec![0.into(), 0.into(), 800.into(), 500.into()],
-        "Contents" => content_id,
-        "Resources" => dictionary! {},
-    });
-    doc.objects.insert(
-        pages_id,
-        Object::Dictionary(dictionary! {
-            "Type" => "Pages",
-            "Kids" => vec![Object::Reference(page_id)],
-            "Count" => 1,
-        }),
-    );
-    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-    doc.trailer.set("Root", catalog_id);
-    let mut buf = Vec::new();
-    doc.save_to(&mut buf).unwrap();
-    buf
+    single_page_document_bytes(
+        "1.5",
+        PageSpec::new(800, 500)
+            .content(Content { operations: ops }.encode().unwrap())
+            .empty_resources(),
+    )
 }
 
 fn tone_comparison_options() -> SplitOptions {

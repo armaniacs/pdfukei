@@ -974,6 +974,7 @@ fn rect_to_pdf_array(r: PdfRect) -> Object {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{PageSpec, PdfBuilder, empty_document, single_page_document_bytes};
     use lopdf::{Stream, dictionary};
 
     fn fingerprint_hex(options: &SplitOptions) -> Vec<u8> {
@@ -1012,26 +1013,7 @@ mod tests {
     }
 
     fn tiny_doc() -> Document {
-        let mut doc = Document::with_version("1.7");
-        let pages_id = doc.new_object_id();
-        doc.objects.insert(
-            pages_id,
-            Object::Dictionary(dictionary! {
-                "Type" => "Pages",
-                "Kids" => Vec::<Object>::new(),
-                "Count" => 0,
-            }),
-        );
-        let catalog_id = doc.new_object_id();
-        doc.objects.insert(
-            catalog_id,
-            Object::Dictionary(dictionary! {
-                "Type" => "Catalog",
-                "Pages" => pages_id,
-            }),
-        );
-        doc.trailer.set("Root", catalog_id);
-        doc
+        empty_document("1.7")
     }
 
     #[test]
@@ -1149,29 +1131,10 @@ mod tests {
         out
     }
     fn single_page_pdf_bytes() -> Vec<u8> {
-        let mut doc = Document::with_version("1.5");
-        let pages_id = doc.new_object_id();
-        let content_id = doc.add_object(Stream::new(dictionary! {}, Vec::new()));
-        let page_id = doc.add_object(dictionary! {
-            "Type" => "Page",
-            "Parent" => pages_id,
-            "MediaBox" => vec![0.into(), 0.into(), 200.into(), 300.into()],
-            "Contents" => content_id,
-            "Resources" => dictionary! {},
-        });
-        doc.objects.insert(
-            pages_id,
-            Object::Dictionary(dictionary! {
-                "Type" => "Pages",
-                "Kids" => vec![Object::Reference(page_id)],
-                "Count" => 1,
-            }),
-        );
-        let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-        doc.trailer.set("Root", catalog_id);
-        let mut out = Vec::new();
-        doc.save_to(&mut out).unwrap();
-        out
+        single_page_document_bytes(
+            "1.5",
+            PageSpec::new(200, 300).empty_content().empty_resources(),
+        )
     }
 
     #[test]
@@ -1342,39 +1305,16 @@ mod tests {
     }
 
     fn inherited_attrs_doc() -> (Document, ObjectId, ObjectId, ObjectId, ObjectId) {
-        let mut doc = Document::with_version("1.5");
-        let pages_id = doc.new_object_id();
-        let spread_page_id = doc.add_object(dictionary! {
-            "Type" => "Page",
-            "Parent" => pages_id,
-        });
-        let single_page_id = doc.add_object(dictionary! {
-            "Type" => "Page",
-            "Parent" => pages_id,
-            "MediaBox" => vec![0.into(), 0.into(), 200.into(), 300.into()],
-        });
-        let drop_page_id = doc.add_object(dictionary! {
-            "Type" => "Page",
-            "Parent" => pages_id,
-            "MediaBox" => vec![0.into(), 0.into(), 200.into(), 300.into()],
-        });
-        doc.objects.insert(
-            pages_id,
-            Object::Dictionary(dictionary! {
-                "Type" => "Pages",
-                "MediaBox" => vec![0.into(), 0.into(), 400.into(), 300.into()],
-                "Resources" => dictionary! {},
-                "Rotate" => 90,
-                "Kids" => vec![
-                    Object::Reference(spread_page_id),
-                    Object::Reference(single_page_id),
-                    Object::Reference(drop_page_id),
-                ],
-                "Count" => 3,
-            }),
-        );
-        let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-        doc.trailer.set("Root", catalog_id);
+        let mut builder = PdfBuilder::new("1.5");
+        let spread_page_id = builder.add_page(PageSpec::without_media_box());
+        let single_page_id = builder.add_page(PageSpec::new(200, 300));
+        let drop_page_id = builder.add_page(PageSpec::new(200, 300));
+        let pages_id = builder.pages_id();
+        let mut doc = builder.finish();
+        let pages = doc.get_dictionary_mut(pages_id).unwrap();
+        pages.set("MediaBox", vec![0.into(), 0.into(), 400.into(), 300.into()]);
+        pages.set("Resources", dictionary! {});
+        pages.set("Rotate", 90);
         (doc, pages_id, spread_page_id, single_page_id, drop_page_id)
     }
 
@@ -1603,36 +1543,24 @@ mod tests {
     fn finalize_split_document_stamps_producer_and_respects_prune_flag() {
         fn build_doc_with_dropped_and_shared() -> (Document, ObjectId, ObjectId, ObjectId, ObjectId)
         {
-            let mut doc = Document::with_version("1.5");
-            let pages_id = doc.new_object_id();
-            let shared_id = doc.add_object(Stream::new(dictionary! {}, b"shared".to_vec()));
+            let mut builder = PdfBuilder::new("1.5");
+            let shared_id = builder.add_object(Stream::new(dictionary! {}, b"shared".to_vec()));
             let dropped_only_id =
-                doc.add_object(Stream::new(dictionary! {}, b"dropped-only".to_vec()));
-            let kept_id = doc.add_object(dictionary! {
-                "Type" => "Page",
-                "Parent" => pages_id,
-                "MediaBox" => vec![0.into(), 0.into(), 200.into(), 300.into()],
-                "Contents" => shared_id,
-                "Resources" => dictionary! {},
-            });
-            let dropped_id = doc.add_object(dictionary! {
-                "Type" => "Page",
-                "Parent" => pages_id,
-                "MediaBox" => vec![0.into(), 0.into(), 200.into(), 300.into()],
-                "Contents" => vec![Object::Reference(shared_id), Object::Reference(dropped_only_id)],
-                "Resources" => dictionary! {},
-            });
-            doc.objects.insert(
-                pages_id,
-                Object::Dictionary(dictionary! {
-                    "Type" => "Pages",
-                    "Kids" => vec![Object::Reference(kept_id)],
-                    "Count" => 1,
-                }),
+                builder.add_object(Stream::new(dictionary! {}, b"dropped-only".to_vec()));
+            let kept_id = builder.add_page(
+                PageSpec::new(200, 300)
+                    .content_id(shared_id)
+                    .empty_resources(),
             );
-            let catalog_id =
-                doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-            doc.trailer.set("Root", catalog_id);
+            let dropped_id =
+                builder.add_page_object(PageSpec::new(200, 300).empty_resources().extra(
+                    "Contents",
+                    vec![
+                        Object::Reference(shared_id),
+                        Object::Reference(dropped_only_id),
+                    ],
+                ));
+            let doc = builder.finish();
             (doc, kept_id, dropped_id, shared_id, dropped_only_id)
         }
 

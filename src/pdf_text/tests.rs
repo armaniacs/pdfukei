@@ -8,6 +8,7 @@ use crate::geometry::{PdfRect, Rotation};
 use crate::ocr::{OcrPageResult, OcrTextLine};
 use crate::pdf_obj::deref_dict;
 use crate::splitter::OutputPageLayout;
+use crate::test_support::{PageSpec, PdfBuilder, document_with_pages, single_page_document};
 
 use super::cmap::{
     CmapToken, decode_utf16be_hex, hex_val, page_to_unicode_maps_with_limit, parse_to_unicode_cmap,
@@ -25,8 +26,6 @@ use super::extract::{
 use super::font::build_glyphless_font;
 
 fn text_layer_doc() -> Document {
-    let mut doc = Document::with_version("1.7");
-    let pages_id = doc.new_object_id();
     let ops = vec![
         Operation::new("BT", vec![]),
         Operation::new(
@@ -43,10 +42,7 @@ fn text_layer_doc() -> Document {
         ),
         Operation::new("ET", vec![]),
     ];
-    let content_id = doc.add_object(Stream::new(
-        dictionary! {},
-        Content { operations: ops }.encode().unwrap(),
-    ));
+    let content = Content { operations: ops }.encode().unwrap();
     // Second page with a BOM-marked UTF-16BE hex string.
     let mut utf16 = vec![0xFEu8, 0xFF];
     for unit in "日本語".encode_utf16() {
@@ -56,38 +52,14 @@ fn text_layer_doc() -> Document {
         "Tj",
         vec![Object::String(utf16, StringFormat::Hexadecimal)],
     )];
-    let content2_id = doc.add_object(Stream::new(
-        dictionary! {},
-        Content { operations: ops2 }.encode().unwrap(),
-    ));
-    let page1 = doc.add_object(dictionary! {
-        "Type" => "Page",
-        "Parent" => pages_id,
-        "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
-        "Contents" => content_id,
-        "Resources" => dictionary! {},
-    });
-    let page2 = doc.add_object(dictionary! {
-        "Type" => "Page",
-        "Parent" => pages_id,
-        "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
-        "Contents" => content2_id,
-        "Resources" => dictionary! {},
-    });
-    doc.objects.insert(
-        pages_id,
-        Object::Dictionary(dictionary! {
-            "Type" => "Pages",
-            "Kids" => vec![Object::Reference(page1), Object::Reference(page2)],
-            "Count" => 2,
-        }),
-    );
-    let catalog_id = doc.add_object(dictionary! {
-        "Type" => "Catalog",
-        "Pages" => pages_id,
-    });
-    doc.trailer.set("Root", catalog_id);
-    doc
+    let content2 = Content { operations: ops2 }.encode().unwrap();
+    document_with_pages(
+        "1.7",
+        vec![
+            PageSpec::new(600, 800).content(content).empty_resources(),
+            PageSpec::new(600, 800).content(content2).empty_resources(),
+        ],
+    )
 }
 
 #[test]
@@ -106,29 +78,12 @@ fn extracts_literal_tj_tj_and_utf16be_pages() {
 
 #[test]
 fn extracts_japanese_text_from_embedded_to_unicode_cmap() {
-    let mut doc = Document::with_version("1.7");
-    let pages_id = doc.new_object_id();
-    let content_id = doc.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
-    let page_id = doc.add_object(dictionary! {
-        "Type" => "Page",
-        "Parent" => pages_id,
-        "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
-        "Contents" => content_id,
-        "Resources" => dictionary! {},
-    });
-    doc.objects.insert(
-        pages_id,
-        Object::Dictionary(dictionary! {
-            "Type" => "Pages",
-            "Kids" => vec![Object::Reference(page_id)],
-            "Count" => 1,
-        }),
+    let (mut doc, _) = single_page_document(
+        "1.7",
+        PageSpec::new(600, 800)
+            .content(b"q Q".to_vec())
+            .empty_resources(),
     );
-    let catalog_id = doc.add_object(dictionary! {
-        "Type" => "Catalog",
-        "Pages" => pages_id,
-    });
-    doc.trailer.set("Root", catalog_id);
 
     let layout = vec![OutputPageLayout {
         output_page_number: 1,
@@ -202,7 +157,6 @@ fn parses_bfrange_scalar_and_array_to_unicode_cmaps() {
 
 #[test]
 fn strip_removes_only_text_showing_operators() {
-    let mut doc = Document::with_version("1.7");
     let ops = vec![
         Operation::new("q", vec![]),
         Operation::new("g", vec![Object::Real(0.5)]),
@@ -243,11 +197,14 @@ fn strip_removes_only_text_showing_operators() {
         Operation::new("Q", vec![]),
     ];
     let bytes = Content { operations: ops }.encode().unwrap();
-    let content_id = doc.add_object(Stream::new(dictionary! {}, bytes));
-    let page_id = doc.add_object(Object::Dictionary(dictionary! {
-        "Type" => "Page",
-        "Contents" => content_id,
-    }));
+    let mut builder = PdfBuilder::new("1.7");
+    let content_id = builder.add_object(Stream::new(dictionary! {}, bytes));
+    let page_id = builder.add_page(
+        PageSpec::without_media_box()
+            .without_parent()
+            .content_id(content_id),
+    );
+    let mut doc = builder.finish();
 
     let stats = strip_text_showing_operators(&mut doc, page_id).unwrap();
 
@@ -266,9 +223,8 @@ fn strip_removes_only_text_showing_operators() {
 
 #[test]
 fn page_text_presence_maps_each_output_page() {
-    let mut doc = Document::with_version("1.7");
-    let pages_id = doc.new_object_id();
-    let with_text = doc.add_object(Stream::new(
+    let mut builder = PdfBuilder::new("1.7");
+    let with_text = builder.add_object(Stream::new(
         dictionary! {},
         Content {
             operations: vec![Operation::new(
@@ -279,30 +235,10 @@ fn page_text_presence_maps_each_output_page() {
         .encode()
         .unwrap(),
     ));
-    let plain = doc.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
-    let mut mk_page = |contents| {
-        doc.add_object(Object::Dictionary(dictionary! {
-            "Type" => "Page",
-            "Parent" => pages_id,
-            "MediaBox" => vec![0.into(), 0.into(), 100.into(), 100.into()],
-            "Contents" => contents,
-        }))
-    };
-    let p1 = mk_page(with_text);
-    let p2 = mk_page(plain);
-    doc.objects.insert(
-        pages_id,
-        Object::Dictionary(dictionary! {
-            "Type" => "Pages",
-            "Kids" => vec![Object::Reference(p1), Object::Reference(p2)],
-            "Count" => 2,
-        }),
-    );
-    let catalog_id = doc.add_object(dictionary! {
-        "Type" => "Catalog",
-        "Pages" => pages_id,
-    });
-    doc.trailer.set("Root", catalog_id);
+    let plain = builder.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
+    builder.add_page(PageSpec::new(100, 100).content_id(with_text));
+    builder.add_page(PageSpec::new(100, 100).content_id(plain));
+    let doc = builder.finish();
     let layout = vec![
         OutputPageLayout {
             output_page_number: 1,
@@ -364,43 +300,18 @@ fn single_page_ocr() -> Vec<OcrPageResult> {
 }
 
 fn doc_with_single_page_object(page_object: Object) -> Document {
-    let mut doc = Document::with_version("1.7");
-    let pages_id = doc.new_object_id();
-    let page_id = doc.add_object(page_object);
-    doc.objects.insert(
-        pages_id,
-        Object::Dictionary(dictionary! {
-            "Type" => "Pages",
-            "Kids" => vec![Object::Reference(page_id)],
-            "Count" => 1,
-        }),
-    );
-    let catalog_id = doc.add_object(dictionary! {
-        "Type" => "Catalog",
-        "Pages" => pages_id,
-    });
-    doc.trailer.set("Root", catalog_id);
-    doc
+    let mut builder = PdfBuilder::new("1.7");
+    let page_id = builder.add_object(page_object);
+    builder.add_page_reference(page_id);
+    builder.finish()
 }
 
 #[test]
 fn embed_rejects_missing_page_dictionary_without_panic() {
-    let mut doc = Document::with_version("1.7");
-    let pages_id = doc.new_object_id();
+    let mut builder = PdfBuilder::new("1.7");
     let missing_page_id = (999u32, 0u16);
-    doc.objects.insert(
-        pages_id,
-        Object::Dictionary(dictionary! {
-            "Type" => "Pages",
-            "Kids" => vec![Object::Reference(missing_page_id)],
-            "Count" => 1,
-        }),
-    );
-    let catalog_id = doc.add_object(dictionary! {
-        "Type" => "Catalog",
-        "Pages" => pages_id,
-    });
-    doc.trailer.set("Root", catalog_id);
+    builder.add_page_reference(missing_page_id);
+    let mut doc = builder.finish();
 
     let err = embed_transparent_text_layer(
         &mut doc,
@@ -437,24 +348,14 @@ fn embed_rejects_invalid_contents_shape_without_panic() {
 
 #[test]
 fn embed_rejects_unresolved_resources_without_panic() {
-    let mut doc = Document::with_version("1.7");
-    let content_id = doc.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
     let missing_resources_id = (999u32, 1u16);
-    let page_id = doc.add_object(dictionary! {
-        "Type" => "Page",
-        "Contents" => content_id,
-        "Resources" => Object::Reference(missing_resources_id),
-    });
-    let pages_id = doc.add_object(dictionary! {
-        "Type" => "Pages",
-        "Kids" => vec![Object::Reference(page_id)],
-        "Count" => 1,
-    });
-    let catalog_id = doc.add_object(dictionary! {
-        "Type" => "Catalog",
-        "Pages" => pages_id,
-    });
-    doc.trailer.set("Root", catalog_id);
+    let (mut doc, _) = single_page_document(
+        "1.7",
+        PageSpec::without_media_box()
+            .without_parent()
+            .content(b"q Q".to_vec())
+            .resources_object(Object::Reference(missing_resources_id)),
+    );
 
     let err = embed_transparent_text_layer(
         &mut doc,
@@ -471,23 +372,13 @@ fn embed_rejects_unresolved_resources_without_panic() {
 
 #[test]
 fn embed_rejects_non_dictionary_resources_without_panic() {
-    let mut doc = Document::with_version("1.7");
-    let content_id = doc.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
-    let page_id = doc.add_object(dictionary! {
-        "Type" => "Page",
-        "Contents" => content_id,
-        "Resources" => Object::Integer(7),
-    });
-    let pages_id = doc.add_object(dictionary! {
-        "Type" => "Pages",
-        "Kids" => vec![Object::Reference(page_id)],
-        "Count" => 1,
-    });
-    let catalog_id = doc.add_object(dictionary! {
-        "Type" => "Catalog",
-        "Pages" => pages_id,
-    });
-    doc.trailer.set("Root", catalog_id);
+    let (mut doc, _) = single_page_document(
+        "1.7",
+        PageSpec::without_media_box()
+            .without_parent()
+            .content(b"q Q".to_vec())
+            .resources_object(Object::Integer(7)),
+    );
 
     let err = embed_transparent_text_layer(
         &mut doc,
@@ -504,8 +395,9 @@ fn embed_rejects_non_dictionary_resources_without_panic() {
 
 #[test]
 fn rewrite_resources_rejects_missing_page_dictionary() {
-    let mut doc = Document::with_version("1.7");
-    let type0_id = doc.add_object(Object::Dictionary(dictionary! {}));
+    let mut builder = PdfBuilder::new("1.7");
+    let type0_id = builder.add_object(Object::Dictionary(dictionary! {}));
+    let mut doc = builder.finish();
     let err = rewrite_resources_with_overlay_font(&mut doc, (999u32, 0u16), type0_id).unwrap_err();
     assert!(
         matches!(err, PdfukeiError::PdfStructure(_)),
@@ -561,44 +453,26 @@ fn build_overlay_stream_uses_glyphless_font_cid_mapping() {
 /// (blank pages in viewers: `XObject '…' is unknown`).
 #[test]
 fn embed_keeps_per_page_inline_xobjects() {
-    let mut doc = Document::with_version("1.7");
-    let pages_id = doc.new_object_id();
-    let img1 = doc.add_object(Stream::new(dictionary! {}, b"img1".to_vec()));
-    let img2 = doc.add_object(Stream::new(dictionary! {}, b"img2".to_vec()));
-    let c1 = doc.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
-    let c2 = doc.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
-    let p1 = doc.add_object(dictionary! {
-        "Type" => "Page",
-        "Parent" => pages_id,
-        "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
-        "Contents" => c1,
-        "Resources" => dictionary! {
-            "XObject" => dictionary! { "Im1" => img1 },
-        },
-    });
-    let p2 = doc.add_object(dictionary! {
-        "Type" => "Page",
-        "Parent" => pages_id,
-        "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
-        "Contents" => c2,
-        "Resources" => dictionary! {
-            "XObject" => dictionary! { "Im2" => img2 },
-        },
-    });
-    doc.objects.insert(
-        pages_id,
-        Object::Dictionary(dictionary! {
-            "Type" => "Pages",
-            "Kids" => vec![Object::Reference(p1), Object::Reference(p2)],
-            "Count" => 2,
-        }),
+    let mut builder = PdfBuilder::new("1.7");
+    let img1 = builder.add_object(Stream::new(dictionary! {}, b"img1".to_vec()));
+    let img2 = builder.add_object(Stream::new(dictionary! {}, b"img2".to_vec()));
+    let c1 = builder.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
+    let c2 = builder.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
+    let p1 = builder.add_page(
+        PageSpec::new(600, 800)
+            .content_id(c1)
+            .resources(dictionary! {
+                "XObject" => dictionary! { "Im1" => img1 },
+            }),
     );
-    let catalog_id = doc.add_object(dictionary! {
-        "Type" => "Catalog",
-        "Pages" => pages_id,
-    });
-    doc.trailer.set("Root", catalog_id);
-
+    let p2 = builder.add_page(
+        PageSpec::new(600, 800)
+            .content_id(c2)
+            .resources(dictionary! {
+                "XObject" => dictionary! { "Im2" => img2 },
+            }),
+    );
+    let (mut doc, _) = builder.finish_with_ids();
     let layout = vec![
         OutputPageLayout {
             output_page_number: 1,
@@ -673,28 +547,12 @@ fn limited_decode_rejects_oversized_contents_with_limit_error() {
     payload.resize(256, b' ');
     let payload_len = payload.len();
 
-    let mut doc = Document::with_version("1.7");
-    let content_id = doc.add_object(compressed_stream(payload));
-    let pages_id = doc.new_object_id();
-    let page_id = doc.add_object(dictionary! {
-        "Type" => "Page",
-        "Parent" => pages_id,
-        "Contents" => content_id,
-        "Resources" => dictionary! {},
-    });
-    doc.objects.insert(
-        pages_id,
-        Object::Dictionary(dictionary! {
-            "Type" => "Pages",
-            "Kids" => vec![Object::Reference(page_id)],
-            "Count" => 1,
-        }),
+    let (mut doc, page_id) = single_page_document(
+        "1.7",
+        PageSpec::without_media_box()
+            .content_stream(compressed_stream(payload))
+            .empty_resources(),
     );
-    let catalog_id = doc.add_object(dictionary! {
-        "Type" => "Catalog",
-        "Pages" => pages_id,
-    });
-    doc.trailer.set("Root", catalog_id);
 
     assert!(has_existing_text_operations(&doc, page_id).unwrap());
     assert!(has_existing_text_operations_with_limit(&doc, page_id, payload_len).unwrap());
@@ -744,39 +602,21 @@ fn limited_decode_skips_oversized_to_unicode_and_preserves_boundary() {
         .to_vec();
     let cmap_len = cmap.len();
 
-    let mut doc = Document::with_version("1.7");
-    let cmap_id = doc.add_object(compressed_stream(cmap));
-    let font_id = doc.add_object(dictionary! {
+    let mut builder = PdfBuilder::new("1.7");
+    let cmap_id = builder.add_object(compressed_stream(cmap));
+    let font_id = builder.add_object(dictionary! {
         "Type" => "Font",
         "Subtype" => "Type0",
         "ToUnicode" => cmap_id,
     });
-    let content_id = doc.add_object(Stream::new(
-        dictionary! {},
-        b"BT /F1 12 Tf <0001> Tj ET".to_vec(),
-    ));
-    let pages_id = doc.new_object_id();
-    let page_id = doc.add_object(dictionary! {
-        "Type" => "Page",
-        "Parent" => pages_id,
-        "Contents" => content_id,
-        "Resources" => dictionary! {
-            "Font" => dictionary! { "F1" => font_id },
-        },
-    });
-    doc.objects.insert(
-        pages_id,
-        Object::Dictionary(dictionary! {
-            "Type" => "Pages",
-            "Kids" => vec![Object::Reference(page_id)],
-            "Count" => 1,
-        }),
+    let page_id = builder.add_page(
+        PageSpec::without_media_box()
+            .content(b"BT /F1 12 Tf <0001> Tj ET".to_vec())
+            .resources(dictionary! {
+                "Font" => dictionary! { "F1" => font_id },
+            }),
     );
-    let catalog_id = doc.add_object(dictionary! {
-        "Type" => "Catalog",
-        "Pages" => pages_id,
-    });
-    doc.trailer.set("Root", catalog_id);
+    let doc = builder.finish();
 
     assert_eq!(extract_document_text(&doc), vec!["A".to_string()]);
     assert!(

@@ -154,6 +154,7 @@ pub(crate) fn page_has_non_empty_annots(doc: &Document, page_id: ObjectId) -> Re
 mod tests {
     use super::*;
     use crate::clean::{DewarpMesh, PageCleanModeOverride, PageCleanOverride, PageDewarpOverride};
+    use crate::test_support::{PageSpec, PdfBuilder};
     use lopdf::dictionary;
 
     fn opts_with_layer1_and_layer2() -> CleanOptions {
@@ -350,17 +351,17 @@ mod tests {
 
     #[test]
     fn page_has_non_empty_annots_detects_direct_and_indirect_arrays() {
-        let mut doc = Document::with_version("1.5");
-        let empty_id = doc.add_object(Object::Array(vec![]));
-        let annot_id = doc.add_object(dictionary! { "Subtype" => "Highlight" });
-        let nonempty_id = doc.add_object(Object::Array(vec![Object::Reference(annot_id)]));
+        let mut builder = PdfBuilder::new("1.5");
+        let empty_id = builder.add_object(Object::Array(vec![]));
+        let annot_id = builder.add_object(dictionary! { "Subtype" => "Highlight" });
+        let nonempty_id = builder.add_object(Object::Array(vec![Object::Reference(annot_id)]));
 
-        let p_none = doc.add_object(dictionary! { "Type" => "Page" });
-        let p_empty_dir =
-            doc.add_object(dictionary! { "Type" => "Page", "Annots" => Vec::<Object>::new() });
-        let p_empty_ref = doc.add_object(dictionary! { "Type" => "Page", "Annots" => empty_id });
-        let p_nonempty_ref =
-            doc.add_object(dictionary! { "Type" => "Page", "Annots" => nonempty_id });
+        let page = || PageSpec::without_media_box().without_parent();
+        let p_none = builder.add_page(page());
+        let p_empty_dir = builder.add_page(page().extra("Annots", Vec::<Object>::new()));
+        let p_empty_ref = builder.add_page(page().extra("Annots", empty_id));
+        let p_nonempty_ref = builder.add_page(page().extra("Annots", nonempty_id));
+        let doc = builder.finish();
 
         assert!(!page_has_non_empty_annots(&doc, p_none).unwrap());
         assert!(!page_has_non_empty_annots(&doc, p_empty_dir).unwrap());
@@ -370,10 +371,12 @@ mod tests {
 
     #[test]
     fn page_has_non_default_user_unit_distinguishes_default_and_non_default() {
-        let mut doc = Document::with_version("1.5");
-        let p_none = doc.add_object(dictionary! { "Type" => "Page" });
-        let p_default = doc.add_object(dictionary! { "Type" => "Page", "UserUnit" => 1.0 });
-        let p_non_default = doc.add_object(dictionary! { "Type" => "Page", "UserUnit" => 2.0 });
+        let mut builder = PdfBuilder::new("1.5");
+        let page = || PageSpec::without_media_box().without_parent();
+        let p_none = builder.add_page(page());
+        let p_default = builder.add_page(page().extra("UserUnit", 1.0));
+        let p_non_default = builder.add_page(page().extra("UserUnit", 2.0));
+        let doc = builder.finish();
 
         assert!(!page_has_non_default_user_unit(&doc, p_none).unwrap());
         assert!(!page_has_non_default_user_unit(&doc, p_default).unwrap());
@@ -382,13 +385,15 @@ mod tests {
 
     #[test]
     fn read_page_facts_short_circuits_user_unit_when_annots_present() {
-        let mut doc = Document::with_version("1.5");
-        let annot_id = doc.add_object(dictionary! { "Subtype" => "Highlight" });
-        let page_id = doc.add_object(dictionary! {
-            "Type" => "Page",
-            "Annots" => vec![Object::Reference(annot_id)],
-            "UserUnit" => 2.0
-        });
+        let mut builder = PdfBuilder::new("1.5");
+        let annot_id = builder.add_object(dictionary! { "Subtype" => "Highlight" });
+        let page_id = builder.add_page(
+            PageSpec::without_media_box()
+                .without_parent()
+                .extra("Annots", vec![Object::Reference(annot_id)])
+                .extra("UserUnit", 2.0),
+        );
+        let doc = builder.finish();
         let facts = read_page_facts(&doc, page_id).unwrap();
         assert!(facts.has_non_empty_annots);
         assert!(!facts.has_non_default_user_unit);

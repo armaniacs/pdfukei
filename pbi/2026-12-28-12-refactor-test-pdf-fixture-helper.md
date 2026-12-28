@@ -1,6 +1,6 @@
 # PBI: テストの PDF フィクスチャ生成ヘルパを共有化する
 
-> ステータス: **READY**（2026-12-28 起票・挙動不変リファクタリング）
+> ステータス: **DONE**（2026-12-28 実装・検証完了）
 
 ## ユーザーストーリー
 テスト保守担当として、複数のユニットテストモジュールに重複する Page/Pages/Catalog からなる最小 PDF Document 構築コードを共有テストヘルパへ寄せたい、なぜなら同じフィクスチャ生成が散在し、テスト追加時にコピーが増え続けてテストコードの本質が埋もれるから
@@ -29,12 +29,12 @@ Scenario: 共有フィクスチャ移行後も既存テストの検証力が変�
 ```
 
 ## 受け入れ基準
-- [ ] ユニットテスト用の共有フィクスチャヘルパ（例: `src/test_support.rs` を `#[cfg(test)]` で公開、または既存テスト支援モジュール）を追加し、最小 PDF Document 構築（ページサイズ・内容・リソース・カタログ/Pages 接続・保存バイト化）を 1 箇所に集約する
-- [ ] 以下の重複構築を共有ヘルパへ移行する（テスト内容・期待値は変えない）: `src/metadata.rs:696` `minimal_doc`、`src/splitter.rs:996` `tiny_doc`、`src/splitter.rs:1133` `single_page_pdf_bytes`、`src/clean/enhance/apply.rs:584` `session_test_doc`、および調査で確認した `src/clean/encode.rs` 付近・`src/clean/compose.rs`・`src/pdf_text/tests.rs`・`src/clean/plan.rs`・`src/preview/tests.rs`・`src/pdf_obj.rs` 等の同型構築
-- [ ] 各テスト固有の差分（Rotate、透明グループ、TrimBox/BleedBox/ArtBox、UserUnit、複数ページ等）は引数またはヘルパ利用後の上書きで表現し、無理に 1 関数へ詰め込まない
-- [ ] 統合/E2E テスト用の既存 `tests/common` ヘルパと重複しない配置にする（ユニットテストは crate 内 `#[cfg(test)]`、統合は `tests/common`）
-- [ ] テスト件数・テスト名・アサーションを削減・緩和しない
-- [ ] 共有ヘルパ自体の単体テスト（1 ページ/複数ページ・内容あり/なし・保存ラウンドトリップ）を追加し、`RUSTC_WRAPPER="" make ci` が全緑である
+- [x] ユニットテスト用の共有フィクスチャヘルパ（例: `src/test_support.rs` を `#[cfg(test)]` で公開、または既存テスト支援モジュール）を追加し、最小 PDF Document 構築（ページサイズ・内容・リソース・カタログ/Pages 接続・保存バイト化）を 1 箇所に集約する
+- [x] 以下の重複構築を共有ヘルパへ移行する（テスト内容・期待値は変えない）: `src/metadata.rs:696` `minimal_doc`、`src/splitter.rs:996` `tiny_doc`、`src/splitter.rs:1133` `single_page_pdf_bytes`、`src/clean/enhance/apply.rs:584` `session_test_doc`、および調査で確認した `src/clean/encode.rs` 付近・`src/clean/compose.rs`・`src/pdf_text/tests.rs`・`src/clean/plan.rs`・`src/preview/tests.rs`・`src/pdf_obj.rs` 等の同型構築
+- [x] 各テスト固有の差分（Rotate、透明グループ、TrimBox/BleedBox/ArtBox、UserUnit、複数ページ等）は引数またはヘルパ利用後の上書きで表現し、無理に 1 関数へ詰め込まない
+- [x] 統合/E2E テスト用の既存 `tests/common` ヘルパと重複しない配置にする（ユニットテストは crate 内 `#[cfg(test)]`、統合は `tests/common`）
+- [x] テスト件数・テスト名・アサーションを削減・緩和しない
+- [x] 共有ヘルパ自体の単体テスト（1 ページ/複数ページ・内容あり/なし・保存ラウンドトリップ）を追加し、`RUSTC_WRAPPER="" make ci` が全緑である
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -92,10 +92,29 @@ rg -n "Document::with_version" src --glob '*.rs'
 - テストヘルパの追加で未使用警告が出ないよう、実際に使う箇所だけを定義する
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] テスト件数・内容が削減されていないことを確認
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす
+- [x] テスト件数・内容が削減されていないことを確認
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [ ] コードレビュー完了
-- [ ] リファクタリング完了（グリーン後）
+- [x] リファクタリング完了（グリーン後）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する
+
+## 実装結果メモ（2026-12-28）
+
+### 変更ファイル
+- 新設: `src/test_support.rs`（`#[cfg(test)]` 共有ヘルパ + 自己テスト 3 件）
+- 登録: `src/lib.rs`（`#[cfg(test)] mod test_support;` のみ追加）
+- 移行: `src/metadata.rs`, `src/splitter.rs`, `src/clean/enhance/apply.rs`, `src/clean/enhance/tests.rs`, `src/clean/encode.rs`, `src/clean/compose.rs`, `src/clean/plan.rs`, `src/clean/orientation.rs`, `src/pdf_text/tests.rs`, `src/preview/tests.rs`, `src/pdf_obj.rs`, `src/pipeline.rs`, `src/ocr/render.rs`, `src/speculative.rs`, `src/detector/direction.rs`
+- 更新: 本 PBI ファイルのみ（本番ロジック・公開 API・`tests/common`・他 PBI は未変更）
+
+### ヘルパ構成
+- `PageSpec` / `PdfBuilder`: ページサイズ（整数/実数/明示 MediaBox）、内容ストリーム（なし/空/バイト/Stream/既存 ID）、Resources（なし/空/辞書/任意オブジェクト）、Parent 省略、任意の追加辞書項目を指定可能
+- `document_with_pages` / `single_page_document` / `single_page_document_bytes` / `empty_document` / `document_bytes`: Catalog→Pages→Page 接続と保存を集約
+- 固有差分（Rotate/Group/TrimBox/BleedBox/ArtBox/UserUnit/Annots/Metadata 等）は `PageSpec::extra` または構築後の上書きで表現
+
+### テスト結果
+- ベースライン（移行前）: lib ユニットテスト 493 件
+- 移行後: lib ユニットテスト 496 件（既存 493 件の名前・アサーションは全て維持、ヘルパ自己テスト 3 件を追加）
+- `RUSTC_WRAPPER="" CARGO_TARGET_DIR=/Users/yaar/Playground/pdfukei/target make ci`: 全緑（850 tests passed, 0 skipped。fmt / clippy -D warnings / 各種検査含む）
+- `pbi/archive/` へのアーカイブと台帳更新は、本タスクの編集禁止範囲（他 PBI・archive 非編集）に従い未実施

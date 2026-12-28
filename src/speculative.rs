@@ -829,7 +829,6 @@ pub fn empty_split_report() -> SplitReport {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lopdf::dictionary;
 
     #[test]
     fn estimate_result_bytes_does_not_overcount_pages() {
@@ -854,6 +853,7 @@ mod tests {
 
     #[test]
     fn preview_serialization_does_not_hold_manager_lock() {
+        use crate::test_support::{PageSpec, single_page_document};
         use std::sync::mpsc;
         use std::time::Duration;
 
@@ -867,24 +867,7 @@ mod tests {
             input_tx.send(()).unwrap();
             release_rx.recv_timeout(Duration::from_secs(2)).unwrap();
         }));
-        let mut doc = Document::with_version("1.5");
-        let pages_id = doc.new_object_id();
-        let page_id = doc.add_object(lopdf::dictionary! {
-            "Type" => "Page",
-            "Parent" => pages_id,
-            "MediaBox" => vec![0.into(), 0.into(), 100.into(), 100.into()],
-        });
-        doc.objects.insert(
-            pages_id,
-            lopdf::Object::Dictionary(lopdf::dictionary! {
-                "Type" => "Pages",
-                "Kids" => vec![lopdf::Object::Reference(page_id)],
-                "Count" => 1,
-            }),
-        );
-        let catalog_id =
-            doc.add_object(lopdf::dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-        doc.trailer.set("Root", catalog_id);
+        let doc = single_page_document("1.5", PageSpec::new(100, 100)).0;
         manager.insert_cached(
             key.clone(),
             SpeculativeResult::with_approx_bytes(doc, empty_split_report(), None, 1024),
