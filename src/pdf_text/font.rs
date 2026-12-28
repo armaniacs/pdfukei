@@ -30,6 +30,9 @@ impl GlyphlessFont {
     }
 
     /// CID assigned to `c` (`None` when `c` was not part of the build input).
+    ///
+    /// This is the single character-to-CID mapping used by overlay embedding
+    /// as well as tests.
     pub fn cid_of(&self, c: char) -> Option<u32> {
         self.chars_in_order
             .binary_search(&c)

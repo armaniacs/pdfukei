@@ -1,6 +1,6 @@
 use super::render::{
     CleanPreviewRequest, ensure_comparison_dimensions_match, pre_layer_split_options,
-    render_cleaned_pages_with_request,
+    render_cleaned_pages_with_request, resolve_target_page_indices,
 };
 use super::*;
 use crate::detector::{DetectedDirection, PageOverride};
@@ -1439,5 +1439,69 @@ fn comparison_preview_disables_super_res_in_before_and_invokes_backend_once() {
         assert!((pair_dewarp.before.width_pt - pair_dewarp.after.width_pt).abs() < 1e-6);
         assert!((pair_dewarp.before.height_pt - pair_dewarp.after.height_pt).abs() < 1e-6);
         assert_ne!(pair_dewarp.before.png_bytes, pair_dewarp.after.png_bytes);
+    }
+}
+
+#[test]
+fn clean_preview_request_from_path_and_from_bytes_produce_identical_previews() {
+    let pdf = build_tone_spread_pdf();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("spread.pdf");
+    std::fs::write(&path, &pdf).unwrap();
+    let opts = tone_comparison_options();
+    let order = [2, 1];
+    let from_path = render_cleaned_pages_with_request(CleanPreviewRequest::from_path(
+        &path, &order, &opts, 320.0,
+    ))
+    .unwrap();
+    let from_bytes = render_cleaned_pages_with_request(CleanPreviewRequest::from_bytes(
+        pdf, &order, &opts, 320.0,
+    ))
+    .unwrap();
+    assert_eq!(from_path.len(), from_bytes.len());
+    for (path_preview, bytes_preview) in from_path.iter().zip(from_bytes.iter()) {
+        assert_eq!(path_preview.png_bytes, bytes_preview.png_bytes);
+        assert_eq!(path_preview.width, bytes_preview.width);
+        assert_eq!(path_preview.height, bytes_preview.height);
+        assert_eq!(path_preview.width_pt, bytes_preview.width_pt);
+        assert_eq!(path_preview.height_pt, bytes_preview.height_pt);
+    }
+}
+
+#[test]
+fn target_page_resolution_matches_estimate_and_render_contracts() {
+    assert_eq!(
+        resolve_target_page_indices(3, &[2, 1, 2]).unwrap(),
+        vec![0, 1]
+    );
+    assert_eq!(resolve_target_page_indices(2, &[1]).unwrap(), vec![0]);
+    assert!(matches!(
+        resolve_target_page_indices(2, &[3]),
+        Err(PdfukeiError::PageOutOfRange { page: 3, total: 2 })
+    ));
+
+    let pdf = build_inspect_pdf(false);
+    let opts = SplitOptions {
+        no_visual: true,
+        ..SplitOptions::default()
+    };
+    let estimate_err = estimate_cleaned_page_dewarp_bytes(pdf.clone(), 99, &opts).unwrap_err();
+    let render_err = render_cleaned_pages_preview_png_bytes(pdf, &[99], &opts, 320.0).unwrap_err();
+    match (estimate_err, render_err) {
+        (
+            PdfukeiError::PageOutOfRange {
+                page: estimate_page,
+                total: estimate_total,
+            },
+            PdfukeiError::PageOutOfRange {
+                page: render_page,
+                total: render_total,
+            },
+        ) => {
+            assert_eq!(estimate_page, 99);
+            assert_eq!(render_page, 99);
+            assert_eq!(estimate_total, render_total);
+        }
+        other => panic!("expected PageOutOfRange from both APIs, got {other:?}"),
     }
 }

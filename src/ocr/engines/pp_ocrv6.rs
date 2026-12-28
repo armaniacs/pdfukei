@@ -41,10 +41,7 @@ fn build_backend(
     variant: &str,
     progress: Option<ModelProgressFn<'_>>,
 ) -> Result<Box<dyn OcrBackend>> {
-    let variant: OcrModelVariant = variant.parse()?;
-    let ctx = ModelStoreContext::from_process_env(options.model_dir.clone());
-    let resolved = resolve_model_paths_with_progress(variant, &ctx, progress)?;
-    Ok(Box::new(PureOnnxOcrBackend::from_resolved(&resolved)?))
+    build_backend_with_download(options, variant, progress, true)
 }
 
 fn build_backend_local(
@@ -52,11 +49,27 @@ fn build_backend_local(
     variant: &str,
     progress: Option<ModelProgressFn<'_>>,
 ) -> Result<Box<dyn OcrBackend>> {
+    build_backend_with_download(options, variant, progress, false)
+}
+
+/// Shared factory for normal and local-only backend builds; `allow_download`
+/// can only narrow the process-environment offline policy, never widen it.
+fn build_backend_with_download(
+    options: &OcrOptions,
+    variant: &str,
+    progress: Option<ModelProgressFn<'_>>,
+    allow_download: bool,
+) -> Result<Box<dyn OcrBackend>> {
     let variant: OcrModelVariant = variant.parse()?;
-    let mut ctx = ModelStoreContext::from_process_env(options.model_dir.clone());
-    ctx.allow_download = false;
+    let ctx = context_with_download_policy(options, allow_download);
     let resolved = resolve_model_paths_with_progress(variant, &ctx, progress)?;
     Ok(Box::new(PureOnnxOcrBackend::from_resolved(&resolved)?))
+}
+
+fn context_with_download_policy(options: &OcrOptions, allow_download: bool) -> ModelStoreContext {
+    let mut ctx = ModelStoreContext::from_process_env(options.model_dir.clone());
+    ctx.allow_download &= allow_download;
+    ctx
 }
 
 /// Production `pure-onnx-ocr` (`tract-onnx`) backend that initializes `OcrEngine` once,
@@ -194,6 +207,28 @@ fn fallback_aabb_quad(polygon: &[[f64; 2]]) -> [[f64; 2]; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn build_backend_and_local_differ_only_in_download_permission() {
+        let options = OcrOptions {
+            model_dir: Some(std::path::PathBuf::from("/tmp/pdfukei-test-pp-ocr-model")),
+            ..OcrOptions::default()
+        };
+        let baseline = ModelStoreContext::from_process_env(options.model_dir.clone());
+        let normal = context_with_download_policy(&options, true);
+        let local = context_with_download_policy(&options, false);
+        assert_eq!(normal.explicit_dir, local.explicit_dir);
+        assert_eq!(normal.env_dir, local.env_dir);
+        assert_eq!(normal.bundled_dirs, local.bundled_dirs);
+        assert_eq!(normal.cache_dir, local.cache_dir);
+        assert_eq!(normal.download_base_url, local.download_base_url);
+        assert_eq!(
+            normal.expected_hashes_override,
+            local.expected_hashes_override
+        );
+        assert_eq!(normal.allow_download, baseline.allow_download);
+        assert!(!local.allow_download);
+    }
 
     #[test]
     fn descriptor_variants_match_model_store_enum() {

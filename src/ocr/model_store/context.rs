@@ -408,6 +408,16 @@ pub(crate) fn default_os_cache_dir_in(root_subdir: &str) -> Option<PathBuf> {
     }
 }
 
+/// Single offline-cache error wording shared by every model store.
+///
+/// `label` preserves each domain's existing noun (`OCR`, `super-resolution`).
+pub(crate) fn cached_model_missing_message(label: &str, target_path: &Path) -> String {
+    format!(
+        "Cached {label} model file '{}' is missing or unverified and offline mode is active",
+        target_path.display()
+    )
+}
+
 /// Shared tier order: explicit dir -> env dir -> bundled dirs -> OS cache.
 ///
 /// Explicit/env failures propagate (strict: never fall back); bundled
@@ -470,4 +480,106 @@ pub(crate) fn resolve_tiered_source_labeled<T>(
     }
     let cache_root = cache_dir.ok_or_else(missing_cache_err)?;
     Ok((resolve_cache(cache_root)?, OcrModelSource::Cache))
+}
+
+/// Whether a model store is locally available, using the same tier precedence
+/// as [`resolve_tiered_source_labeled`]: explicit and env directories are
+/// strict (an invalid one never falls back), the first valid bundled candidate
+/// wins, and the cache is checked last.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn is_tiered_source_available_locally(
+    explicit_dir: Option<&Path>,
+    env_dir: Option<&Path>,
+    bundled_dirs: &[PathBuf],
+    explicit_label: &str,
+    env_label: &str,
+    mut validate_explicit: impl FnMut(&Path, &str) -> bool,
+    mut bundled_available: impl FnMut(&Path) -> bool,
+    cache_available: impl FnOnce() -> bool,
+) -> bool {
+    if let Some(dir) = explicit_dir {
+        return validate_explicit(dir, explicit_label);
+    }
+    if let Some(dir) = env_dir {
+        return validate_explicit(dir, env_label);
+    }
+    if bundled_dirs.iter().any(|root| bundled_available(root)) {
+        return true;
+    }
+    cache_available()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_local_availability_follows_tier_precedence() {
+        let flag = "--flag";
+        let env = "ENV";
+        // Explicit is strict: an invalid explicit dir never falls back.
+        assert!(!is_tiered_source_available_locally(
+            Some(Path::new("explicit")),
+            Some(Path::new("env")),
+            &[PathBuf::from("bundled")],
+            flag,
+            env,
+            |root, label| {
+                assert_eq!(root, Path::new("explicit"));
+                assert_eq!(label, flag);
+                false
+            },
+            |_| panic!("bundled must not be checked after explicit"),
+            || panic!("cache must not be checked after explicit"),
+        ));
+        // Env is strict as well and receives the env label.
+        assert!(!is_tiered_source_available_locally(
+            None,
+            Some(Path::new("env")),
+            &[PathBuf::from("bundled")],
+            flag,
+            env,
+            |root, label| {
+                assert_eq!(root, Path::new("env"));
+                assert_eq!(label, env);
+                false
+            },
+            |_| panic!("bundled must not be checked after env"),
+            || panic!("cache must not be checked after env"),
+        ));
+        // Bundled candidates are checked in order; cache is only a last resort.
+        let checked = std::cell::RefCell::new(Vec::new());
+        let available = is_tiered_source_available_locally(
+            None,
+            None,
+            &[PathBuf::from("first"), PathBuf::from("second")],
+            flag,
+            env,
+            |_, _| unreachable!(),
+            |root| {
+                checked.borrow_mut().push(root.to_path_buf());
+                root == Path::new("second")
+            },
+            || {
+                checked.borrow_mut().push(PathBuf::from("cache"));
+                true
+            },
+        );
+        assert!(available);
+        assert_eq!(
+            checked.into_inner(),
+            vec![PathBuf::from("first"), PathBuf::from("second")]
+        );
+        // Invalid bundled dirs fall through to the cache check.
+        assert!(is_tiered_source_available_locally(
+            None,
+            None,
+            &[PathBuf::from("invalid")],
+            flag,
+            env,
+            |_, _| unreachable!(),
+            |_| false,
+            || true,
+        ));
+    }
 }

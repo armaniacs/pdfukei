@@ -1,7 +1,5 @@
 //! Unit tests for ToUnicode CMap parsing, bounded extraction, stripping, and overlay embedding.
 
-use std::collections::BTreeMap;
-
 use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, Stream, StringFormat, dictionary};
 
@@ -24,6 +22,7 @@ use super::extract::{
     has_existing_text_operations, has_existing_text_operations_with_limit, page_text_presence,
     strip_text_showing_operators, strip_text_showing_operators_with_limit,
 };
+use super::font::build_glyphless_font;
 
 fn text_layer_doc() -> Document {
     let mut doc = Document::with_version("1.7");
@@ -517,11 +516,42 @@ fn rewrite_resources_rejects_missing_page_dictionary() {
 #[test]
 fn build_overlay_stream_rejects_unmapped_glyph_without_panic() {
     let page = single_page_ocr().remove(0);
-    let err = build_overlay_stream(&page, &BTreeMap::new()).unwrap_err();
+    let empty_font = build_glyphless_font("");
+    let err = build_overlay_stream(&page, &empty_font).unwrap_err();
     assert!(
         matches!(err, PdfukeiError::PdfStructure(_)),
         "expected PdfStructure, got {err:?}"
     );
+}
+
+#[test]
+fn build_overlay_stream_uses_glyphless_font_cid_mapping() {
+    let page = single_page_ocr().remove(0);
+    let text: String = page.lines.iter().map(|l| l.text.as_str()).collect();
+    let font = build_glyphless_font(&text);
+    let stream = String::from_utf8(build_overlay_stream(&page, &font).unwrap()).unwrap();
+    let hex = stream
+        .split('<')
+        .find_map(|part| {
+            part.split('>').next().filter(|h| {
+                h.len() % 4 == 0 && !h.is_empty() && h.chars().all(|c| c.is_ascii_hexdigit())
+            })
+        })
+        .expect("overlay stream must contain a hex text string");
+    let cids: Vec<u32> = hex
+        .as_bytes()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|chunk| u32::from_str_radix(std::str::from_utf8(chunk).unwrap(), 16).unwrap())
+        .collect();
+    let expected: Vec<u32> = page
+        .lines
+        .iter()
+        .flat_map(|l| l.text.chars())
+        .map(|c| font.cid_of(c).expect("char must be mapped"))
+        .collect();
+    assert_eq!(cids, expected);
 }
 
 /// Regression: pages with inline (direct) `/Resources` dicts pointing at
@@ -817,4 +847,45 @@ fn cmap_tokenizer_and_parser_handle_malformed_and_boundary_inputs() {
         Some("YZ".to_string())
     );
     assert_eq!(map.decode(&[0x00, 0x12]), None);
+}
+
+#[test]
+fn cmap_decode_prefers_two_byte_only_with_codespace_or_two_byte_entries() {
+    // Without a 2-byte codespace range or 2-byte mapping, decoding falls back
+    // to one-byte lookup and scans byte-by-byte on misses.
+    let one_byte_only = b"1 beginbfchar\n<42> <0042>\nendbfchar\n";
+    let map_one = parse_to_unicode_cmap(one_byte_only);
+    assert_eq!(map_one.decode(&[0x41, 0x42]), Some("B".to_string()));
+
+    // A two-byte codespace range turns on two-byte preference even when only
+    // one-byte mappings exist, so a two-byte miss consumes both bytes.
+    let with_codespace = b"1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n\
+                           1 beginbfchar\n<42> <0042>\nendbfchar\n";
+    let map_two = parse_to_unicode_cmap(with_codespace);
+    assert_eq!(map_two.decode(&[0x41, 0x42]), None);
+    // A trailing single byte still decodes through the one-byte fallback.
+    assert_eq!(map_two.decode(&[0x42]), Some("B".to_string()));
+
+    // When both widths map the same byte sequence, two-byte wins while
+    // preferring two bytes, and one-byte wins otherwise.
+    let both = b"2 beginbfchar\n<41> <0058>\n<0041> <0059>\nendbfchar\n";
+    let map_both = parse_to_unicode_cmap(both);
+    assert_eq!(map_both.decode(&[0x00, 0x41]), Some("Y".to_string()));
+    assert_eq!(map_both.decode(&[0x41]), Some("X".to_string()));
+}
+
+#[test]
+fn cmap_parser_handles_unclosed_blocks_like_open_blocks() {
+    // Missing end markers must still parse the pairs that are present rather
+    // than looping forever or dropping them.
+    let unclosed = b"1 beginbfchar\n<41> <0041>";
+    let map = parse_to_unicode_cmap(unclosed);
+    assert_eq!(map.decode(&[0x41]), Some("A".to_string()));
+
+    let unclosed_range = b"1 beginbfrange\n<0041> <0042> [<0058> <0059>]";
+    let map = parse_to_unicode_cmap(unclosed_range);
+    assert_eq!(
+        map.decode(&[0x00, 0x41, 0x00, 0x42]),
+        Some("XY".to_string())
+    );
 }

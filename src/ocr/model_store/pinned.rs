@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::context::{
-    ModelAsset, OcrModelSource, SharedResult, SharedStoreError, process_env_defaults,
-    resolve_tiered_source_labeled,
+    ModelAsset, OcrModelSource, SharedResult, SharedStoreError, cached_model_missing_message,
+    is_tiered_source_available_locally, process_env_defaults, resolve_tiered_source_labeled,
 };
 use super::download::{ModelProgressFn, ensure_cached_assets_impl};
 use super::manifest::{
@@ -35,16 +35,11 @@ impl PinnedStoreDomain {
     }
 
     fn cached_missing_message(self, target_path: &Path) -> String {
-        match self {
-            Self::Ocr => format!(
-                "Cached OCR model file '{}' is missing or unverified and offline mode is active",
-                target_path.display()
-            ),
-            Self::SuperRes => format!(
-                "Cached super-resolution model file '{}' is missing or unverified and offline mode is active",
-                target_path.display()
-            ),
-        }
+        let label = match self {
+            Self::Ocr => "OCR",
+            Self::SuperRes => "super-resolution",
+        };
+        cached_model_missing_message(label, target_path)
     }
 }
 
@@ -255,20 +250,107 @@ pub(crate) fn is_pinned_store_available_locally(
     ctx: &PinnedStoreContext,
     spec: PinnedStoreSpec,
 ) -> bool {
-    if let Some(root) = ctx.explicit_dir.as_deref() {
-        return spec.validate_explicit_or_env_dir(root, spec.flag).is_ok();
+    is_tiered_source_available_locally(
+        ctx.explicit_dir.as_deref(),
+        ctx.env_dir.as_deref(),
+        &ctx.bundled_dirs,
+        spec.flag,
+        spec.env_dir,
+        |root, label| spec.validate_explicit_or_env_dir(root, label).is_ok(),
+        |root| spec.valid_bundled_layout(root).is_some(),
+        || spec.cached_assets_are_verified(ctx),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEST_ASSETS: [ModelAsset; 1] = [ModelAsset {
+        repo_dir: "",
+        file_name: "model.bin",
+        sha256_hex: "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+    }];
+
+    const TEST_SPEC: PinnedStoreSpec = PinnedStoreSpec {
+        domain: PinnedStoreDomain::Ocr,
+        flag: "--test-model-dir",
+        env_dir: "PDFUKEI_TEST_MODEL_DIR",
+        env_base_url: "PDFUKEI_TEST_MODEL_BASE_URL",
+        offline_envs: &[],
+        root_subdir: "ocr-models",
+        subdir: "test-model",
+        assets: &TEST_ASSETS,
+        default_base_url: "http://127.0.0.1:9",
+        verify_manifest_in_layout_on_explicit: false,
+    };
+
+    fn populated_dir(path: &Path) {
+        std::fs::create_dir_all(path).unwrap();
+        std::fs::write(path.join("model.bin"), b"x").unwrap();
     }
-    if let Some(root) = ctx.env_dir.as_deref() {
-        return spec
-            .validate_explicit_or_env_dir(root, spec.env_dir)
-            .is_ok();
+
+    fn context(allow_download: bool) -> PinnedStoreContext {
+        PinnedStoreContext {
+            explicit_dir: None,
+            env_dir: None,
+            bundled_dirs: Vec::new(),
+            cache_dir: None,
+            download_base_url: "http://127.0.0.1:9".to_string(),
+            allow_download,
+            expected_hashes_override: None,
+        }
     }
-    if ctx
-        .bundled_dirs
-        .iter()
-        .any(|root| spec.valid_bundled_layout(root).is_some())
-    {
-        return true;
+
+    #[test]
+    fn cached_missing_messages_preserve_domain_wording() {
+        let path = Path::new("/tmp/model.bin");
+        assert_eq!(
+            PinnedStoreDomain::Ocr.cached_missing_message(path),
+            "Cached OCR model file '/tmp/model.bin' is missing or unverified and offline mode is active"
+        );
+        assert_eq!(
+            PinnedStoreDomain::SuperRes.cached_missing_message(path),
+            "Cached super-resolution model file '/tmp/model.bin' is missing or unverified and offline mode is active"
+        );
     }
-    spec.cached_assets_are_verified(ctx)
+
+    #[test]
+    fn pinned_local_availability_matches_tier_precedence() {
+        let tmp = tempfile::tempdir().unwrap();
+        let explicit = tmp.path().join("explicit");
+        let bundled = tmp.path().join("bundled");
+        let cache = tmp.path().join("cache");
+        populated_dir(&explicit);
+        populated_dir(&bundled);
+        std::fs::create_dir_all(cache.join("test-model")).unwrap();
+        std::fs::write(cache.join("test-model").join("model.bin"), b"x").unwrap();
+
+        let mut ctx = context(false);
+        ctx.explicit_dir = Some(explicit.clone());
+        ctx.env_dir = Some(tmp.path().join("missing-env"));
+        ctx.bundled_dirs = vec![bundled.clone()];
+        ctx.cache_dir = Some(cache.clone());
+        assert!(is_pinned_store_available_locally(&ctx, TEST_SPEC));
+
+        // Invalid explicit dir is strict and never falls back to bundled/cache.
+        ctx.explicit_dir = Some(tmp.path().join("missing-explicit"));
+        assert!(!is_pinned_store_available_locally(&ctx, TEST_SPEC));
+
+        // Invalid env dir is strict as well.
+        ctx.explicit_dir = None;
+        assert!(!is_pinned_store_available_locally(&ctx, TEST_SPEC));
+
+        // Bundled candidate works after dropping the invalid env dir.
+        ctx.env_dir = None;
+        assert!(is_pinned_store_available_locally(&ctx, TEST_SPEC));
+
+        // Invalid bundled falls through to verified cache.
+        ctx.bundled_dirs = vec![tmp.path().join("missing-bundled")];
+        assert!(is_pinned_store_available_locally(&ctx, TEST_SPEC));
+
+        // Unverified cache contents are not locally available offline.
+        std::fs::write(cache.join("test-model").join("model.bin"), b"y").unwrap();
+        assert!(!is_pinned_store_available_locally(&ctx, TEST_SPEC));
+    }
 }

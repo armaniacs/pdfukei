@@ -19,19 +19,13 @@ pub fn pdfukei_producer_tag() -> String {
 /// Ensure the trailer `/Info` entry points to an indirect dictionary and return
 /// its `ObjectId`.
 fn ensure_info_dict_id(doc: &mut Document) -> ObjectId {
-    let info_id = match doc.trailer.get(b"Info") {
-        Ok(Object::Reference(id)) => Some(*id),
+    match doc.trailer.get(b"Info") {
+        Ok(Object::Reference(id)) if doc.get_dictionary(*id).is_ok() => *id,
         Ok(Object::Dictionary(dict)) => {
-            let cloned = dict.clone();
-            let id = doc.add_object(Object::Dictionary(cloned));
+            let id = doc.add_object(Object::Dictionary(dict.clone()));
             doc.trailer.set("Info", Object::Reference(id));
-            Some(id)
+            id
         }
-        _ => None,
-    };
-
-    match info_id {
-        Some(id) if doc.get_dictionary(id).is_ok() => id,
         _ => {
             let id = doc.add_object(Object::Dictionary(Dictionary::new()));
             doc.trailer.set("Info", Object::Reference(id));
@@ -40,13 +34,17 @@ fn ensure_info_dict_id(doc: &mut Document) -> ObjectId {
     }
 }
 
+/// Read and decode one text entry from an `/Info` dictionary.
+fn read_info_dict_string(doc: &Document, dict: &Dictionary, key: &[u8]) -> Option<String> {
+    let value = dict.get(key).ok()?;
+    let value_resolved = deref_object_opt(doc, value)?;
+    decode_pdf_text_string(value_resolved)
+}
+
 /// Read and decode a text string entry from the `/Info` dictionary.
 fn read_info_string(doc: &Document, info_id: ObjectId, key: &[u8]) -> Option<String> {
-    doc.get_dictionary(info_id)
-        .ok()
-        .and_then(|d| d.get(key).ok())
-        .and_then(|obj| deref_object_opt(doc, obj))
-        .and_then(decode_pdf_text_string)
+    let dict = doc.get_dictionary(info_id).ok()?;
+    read_info_dict_string(doc, dict, key)
 }
 
 /// Append `pdfukei <version>` to the PDF trailer `/Info` `/Producer` entry
@@ -186,9 +184,7 @@ pub fn read_info_metadata_string(doc: &Document, key: &[u8]) -> Option<String> {
     let info_obj = doc.trailer.get(b"Info").ok()?;
     let resolved = deref_object_opt(doc, info_obj)?;
     let dict = resolved.as_dict().ok()?;
-    let value = dict.get(key).ok()?;
-    let value_resolved = deref_object_opt(doc, value)?;
-    decode_pdf_text_string(value_resolved)
+    read_info_dict_string(doc, dict, key)
 }
 
 fn split_keywords(raw: &str) -> Vec<String> {
@@ -333,36 +329,67 @@ fn build_pdfukei_rdf_description(
     out
 }
 
+/// One complete `<tag ...>` / `<tag .../>` occurrence found by [`find_open_tag`].
+struct OpenTag<'a> {
+    start: usize,
+    /// Byte offset just past the closing `>`.
+    end: usize,
+    raw: &'a str,
+}
+
+impl OpenTag<'_> {
+    fn is_self_closing(&self) -> bool {
+        self.raw.ends_with("/>")
+    }
+}
+
+/// Find the next complete `<{tag}` start tag at or after `from`, ensuring the
+/// character immediately after `{tag}` is `>`, `/`, or ASCII whitespace.
+/// Returns `None` when no matching tag has a closing `>`.
+fn find_open_tag<'a>(xml: &'a str, tag: &str, from: usize) -> Option<OpenTag<'a>> {
+    let needle = format!("<{tag}");
+    let mut cursor = from;
+    while let Some(rel) = xml[cursor..].find(&needle) {
+        let idx = cursor + rel;
+        let after = idx + needle.len();
+        if let Some(&next) = xml.as_bytes().get(after)
+            && (next == b'>' || next == b'/' || next.is_ascii_whitespace())
+        {
+            let gt_rel = xml[idx..].find('>')?;
+            let end = idx + gt_rel + 1;
+            return Some(OpenTag {
+                start: idx,
+                end,
+                raw: &xml[idx..end],
+            });
+        }
+        cursor = after;
+    }
+    None
+}
+
 /// Extract text values of `<rdf:li>` elements inside `<dc:subject>...</dc:subject>`.
 fn extract_dc_subject_items(xmp: &str) -> Vec<String> {
     let mut items = Vec::new();
-    let Some(start) = find_open_tag(xmp, "dc:subject", 0) else {
+    let Some(subject_open) = find_open_tag(xmp, "dc:subject", 0) else {
         return items;
     };
-    let Some(open_end_rel) = xmp[start..].find('>') else {
-        return items;
-    };
-    let open_tag = &xmp[start..=start + open_end_rel];
-    if open_tag.ends_with("/>") {
+    if subject_open.is_self_closing() {
         return items;
     }
-    let body_start = start + open_end_rel + 1;
+    let body_start = subject_open.end;
     let Some(close_rel) = xmp[body_start..].find("</dc:subject") else {
         return items;
     };
     let body = &xmp[body_start..body_start + close_rel];
 
     let mut pos = 0;
-    while let Some(li_start) = find_open_tag(body, "rdf:li", pos) {
-        let Some(li_gt_rel) = body[li_start..].find('>') else {
-            break;
-        };
-        let li_open = &body[li_start..=li_start + li_gt_rel];
-        let after_open = li_start + li_gt_rel + 1;
-        if li_open.ends_with("/>") {
-            pos = after_open;
+    while let Some(li_open) = find_open_tag(body, "rdf:li", pos) {
+        if li_open.is_self_closing() {
+            pos = li_open.end;
             continue;
         }
+        let after_open = li_open.end;
         let Some(li_close_rel) = body[after_open..].find("</rdf:li") else {
             break;
         };
@@ -381,49 +408,27 @@ fn extract_dc_subject_items(xmp: &str) -> Vec<String> {
     items
 }
 
-/// Find the byte index of `<{tag}` starting at or after `from`, ensuring the
-/// character immediately after `{tag}` is `>`, `/`, or ASCII whitespace.
-fn find_open_tag(xml: &str, tag: &str, from: usize) -> Option<usize> {
-    let needle = format!("<{tag}");
-    let mut cursor = from;
-    while let Some(rel) = xml[cursor..].find(&needle) {
-        let idx = cursor + rel;
-        let after = idx + needle.len();
-        if let Some(&next) = xml.as_bytes().get(after)
-            && (next == b'>' || next == b'/' || next.is_ascii_whitespace())
-        {
-            return Some(idx);
-        }
-        cursor = after;
-    }
-    None
-}
-
 /// Remove all occurrences of `<{tag} ...>...</{tag}>` and `<{tag} .../>`.
 fn strip_xml_element(xml: &str, tag: &str) -> String {
     let close_needle = format!("</{tag}");
     let mut out = String::with_capacity(xml.len());
     let mut cursor = 0;
 
-    while let Some(start) = find_open_tag(xml, tag, cursor) {
-        out.push_str(&xml[cursor..start]);
-        let Some(gt_rel) = xml[start..].find('>') else {
-            cursor = start;
-            break;
-        };
-        let open_end = start + gt_rel + 1;
-        if xml[start..open_end].ends_with("/>") {
-            cursor = open_end;
+    while let Some(open) = find_open_tag(xml, tag, cursor) {
+        out.push_str(&xml[cursor..open.start]);
+        if open.is_self_closing() {
+            cursor = open.end;
             continue;
         }
+        let open_end = open.end;
         let Some(close_rel) = xml[open_end..].find(&close_needle) else {
             // Unclosed tag: leave untouched rather than truncating the document.
-            out.push_str(&xml[start..]);
+            out.push_str(&xml[open.start..]);
             return out;
         };
         let close_tag_start = open_end + close_rel;
         let Some(close_gt_rel) = xml[close_tag_start..].find('>') else {
-            out.push_str(&xml[start..]);
+            out.push_str(&xml[open.start..]);
             return out;
         };
         cursor = close_tag_start + close_gt_rel + 1;
@@ -458,6 +463,14 @@ fn strip_xml_attribute(xml: &str, attr_name: &str) -> String {
     out
 }
 
+/// Byte index of the first non-whitespace byte at or after `i`.
+fn skip_ascii_whitespace(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    i
+}
+
 fn strip_attr_in_tag(tag: &str, attr_name: &str) -> String {
     let bytes = tag.as_bytes();
     let name_bytes = attr_name.as_bytes();
@@ -468,30 +481,21 @@ fn strip_attr_in_tag(tag: &str, attr_name: &str) -> String {
         // Match `<whitespace><attr_name><ws?>=<ws?>("..."|'...')`
         if bytes[i].is_ascii_whitespace() {
             let ws_start = i;
-            let mut j = i;
-            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-                j += 1;
-            }
+            let j = skip_ascii_whitespace(bytes, i);
             if j + name_bytes.len() <= bytes.len() && &bytes[j..j + name_bytes.len()] == name_bytes
             {
-                let mut k = j + name_bytes.len();
-                while k < bytes.len() && bytes[k].is_ascii_whitespace() {
-                    k += 1;
-                }
+                let k = skip_ascii_whitespace(bytes, j + name_bytes.len());
                 if k < bytes.len() && bytes[k] == b'=' {
-                    k += 1;
-                    while k < bytes.len() && bytes[k].is_ascii_whitespace() {
-                        k += 1;
-                    }
+                    let k = skip_ascii_whitespace(bytes, k + 1);
                     if k < bytes.len() && (bytes[k] == b'"' || bytes[k] == b'\'') {
                         let quote = bytes[k];
-                        k += 1;
-                        while k < bytes.len() && bytes[k] != quote {
-                            k += 1;
+                        let mut value_end = k + 1;
+                        while value_end < bytes.len() && bytes[value_end] != quote {
+                            value_end += 1;
                         }
-                        if k < bytes.len() {
+                        if value_end < bytes.len() {
                             // Skip the entire attribute including its leading whitespace.
-                            i = k + 1;
+                            i = value_end + 1;
                             continue;
                         }
                     }
@@ -891,6 +895,100 @@ mod tests {
 
         let copied = macos_xattr::get(&dst, attr).expect("xattr should be preserved on output");
         assert_eq!(copied, payload);
+    }
+
+    #[test]
+    fn info_string_helpers_agree_for_direct_and_indirect_info_references() {
+        let mut doc = minimal_doc();
+        let info_id = ensure_info_dict_id(&mut doc);
+        doc.get_dictionary_mut(info_id)
+            .unwrap()
+            .set("Title", encode_pdf_text_string("直接タイトル"));
+        assert_eq!(
+            read_info_metadata_string(&doc, b"Title").as_deref(),
+            Some("直接タイトル")
+        );
+        assert_eq!(
+            read_info_string(&doc, info_id, b"Title").as_deref(),
+            Some("直接タイトル")
+        );
+
+        // Direct trailer /Info dictionary (not an indirect reference).
+        let mut direct = Dictionary::new();
+        direct.set("Title", encode_pdf_text_string("ダイレクト"));
+        doc.trailer.set("Info", Object::Dictionary(direct));
+        assert_eq!(
+            read_info_metadata_string(&doc, b"Title").as_deref(),
+            Some("ダイレクト")
+        );
+
+        // A dangling /Info reference is replaced by a fresh empty dictionary.
+        let stale_id = (9999u32, 0u16);
+        doc.trailer.set("Info", Object::Reference(stale_id));
+        let fresh_id = ensure_info_dict_id(&mut doc);
+        assert_ne!(fresh_id, stale_id);
+        assert!(doc.get_dictionary(fresh_id).is_ok());
+        assert_eq!(
+            doc.trailer.get(b"Info").unwrap(),
+            &Object::Reference(fresh_id)
+        );
+    }
+
+    #[test]
+    fn dc_subject_extraction_handles_self_closing_attributes_and_multiple_items() {
+        let xmp = r#"<x:xmpmeta>
+          <dc:subject rdf:parseType="Resource">
+            <rdf:Bag>
+              <rdf:li rdf:parseType="Resource"/>
+              <rdf:li xml:lang="ja"> 過去問 &amp; 対策 </rdf:li>
+              <rdf:li></rdf:li>
+              <rdf:li>社会</rdf:li>
+            </rdf:Bag>
+          </dc:subject>
+        </x:xmpmeta>"#;
+        assert_eq!(
+            extract_dc_subject_items(xmp),
+            vec!["過去問 & 対策".to_string(), "社会".to_string()]
+        );
+
+        // Self-closing dc:subject yields no items.
+        assert!(extract_dc_subject_items("<dc:subject/>").is_empty());
+        // Tag-name prefixes must not match (`<dc:subjects>`).
+        assert!(
+            extract_dc_subject_items("<dc:subjects><rdf:li>x</rdf:li></dc:subjects>").is_empty()
+        );
+        // Unclosed list item stops without panicking and keeps earlier items.
+        assert_eq!(
+            extract_dc_subject_items("<dc:subject><rdf:li>A</rdf:li><rdf:li>B</dc:subject>"),
+            vec!["A".to_string()]
+        );
+    }
+
+    #[test]
+    fn strip_xml_element_and_attribute_handle_boundaries() {
+        let xml = r#"<rdf:RDF>
+          <dc:subject>old</dc:subject>
+          <dc:subject />
+          <pdf:Keywords xml:lang="ja" pdf:Keywords = 'remove me' keep="yes">body</pdf:Keywords>
+          <other>keep &amp; me</other>
+        </rdf:RDF>"#;
+        let stripped_subject = strip_xml_element(xml, "dc:subject");
+        assert!(!stripped_subject.contains("old"));
+        assert!(!stripped_subject.contains("<dc:subject"));
+        assert!(stripped_subject.contains("<pdf:Keywords"));
+        let stripped_attr = strip_xml_attribute(&stripped_subject, "pdf:Keywords");
+        assert!(!stripped_attr.contains("pdf:Keywords ="));
+        assert!(stripped_attr.contains("keep=\"yes\""));
+        assert!(stripped_attr.contains(">body</pdf:Keywords>"));
+
+        // Unclosed elements are preserved verbatim rather than truncated.
+        let unclosed = "<root><dc:subject>open<other>x</other>";
+        assert_eq!(strip_xml_element(unclosed, "dc:subject"), unclosed);
+        // Attribute stripping must ignore element text content.
+        assert_eq!(
+            strip_xml_attribute("<a>pdf:Keywords=\"x\"</a>", "pdf:Keywords"),
+            "<a>pdf:Keywords=\"x\"</a>"
+        );
     }
 
     #[test]

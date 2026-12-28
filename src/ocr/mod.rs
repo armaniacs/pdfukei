@@ -310,25 +310,36 @@ pub fn extract_ocr_on_split_document_with_progress_and_cancel<B: OcrBackend + ?S
     )
 }
 
-fn push_ocr_page_result(
-    pages: &mut Vec<OcrPageResult>,
-    total_lines: &mut usize,
-    page: &RenderedOcrPage,
-    raw_lines: Vec<OcrRawLine>,
+/// Accumulates filtered/sorted per-page OCR output shared by batch and sequential paths.
+struct OcrPageAccumulator {
+    pages: Vec<OcrPageResult>,
+    total_lines: usize,
     min_score: f64,
-) {
-    let (lines, vertical_layout) = filter_and_sort_lines(raw_lines, min_score);
-    *total_lines += lines.len();
-    pages.push(OcrPageResult {
-        output_page_number: page.layout.output_page_number,
-        source_input_page: page.layout.source_input_page,
-        image_width_px: page.width_px,
-        image_height_px: page.height_px,
-        crop_box: page.layout.crop_box,
-        rotation_degrees: page.layout.rotation.degrees(),
-        vertical_layout,
-        lines,
-    });
+}
+
+impl OcrPageAccumulator {
+    fn new(capacity: usize, min_score: f64) -> Self {
+        Self {
+            pages: Vec::with_capacity(capacity),
+            total_lines: 0,
+            min_score,
+        }
+    }
+
+    fn push_page(&mut self, page: &RenderedOcrPage, raw_lines: Vec<OcrRawLine>) {
+        let (lines, vertical_layout) = filter_and_sort_lines(raw_lines, self.min_score);
+        self.total_lines += lines.len();
+        self.pages.push(OcrPageResult {
+            output_page_number: page.layout.output_page_number,
+            source_input_page: page.layout.source_input_page,
+            image_width_px: page.width_px,
+            image_height_px: page.height_px,
+            crop_box: page.layout.crop_box,
+            rotation_degrees: page.layout.rotation.degrees(),
+            vertical_layout,
+            lines,
+        });
+    }
 }
 
 /// Run OCR across pre-rendered output pages, warming up once and filtering/sorting lines per page.
@@ -359,8 +370,7 @@ pub fn extract_ocr_on_rendered_pages_with_cancel<B: OcrBackend + ?Sized>(
     check_cancel(cancel)?;
 
     let total = rendered_pages.len();
-    let mut pages = Vec::with_capacity(total);
-    let mut total_lines = 0usize;
+    let mut accumulator = OcrPageAccumulator::new(total, ocr_options.min_score);
 
     let images: Vec<&DynamicImage> = rendered_pages.iter().map(|p| &p.image).collect();
     let batch = backend.recognize_images(&images, &mut |done| {
@@ -379,26 +389,14 @@ pub fn extract_ocr_on_rendered_pages_with_cancel<B: OcrBackend + ?Sized>(
         }
         for (page, raw_lines) in rendered_pages.iter().zip(raw_pages) {
             check_cancel(cancel)?;
-            push_ocr_page_result(
-                &mut pages,
-                &mut total_lines,
-                page,
-                raw_lines,
-                ocr_options.min_score,
-            );
+            accumulator.push_page(page, raw_lines);
         }
     } else {
         for (idx, page) in rendered_pages.iter().enumerate() {
             check_cancel(cancel)?;
             let raw_lines = backend.recognize_image(&page.image)?;
             check_cancel(cancel)?;
-            push_ocr_page_result(
-                &mut pages,
-                &mut total_lines,
-                page,
-                raw_lines,
-                ocr_options.min_score,
-            );
+            accumulator.push_page(page, raw_lines);
             if let Some(report) = progress {
                 report(idx + 1, total);
             }
@@ -410,8 +408,8 @@ pub fn extract_ocr_on_rendered_pages_with_cancel<B: OcrBackend + ?Sized>(
         model: backend.model_variant().to_string(),
         model_source: backend.model_source(),
         min_score: ocr_options.min_score,
-        total_lines,
-        pages,
+        total_lines: accumulator.total_lines,
+        pages: accumulator.pages,
     })
 }
 

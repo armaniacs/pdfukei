@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::context::{
     ENV_OCR_MODEL_DIR, ModelStoreContext, OcrModelVariant, ResolvedModelPaths, SharedResult,
-    SharedStoreError, resolve_tiered_source,
+    SharedStoreError, is_tiered_source_available_locally, resolve_tiered_source,
 };
 use super::download::{ModelProgressFn, ensure_cached_assets};
 use super::manifest::{
@@ -132,22 +132,20 @@ pub(crate) fn is_pp_ocr_model_available_locally(
     variant: OcrModelVariant,
     ctx: &ModelStoreContext,
 ) -> bool {
-    if let Some(root) = ctx.explicit_dir.as_deref() {
-        return validate_explicit_or_env_dir_shared(root, variant, "--ocr-model-dir").is_ok();
-    }
-    if let Some(root) = ctx.env_dir.as_deref() {
-        return validate_explicit_or_env_dir_shared(root, variant, ENV_OCR_MODEL_DIR).is_ok();
-    }
-    if ctx
-        .bundled_dirs
-        .iter()
-        .any(|root| pp_ocr_bundled_layout_if_valid(root, variant).is_some())
-    {
-        return true;
-    }
-    ctx.cache_dir
-        .as_deref()
-        .is_some_and(|root| cached_official_assets_are_verified(root, variant, ctx))
+    is_tiered_source_available_locally(
+        ctx.explicit_dir.as_deref(),
+        ctx.env_dir.as_deref(),
+        &ctx.bundled_dirs,
+        "--ocr-model-dir",
+        ENV_OCR_MODEL_DIR,
+        |root, label| validate_explicit_or_env_dir_shared(root, variant, label).is_ok(),
+        |root| pp_ocr_bundled_layout_if_valid(root, variant).is_some(),
+        || {
+            ctx.cache_dir
+                .as_deref()
+                .is_some_and(|root| cached_official_assets_are_verified(root, variant, ctx))
+        },
+    )
 }
 
 /// Whether the OS cache holds every pinned PP-OCRv6 asset under its official layout
