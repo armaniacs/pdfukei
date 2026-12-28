@@ -4,16 +4,17 @@
 //! helpers in [`raster`], and post-dewarp Layer 1 adaptation in [`post_dewarp`].
 
 use std::collections::{BTreeMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 use lopdf::{Document, Object, ObjectId};
 
+use crate::cancel::check_cancel;
 use crate::ocr::model_store::ModelProgressFn;
 use crate::pdf_obj::deref_object;
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
 
-use super::dewarp::{DewarpStatus, ResolvedPageDewarp};
+use super::dewarp::ResolvedPageDewarp;
 use super::encode::dict_image_dimension;
 use super::plan::decide_page_for_doc;
 use super::{CleanOptions, CleanPageDto, CleanReport, CleanSkipReason, CleanSummaryDto};
@@ -222,7 +223,7 @@ fn prepare_layer2_pages(
     let clean = job.clean;
     let single_kept = job.single_kept;
     let resolved_dewarp = job.resolved_dewarp;
-    check_layer2_cancel(job.cancel)?;
+    check_cancel(job.cancel)?;
     let ordered_page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
     if ordered_page_ids.len() != output_layout.len() {
         return Err(PdfukeiError::PdfStructure(format!(
@@ -243,12 +244,11 @@ fn prepare_layer2_pages(
     let mut any_raster = false;
     let mut total_raster_pages = 0usize;
     for &idx in indices {
-        check_layer2_cancel(job.cancel)?;
+        check_cancel(job.cancel)?;
         let out_num = output_layout[idx].output_page_number;
         let skip = decide_page_for_doc(doc, ordered_page_ids[idx], clean, out_num)?.layer2_skip;
         let resolved = resolved_dewarp.get(&out_num);
-        let dewarp_applied =
-            resolved.is_some_and(|d| d.status == DewarpStatus::Applied && d.mesh.is_some());
+        let dewarp_applied = resolved.is_some_and(ResolvedPageDewarp::has_applied_mesh);
         if skip.is_none() && (dewarp_applied || clean.page_needs_layer2_without_dewarp(out_num)) {
             any_raster = true;
             total_raster_pages += 1;
@@ -325,13 +325,6 @@ fn run_layer2_pages(
     }
 }
 
-fn check_layer2_cancel(cancel: Option<&AtomicBool>) -> Result<()> {
-    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-        return Err(PdfukeiError::CleanCancelled);
-    }
-    Ok(())
-}
-
 fn push_skipped_layer2_dto(
     dto_pages: &mut Vec<CleanPageDto>,
     warnings: &mut Vec<String>,
@@ -351,21 +344,10 @@ fn push_skipped_layer2_dto(
             layout.source_input_page
         ));
     }
-    dto_pages.push(CleanPageDto {
-        output_page_number: out_num,
-        source_input_page: layout.source_input_page,
-        skew_deg: 0.0,
-        content_box: None,
-        detected_color_space: None,
-        effective_clean_mode: None,
-        skipped_reason: Some(reason),
-        dewarp_status: resolved.map(|d| d.status),
-        dewarp_curvature: None,
-        dewarp_mesh: None,
-        ink_black_point: None,
-        ink_applied: None,
-        figure_protected_ratio: None,
-    });
+    let mut dto = CleanPageDto::empty(layout);
+    dto.skipped_reason = Some(reason);
+    dto.dewarp_status = resolved.map(|d| d.status);
+    dto_pages.push(dto);
 }
 
 fn push_pass_through_layer2_dto(
@@ -373,21 +355,11 @@ fn push_pass_through_layer2_dto(
     layout: &OutputPageLayout,
     resolved: Option<&ResolvedPageDewarp>,
 ) {
-    dto_pages.push(CleanPageDto {
-        output_page_number: layout.output_page_number,
-        source_input_page: layout.source_input_page,
-        skew_deg: 0.0,
-        content_box: None,
-        detected_color_space: None,
-        effective_clean_mode: None,
-        skipped_reason: None,
-        dewarp_status: resolved.map(|d| d.status),
-        dewarp_curvature: resolved.and_then(|d| d.curvature),
-        dewarp_mesh: resolved.and_then(|d| d.mesh.clone()),
-        ink_black_point: None,
-        ink_applied: None,
-        figure_protected_ratio: None,
-    });
+    let mut dto = CleanPageDto::empty(layout);
+    dto.dewarp_status = resolved.map(|d| d.status);
+    dto.dewarp_curvature = resolved.and_then(|d| d.curvature);
+    dto.dewarp_mesh = resolved.and_then(|d| d.mesh.clone());
+    dto_pages.push(dto);
 }
 
 /// Pure per-page Layer 2 rasterization plan (requested DPI, native DPI, page size,

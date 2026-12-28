@@ -3,11 +3,12 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 use lopdf::{Document, Object, ObjectId};
 use sha2::{Digest, Sha256};
 
+use crate::cancel::check_cancel;
 use crate::fingerprint::{digest_bool, digest_f64, digest_str};
 
 use crate::clean::CleanOptions;
@@ -242,7 +243,7 @@ pub(crate) fn load_and_analyze(
     options: &SplitOptions,
     cancel: Option<&AtomicBool>,
 ) -> Result<LoadedAnalysis> {
-    check_split_cancel(cancel)?;
+    check_cancel(cancel)?;
     options.validate()?;
 
     let pdf_bytes = Arc::new(raw_bytes);
@@ -258,7 +259,7 @@ pub(crate) fn load_and_analyze(
     let mut metrics = Vec::with_capacity(page_map.len());
 
     for (page_num, page_id) in page_map {
-        check_split_cancel(cancel)?;
+        check_cancel(cancel)?;
         let info = resolve_page_info(&doc, page_num as usize, page_id)?;
         let (display_width, display_height) = info.effective_box.display_size(info.rotation);
         if !display_width.is_finite()
@@ -279,7 +280,7 @@ pub(crate) fn load_and_analyze(
         page_infos.push(info);
     }
 
-    check_split_cancel(cancel)?;
+    check_cancel(cancel)?;
     let orientation_modified = crate::clean::orientation::apply_input_orientation(
         &mut doc,
         &pdf_bytes,
@@ -289,7 +290,7 @@ pub(crate) fn load_and_analyze(
         options.no_visual,
         cancel,
     )?;
-    check_split_cancel(cancel)?;
+    check_cancel(cancel)?;
 
     let analysis_pdf_bytes = if orientation_modified {
         let mut updated = Vec::new();
@@ -306,7 +307,7 @@ pub(crate) fn load_and_analyze(
     let detector_config = options.to_detector_config();
     let analysis =
         analyze_document_with_cancel(&doc, analysis_pdf_bytes, &metrics, &detector_config, cancel)?;
-    check_split_cancel(cancel)?;
+    check_cancel(cancel)?;
 
     Ok(LoadedAnalysis {
         doc,
@@ -371,13 +372,6 @@ pub fn split_pdf_bytes(
     options: &SplitOptions,
 ) -> Result<(Document, SplitReport)> {
     split_pdf_bytes_with_cancel(raw_bytes, options, None)
-}
-
-fn check_split_cancel(cancel: Option<&AtomicBool>) -> Result<()> {
-    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-        return Err(PdfukeiError::CleanCancelled);
-    }
-    Ok(())
 }
 
 /// One planned output page produced from an input page decision.
@@ -566,7 +560,7 @@ fn materialize_planned_pages(
     let mut plan_cursor = 0usize;
 
     for (source_index, (info, detection)) in page_infos.iter().zip(detections.iter()).enumerate() {
-        check_split_cancel(cancel)?;
+        check_cancel(cancel)?;
         if matches!(detection.decision, SplitDecision::DropPage(_)) {
             dropped_count += 1;
             dropped_page_ids.push(info.page_id);
@@ -676,11 +670,11 @@ fn apply_post_plan_stages(
     ctx: &PostPlanContext<'_>,
 ) -> Result<Option<crate::clean::CleanReport>> {
     if !redact_targets.is_empty() {
-        check_split_cancel(ctx.cancel)?;
+        check_cancel(ctx.cancel)?;
         crate::redact::redact_pages_with_cancel(doc, redact_targets, ctx.cancel)?;
     }
 
-    check_split_cancel(ctx.cancel)?;
+    check_cancel(ctx.cancel)?;
     let single_kept_flags = single_kept_flags_for_layout(output_layout, detections);
     let all_indices: Vec<usize> = (0..output_layout.len()).collect();
     let resolved_dewarp = crate::clean::dewarp::resolve_dewarp_for_pages(
@@ -690,7 +684,7 @@ fn apply_post_plan_stages(
         &ctx.options.clean,
         ctx.cancel,
     )?;
-    check_split_cancel(ctx.cancel)?;
+    check_cancel(ctx.cancel)?;
     let layer1 = if ctx.options.clean.is_layer1_enabled() {
         Some(crate::clean::compose::apply_layer1_clean(
             doc,
@@ -703,7 +697,7 @@ fn apply_post_plan_stages(
     } else {
         None
     };
-    check_split_cancel(ctx.cancel)?;
+    check_cancel(ctx.cancel)?;
     let layer2 = if ctx.options.clean.is_layer2_enabled() {
         Some(crate::clean::enhance::apply_layer2_whiten_with_super_res(
             doc,
@@ -771,7 +765,7 @@ pub fn split_pdf_bytes_with_cancel_and_super_res(
     super_res_backend: Option<&dyn crate::clean::super_res::SuperResBackend>,
     super_res_progress: Option<&dyn Fn(usize, usize)>,
 ) -> Result<(Document, SplitReport)> {
-    check_split_cancel(cancel)?;
+    check_cancel(cancel)?;
     let LoadedAnalysis {
         mut doc,
         pages_root_id,
@@ -779,7 +773,7 @@ pub fn split_pdf_bytes_with_cancel_and_super_res(
         analysis,
         ..
     } = load_and_analyze(raw_bytes, options, cancel)?;
-    check_split_cancel(cancel)?;
+    check_cancel(cancel)?;
     let input_pages = page_infos.len();
 
     let planned = plan_output_pages(

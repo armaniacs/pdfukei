@@ -30,6 +30,7 @@
 //! ```
 
 pub mod ai;
+pub(crate) mod cancel;
 pub mod clean;
 pub mod cli;
 pub mod detector;

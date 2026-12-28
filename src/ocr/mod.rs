@@ -16,6 +16,7 @@ use image::DynamicImage;
 use lopdf::Document;
 use sha2::{Digest, Sha256};
 
+use crate::cancel::check_cancel;
 use crate::fingerprint::{digest_f64, digest_str};
 
 use crate::geometry::PdfRect;
@@ -297,7 +298,7 @@ pub fn extract_ocr_on_split_document_with_progress_and_cancel<B: OcrBackend + ?S
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<OcrDocumentResult> {
     ocr_options.validate()?;
-    check_ocr_cancel(cancel)?;
+    check_cancel(cancel)?;
     let rendered_pages =
         render_split_document_pages_with_cancel(split_doc, output_layout, ocr_options.dpi, cancel)?;
     extract_ocr_on_rendered_pages_with_cancel(
@@ -307,13 +308,6 @@ pub fn extract_ocr_on_split_document_with_progress_and_cancel<B: OcrBackend + ?S
         progress,
         cancel,
     )
-}
-
-fn check_ocr_cancel(cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<()> {
-    if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
-        return Err(PdfukeiError::CleanCancelled);
-    }
-    Ok(())
 }
 
 fn push_ocr_page_result(
@@ -357,12 +351,12 @@ pub fn extract_ocr_on_rendered_pages_with_cancel<B: OcrBackend + ?Sized>(
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<OcrDocumentResult> {
     ocr_options.validate()?;
-    check_ocr_cancel(cancel)?;
+    check_cancel(cancel)?;
 
     if let Some(first) = rendered_pages.first() {
         backend.warmup_once(first.width_px, first.height_px)?;
     }
-    check_ocr_cancel(cancel)?;
+    check_cancel(cancel)?;
 
     let total = rendered_pages.len();
     let mut pages = Vec::with_capacity(total);
@@ -375,7 +369,7 @@ pub fn extract_ocr_on_rendered_pages_with_cancel<B: OcrBackend + ?Sized>(
         }
     });
     if let Some(batch) = batch {
-        check_ocr_cancel(cancel)?;
+        check_cancel(cancel)?;
         let raw_pages = batch?;
         if raw_pages.len() != total {
             return Err(PdfukeiError::OcrInference(format!(
@@ -384,7 +378,7 @@ pub fn extract_ocr_on_rendered_pages_with_cancel<B: OcrBackend + ?Sized>(
             )));
         }
         for (page, raw_lines) in rendered_pages.iter().zip(raw_pages) {
-            check_ocr_cancel(cancel)?;
+            check_cancel(cancel)?;
             push_ocr_page_result(
                 &mut pages,
                 &mut total_lines,
@@ -395,9 +389,9 @@ pub fn extract_ocr_on_rendered_pages_with_cancel<B: OcrBackend + ?Sized>(
         }
     } else {
         for (idx, page) in rendered_pages.iter().enumerate() {
-            check_ocr_cancel(cancel)?;
+            check_cancel(cancel)?;
             let raw_lines = backend.recognize_image(&page.image)?;
-            check_ocr_cancel(cancel)?;
+            check_cancel(cancel)?;
             push_ocr_page_result(
                 &mut pages,
                 &mut total_lines,

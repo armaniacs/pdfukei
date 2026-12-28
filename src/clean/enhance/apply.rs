@@ -12,6 +12,7 @@ use hayro::hayro_syntax::page::Pages;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 use lopdf::Document;
 
+use crate::cancel::check_cancel;
 use crate::clean::super_res::SuperResBackend;
 use crate::geometry::{PdfRect, Rotation};
 use crate::ocr::render::rgba_premul_to_rgb_on_white;
@@ -27,8 +28,8 @@ use super::filters::{
 };
 use super::post_dewarp::apply_post_dewarp_layer1_rgb;
 use super::{
-    Layer2RasterPlan, Layer2RenderPlan, check_layer2_cancel, estimate_native_dpi,
-    push_pass_through_layer2_dto, push_skipped_layer2_dto,
+    Layer2RasterPlan, Layer2RenderPlan, estimate_native_dpi, push_pass_through_layer2_dto,
+    push_skipped_layer2_dto,
 };
 use crate::clean::compose::unified_target_size_for_layout;
 use crate::clean::dewarp::{
@@ -163,8 +164,7 @@ impl<'a> Layer2PageSession<'a> {
         };
 
         let resolved = job.resolved_dewarp.get(&request.out_num);
-        let dewarp_applied =
-            resolved.is_some_and(|d| d.status == DewarpStatus::Applied && d.mesh.is_some());
+        let dewarp_applied = resolved.is_some_and(ResolvedPageDewarp::has_applied_mesh);
         let dewarp_status = apply_dewarp_to_rgb(
             &mut raster,
             resolved,
@@ -261,13 +261,12 @@ pub(super) fn apply_layer2_pages(
     let mut processed_raster_pages = 0usize;
 
     for (&idx, &skip) in indices.iter().zip(skip_reasons.iter()) {
-        check_layer2_cancel(job.cancel)?;
+        check_cancel(job.cancel)?;
         let layout = &mut output_layout[idx];
         let out_num = layout.output_page_number;
         let page_id = ordered_page_ids[idx];
         let resolved = resolved_dewarp.get(&out_num);
-        let dewarp_applied =
-            resolved.is_some_and(|d| d.status == DewarpStatus::Applied && d.mesh.is_some());
+        let dewarp_applied = resolved.is_some_and(ResolvedPageDewarp::has_applied_mesh);
 
         if let Some(reason) = skip {
             push_skipped_layer2_dto(&mut dto_pages, &mut warnings, layout, reason, resolved);
@@ -299,7 +298,7 @@ pub(super) fn apply_layer2_pages(
             },
         )?;
 
-        check_layer2_cancel(job.cancel)?;
+        check_cancel(job.cancel)?;
         replace_page_with_image(
             doc,
             page_id,
@@ -347,21 +346,18 @@ fn processed_page_dto(
     resolved: Option<&ResolvedPageDewarp>,
     processed: &Layer2ProcessedPage,
 ) -> CleanPageDto {
-    CleanPageDto {
-        output_page_number: layout.output_page_number,
-        source_input_page: layout.source_input_page,
-        skew_deg: processed.skew_deg,
-        content_box: processed.content_box,
-        detected_color_space: Some(processed.encoded.color_class),
-        effective_clean_mode: Some(processed.encoded.effective_mode),
-        skipped_reason: None,
-        dewarp_status: processed.dewarp_status,
-        dewarp_curvature: resolved.and_then(|d| d.curvature),
-        dewarp_mesh: resolved.and_then(|d| d.mesh.clone()),
-        ink_black_point: processed.encoded.ink_black_point,
-        ink_applied: processed.encoded.ink_applied,
-        figure_protected_ratio: processed.encoded.figure_protected_ratio,
-    }
+    let mut dto = CleanPageDto::empty(layout);
+    dto.skew_deg = processed.skew_deg;
+    dto.content_box = processed.content_box;
+    dto.detected_color_space = Some(processed.encoded.color_class);
+    dto.effective_clean_mode = Some(processed.encoded.effective_mode);
+    dto.dewarp_status = processed.dewarp_status;
+    dto.dewarp_curvature = resolved.and_then(|d| d.curvature);
+    dto.dewarp_mesh = resolved.and_then(|d| d.mesh.clone());
+    dto.ink_black_point = processed.encoded.ink_black_point;
+    dto.ink_applied = processed.encoded.ink_applied;
+    dto.figure_protected_ratio = processed.encoded.figure_protected_ratio;
+    dto
 }
 
 fn apply_dewarp_to_rgb(
@@ -408,7 +404,7 @@ fn apply_super_res_to_page(
     backend: &dyn SuperResBackend,
     cancel: Option<&AtomicBool>,
 ) -> Result<()> {
-    check_layer2_cancel(cancel)?;
+    check_cancel(cancel)?;
     let in_w = page.width as usize;
     let in_h = page.height as usize;
     let (out_rgb, out_w, out_h) =

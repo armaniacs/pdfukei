@@ -1,8 +1,6 @@
 //! Flat-page safety guards, shared geometry metrics, and cancellation checks.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-
-use crate::{PdfukeiError, Result};
+pub(super) use crate::cancel::check_cancel;
 
 use super::super::model::NaturalCubicSpline;
 use super::super::{DewarpEstimate, DewarpMesh, DewarpStatus};
@@ -142,11 +140,4 @@ pub(super) fn flat_estimate(
         max_tilt: tilt,
         fit_residual: residual,
     }
-}
-
-pub(super) fn check_cancel(cancel: Option<&AtomicBool>) -> Result<()> {
-    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-        return Err(PdfukeiError::CleanCancelled);
-    }
-    Ok(())
 }

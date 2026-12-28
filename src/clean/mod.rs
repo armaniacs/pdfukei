@@ -619,21 +619,24 @@ pub struct CleanReport {
     pub warnings: Vec<String>,
 }
 
-fn empty_clean_page_dto(layout: &crate::splitter::OutputPageLayout) -> CleanPageDto {
-    CleanPageDto {
-        output_page_number: layout.output_page_number,
-        source_input_page: layout.source_input_page,
-        skew_deg: 0.0,
-        content_box: None,
-        detected_color_space: None,
-        effective_clean_mode: None,
-        skipped_reason: None,
-        dewarp_status: None,
-        dewarp_curvature: None,
-        dewarp_mesh: None,
-        ink_black_point: None,
-        ink_applied: None,
-        figure_protected_ratio: None,
+impl CleanPageDto {
+    /// Construct a zeroed telemetry DTO for `layout` so new fields are added in one place.
+    pub(crate) fn empty(layout: &crate::splitter::OutputPageLayout) -> Self {
+        Self {
+            output_page_number: layout.output_page_number,
+            source_input_page: layout.source_input_page,
+            skew_deg: 0.0,
+            content_box: None,
+            detected_color_space: None,
+            effective_clean_mode: None,
+            skipped_reason: None,
+            dewarp_status: None,
+            dewarp_curvature: None,
+            dewarp_mesh: None,
+            ink_black_point: None,
+            ink_applied: None,
+            figure_protected_ratio: None,
+        }
     }
 }
 
@@ -642,7 +645,7 @@ fn empty_clean_page_dto(layout: &crate::splitter::OutputPageLayout) -> CleanPage
 pub(crate) fn build_pass_through_clean_report(
     output_layout: &[crate::splitter::OutputPageLayout],
 ) -> CleanReport {
-    let pages = output_layout.iter().map(empty_clean_page_dto).collect();
+    let pages = output_layout.iter().map(CleanPageDto::empty).collect();
     CleanReport {
         summary: CleanSummaryDto {
             layer1_enabled: false,
@@ -677,7 +680,7 @@ pub(crate) fn merge_clean_reports(
         let mut page = l1_pages
             .and_then(|pages| pages.get(idx))
             .cloned()
-            .unwrap_or_else(|| empty_clean_page_dto(layout));
+            .unwrap_or_else(|| CleanPageDto::empty(layout));
         if let Some(l2_page) = l2_pages.and_then(|pages| pages.get(idx))
             && l2_page.output_page_number == page.output_page_number
         {
@@ -1024,6 +1027,65 @@ mod tests {
                 "expected InvalidCleanModePageSpec for `{bad}`"
             );
         }
+    }
+
+    #[test]
+    fn empty_clean_page_dto_matches_legacy_literal_and_supports_overrides() {
+        let layout = crate::splitter::OutputPageLayout {
+            output_page_number: 3,
+            source_input_page: 7,
+            crop_box: crate::geometry::PdfRect::new(0.0, 0.0, 100.0, 200.0),
+            rotation: crate::geometry::Rotation::Deg90,
+        };
+        let legacy = CleanPageDto {
+            output_page_number: 3,
+            source_input_page: 7,
+            skew_deg: 0.0,
+            content_box: None,
+            detected_color_space: None,
+            effective_clean_mode: None,
+            skipped_reason: None,
+            dewarp_status: None,
+            dewarp_curvature: None,
+            dewarp_mesh: None,
+            ink_black_point: None,
+            ink_applied: None,
+            figure_protected_ratio: None,
+        };
+        let empty = CleanPageDto::empty(&layout);
+        assert_eq!(empty, legacy);
+        assert_eq!(
+            serde_json::to_value(&empty).unwrap(),
+            serde_json::to_value(&legacy).unwrap()
+        );
+        // Optional dewarp/ink keys stay omitted when None.
+        let value = serde_json::to_value(&empty).unwrap();
+        assert!(value.get("dewarpStatus").is_none());
+        assert!(value.get("inkBlackPoint").is_none());
+
+        let mut skipped = CleanPageDto::empty(&layout);
+        skipped.skipped_reason = Some(CleanSkipReason::UserOverride);
+        assert_eq!(
+            serde_json::to_value(&skipped).unwrap(),
+            serde_json::to_value(CleanPageDto {
+                skipped_reason: Some(CleanSkipReason::UserOverride),
+                ..legacy.clone()
+            })
+            .unwrap()
+        );
+
+        let mut processed = CleanPageDto::empty(&layout);
+        processed.skew_deg = -1.25;
+        processed.content_box = Some([0.1, 0.2, 0.9, 0.8]);
+        processed.detected_color_space = Some(ColorClass::Gray);
+        processed.effective_clean_mode = Some(CleanMode::Gray);
+        processed.ink_black_point = Some(140);
+        processed.ink_applied = Some(true);
+        processed.figure_protected_ratio = Some(0.0537);
+        let json = serde_json::to_value(&processed).unwrap();
+        assert_eq!(json["skewDeg"], -1.25);
+        assert_eq!(json["detectedColorSpace"], "gray");
+        assert_eq!(json["inkApplied"], true);
     }
 
     #[test]
