@@ -105,6 +105,6 @@ uninstall: ## Remove installed CLI binary and .app bundle
 	rm -rf "$(APP_DIR)/$(APP_NAME)"
 	@echo "Uninstalled pdfukei from $(BIN_DIR) and $(APP_DIR)"
 
-clean: ## Clean Cargo target/ and dist/ artifacts
+clean: ## Clean Cargo target/, dist/, and local analysis caches
 	$(CARGO) clean
-	rm -rf dist
+	rm -rf dist .checking-team-tmp graphify-out
