@@ -23,6 +23,14 @@ use serde::Serialize;
 use crate::cli::CliAiProvider;
 use crate::{PdfukeiError, Result};
 
+/// Shared error message when `openai-compat` is selected without endpoint
+/// configuration.
+const OPENAI_COMPAT_ENDPOINT_ERROR: &str = "openai-compat requires endpoint configuration";
+
+fn openai_compat_endpoint_error() -> PdfukeiError {
+    PdfukeiError::AiMetadata(OPENAI_COMPAT_ENDPOINT_ERROR.to_string())
+}
+
 impl From<CliAiProvider> for AiProvider {
     fn from(value: CliAiProvider) -> Self {
         match value {
@@ -108,11 +116,10 @@ pub fn suggest_for_request(
 ) -> Result<MetadataSuggestion> {
     match request.provider {
         AiProvider::OpenAiCompat => {
-            let req = request.openai.as_ref().ok_or_else(|| {
-                PdfukeiError::AiMetadata(
-                    "openai-compat requires endpoint configuration".to_string(),
-                )
-            })?;
+            let req = request
+                .openai
+                .as_ref()
+                .ok_or_else(openai_compat_endpoint_error)?;
             let config = match req.api_key_session.clone().filter(|key| !key.is_empty()) {
                 Some(key) => OpenAiCompatConfig::resolve_with_key(
                     req.base_url.clone(),
@@ -170,38 +177,18 @@ pub fn suggest_for_provider(provider: AiProvider, context: &str) -> Result<Metad
 
 /// On-device Apple provider seam used by provider resolution.
 ///
-/// The production implementation delegates to [`AppleAdvisor`] and its OS
-/// bridge; tests can inject availability and suggestion behavior without
-/// touching the real FoundationModels service.
-pub trait AppleProvider {
+/// [`AppleAdvisor`] is the production implementation (including its OS
+/// bridge); tests can inject availability and suggestion behavior by
+/// implementing this trait together with [`MetadataAdvisor`], without touching
+/// the real FoundationModels service.
+pub trait AppleProvider: MetadataAdvisor {
     /// Whether the on-device Apple provider can be attempted now.
     fn is_available(&self) -> bool;
-    /// Request a suggestion from the Apple provider.
-    fn suggest(&self, context: &str) -> Result<MetadataSuggestion>;
 }
 
-/// Production Apple provider backed by [`AppleAdvisor`].
-pub struct ProductionAppleProvider;
-
-impl AppleProvider for ProductionAppleProvider {
+impl AppleProvider for AppleAdvisor {
     fn is_available(&self) -> bool {
         AppleAdvisor::is_available()
-    }
-
-    fn suggest(&self, context: &str) -> Result<MetadataSuggestion> {
-        AppleAdvisor.suggest(context)
-    }
-}
-
-struct AppleProviderAsAdvisor<'a>(&'a dyn AppleProvider);
-
-impl MetadataAdvisor for AppleProviderAsAdvisor<'_> {
-    fn provider_name(&self) -> &'static str {
-        apple::PROVIDER_NAME
-    }
-
-    fn suggest(&self, context: &str) -> Result<MetadataSuggestion> {
-        self.0.suggest(context)
     }
 }
 
@@ -216,12 +203,7 @@ pub fn suggest_for_provider_with_options(
     context: &str,
     heuristic_refine: bool,
 ) -> Result<MetadataSuggestion> {
-    suggest_for_provider_with_options_using(
-        provider,
-        context,
-        heuristic_refine,
-        &ProductionAppleProvider,
-    )
+    suggest_for_provider_with_options_using(provider, context, heuristic_refine, &AppleAdvisor)
 }
 
 /// Like [`suggest_for_provider_with_options`] with an injectable Apple provider seam.
@@ -234,18 +216,14 @@ pub fn suggest_for_provider_with_options_using(
     let suggestion = match provider {
         AiProvider::Heuristic => HeuristicAdvisor.suggest(context)?,
         AiProvider::Apple => apple.suggest(context)?,
-        AiProvider::OpenAiCompat => {
-            return Err(PdfukeiError::AiMetadata(
-                "openai-compat requires endpoint configuration".to_string(),
-            ));
-        }
+        AiProvider::OpenAiCompat => return Err(openai_compat_endpoint_error()),
         AiProvider::Auto => {
-            if apple.is_available() {
-                let advisor = AppleProviderAsAdvisor(apple);
-                suggest_with_fallback(context, Some(&advisor), &HeuristicAdvisor)
+            let advisor: Option<&dyn MetadataAdvisor> = if apple.is_available() {
+                Some(apple)
             } else {
-                suggest_with_fallback(context, None, &HeuristicAdvisor)
-            }
+                None
+            };
+            suggest_with_fallback(context, advisor, &HeuristicAdvisor)
         }
     };
     Ok(apply_heuristic_refine(
@@ -615,15 +593,21 @@ mod tests {
         error: Option<String>,
     }
 
-    impl AppleProvider for StubAppleProvider {
-        fn is_available(&self) -> bool {
-            self.available
+    impl MetadataAdvisor for StubAppleProvider {
+        fn provider_name(&self) -> &'static str {
+            apple::PROVIDER_NAME
         }
         fn suggest(&self, _context: &str) -> Result<MetadataSuggestion> {
             if let Some(err) = &self.error {
                 return Err(PdfukeiError::AiMetadata(err.clone()));
             }
             Ok(self.suggestion.clone().expect("suggestion fixture"))
+        }
+    }
+
+    impl AppleProvider for StubAppleProvider {
+        fn is_available(&self) -> bool {
+            self.available
         }
     }
 
@@ -701,7 +685,62 @@ mod tests {
 
     #[test]
     fn production_apple_provider_matches_apple_advisor_availability() {
-        let provider = ProductionAppleProvider;
+        let provider: &dyn AppleProvider = &AppleAdvisor;
         assert_eq!(provider.is_available(), AppleAdvisor::is_available());
+    }
+
+    #[test]
+    fn cli_provider_variants_map_to_ai_providers() {
+        assert_eq!(AiProvider::from(CliAiProvider::Auto), AiProvider::Auto);
+        assert_eq!(AiProvider::from(CliAiProvider::Apple), AiProvider::Apple);
+        assert_eq!(
+            AiProvider::from(CliAiProvider::OpenAiCompat),
+            AiProvider::OpenAiCompat
+        );
+        assert_eq!(
+            AiProvider::from(CliAiProvider::Heuristic),
+            AiProvider::Heuristic
+        );
+    }
+
+    #[test]
+    fn openai_compat_without_configuration_reports_shared_error_message() {
+        let expected =
+            "AI metadata suggestion failed: openai-compat requires endpoint configuration";
+        let request = SuggestionRequest {
+            provider: AiProvider::OpenAiCompat,
+            heuristic_refine: true,
+            openai: None,
+        };
+        let err = suggest_for_request("本文", &request).unwrap_err();
+        assert_eq!(format!("{err}"), expected);
+
+        let provider = StubAppleProvider {
+            available: false,
+            suggestion: None,
+            error: None,
+        };
+        let err = suggest_for_provider_with_options_using(
+            AiProvider::OpenAiCompat,
+            "本文",
+            true,
+            &provider,
+        )
+        .unwrap_err();
+        assert_eq!(format!("{err}"), expected);
+    }
+
+    #[test]
+    fn explicit_apple_provider_returns_apple_suggestion_without_fallback() {
+        let provider = StubAppleProvider {
+            available: false,
+            suggestion: Some(apple_fixture()),
+            error: None,
+        };
+        let out =
+            suggest_for_provider_with_options_using(AiProvider::Apple, "hello", false, &provider)
+                .unwrap();
+        assert_eq!(out, apple_fixture());
+        assert_eq!(out.fallback_reason, None);
     }
 }

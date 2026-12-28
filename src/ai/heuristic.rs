@@ -316,6 +316,29 @@ fn normalize_digits(text: &str) -> String {
         .collect()
 }
 
+/// Japanese era names with the western year base for era year 1 (`令和元年` = 2019).
+const JAPANESE_ERAS: [(&str, i32); 3] = [("令和", 2018), ("平成", 1988), ("昭和", 1925)];
+
+/// Map a single kanji digit (`〇`/`零`..`九`) to its numeric value.
+///
+/// Shared by [`parse_kanji_number`] and [`parse_four_kanji_year`]; the latter
+/// additionally accepts the positional-year circle `○` (U+25CB).
+fn kanji_digit(ch: char) -> Option<u32> {
+    match ch {
+        '〇' | '零' => Some(0),
+        '一' => Some(1),
+        '二' => Some(2),
+        '三' => Some(3),
+        '四' => Some(4),
+        '五' => Some(5),
+        '六' => Some(6),
+        '七' => Some(7),
+        '八' => Some(8),
+        '九' => Some(9),
+        _ => None,
+    }
+}
+
 /// Parse a positive Japanese kanji numeral (1..=99), e.g. `五` -> 5, `三十一` -> 31, `十` -> 10.
 fn parse_kanji_number(text: &str) -> Option<(u32, usize)> {
     let mut bytes_used = 0usize;
@@ -325,19 +348,7 @@ fn parse_kanji_number(text: &str) -> Option<(u32, usize)> {
     let mut saw_ten = false;
 
     for ch in text.chars() {
-        let digit = match ch {
-            '〇' | '零' => Some(0),
-            '一' => Some(1),
-            '二' => Some(2),
-            '三' => Some(3),
-            '四' => Some(4),
-            '五' => Some(5),
-            '六' => Some(6),
-            '七' => Some(7),
-            '八' => Some(8),
-            '九' => Some(9),
-            _ => None,
-        };
+        let digit = kanji_digit(ch);
         if let Some(d) = digit {
             saw_any = true;
             if saw_ten {
@@ -398,7 +409,7 @@ pub fn extract_fiscal_year(text: &str) -> Option<String> {
     while k < n {
         let tail = &normalized[idx[k].0..];
         // Japanese era fiscal year: 令和/平成/昭和 + (元 | digits | kanji) + 年度.
-        for era in ["令和", "平成", "昭和"] {
+        for (era, _) in JAPANESE_ERAS {
             if let Some(rest) = tail.strip_prefix(era) {
                 if rest.starts_with("元年度") {
                     return Some(format!("{era}元年度"));
@@ -441,7 +452,7 @@ pub fn extract_date(text: &str) -> Option<String> {
     while k < n {
         let tail = &normalized[idx[k].0..];
         // Japanese era: 令和/平成/昭和 + year + 年.
-        for (era, base) in [("令和", 2018i32), ("平成", 1988), ("昭和", 1925)] {
+        for (era, base) in JAPANESE_ERAS {
             if let Some(rest) = tail.strip_prefix(era)
                 && let Some((year, year_len)) = parse_era_year(rest, base)
                 && let Some((month, day)) = parse_month_day(&rest[year_len..])
@@ -790,6 +801,15 @@ const CATEGORY_RULES: [(&str, &[&str]); 11] = [
 
 /// Classify into the shared 12-category vocabulary using cover-weighted keyword scoring.
 pub fn classify_category(text: &str) -> &'static str {
+    // Pre-classify each non-empty content line once instead of re-evaluating
+    // `chars().count()` and `is_body_sentence()` for every keyword probe.
+    let lines: Vec<(&str, bool)> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !is_page_marker(line))
+        .map(|line| (line, line.chars().count() <= 60 && !is_body_sentence(line)))
+        .collect();
+
     let mut best_cat = DEFAULT_CATEGORY;
     let mut best_score = 0u32;
 
@@ -798,13 +818,9 @@ pub fn classify_category(text: &str) -> &'static str {
         for &kw in keywords {
             let mut matched_header = false;
             let mut matched_body = false;
-            for raw in text.lines() {
-                let line = raw.trim();
-                if line.is_empty() || is_page_marker(line) {
-                    continue;
-                }
+            for &(line, is_header) in &lines {
                 if line.contains(kw) {
-                    if line.chars().count() <= 60 && !is_body_sentence(line) {
+                    if is_header {
                         matched_header = true;
                         break;
                     } else {
@@ -1222,7 +1238,7 @@ fn is_date_only_line(line: &str) -> bool {
             )
         })
         .collect();
-    stripped.is_empty() || stripped == "令和" || stripped == "平成" || stripped == "昭和"
+    stripped.is_empty() || JAPANESE_ERAS.iter().any(|(era, _)| stripped == *era)
 }
 
 fn has_specific_doc_noun(parts: &[String]) -> bool {
@@ -1354,43 +1370,49 @@ pub fn normalize_era_kanji(text: &str) -> String {
 
         // 1. Japanese era + (元 | digits | kanji numeral) + 年[年]度 / 年.
         let mut matched_era = false;
-        for era in ["令和", "平成", "昭和"] {
+        for (era, _) in JAPANESE_ERAS {
             if let Some(rest) = tail.strip_prefix(era) {
-                if rest.starts_with("元年年度") {
-                    let consumed = era.len() + "元年年度".len();
-                    out.push_str(era);
-                    out.push_str("元年度");
-                    i = advance_char_index(&chars, i, consumed);
+                if rest.starts_with("元年年度")
+                    && let Some(next) = emit_era_year(
+                        &mut out,
+                        &chars,
+                        i,
+                        &format!("{era}元"),
+                        era.len() + "元".len(),
+                        &rest["元".len()..],
+                    )
+                {
+                    i = next;
                     matched_era = true;
                     break;
                 }
-                if let Some((num, num_bytes)) = parse_kanji_number(rest) {
-                    let after_num = &rest[num_bytes..];
-                    if after_num.starts_with("年年度") {
-                        let consumed = era.len() + num_bytes + "年年度".len();
-                        out.push_str(&format!("{era}{num}年度"));
-                        i = advance_char_index(&chars, i, consumed);
-                        matched_era = true;
-                        break;
-                    } else if after_num.starts_with("年度") {
-                        let consumed = era.len() + num_bytes + "年度".len();
-                        out.push_str(&format!("{era}{num}年度"));
-                        i = advance_char_index(&chars, i, consumed);
-                        matched_era = true;
-                        break;
-                    } else if after_num.starts_with('年') {
-                        let consumed = era.len() + num_bytes + "年".len();
-                        out.push_str(&format!("{era}{num}年"));
-                        i = advance_char_index(&chars, i, consumed);
-                        matched_era = true;
-                        break;
-                    }
+                if let Some((num, num_bytes)) = parse_kanji_number(rest)
+                    && let Some(next) = emit_era_year(
+                        &mut out,
+                        &chars,
+                        i,
+                        &format!("{era}{num}"),
+                        era.len() + num_bytes,
+                        &rest[num_bytes..],
+                    )
+                {
+                    i = next;
+                    matched_era = true;
+                    break;
                 }
                 let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-                if !digits.is_empty() && rest[digits.len()..].starts_with("年年度") {
-                    let consumed = era.len() + digits.len() + "年年度".len();
-                    out.push_str(&format!("{era}{digits}年度"));
-                    i = advance_char_index(&chars, i, consumed);
+                if !digits.is_empty()
+                    && rest[digits.len()..].starts_with("年年度")
+                    && let Some(next) = emit_era_year(
+                        &mut out,
+                        &chars,
+                        i,
+                        &format!("{era}{digits}"),
+                        era.len() + digits.len(),
+                        &rest[digits.len()..],
+                    )
+                {
+                    i = next;
                     matched_era = true;
                     break;
                 }
@@ -1403,24 +1425,17 @@ pub fn normalize_era_kanji(text: &str) -> String {
         // 2. 4-character positional kanji Western year followed by 年 / 年度 (e.g. 二〇二三年度).
         if i + 4 < n
             && let Some(year) = parse_four_kanji_year(&chars[i..i + 4])
+            && let Some(next) = emit_era_year(
+                &mut out,
+                &chars,
+                i,
+                &format!("{year:04}"),
+                chars[i + 4].0 - chars[i].0,
+                &normalized[chars[i + 4].0..],
+            )
         {
-            let after = &normalized[chars[i + 4].0..];
-            if after.starts_with("年年度") {
-                out.push_str(&format!("{year:04}年度"));
-                let consumed = (chars[i + 4].0 - chars[i].0) + "年年度".len();
-                i = advance_char_index(&chars, i, consumed);
-                continue;
-            } else if after.starts_with("年度") {
-                out.push_str(&format!("{year:04}年度"));
-                let consumed = (chars[i + 4].0 - chars[i].0) + "年度".len();
-                i = advance_char_index(&chars, i, consumed);
-                continue;
-            } else if after.starts_with('年') {
-                out.push_str(&format!("{year:04}年"));
-                let consumed = (chars[i + 4].0 - chars[i].0) + "年".len();
-                i = advance_char_index(&chars, i, consumed);
-                continue;
-            }
+            i = next;
+            continue;
         }
 
         // 3. Fix duplicated `年年度` after ASCII Western years (e.g. `2023年年度`).
@@ -1435,6 +1450,32 @@ pub fn normalize_era_kanji(text: &str) -> String {
     }
 
     out
+}
+
+/// Suffixes recognized after an era/kanji year, longest first, mapped to the
+/// normalized suffix (`年年度` collapses the duplicated 年).
+const ERA_YEAR_SUFFIXES: [(&str, &str); 3] = [("年年度", "年度"), ("年度", "年度"), ("年", "年")];
+
+/// Append `prefix` plus the normalized suffix matching `after_year`, and return
+/// the next char index after consuming `prefix_bytes + suffix.len()` bytes.
+fn emit_era_year(
+    out: &mut String,
+    chars: &[(usize, char)],
+    start: usize,
+    prefix: &str,
+    prefix_bytes: usize,
+    after_year: &str,
+) -> Option<usize> {
+    let (suffix, normalized) = ERA_YEAR_SUFFIXES
+        .iter()
+        .find(|(suffix, _)| after_year.starts_with(suffix))?;
+    out.push_str(prefix);
+    out.push_str(normalized);
+    Some(advance_char_index(
+        chars,
+        start,
+        prefix_bytes + suffix.len(),
+    ))
 }
 
 fn advance_char_index(chars: &[(usize, char)], start: usize, bytes: usize) -> usize {
@@ -1452,19 +1493,7 @@ fn parse_four_kanji_year(slice: &[(usize, char)]) -> Option<u32> {
     }
     let mut val = 0u32;
     for &(_, ch) in slice {
-        let d = match ch {
-            '〇' | '零' | '○' => 0,
-            '一' => 1,
-            '二' => 2,
-            '三' => 3,
-            '四' => 4,
-            '五' => 5,
-            '六' => 6,
-            '七' => 7,
-            '八' => 8,
-            '九' => 9,
-            _ => return None,
-        };
+        let d = kanji_digit(ch).or_else(|| (ch == '○').then_some(0))?;
         val = val * 10 + d;
     }
     (1900..=2100).contains(&val).then_some(val)
@@ -1488,7 +1517,7 @@ fn contains_year_or_date_token(text: &str) -> bool {
     }
     let norm = normalize_digits(text);
     // Match `YYYY年`, `令和N年`, `平成N年`, `昭和N年`, or standalone 4-digit year 1900..=2100.
-    for era in ["令和", "平成", "昭和"] {
+    for (era, _) in JAPANESE_ERAS {
         if let Some(idx) = norm.find(era) {
             let rest = &norm[idx + era.len()..];
             if rest.starts_with("元年")
@@ -1838,5 +1867,199 @@ mod tests {
         assert_eq!(s.suggested_filename, "2026-12-09_株式会社テスト御中_請求書");
         assert!(!s.summary.is_empty());
         assert_eq!(s.provider_used, "heuristic");
+    }
+
+    #[test]
+    fn kanji_digit_accepts_only_canonical_kanji_digits() {
+        assert_eq!(kanji_digit('〇'), Some(0));
+        assert_eq!(kanji_digit('零'), Some(0));
+        for (ch, expected) in [
+            ('一', 1),
+            ('二', 2),
+            ('三', 3),
+            ('四', 4),
+            ('五', 5),
+            ('六', 6),
+            ('七', 7),
+            ('八', 8),
+            ('九', 9),
+        ] {
+            assert_eq!(kanji_digit(ch), Some(expected), "{ch}");
+        }
+        for ch in ['○', '十', '百', '0', 'あ', '元'] {
+            assert_eq!(kanji_digit(ch), None, "{ch}");
+        }
+    }
+
+    #[test]
+    fn parse_kanji_number_handles_all_digits_and_tens() {
+        assert_eq!(parse_kanji_number("一"), Some((1, 3)));
+        assert_eq!(parse_kanji_number("九"), Some((9, 3)));
+        assert_eq!(parse_kanji_number("十"), Some((10, 3)));
+        assert_eq!(parse_kanji_number("十一"), Some((11, 6)));
+        assert_eq!(parse_kanji_number("二十"), Some((20, 6)));
+        assert_eq!(parse_kanji_number("二十三"), Some((23, 9)));
+        assert_eq!(parse_kanji_number("三十一"), Some((31, 9)));
+        assert_eq!(parse_kanji_number("九十九"), Some((99, 9)));
+        assert_eq!(parse_kanji_number("一〇"), Some((10, 6)));
+        assert_eq!(parse_kanji_number("零"), None);
+        assert_eq!(parse_kanji_number("百"), None);
+        assert_eq!(parse_kanji_number("○"), None);
+        assert_eq!(parse_kanji_number("10"), None);
+    }
+
+    #[test]
+    fn parse_four_kanji_year_accepts_three_zero_forms_and_range_checks() {
+        let parse = |text: &str| {
+            let chars: Vec<(usize, char)> = text.char_indices().collect();
+            parse_four_kanji_year(&chars)
+        };
+        assert_eq!(parse("一九〇〇"), Some(1900));
+        assert_eq!(parse("一九八〇"), Some(1980));
+        assert_eq!(parse("二〇二六"), Some(2026));
+        assert_eq!(parse("二○二六"), Some(2026));
+        assert_eq!(parse("二〇二五"), Some(2025));
+        assert_eq!(parse("一八九九"), None);
+        assert_eq!(parse("二一〇一"), None);
+        assert_eq!(parse("二二二二"), None);
+        assert_eq!(parse("二〇二"), None);
+        assert_eq!(parse("二〇二六年"), None);
+        assert_eq!(parse("二千二六"), None);
+        assert_eq!(parse("二〇2六"), None);
+    }
+
+    #[test]
+    fn normalize_era_kanji_matrix_and_golden_strings() {
+        for (era, _) in JAPANESE_ERAS {
+            assert_eq!(
+                normalize_era_kanji(&format!("{era}元年年度")),
+                format!("{era}元年度")
+            );
+            assert_eq!(
+                normalize_era_kanji(&format!("{era}元年")),
+                format!("{era}元年")
+            );
+            assert_eq!(
+                normalize_era_kanji(&format!("{era}5年年度")),
+                format!("{era}5年度")
+            );
+            assert_eq!(
+                normalize_era_kanji(&format!("{era}5年度")),
+                format!("{era}5年度")
+            );
+            assert_eq!(
+                normalize_era_kanji(&format!("{era}5年")),
+                format!("{era}5年")
+            );
+            assert_eq!(
+                normalize_era_kanji(&format!("{era}五年年度")),
+                format!("{era}5年度")
+            );
+            assert_eq!(
+                normalize_era_kanji(&format!("{era}五年度")),
+                format!("{era}5年度")
+            );
+            assert_eq!(
+                normalize_era_kanji(&format!("{era}五年")),
+                format!("{era}5年")
+            );
+        }
+        assert_eq!(normalize_era_kanji("二〇二三年度"), "2023年度");
+        assert_eq!(normalize_era_kanji("二〇二三年年度"), "2023年度");
+        assert_eq!(normalize_era_kanji("二〇二三年"), "2023年");
+        assert_eq!(normalize_era_kanji("二○二三年度"), "2023年度");
+        assert_eq!(normalize_era_kanji("2023年年度"), "2023年度");
+        assert_eq!(normalize_era_kanji("年年度"), "年度");
+        assert_eq!(normalize_era_kanji("２０２５年度"), "2025年度");
+        assert_eq!(
+            normalize_era_kanji("平成三十一年度_令和五年_二〇二五年年度_2023年年度"),
+            "平成31年度_令和5年_2025年度_2023年度"
+        );
+        assert_eq!(normalize_era_kanji("二〇二"), "二〇二");
+        assert_eq!(normalize_era_kanji("一八九九年"), "一八九九年");
+    }
+
+    fn classify_category_reference(text: &str) -> &'static str {
+        let mut best_cat = DEFAULT_CATEGORY;
+        let mut best_score = 0u32;
+        for (cat, keywords) in CATEGORY_RULES {
+            let mut score = 0u32;
+            for &kw in keywords {
+                let mut matched_header = false;
+                let mut matched_body = false;
+                for raw in text.lines() {
+                    let line = raw.trim();
+                    if line.is_empty() || is_page_marker(line) {
+                        continue;
+                    }
+                    if line.contains(kw) {
+                        if line.chars().count() <= 60 && !is_body_sentence(line) {
+                            matched_header = true;
+                            break;
+                        } else {
+                            matched_body = true;
+                        }
+                    }
+                }
+                if matched_header {
+                    score += 3;
+                } else if matched_body {
+                    score += 1;
+                }
+            }
+            if score > best_score {
+                best_score = score;
+                best_cat = cat;
+            }
+        }
+        best_cat
+    }
+
+    #[test]
+    fn classify_category_precomputation_matches_header_body_boundaries() {
+        let header_60 = format!(
+            "売買契約書{}",
+            "あ".repeat(60 - "売買契約書".chars().count())
+        );
+        assert_eq!(header_60.chars().count(), 60);
+        let body_61 = format!(
+            "売買契約書{}",
+            "い".repeat(61 - "売買契約書".chars().count())
+        );
+        assert_eq!(body_61.chars().count(), 61);
+        let body_sentence = "売買契約書について。";
+
+        let invoice_header = "請求書";
+        // At 60 chars the two 契約 keywords are headers (6 pts > 会計 3 pts).
+        assert_eq!(
+            classify_category(&format!("{header_60}\n{invoice_header}")),
+            "契約・法務"
+        );
+        // At 61 chars they are body matches (2 pts < 会計 3 pts).
+        assert_eq!(
+            classify_category(&format!("{body_61}\n{invoice_header}")),
+            "会計・経理"
+        );
+        // A sentence-ending body line is classified as body even when short.
+        assert_eq!(
+            classify_category(&format!("{body_sentence}\n{invoice_header}")),
+            "会計・経理"
+        );
+
+        let samples = [
+            format!("{header_60}\n{invoice_header}\n[ページ 1/2]"),
+            format!("{body_61}\n{invoice_header}"),
+            format!("{body_sentence}\n{invoice_header}"),
+            "2023年度 入学試験問題 解答用紙\n次の文章を読んで答えなさい。".to_string(),
+            "請求書\n株式会社テスト御中\n2026年12月9日".to_string(),
+            "   \n[ページ 1/1]\n\nRustプログラミング入門 オライリー".to_string(),
+        ];
+        for sample in samples {
+            assert_eq!(
+                classify_category(&sample),
+                classify_category_reference(&sample),
+                "{sample}"
+            );
+        }
     }
 }

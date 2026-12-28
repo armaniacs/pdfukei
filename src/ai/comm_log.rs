@@ -4,6 +4,7 @@
 //! This module performs no network I/O (enforced by the I7 guard in
 //! `tests/guards/architecture_guard.rs`).
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -275,13 +276,17 @@ impl AiCommLogger {
         }
     }
 
-    fn write_jsonl_line(&self, path: &Path, line: &str) -> Result<()> {
-        use std::io::Write;
+    fn ensure_parent_dir(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
             ensure_private_log_dir(parent)?;
         }
+        Ok(())
+    }
+
+    fn write_jsonl_line(&self, path: &Path, line: &str) -> Result<()> {
+        self.ensure_parent_dir(path)?;
         let mut file = crate::safe_fs::open_private_append(path).map_err(|source| {
             PdfukeiError::AiMetadata(format!("cannot open log file {}: {source}", path.display()))
         })?;
@@ -334,19 +339,23 @@ impl AiCommLogger {
         Ok(())
     }
 
-    fn log_single(&self, path: &Path, record: &CommRecord) -> Result<()> {
+    /// Rewrite the single-file log, optionally appending `push_line` after
+    /// retention filtering and before size trimming.
+    fn rewrite_single_file(&self, path: &Path, push_line: Option<String>) -> Result<()> {
         let (mut kept, corrupt) = self.read_fresh_records(path, self.today_days())?;
         if !corrupt.is_empty() {
             self.quarantine_corrupt_lines(path, &corrupt)?;
         }
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            ensure_private_log_dir(parent)?;
+        if let Some(line) = push_line {
+            kept.push(line);
         }
-        kept.push(record.to_json().to_string());
         let kept = trim_single_file_records(kept, self.max_single_file_bytes);
+        self.ensure_parent_dir(path)?;
         self.write_single_file(path, &kept)
+    }
+
+    fn log_single(&self, path: &Path, record: &CommRecord) -> Result<()> {
+        self.rewrite_single_file(path, Some(record.to_json().to_string()))
     }
 
     /// Read single-file records, returning `(fresh_records, unparseable_lines)`.
@@ -396,7 +405,6 @@ impl AiCommLogger {
 
     /// Atomically rewrite the single-file log (compaction helper).
     fn write_single_file(&self, path: &Path, lines: &[String]) -> Result<()> {
-        use std::io::Write;
         let mut payload = lines.join("\n");
         payload.push('\n');
         crate::safe_fs::write_atomic(path, "tmp-pdfukei", |file| {
@@ -416,12 +424,7 @@ impl AiCommLogger {
         if !path.exists() {
             return Ok(());
         }
-        let (kept, corrupt) = self.read_fresh_records(path, self.today_days())?;
-        if !corrupt.is_empty() {
-            self.quarantine_corrupt_lines(path, &corrupt)?;
-        }
-        let kept = trim_single_file_records(kept, self.max_single_file_bytes);
-        self.write_single_file(path, &kept)
+        self.rewrite_single_file(path, None)
     }
 }
 
@@ -767,5 +770,56 @@ mod tests {
         assert!(quarantine.contains("not-json-garbage"));
         assert!(quarantine.contains("\"v\":3"));
         assert!(!quarantine.contains("\"v\":2"));
+    }
+
+    #[test]
+    fn compact_single_file_preserves_fresh_records_and_quarantines_corrupt() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("comm.jsonl");
+        let expired = "{\"timestamp\":\"2026-11-01T00:00:00Z\",\"v\":1}";
+        let fresh_a = "{\"timestamp\":\"2026-12-08T00:00:00Z\",\"v\":2}";
+        let fresh_b = "{\"timestamp\":\"2026-12-09T00:00:00Z\",\"v\":4}";
+        let corrupt_json = "{\"timestamp\":\"bogus\",\"v\":3}";
+        std::fs::write(
+            &path,
+            format!("not-json-garbage\n{expired}\n{fresh_a}\n{corrupt_json}\n{fresh_b}\n"),
+        )
+        .unwrap();
+        let logger = AiCommLogger::new(CommLogTarget::SingleFile(path.clone()), test_clock);
+        logger.purge().unwrap();
+
+        let main = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(main, format!("{fresh_a}\n{fresh_b}\n"));
+        let quarantine = std::fs::read_to_string(single_file_quarantine_path(&path)).unwrap();
+        assert_eq!(quarantine, format!("not-json-garbage\n{corrupt_json}\n"));
+    }
+
+    #[test]
+    fn purge_single_file_missing_path_is_noop() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing-dir").join("comm.jsonl");
+        let logger = AiCommLogger::new(CommLogTarget::SingleFile(path.clone()), test_clock);
+        logger.purge().unwrap();
+        assert!(!path.exists());
+        assert!(!path.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn single_file_log_creates_missing_parent_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let log_dir = dir.path().join("nested").join("logs");
+        let path = log_dir.join("comm.jsonl");
+        let logger = AiCommLogger::new(CommLogTarget::SingleFile(path.clone()), test_clock);
+        logger.log(&test_record(&logger, "r-nested")).unwrap();
+        assert!(path.is_file());
+        assert!(std::fs::read_to_string(&path).unwrap().contains("r-nested"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&log_dir).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
     }
 }
