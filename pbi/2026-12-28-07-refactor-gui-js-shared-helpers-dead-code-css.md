@@ -1,6 +1,6 @@
 # PBI: GUI JS の共通ヘルパ・デッドコード削除・CSS 重複宣言を整理する
 
-> ステータス: **READY**（2026-12-28 起票・挙動不変リファクタリング）
+> ステータス: **DONE**（2026-12-28 起票・挙動不変リファクタリング完了）
 
 ## ユーザーストーリー
 GUI フロントエンド保守担当として、`settings.js`/`ai_metadata.js`/`queue.js`/`report.js` に重複する数値・パスヘルパ、`report.js` のデッドコード、ダイアログ/状態色の重複 CSS 宣言を整理したい、なぜなら同じ検証・整形・配色ルールが複数ファイルに分散しており、片方だけ変更されるドリフトが起きるから
@@ -35,14 +35,14 @@ Scenario: GUI のダイアログと状態色が従来と同じ見た目を保つ
 ```
 
 ## 受け入れ基準
-- [ ] `gui/dist/settings.js:137-139` と `gui/dist/ai_metadata.js:40-42` の `isFiniteInRange` を単一実装（既存の共有モジュール例: `queue.js` など）に統合し、両者から利用する
-- [ ] `gui/dist/queue.js:20-22` の `basename` を `gui/dist/ai_metadata.js:301-307` と `gui/dist/report.js:29` のパス末尾名取得に再利用する（trim/末尾区切りの差分は各呼び出し側に残す）
-- [ ] `gui/dist/report.js:18-20`, `174-177` の未使用 `escapeRegExp` と `_testOnlyEscapeForTest` を削除し、参照テストがあれば削除・更新する（他に使われていないことを `rg` で確認）
-- [ ] `gui/dist/styles.css:1849-1864` と `2228-2258` の `#report-dialog`/`#ocr-engine-dialog` 共通宣言（基本枠・`[data-scheme="dark"]`・`::backdrop`・`h2`）をセレクタ結合または共通クラスへ整理し、計算済みスタイルを変えない
-- [ ] `gui/dist/styles.css` の同値な状態色宣言（`.option-status.is-error`/`.verdict-status.is-drop`/`.log-error` 付近 `434-440`, `920-931`, `1771-1782`、`.is-ready`/`.is-split` 系）をセレクタ結合等で整理する
-- [ ] ゼロビルド ES Module 制約（`I4`: 相対 `.js` import のみ・`require` なし）を維持し、新しいビルド工程を導入しない
-- [ ] 既存 Node テストの検査力（DOM ID/class・IPC・設定キー・文言）を削除・緩和せず全緑にする
-- [ ] `node --check gui/dist/*.js`、`node --test gui/tests/*.test.mjs`、`RUSTC_WRAPPER="" make ci`、`make e2e-app` が全緑である
+- [x] `gui/dist/settings.js:137-139` と `gui/dist/ai_metadata.js:40-42` の `isFiniteInRange` を単一実装（既存の共有モジュール例: `queue.js` など）に統合し、両者から利用する
+- [x] `gui/dist/queue.js:20-22` の `basename` を `gui/dist/ai_metadata.js:301-307` と `gui/dist/report.js:29` のパス末尾名取得に再利用する（trim/末尾区切りの差分は各呼び出し側に残す）
+- [x] `gui/dist/report.js:18-20`, `174-177` の未使用 `escapeRegExp` と `_testOnlyEscapeForTest` を削除し、参照テストがあれば削除・更新する（他に使われていないことを `rg` で確認）
+- [x] `gui/dist/styles.css:1849-1864` と `2228-2258` の `#report-dialog`/`#ocr-engine-dialog` 共通宣言（基本枠・`[data-scheme="dark"]`・`::backdrop`・`h2`）をセレクタ結合または共通クラスへ整理し、計算済みスタイルを変えない
+- [x] `gui/dist/styles.css` の同値な状態色宣言（`.option-status.is-error`/`.verdict-status.is-drop`/`.log-error` 付近 `434-440`, `920-931`, `1771-1782`、`.is-ready`/`.is-split` 系）をセレクタ結合等で整理する
+- [x] ゼロビルド ES Module 制約（`I4`: 相対 `.js` import のみ・`require` なし）を維持し、新しいビルド工程を導入しない
+- [x] 既存 Node テストの検査力（DOM ID/class・IPC・設定キー・文言）を削除・緩和せず全緑にする
+- [x] `node --check gui/dist/*.js`、`node --test gui/tests/*.test.mjs`、`RUSTC_WRAPPER="" make ci`、`make e2e-app` が全緑である
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -104,9 +104,34 @@ rg -n "#report-dialog|#ocr-engine-dialog|is-error|is-ready" gui/dist/styles.css
 - `I4` 制約により共有ヘルパは既存モジュール（`queue.js` 等）へ置き、ビルド工程や npm 依存を追加しない
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] `node --test gui/tests/*.test.mjs`、`RUSTC_WRAPPER="" make ci`、`make e2e-app` が全緑
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす
+- [x] `node --test gui/tests/*.test.mjs`、`RUSTC_WRAPPER="" make ci`、`make e2e-app` が全緑
 - [ ] コードレビュー完了（DOM/設定キー/表示不変の確認を含む）
-- [ ] リファクタリング完了（グリーン後）
+- [x] リファクタリング完了（グリーン後）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する
+
+## 実装結果メモ（2026-12-28）
+
+変更ファイル:
+- `gui/dist/queue.js`: 共有 `isFiniteInRange` を追加（既存の `basename` と同居）
+- `gui/dist/settings.js`: ローカル `isFiniteInRange` を削除し `queue.js` から import
+- `gui/dist/ai_metadata.js`: ローカル `isFiniteInRange` を削除し `queue.js` から `basename`/`isFiniteInRange` を import。`extractOutputFilename` の末尾名取得を `basename(trimmed)` に置換（trim/末尾区切り処理は呼び出し側に維持）
+- `gui/dist/report.js`: `queue.js` の `basename` を利用し、未使用 `escapeRegExp` と `_testOnlyEscapeForTest` を削除
+- `gui/dist/styles.css`: `#report-dialog`/`#ocr-engine-dialog` の共通基本枠・dark scheme・backdrop・h2・dark `.report-note` をセレクタ結合。同値な状態色（error: `.option-status.is-error`/`.verdict-status.is-drop`/`.log-error`/`.status-line.is-error`、ok: `.option-status.is-ready`/`.verdict-status.is-split`/`.log-split`）を単一ルールに統合し、個別セレクタの詳細度・宣言値は維持
+- `gui/tests/queue.test.mjs`: 共有 `isFiniteInRange` の境界値・NaN/Infinity/非数値テストを追加
+- `gui/tests/ai_metadata.test.mjs`: OCR `minScore` の境界値・範囲外・非数値テストを追加
+- `gui/tests/report.test.mjs`: Windows パスの basename 伏字テストを追加
+- `gui/tests/super_res_provision.test.mjs`: グループ化セレクタに対応するよう CSS 契約正規表現を更新（同一声明内の色検証は維持）
+- `gui/tests/styles_shared.test.mjs`: ダイアログ共通宣言・固有幅・状態色グループ化の契約テストを新規追加
+- `gui/tests/shared_helpers.test.mjs`: 共有ヘルパ import・重複定義なし・デッドコード削除のソース契約テストを新規追加
+
+検証結果:
+- `node --check gui/dist/*.js`: PASS
+- `node --test gui/tests/*.test.mjs`: 265 tests passed / 0 failed
+- `RUSTC_WRAPPER="" CARGO_TARGET_DIR=/Users/yaar/Playground/pdfukei/target make ci`: PASS（805 tests passed, 0 skipped）
+- `CARGO_TARGET_DIR=/Users/yaar/Playground/pdfukei/target make e2e-app`: PASS（`.app` バンドル構築・同梱モデル/整合チェック成功）
+
+補足:
+- コードレビューは PR 上で実施待ちのため未チェック
+- `pbi/archive/` へのアーカイブと台帳更新は所有ファイル外のため未実施（コーディネータ側で実施）

@@ -5,6 +5,7 @@ import {
   basename,
   getEffectiveRtl,
   getFilteredPages,
+  isFiniteInRange,
   recalcInspectionCounts,
 } from "../dist/queue.js";
 
@@ -171,6 +172,21 @@ test("actionShortLabel returns the existing Japanese short labels", () => {
   assert.equal(actionShortLabel("keep"), "単ページ");
   assert.equal(actionShortLabel("unknown"), "単ページ");
   assert.equal(actionShortLabel(undefined), "単ページ");
+});
+
+test("isFiniteInRange accepts finite numbers inside inclusive bounds only", () => {
+  assert.equal(isFiniteInRange(0, 0, 1), true);
+  assert.equal(isFiniteInRange(1, 0, 1), true);
+  assert.equal(isFiniteInRange(0.5, 0, 1), true);
+  assert.equal(isFiniteInRange(-0.01, 0, 1), false);
+  assert.equal(isFiniteInRange(1.01, 0, 1), false);
+  assert.equal(isFiniteInRange(Number.NaN, 0, 1), false);
+  assert.equal(isFiniteInRange(Number.POSITIVE_INFINITY, 0, 1), false);
+  assert.equal(isFiniteInRange(Number.NEGATIVE_INFINITY, 0, 1), false);
+  assert.equal(isFiniteInRange("0.5", 0, 1), false);
+  assert.equal(isFiniteInRange(null, 0, 1), false);
+  assert.equal(isFiniteInRange(undefined, 0, 1), false);
+  assert.equal(isFiniteInRange(true, 0, 1), false);
 });
 
 test("basename extracts filenames from cross-platform paths", () => {

@@ -6,6 +6,7 @@
 // field on the input object cannot reach localStorage.
 
 import { toCleanBackendPayload } from "./clean_controls.js";
+import { basename, isFiniteInRange } from "./queue.js";
 
 export const AI_SETTINGS_STORAGE_KEY = "pdfukei.ai.settings.v1";
 
@@ -36,10 +37,6 @@ export const DEFAULT_AI_METADATA_SETTINGS = Object.freeze({
 });
 
 export const AI_PROVIDERS = Object.freeze(["auto", "apple", "heuristic", "openai-compat"]);
-
-function isFiniteInRange(value, min, max) {
-  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
-}
 
 const OCR_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 
@@ -302,7 +299,7 @@ export function extractOutputFilename(outputPath) {
   if (typeof outputPath !== "string") return null;
   const trimmed = outputPath.trim().replace(/[\\/]+$/, "");
   if (!trimmed) return null;
-  const name = trimmed.split(/[\\/]/).pop() || "";
+  const name = basename(trimmed);
   return name.length > 0 ? name : null;
 }
 

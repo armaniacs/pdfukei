@@ -17,6 +17,10 @@ const MANUAL_OVERRIDES = new Set([
 ]);
 const HALF_ACTIONS = new Set(["left", "right", "top", "bottom"]);
 
+export function isFiniteInRange(value, min, max) {
+  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
+}
+
 export function basename(path) {
   return path.split(/[\\/]/).pop() || path;
 }

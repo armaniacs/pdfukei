@@ -30,8 +30,8 @@ test("sidebar exposes explicit super-resolution model provisioning controls", ()
     /id="super-res-model-progress" class="inline-progress" max="100" value="0" hidden/
   );
   assert.match(css, /\.super-res-model-row\s*\{/);
-  assert.match(css, /\.option-status\.is-error\s*\{[\s\S]*?var\(--err-text\)/);
-  assert.match(css, /\.option-status\.is-ready\s*\{[\s\S]*?var\(--ok-text\)/);
+  assert.match(css, /\.option-status\.is-error[^{]*\{[^}]*var\(--err-text\)/);
+  assert.match(css, /\.option-status\.is-ready[^{]*\{[^}]*var\(--ok-text\)/);
   assert.match(css, /\.inline-progress\[hidden\]\s*\{\s*display:\s*none;/);
 });
 
