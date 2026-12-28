@@ -556,29 +556,9 @@ pub(crate) fn whiten_and_darken_ink_rgb_in_place_with_protection(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn darken_ink_rgb_impl(
-    rgb: &mut [u8],
-    width: usize,
-    height: usize,
-    whiten_requested: bool,
-    whiten_strength: f64,
-    ink_strength: f64,
-    protection: Option<&FigureProtectionMap>,
-    suppress_usm: bool,
-) -> InkContrastOutcome {
-    let no_op = InkContrastOutcome {
-        black_point: 0,
-        applied: false,
-    };
-    if width == 0 || height == 0 || rgb.len() < width * height * 3 {
-        return no_op;
-    }
+/// Estimate illumination and normalize every pixel's luminance to `[0, 255]`.
+pub(super) fn normalize_illumination_luma(rgb: &[u8], width: usize, height: usize) -> Vec<f32> {
     let (background, w8, h8) = estimate_illumination_map(rgb, width, height);
-    let active_map = protection.filter(|m| !m.is_empty());
-
-    // Single illumination-normalized luminance pass shared by black-point
-    // estimation, the dark-side 3x3 USM, gamma, and paper-tail whitening.
     let mut y_norm = vec![0.0f32; width * height];
     for y in 0..height {
         for x in 0..width {
@@ -593,8 +573,19 @@ pub(super) fn darken_ink_rgb_impl(
             y_norm[i] = (luma * 255.0 / bg).min(255.0) as f32;
         }
     }
+    y_norm
+}
 
-    let black_point = if protection.is_some() {
+/// Estimate the ink black point from the normalized luma buffer, using
+/// unprotected non-paper pixels when figure protection is present.
+pub(super) fn estimate_darken_ink_black_point(
+    y_norm: &[f32],
+    width: usize,
+    height: usize,
+    has_protection: bool,
+    active_map: Option<&FigureProtectionMap>,
+) -> Option<u8> {
+    if has_protection {
         let mut hist_unprot_np = [0u64; 256];
         let mut unprot_total = 0u64;
         let mut unprot_np = 0u64;
@@ -615,11 +606,152 @@ pub(super) fn darken_ink_rgb_impl(
         estimate_protected_ink_black_point(&hist_unprot_np, unprot_total, unprot_np)
     } else {
         let mut hist = [0u64; 256];
-        for &normalized in &y_norm {
+        for &normalized in y_norm {
             hist[f64::from(normalized).round().clamp(0.0, 255.0) as usize] += 1;
         }
         Some(estimate_ink_black_point(&hist))
+    }
+}
+
+/// Dark-side unsharp-mask step in normalized luminance space.
+pub(super) fn usm_pre_ink_luma(yn: f64, ink_weight: f64, valley: f64, amount: f64) -> f64 {
+    (yn - INK_USM_ALPHA * amount * ink_weight * valley).max(0.0)
+}
+
+/// Apply the ink tone curve below the paper floor, or whiten the paper tail.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn tone_map_ink_luma(
+    yn: f64,
+    y_pre: f64,
+    black_point: u8,
+    ink_strength: f64,
+    ink_weight: f64,
+    do_whiten: bool,
+    white_point: f64,
+) -> f64 {
+    if y_pre <= INK_PAPER_FLOOR {
+        let y_ink = ink_tone_curve(y_pre, f64::from(black_point), ink_strength);
+        yn + (y_ink - yn) * ink_weight
+    } else if do_whiten {
+        let t_w =
+            ((y_pre - INK_PAPER_FLOOR) / (white_point - INK_PAPER_FLOOR).max(1e-6)).clamp(0.0, 1.0);
+        let s_w = t_w * t_w * (3.0 - 2.0 * t_w);
+        INK_PAPER_FLOOR + s_w * (255.0 - INK_PAPER_FLOOR)
+    } else {
+        y_pre
+    }
+}
+
+/// Scale original RGB to the tone-mapped luma while preserving chroma, with the
+/// high-luma chroma guard pulling neutral paper to pure white.
+pub(super) fn guard_ink_rgb_chroma(
+    r: f64,
+    g: f64,
+    b: f64,
+    luma: f64,
+    chroma: f64,
+    y_out: f64,
+) -> (f64, f64, f64) {
+    let t = high_luma_guard_weight(y_out, chroma);
+    if luma < 1e-6 || (r == g && g == b) {
+        (y_out, y_out, y_out)
+    } else {
+        let scale = y_out / luma;
+        let rn = r * scale;
+        let gn = g * scale;
+        let bn = b * scale;
+        (
+            rn * (1.0 - t) + y_out * t,
+            gn * (1.0 - t) + y_out * t,
+            bn * (1.0 - t) + y_out * t,
+        )
+    }
+}
+
+/// Single in-place pass applying the ink tone curve, optional paper whitening,
+/// chroma-preserving scaling, and figure-protection blending.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_darken_ink_tone_pass(
+    rgb: &mut [u8],
+    width: usize,
+    height: usize,
+    y_norm: &[f32],
+    local_mean: Option<&[f32]>,
+    black_point: u8,
+    ink_strength: f64,
+    amount: f64,
+    do_whiten: bool,
+    white_point: f64,
+    active_map: Option<&FigureProtectionMap>,
+) {
+    for y in 0..height {
+        for x in 0..width {
+            let i = y * width + x;
+            let idx = i * 3;
+            let r = f64::from(rgb[idx]);
+            let g = f64::from(rgb[idx + 1]);
+            let b = f64::from(rgb[idx + 2]);
+            let luma = luma_rgb(r, g, b);
+            let chroma = r.max(g).max(b) - r.min(g).min(b);
+            let ink_weight = chroma_ink_weight(r, g, b);
+            let yn = f64::from(y_norm[i]);
+            let valley = local_mean.map_or(0.0, |mean| {
+                (f64::from(mean[i]) - yn - INK_USM_NOISE_FLOOR).max(0.0)
+            });
+            let y_pre = usm_pre_ink_luma(yn, ink_weight, valley, amount);
+            let y_out = tone_map_ink_luma(
+                yn,
+                y_pre,
+                black_point,
+                ink_strength,
+                ink_weight,
+                do_whiten,
+                white_point,
+            );
+
+            // High-luma chromatic guard: neutral paper is pushed to pure white
+            // while bright colored graphics (e.g. high-luma yellow) keep chroma.
+            let (tr, tg, tb) = guard_ink_rgb_chroma(r, g, b, luma, chroma, y_out);
+
+            let (out_r, out_g, out_b) = if let Some(map) = active_map {
+                let p = f64::from(map.sample_bilinear(x, y, width, height));
+                blend_with_protection((r, g, b), (tr, tg, tb), p)
+            } else {
+                (tr, tg, tb)
+            };
+            rgb[idx] = clamp_u8(out_r);
+            rgb[idx + 1] = clamp_u8(out_g);
+            rgb[idx + 2] = clamp_u8(out_b);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn darken_ink_rgb_impl(
+    rgb: &mut [u8],
+    width: usize,
+    height: usize,
+    whiten_requested: bool,
+    whiten_strength: f64,
+    ink_strength: f64,
+    protection: Option<&FigureProtectionMap>,
+    suppress_usm: bool,
+) -> InkContrastOutcome {
+    let no_op = InkContrastOutcome {
+        black_point: 0,
+        applied: false,
     };
+    if width == 0 || height == 0 || rgb.len() < width * height * 3 {
+        return no_op;
+    }
+    let active_map = protection.filter(|m| !m.is_empty());
+
+    // Single illumination-normalized luminance pass shared by black-point
+    // estimation, the dark-side 3x3 USM, gamma, and paper-tail whitening.
+    let y_norm = normalize_illumination_luma(rgb, width, height);
+
+    let black_point =
+        estimate_darken_ink_black_point(&y_norm, width, height, protection.is_some(), active_map);
     let Some(black_point) = black_point else {
         if whiten_requested {
             whiten_rgb_impl(rgb, width, height, whiten_strength, protection);
@@ -652,61 +784,19 @@ pub(super) fn darken_ink_rgb_impl(
         ))
     };
 
-    for y in 0..height {
-        for x in 0..width {
-            let i = y * width + x;
-            let idx = i * 3;
-            let r = f64::from(rgb[idx]);
-            let g = f64::from(rgb[idx + 1]);
-            let b = f64::from(rgb[idx + 2]);
-            let luma = luma_rgb(r, g, b);
-            let chroma = r.max(g).max(b) - r.min(g).min(b);
-            let ink_weight = chroma_ink_weight(r, g, b);
-            let yn = f64::from(y_norm[i]);
-            let valley = local_mean.as_ref().map_or(0.0, |mean| {
-                (f64::from(mean[i]) - yn - INK_USM_NOISE_FLOOR).max(0.0)
-            });
-            let y_pre = (yn - INK_USM_ALPHA * amount * ink_weight * valley).max(0.0);
-            let y_out = if y_pre <= INK_PAPER_FLOOR {
-                let y_ink = ink_tone_curve(y_pre, f64::from(black_point), ink_strength);
-                yn + (y_ink - yn) * ink_weight
-            } else if do_whiten {
-                let t_w = ((y_pre - INK_PAPER_FLOOR) / (white_point - INK_PAPER_FLOOR).max(1e-6))
-                    .clamp(0.0, 1.0);
-                let s_w = t_w * t_w * (3.0 - 2.0 * t_w);
-                INK_PAPER_FLOOR + s_w * (255.0 - INK_PAPER_FLOOR)
-            } else {
-                y_pre
-            };
-
-            // High-luma chromatic guard: neutral paper is pushed to pure white
-            // while bright colored graphics (e.g. high-luma yellow) keep chroma.
-            let t = high_luma_guard_weight(y_out, chroma);
-            let (tr, tg, tb) = if luma < 1e-6 || (r == g && g == b) {
-                (y_out, y_out, y_out)
-            } else {
-                let scale = y_out / luma;
-                let rn = r * scale;
-                let gn = g * scale;
-                let bn = b * scale;
-                (
-                    rn * (1.0 - t) + y_out * t,
-                    gn * (1.0 - t) + y_out * t,
-                    bn * (1.0 - t) + y_out * t,
-                )
-            };
-
-            let (out_r, out_g, out_b) = if let Some(map) = active_map {
-                let p = f64::from(map.sample_bilinear(x, y, width, height));
-                blend_with_protection((r, g, b), (tr, tg, tb), p)
-            } else {
-                (tr, tg, tb)
-            };
-            rgb[idx] = clamp_u8(out_r);
-            rgb[idx + 1] = clamp_u8(out_g);
-            rgb[idx + 2] = clamp_u8(out_b);
-        }
-    }
+    apply_darken_ink_tone_pass(
+        rgb,
+        width,
+        height,
+        &y_norm,
+        local_mean.as_deref(),
+        black_point,
+        ink_strength,
+        amount,
+        do_whiten,
+        white_point,
+        active_map,
+    );
     InkContrastOutcome {
         black_point,
         applied: true,

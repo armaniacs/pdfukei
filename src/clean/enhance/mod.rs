@@ -579,4 +579,6 @@ fn collect_max_image_pixels(
 }
 
 #[cfg(test)]
+mod split_tests;
+#[cfg(test)]
 mod tests;
