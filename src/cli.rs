@@ -11,16 +11,11 @@ use crate::clean::{
 };
 use crate::detector::{DirectionMode, PageOverride, SplitAxisMode, VerticalOrder};
 use crate::ocr::{DEFAULT_ENGINE_ID, DEFAULT_OCR_DPI, DEFAULT_OCR_MIN_SCORE, OcrOptions};
+use crate::output_policy::{
+    build_split_options, ensure_writable_output, find_duplicate_input, resolve_batch_output_path,
+};
 use crate::splitter::SplitOptions;
 use crate::{PdfukeiError, Result};
-
-/// Compatibility re-exports: the shared output policy lives in
-/// [`crate::output_policy`]; the `pdfukei::cli::*` paths stay valid for the
-/// public API surface and existing doctests.
-pub use crate::output_policy::{
-    build_split_options, default_output_path, ensure_writable_output, file_name_of,
-    find_duplicate_input, resolve_batch_output_path, resolve_renamed_output,
-};
 
 /// CLI reading direction option (`auto` detects vertical vs horizontal layout automatically).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
@@ -1109,10 +1104,6 @@ mod tests {
         ]);
         assert_eq!(
             batched.resolve_output_path_for_write().unwrap(),
-            out_dir.join("vol01_single.pdf")
-        );
-        assert_eq!(
-            resolve_batch_output_path(&input, Some(&out_dir)),
             out_dir.join("vol01_single.pdf")
         );
 

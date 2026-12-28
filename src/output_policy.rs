@@ -78,7 +78,7 @@ fn default_output_file_name(input: &Path) -> String {
 ///
 /// ```
 /// use std::path::{Path, PathBuf};
-/// use pdfukei::cli::default_output_path;
+/// use pdfukei::output_policy::default_output_path;
 ///
 /// assert_eq!(
 ///     default_output_path(Path::new("/tmp/book.pdf")),

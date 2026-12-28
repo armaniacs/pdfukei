@@ -23,6 +23,7 @@ fn production_source() -> String {
         include_str!("main.rs"),
         include_str!("dto.rs"),
         include_str!("error_format.rs"),
+        include_str!("batch.rs"),
     ]
     .into_iter()
     .map(|source| {
@@ -98,6 +99,8 @@ fn resolve_batch_output_path_uses_shared_core_policy() {
     // Parity pin: the GUI must resolve through the shared core policy
     // `pdfukei::output_policy::resolve_batch_output_path` (no local
     // duplicate), so CLI and GUI agree on default and `--output-dir` naming.
+    // The behavioral asserts pin the shared function itself; the source
+    // scan below pins that `batch.rs` really routes through it.
     let input = Path::new("/tmp/books/vol01.pdf");
     assert_eq!(
         resolve_batch_output_path(input, None),
@@ -107,11 +110,58 @@ fn resolve_batch_output_path_uses_shared_core_policy() {
         resolve_batch_output_path(input, Some(Path::new("/tmp/out"))),
         PathBuf::from("/tmp/out/vol01_single.pdf")
     );
-    assert_eq!(
-        resolve_batch_output_path(input, None),
-        pdfukei::output_policy::resolve_batch_output_path(input, None),
-    );
     assert_eq!(file_name_of(input), "vol01.pdf");
+
+    // Effective route scan of the production batch path (`batch.rs` is part
+    // of `production_source()`): the shared policy functions must be
+    // imported from the canonical module, actually called in batch code,
+    // and never duplicated locally. A detour through the (removed)
+    // `pdfukei::cli` compat re-exports or a local copy fails here.
+    let source = production_source();
+    assert!(
+        !source.contains("pdfukei::cli"),
+        "GUI batch must not route output policy through pdfukei::cli"
+    );
+    let import_start = source
+        .find("use pdfukei::output_policy::{")
+        .expect("GUI batch must import the shared core policy from pdfukei::output_policy");
+    let import_end = source[import_start..]
+        .find("};")
+        .expect("multi-name use block must terminate")
+        + import_start;
+    let import_block = &source[import_start..import_end];
+    for policy_fn in [
+        "ensure_writable_output",
+        "file_name_of",
+        "find_duplicate_input",
+        "resolve_batch_output_path",
+    ] {
+        assert!(
+            import_block.contains(policy_fn),
+            "GUI batch must import {policy_fn} from pdfukei::output_policy"
+        );
+        assert!(
+            !source.contains(&format!("fn {policy_fn}")),
+            "GUI batch must not define a local duplicate of {policy_fn}"
+        );
+    }
+    assert!(
+        source.contains("find_duplicate_input(&paths)"),
+        "GUI batch must call the shared find_duplicate_input"
+    );
+    assert!(
+        source.contains("resolve_batch_output_path(self.input_path, self.out_dir)"),
+        "GUI batch must call the shared resolve_batch_output_path"
+    );
+    assert!(
+        source.contains("ensure_writable_output(input_path, default_output, force)")
+            && source.contains("ensure_writable_output(ctx.input_path, &final_output, ctx.force)"),
+        "GUI batch must guard default and final outputs via the shared ensure_writable_output"
+    );
+    assert!(
+        source.contains("file_name_of(&input_path)"),
+        "GUI batch must render display names via the shared file_name_of"
+    );
 }
 
 #[test]

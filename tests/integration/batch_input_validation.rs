@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use clap::Parser;
-use pdfukei::cli::{Cli, ensure_writable_output};
+use pdfukei::cli::Cli;
+use pdfukei::output_policy::ensure_writable_output;
 
 fn pdfukei_bin() -> &'static str {
     env!("CARGO_BIN_EXE_pdfukei")
