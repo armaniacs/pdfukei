@@ -1,6 +1,6 @@
 # PBI: 出力ポリシーを中立モジュールへ分離し依存方向を正常化する
 
-> ステータス: **READY**
+> ステータス: **DONE**（2026-12-28 実装・検証完了）
 
 ## ユーザーストーリー
 ライブラリ・GUI 開発者として、「出力パス命名と上書きガード」という共有ポリシーが CLI プレゼン層名の `cli` モジュールではなく中立モジュールに置かれ、core pipeline と GUI から `cli` への依存が消えた状態にしたい、なぜならモジュール依存方向が正しくなり、プレゼン層変更と共有ポリシー変更が同じファイルで交差しなくなるから
@@ -11,7 +11,7 @@
 - ポリシー変更時の影響範囲が中立モジュール 1 ファイルに集約され、guard テスト `tests/guards/output_policy_unification.rs` が意味論をピン留めし続けるため、CLI/GUI の契約ずれを変更時に即検出できる
 
 ## 優先度
-- 順位: 3 / 7（ラウンド台帳: [2026-12-28-00-backlog-holistic-improvement.md](2026-12-28-00-backlog-holistic-improvement.md)）
+- 順位: 3 / 7（ラウンド台帳: [2026-12-28-00-backlog-holistic-improvement.md(../2026-12-28-00-backlog-holistic-improvement.md)）
 - RICE スコア: **3.20**（Reach=6 / Impact=2 / Confidence=0.8 / Effort=3.0 SP）
 - 依存関係: PBI 15 完了後（src/main.rs・gui/src-tauri/src/batch.rs 隣接のため Batch 2 へ）
 
@@ -35,14 +35,14 @@ Scenario: core と GUI は cli 名前空間に依存しない
 ```
 
 ## 受け入れ基準
-- [ ] `build_split_options`・`file_name_of`・`resolve_batch_output_path`・`ensure_writable_output`・`resolve_renamed_output` の 5 関数と関連ヘルパ（`default_output_file_name`・`default_output_path`・`find_duplicate_input`・`resolved_identity`）を中立モジュール（例: `src/output_policy.rs`）へ移動し、`src/cli.rs` に互換 re-export を残す
-- [ ] `src/pipeline.rs` と GUI 3 ファイル（`gui/src-tauri/src/batch.rs`・`dto.rs`・`main.rs`）の import を中立モジュールへ張り替え、GUI から cli への不要依存解消（`pdfukei::cli` import 0 件）を達成する
-- [ ] `From<CliAiProvider> for AiProvider` を `src/cli.rs` 側へ移動し、`src/ai/mod.rs` の `use crate::cli::CliAiProvider` を削除して依存を正方向（cli → ai）に統一する
-- [ ] CLI の標準出力・標準エラー・生成 PDF・エラー文言・終了コードは byte-identical である（単一・バッチ・`--apply-rename`・上書き拒否・重複入力検出を含む）
-- [ ] `tests/guards/output_policy_unification.rs` は移動に伴う参照修正のみで検証意味を緩和せず、guard テスト全パスである
-- [ ] `gui/src-tauri/src/tests.rs` の参照（import とフルパス参照）を移動先に合わせて修正し、GUI バックエンドテストが全パスする
-- [ ] `pdfukei::cli::...` 経路の互換 re-export がコンパイル・doctest を含めて壊れない（`src/cli.rs` の doctest が `pdfukei::cli::default_output_path` を参照しているため）
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑である
+- [x] `build_split_options`・`file_name_of`・`resolve_batch_output_path`・`ensure_writable_output`・`resolve_renamed_output` の 5 関数と関連ヘルパ（`default_output_file_name`・`default_output_path`・`find_duplicate_input`・`resolved_identity`）を中立モジュール（例: `src/output_policy.rs`）へ移動し、`src/cli.rs` に互換 re-export を残す
+- [x] `src/pipeline.rs` と GUI 3 ファイル（`gui/src-tauri/src/batch.rs`・`dto.rs`・`main.rs`）の import を中立モジュールへ張り替え、GUI から cli への不要依存解消（`pdfukei::cli` import 0 件）を達成する
+- [x] `From<CliAiProvider> for AiProvider` を `src/cli.rs` 側へ移動し、`src/ai/mod.rs` の `use crate::cli::CliAiProvider` を削除して依存を正方向（cli → ai）に統一する
+- [x] CLI の標準出力・標準エラー・生成 PDF・エラー文言・終了コードは byte-identical である（単一・バッチ・`--apply-rename`・上書き拒否・重複入力検出を含む）
+- [x] `tests/guards/output_policy_unification.rs` は移動に伴う参照修正のみで検証意味を緩和せず、guard テスト全パスである
+- [x] `gui/src-tauri/src/tests.rs` の参照（import とフルパス参照）を移動先に合わせて修正し、GUI バックエンドテストが全パスする
+- [x] `pdfukei::cli::...` 経路の互換 re-export がコンパイル・doctest を含めて壊れない（`src/cli.rs` の doctest が `pdfukei::cli::default_output_path` を参照しているため）
+- [x] `RUSTC_WRAPPER="" make ci` が全緑である
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -121,8 +121,27 @@ Scenario: core と GUI は cli 名前空間に依存しない
 - 行番号はレビュー時点の実測であり実装時にはズレる。関数名 + 概略位置で実コードを再確認してから着手する
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [ ] コードレビュー完了
 - [ ] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する
+
+## 実装結果メモ（2026-12-28）
+
+### 変更ファイル
+- 新規: `src/output_policy.rs`（`build_split_options` / `file_name_of` / `resolve_batch_output_path` / `ensure_writable_output` / `resolve_renamed_output` と関連テスト）
+- `src/lib.rs`（mod 登録）／`src/cli.rs`（移動・互換 re-export・`From<CliAiProvider> for AiProvider` をここへ移設）
+- `src/pipeline.rs`・`src/ai/mod.rs`（cli 依存の解消）
+- `gui/src-tauri/src/{batch,dto,main}.rs`・`gui/src-tauri/src/tests.rs`（`pdfukei::output_policy` 経由へ張り替え）
+- `tests/guards/output_policy_unification.rs`（参照修正のみ・検証は緩和せず）
+
+### 検証結果
+- `cargo check -p pdfukei -p pdfukei-gui`: OK／`cargo clippy -p pdfukei -p pdfukei-gui --all-targets`: 違反 0
+- `cargo test -p pdfukei --test guards output_policy`: 5 passed／`--lib`: 553 passed／`--bin pdfukei`: 7 passed／`pdfukei-gui --bin`: 73 passed／`--doc`: 9 passed
+- 依存方向: `pipeline.rs`・`src/ai/**`・`gui/**` の `crate::cli` / `pdfukei::cli` 参照 0 件（grep 測定）
+- `src/cli.rs` 非テスト行: 約 905 → 743 行（分割トリガー 1,100 行の先送り効果）
+- `RUSTC_WRAPPER="" make ci`: 全緑（921 tests passed）
+
+### 注記（実装上の判断）
+- テスト `cli_renamed_output_suffixes_collisions_and_guards_input` は移動先モジュールに追随させ `renamed_output_suffixes_collisions_and_guards_input` に改名し、`resolve_batch_output_path` の出力ディレクトリ有無テストを新モジュールに追加

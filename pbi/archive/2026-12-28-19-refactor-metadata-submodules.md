@@ -1,6 +1,6 @@
 # PBI: metadata.rs を責務別サブモジュールへ純移動する
 
-> ステータス: **READY**
+> ステータス: **DONE**（2026-12-28 実装・検証完了）
 
 ## ユーザーストーリー
 保守担当として、`src/metadata.rs` を「PDF /Info スタンプ」「XMP 合成」「OS 拡張属性保持」の 3 責務に分かれた `metadata/` サブモジュールへ整理したい、なぜなら変更理由の異なる 3 つの責務が 1 ファイルに同居し、XMP 項目を追加するたびに手書き XML の文字列手術が成長してリグレッション確認面が広がり続けているから
@@ -11,7 +11,7 @@
 - 公開 API・PDF 出力・エラー文言が完全に不変であることを既存テストで担保し、無劣化分割の品質保証を損なわない（測定: E2E・統合・ガードテストを無変更で全緑）
 
 ## 優先度
-- 順位: 5 / 7（ラウンド台帳: [2026-12-28-00-backlog-holistic-improvement.md](2026-12-28-00-backlog-holistic-improvement.md)）
+- 順位: 5 / 7（ラウンド台帳: [2026-12-28-00-backlog-holistic-improvement.md(../2026-12-28-00-backlog-holistic-improvement.md)）
 - RICE スコア: **2.00**（Reach=4 / Impact=1 / Confidence=1.0 / Effort=2.0 SP）
 - 依存関係: なし（Batch 2 並列・他 PBI とファイル非重複。`src/metadata.rs` は PBI 15/18 が触らない）
 
@@ -35,14 +35,14 @@ Scenario: OS 拡張属性の保持が移動後も同じ挙動になる
 ```
 
 ## 受け入れ基準
-- [ ] `src/metadata.rs`（非テスト 694 行）を `src/metadata/mod.rs`（re-export と共通部分）+ `src/metadata/info.rs`（/Info スタンプ）+ `src/metadata/xmp.rs`（XMP 読み書き + XML ユーティリティ）+ `src/metadata/os_attrs.rs`（xattr 保持）の 4 ファイルへ純移動で分割する。新規ロジック追加・シグネチャ変更・リネームはしない
-- [ ] 純移動であり、関数本体・ドキュメントコメント・属性・エラー文言は変更しない。公開 API（use パスを除く呼び出し側コード）は無変更である
-- [ ] `mod.rs` が既存の公開 API（`embed_ai_metadata` / `embed_document_keywords_and_summary` / `pdfukei_producer_tag` / `read_xmp_metadata` / `read_info_metadata_string` / `preserve_file_metadata` / `stamp_pdfukei_producer` 等）を re-export し、呼び出し側（`src/splitter.rs`・`src/pipeline.rs`）の `crate::metadata::…` パスが無変更で解決する
-- [ ] inline `#[cfg(test)]` テストは属する関数と一緒に対応するサブモジュールへ移動し、テスト内容（アサーション・対象関数）は変更しない
-- [ ] `#[cfg(target_os = "macos")]` / `#[cfg(not(target_os = "macos"))]` の cfg 属性（`preserve_file_metadata`・`macos_xattr` FFI モジュール・macOS 専用テスト）は移動後も維持される
-- [ ] XML ユーティリティ（`find_open_tag`・`strip_xml_element`・`xml_escape` 等の private 関数群）は crate 切り出しなどの一般化をせず `metadata/xmp.rs` 内に留める（YAGNI）
-- [ ] `src/lib.rs` の `pub mod metadata;` 宣言を変更しない（ディレクトリ化で `src/metadata/mod.rs` に解決される）
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑である
+- [x] `src/metadata.rs`（非テスト 694 行）を `src/metadata/mod.rs`（re-export と共通部分）+ `src/metadata/info.rs`（/Info スタンプ）+ `src/metadata/xmp.rs`（XMP 読み書き + XML ユーティリティ）+ `src/metadata/os_attrs.rs`（xattr 保持）の 4 ファイルへ純移動で分割する。新規ロジック追加・シグネチャ変更・リネームはしない
+- [x] 純移動であり、関数本体・ドキュメントコメント・属性・エラー文言は変更しない。公開 API（use パスを除く呼び出し側コード）は無変更である
+- [x] `mod.rs` が既存の公開 API（`embed_ai_metadata` / `embed_document_keywords_and_summary` / `pdfukei_producer_tag` / `read_xmp_metadata` / `read_info_metadata_string` / `preserve_file_metadata` / `stamp_pdfukei_producer` 等）を re-export し、呼び出し側（`src/splitter.rs`・`src/pipeline.rs`）の `crate::metadata::…` パスが無変更で解決する
+- [x] inline `#[cfg(test)]` テストは属する関数と一緒に対応するサブモジュールへ移動し、テスト内容（アサーション・対象関数）は変更しない
+- [x] `#[cfg(target_os = "macos")]` / `#[cfg(not(target_os = "macos"))]` の cfg 属性（`preserve_file_metadata`・`macos_xattr` FFI モジュール・macOS 専用テスト）は移動後も維持される
+- [x] XML ユーティリティ（`find_open_tag`・`strip_xml_element`・`xml_escape` 等の private 関数群）は crate 切り出しなどの一般化をせず `metadata/xmp.rs` 内に留める（YAGNI）
+- [x] `src/lib.rs` の `pub mod metadata;` 宣言を変更しない（ディレクトリ化で `src/metadata/mod.rs` に解決される）
+- [x] `RUSTC_WRAPPER="" make ci` が全緑である
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -112,8 +112,25 @@ grep -n "metadata::" src/splitter.rs src/pipeline.rs
 - 純移動のため、関数本体・ドキュメントコメント・属性は原則そのままコピーする。意図しない書き換え（引数名の変更、コメントの要約等）を行うと「純移動」の保証が崩れる
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [ ] コードレビュー完了
 - [ ] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する
+
+## 実装結果メモ（2026-12-28）
+
+### 変更ファイル
+- `src/metadata.rs`（削除）→ 新規: `src/metadata/mod.rs`（re-export + 共通 /Info ヘルパ）・`src/metadata/info.rs`・`src/metadata/xmp.rs`・`src/metadata/os_attrs.rs`（純移動）
+
+### 検証結果
+- `cargo check -p pdfukei`: 警告 0
+- `cargo test -p pdfukei --lib`: 553 passed（metadata inline 9 テスト含む・名前指定で全パス確認）
+- `cargo test -p pdfukei --test integration`: 160 passed
+- `RUSTC_WRAPPER="" make ci`: 全緑（921 tests passed）
+
+### 注記（実装上の判断）
+- `ensure_info_dict_id` / `read_info_dict_string` / `read_info_string` は info・xmp 両責務から参照されるため、可視性を private のまま保つべく `mod.rs` 共通部分に配置
+- `minimal_doc` テストヘルパのみ info.rs と xmp.rs の両テストモジュールに重複（純移動の制約内。アサーション・対象は無変更）
+- `os_attrs.rs` のテスト use は Windows CI での未使用警告を避けるため cfg 付き
+- `pub(crate)` 項目の再公開は実効可視性を正確に保つため `pub(crate) use` を使用
