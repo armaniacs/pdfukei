@@ -33,7 +33,7 @@ const ALLOWED_MEASUREMENT_KEYS = new Set([
   "peak RSS (MiB, rounded to 10)",
 ]);
 
-function readCrateVersion() {
+export function readCrateVersion() {
   const toml = fs.readFileSync(path.join(ROOT_DIR, "Cargo.toml"), "utf8");
   const m = toml.match(/^\[package\][\s\S]*?^version\s*=\s*"([^"]+)"/m);
   return m ? m[1] : "0.0.0";
@@ -266,7 +266,7 @@ class CdpClient {
   }
 }
 
-function buildTauriStubScript({ version, measurementMarkdown }) {
+export function buildTauriStubScript({ version, measurementMarkdown }) {
   const payload = JSON.stringify({ version, measurementMarkdown });
   return `
 (() => {
@@ -278,6 +278,37 @@ function buildTauriStubScript({ version, measurementMarkdown }) {
 
   const FONT_MINCHO = "'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif CJK JP', serif";
   const FONT_GOTHIC = "'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', sans-serif";
+  const SPREAD_WIDTH = 1600;
+  const SPREAD_HEIGHT = 1128;
+
+  function createSpreadCanvas({ crease = null } = {}) {
+    const canvas = document.createElement("canvas");
+    canvas.width = SPREAD_WIDTH;
+    canvas.height = SPREAD_HEIGHT;
+    const ctx = canvas.getContext("2d");
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    if (crease) {
+      const grad = ctx.createLinearGradient(crease.x, 0, crease.x + crease.width, 0);
+      grad.addColorStop(0, "rgba(0,0,0,0)");
+      grad.addColorStop(0.5, "rgba(0,0,0," + crease.alpha + ")");
+      grad.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(crease.x, 0, crease.width, canvas.height);
+    }
+
+    return { canvas, ctx };
+  }
+
+  function drawPageNumber(ctx, label, x = 400, y = 1068, color = "#52525b") {
+    ctx.font = "18px " + FONT_MINCHO;
+    ctx.fillStyle = color;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText(label, x, y);
+  }
 
   function drawVerticalColumn(ctx, text, x, startY, fontSize, lineStep, color = "#18181b", weight = "400") {
     ctx.font = weight + " " + fontSize + "px " + FONT_MINCHO;
@@ -332,30 +363,15 @@ function buildTauriStubScript({ version, measurementMarkdown }) {
 
     // Small footer note and page number
     drawVerticalColumn(ctx, "※解答はすべて別紙の解答用紙に記入すること。", 96, 156, 15, 18.5, subColor, "400");
-    ctx.font = "18px " + FONT_MINCHO;
-    ctx.fillStyle = subColor;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "alphabetic";
-    ctx.fillText("— 1 —", 400, 1068);
+    drawPageNumber(ctx, "— 1 —", 400, 1068, subColor);
     ctx.restore();
   }
 
   function makeSyntheticSpreadDataUrl() {
-    const canvas = document.createElement("canvas");
-    canvas.width = 1600;
-    canvas.height = 1128;
-    const ctx = canvas.getContext("2d");
-
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
     // Subtle paper center crease
-    const grad = ctx.createLinearGradient(772, 0, 828, 0);
-    grad.addColorStop(0, "rgba(0,0,0,0)");
-    grad.addColorStop(0.5, "rgba(0,0,0,0.04)");
-    grad.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = grad;
-    ctx.fillRect(772, 0, 56, canvas.height);
+    const { canvas, ctx } = createSpreadCanvas({
+      crease: { x: 772, width: 56, alpha: 0.04 },
+    });
 
     // Right page (P.1)
     ctx.save();
@@ -376,31 +392,16 @@ function buildTauriStubScript({ version, measurementMarkdown }) {
       drawVerticalColumn(ctx, col, 632 - idx * 60, 112, 22, 26.5, "#18181b", "400");
     });
 
-    ctx.font = "18px " + FONT_MINCHO;
-    ctx.fillStyle = "#52525b";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "alphabetic";
-    ctx.fillText("— 2 —", 400, 1068);
+    drawPageNumber(ctx, "— 2 —", 400, 1068, "#52525b");
 
     return canvas.toDataURL("image/png");
   }
 
   function makeSyntheticCoverBlankDataUrl() {
-    const canvas = document.createElement("canvas");
-    canvas.width = 1600;
-    canvas.height = 1128;
-    const ctx = canvas.getContext("2d");
-
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
     // Subtle crease near the middle
-    const grad = ctx.createLinearGradient(775, 0, 825, 0);
-    grad.addColorStop(0, "rgba(0,0,0,0)");
-    grad.addColorStop(0.5, "rgba(0,0,0,0.035)");
-    grad.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = grad;
-    ctx.fillRect(775, 0, 50, canvas.height);
+    const { canvas, ctx } = createSpreadCanvas({
+      crease: { x: 775, width: 50, alpha: 0.035 },
+    });
 
     // Left cover page
     ctx.fillStyle = "#18181b";
@@ -440,23 +441,14 @@ function buildTauriStubScript({ version, measurementMarkdown }) {
       ctx.fillText(line, 132, 286 + idx * 41);
     });
 
-    ctx.font = "18px " + FONT_MINCHO;
-    ctx.fillStyle = "#52525b";
-    ctx.textAlign = "center";
-    ctx.fillText("— 1 —", 400, 1068);
+    drawPageNumber(ctx, "— 1 —", 400, 1068, "#52525b");
 
     // Right side intentionally left blank (representing blank back cover)
     return canvas.toDataURL("image/png");
   }
 
   function makeSyntheticAnswerSheetDataUrl() {
-    const canvas = document.createElement("canvas");
-    canvas.width = 1600;
-    canvas.height = 1128;
-    const ctx = canvas.getContext("2d");
-
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const { canvas, ctx } = createSpreadCanvas();
 
     // Header bar
     ctx.fillStyle = "#18181b";
@@ -1262,7 +1254,13 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+const isMainModule =
+  typeof process.argv[1] === "string" &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isMainModule) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

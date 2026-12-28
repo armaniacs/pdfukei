@@ -1,6 +1,6 @@
 # PBI: Python/シェル/スクリーンショットスクリプトの重複処理を整理する
 
-> ステータス: **READY**（2026-12-28 起票・挙動不変リファクタリング）
+> ステータス: **DONE**（2026-12-28 起票・挙動不変リファクタリング完了）
 
 ## ユーザーストーリー
 リリース・ドキュメント整備担当として、Python スクリプト間の `sha256_file` 重複、`stage-ocr-models.py` の手書き引数解析と usage 二重記述、シェル 2 本の version 抽出 awk 重複、`capture-doc-screenshots.mjs` の canvas 生成コピーを整理したい、なぜなら検証やバージョン取得の実装が散在し、変更時の不整合がリリース作業を壊すから
@@ -34,12 +34,12 @@ Scenario: ビルド/e2e スクリプトのバージョン抽出とスクリー�
 ```
 
 ## 受け入れ基準
-- [ ] `scripts/benchmark-ocr-release.py:34-39` と `scripts/stage-ocr-models.py:23-28` の同一 `sha256_file` を共通モジュール（例: `scripts/_hash.py`）または既存共有手段へ抽出し、両スクリプトから利用する
-- [ ] `scripts/stage-ocr-models.py:53-72` の手書き引数解析と usage 二重記述（`11` 行目と `55` 行目）を `argparse` に揃え、受け付ける引数・既定値・help/usage の意味・エラー時終了コードを維持する（既存のテスト契約があれば文言は合わせる）
-- [ ] `scripts/build-macos-app.sh:7-16` と `scripts/e2e-gui.sh:25-34` の version 抽出 awk 重複を共有シェル関数/スクリプトへ抽出するか、`build-macos-app.sh:37-38` の `cargo metadata` 経路を再利用する形で単一化する
-- [ ] `scripts/capture-doc-screenshots.mjs:343-354`, `388-408` を中心とする `makeSynthetic*` 関数群の 1600×1128 キャンバス生成・白塗り・中央クリースの linearGradient・ページ番号描画のほぼコピーを `createSpreadCanvas()` / `drawPageNumber()` 等のヘルパへ寄せる（グラデーション幅など差分は引数化）
-- [ ] スクリプトの外部インターフェース（引数・環境変数・出力ファイル名・標準出力/エラー文言）を変更しない
-- [ ] `python3 -m py_compile`、`python3 -m unittest discover -s scripts/tests`、`bash -n`、`make ci` が全緑である（該当する場合 `node --check` も）
+- [x] `scripts/benchmark-ocr-release.py:34-39` と `scripts/stage-ocr-models.py:23-28` の同一 `sha256_file` を共通モジュール（例: `scripts/_hash.py`）または既存共有手段へ抽出し、両スクリプトから利用する
+- [x] `scripts/stage-ocr-models.py:53-72` の手書き引数解析と usage 二重記述（`11` 行目と `55` 行目）を `argparse` に揃え、受け付ける引数・既定値・help/usage の意味・エラー時終了コードを維持する（既存のテスト契約があれば文言は合わせる）
+- [x] `scripts/build-macos-app.sh:7-16` と `scripts/e2e-gui.sh:25-34` の version 抽出 awk 重複を共有シェル関数/スクリプトへ抽出するか、`build-macos-app.sh:37-38` の `cargo metadata` 経路を再利用する形で単一化する
+- [x] `scripts/capture-doc-screenshots.mjs:343-354`, `388-408` を中心とする `makeSynthetic*` 関数群の 1600×1128 キャンバス生成・白塗り・中央クリースの linearGradient・ページ番号描画のほぼコピーを `createSpreadCanvas()` / `drawPageNumber()` 等のヘルパへ寄せる（グラデーション幅など差分は引数化）
+- [x] スクリプトの外部インターフェース（引数・環境変数・出力ファイル名・標準出力/エラー文言）を変更しない
+- [x] `python3 -m py_compile`、`python3 -m unittest discover -s scripts/tests`、`bash -n`、`make ci` が全緑である（該当する場合 `node --check` も）
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -106,9 +106,27 @@ rg -n "makeSynthetic|linearGradient|createElement\(\"canvas\"\)" scripts/capture
 - Python テストの有無と CI 実行範囲（`Makefile` の `check`）を確認し、新規ファイルがテスト対象外にならないようにする
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [ ] コードレビュー完了
-- [ ] リファクタリング完了（グリーン後）
+- [x] リファクタリング完了（グリーン後）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する
+
+## 実装結果メモ（2026-12-28）
+
+### 変更ファイル
+- `scripts/_hash.py`（新規）: 共通 `sha256_file()`。1 MiB チャンク読み取りで従来実装と同一の SHA-256 を返す。
+- `scripts/benchmark-ocr-release.py`: `sha256_file` を `_hash` から import（`scripts/` を `sys.path` に追加）。
+- `scripts/stage-ocr-models.py`: `sha256_file` を `_hash` から import。手書きの引数解析と usage 二重記述を `argparse`（`build_parser()`）に統一。`-h/--help`・引数なし時は従来どおり usage 1 行を stdout に出し終了コード 0/2、未知引数は `unknown argument: ...` を stderr に出して終了コード 2、既定 `--retries=3`・既定マニフェスト `ocr-models-orono-tiny.json` を維持。
+- `scripts/_cargo-version.sh`（新規）: `cargo_package_version()` シェル関数に version 抽出 awk を集約。
+- `scripts/build-macos-app.sh`, `scripts/e2e-gui.sh`: `_cargo-version.sh` を `ROOT_DIR` 基準で source し、重複 awk を削除。
+- `scripts/capture-doc-screenshots.mjs`: スタブ内に `createSpreadCanvas()`（1600×1128 白塗り＋任意の中央クリース linearGradient）と `drawPageNumber()` を追加し、spread/cover/answer の canvas 生成とページ番号描画を共通化。クリーズ位置・幅・濃さは引数化（spread: x=772/w=56/alpha=0.04、cover: x=775/w=50/alpha=0.035）。描画順・座標・フォントは不変。テスト用に `buildTauriStubScript` を export し、直接実行時のみ `main()` を起動するガードを追加。
+- `scripts/tests/test_scripts_helpers.py`（新規）: 共有ハッシュ（空・abc・1 MiB 超・複数チャンク）、両スクリプトの共有利用、`stage-ocr-models.py` の parser 既定値・`--manifest`/`--retries`・help/usage・未知引数終了コード、シェル版抽出（`[package]` 外の version を無視）、スクリーンショットスタブの canvas 寸法/グラデーション/ページ番号描画の Node 単体テストを追加。
+
+### 検証結果
+- `python3 -m py_compile scripts/benchmark-ocr-release.py scripts/stage-ocr-models.py scripts/_hash.py scripts/tests/test_scripts_helpers.py`: 成功
+- `bash -n scripts/build-macos-app.sh scripts/e2e-gui.sh scripts/_cargo-version.sh`: 成功
+- `node --check scripts/capture-doc-screenshots.mjs`: 成功
+- `python3 -m unittest discover -s scripts/tests -p 'test_*.py'`: 35 tests OK（既存テスト含む）
+- `RUSTC_WRAPPER="" CARGO_TARGET_DIR=/Users/yaar/Playground/pdfukei/target make ci`: 全緑（check: 265 GUI JS tests pass / Python 35 tests OK / bash -n / py_compile 成功、test: Nextest 822 tests all pass）
