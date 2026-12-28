@@ -463,6 +463,24 @@ fn process_batch_impl_emits_progress_and_commits_without_app_handle() {
         .expect("done event");
     assert_eq!(done.percent, 100);
     assert!(done.message.starts_with("完了: scan.pdf"));
+    // Structured page actions back the GUI log coloring (added-only field;
+    // `logs` keeps the human-readable wording untouched).
+    let result = &response.results[0];
+    assert_eq!(result.page_actions.len(), 2);
+    assert_eq!(result.page_actions[0].page_number, 1);
+    assert_eq!(result.page_actions[0].action, "keep");
+    assert_eq!(result.page_actions[1].page_number, 2);
+    assert_eq!(result.page_actions[1].action, "split");
+    // Each record points at its human-readable page line in `logs`.
+    assert!(result.logs[result.page_actions[0].log_index].starts_with("Page "));
+    assert!(result.logs[result.page_actions[1].log_index].starts_with("Page "));
+    // Wire shape stays camelCase like every other GUI DTO.
+    let json = serde_json::to_value(result).unwrap();
+    assert_eq!(json["pageActions"][0]["pageNumber"], 1);
+    assert_eq!(json["pageActions"][0]["action"], "keep");
+    assert_eq!(json["pageActions"][0]["logIndex"], 1);
+    assert_eq!(json["pageActions"][1]["pageNumber"], 2);
+    assert_eq!(json["pageActions"][1]["action"], "split");
     // A batch without OCR clears the previous latest-batch measurement.
     assert!(get_ocr_measurement_report().is_none());
 }
@@ -1180,64 +1198,106 @@ fn inspect_response_carries_text_layer_summary() {
 fn progress_percent_tracks_pages_and_never_hits_100_while_in_flight() {
     // Single-file job: 0% at start, tracks OCR pages, caps at 99% until done.
     assert_eq!(
-        batch::compute_progress_percent(0, 1, "processing", None, None),
+        batch::compute_progress_percent(0, 1, batch::BatchStage::Processing, None, None),
         0
     );
     assert_eq!(
-        batch::compute_progress_percent(0, 1, "ocr", Some(1), Some(16)),
+        batch::compute_progress_percent(0, 1, batch::BatchStage::Ocr, Some(1), Some(16)),
         6
     );
     assert_eq!(
-        batch::compute_progress_percent(0, 1, "ocr", Some(8), Some(16)),
+        batch::compute_progress_percent(0, 1, batch::BatchStage::Ocr, Some(8), Some(16)),
         50
     );
     assert_eq!(
-        batch::compute_progress_percent(0, 1, "ocr", Some(15), Some(16)),
+        batch::compute_progress_percent(0, 1, batch::BatchStage::Ocr, Some(15), Some(16)),
         94
     );
     assert_eq!(
-        batch::compute_progress_percent(0, 1, "ocr", Some(16), Some(16)),
-        99
-    );
-    assert_eq!(batch::compute_progress_percent(0, 1, "ai", None, None), 99);
-    assert_eq!(
-        batch::compute_progress_percent(0, 1, "save", None, None),
+        batch::compute_progress_percent(0, 1, batch::BatchStage::Ocr, Some(16), Some(16)),
         99
     );
     assert_eq!(
-        batch::compute_progress_percent(0, 1, "done", None, None),
+        batch::compute_progress_percent(0, 1, batch::BatchStage::Ai, None, None),
+        99
+    );
+    assert_eq!(
+        batch::compute_progress_percent(0, 1, batch::BatchStage::Save, None, None),
+        99
+    );
+    assert_eq!(
+        batch::compute_progress_percent(0, 1, batch::BatchStage::Done, None, None),
         100
     );
 
     // Two-file batch: file 1 spans 0..50%, file 2 spans 50..100%.
     assert_eq!(
-        batch::compute_progress_percent(0, 2, "processing", None, None),
+        batch::compute_progress_percent(0, 2, batch::BatchStage::Processing, None, None),
         0
     );
     assert_eq!(
-        batch::compute_progress_percent(0, 2, "ocr", Some(8), Some(16)),
+        batch::compute_progress_percent(0, 2, batch::BatchStage::Ocr, Some(8), Some(16)),
         25
     );
     assert_eq!(
-        batch::compute_progress_percent(0, 2, "done", None, None),
+        batch::compute_progress_percent(0, 2, batch::BatchStage::Done, None, None),
         50
     );
     assert_eq!(
-        batch::compute_progress_percent(1, 2, "processing", None, None),
+        batch::compute_progress_percent(1, 2, batch::BatchStage::Processing, None, None),
         50
     );
     assert_eq!(
-        batch::compute_progress_percent(1, 2, "ocr", Some(15), Some(16)),
+        batch::compute_progress_percent(1, 2, batch::BatchStage::Ocr, Some(15), Some(16)),
         97
     );
     assert_eq!(
-        batch::compute_progress_percent(1, 2, "ocr", Some(16), Some(16)),
+        batch::compute_progress_percent(1, 2, batch::BatchStage::Ocr, Some(16), Some(16)),
         99
     );
     assert_eq!(
-        batch::compute_progress_percent(1, 2, "done", None, None),
+        batch::compute_progress_percent(1, 2, batch::BatchStage::Done, None, None),
         100
     );
+}
+
+#[test]
+fn batch_stage_as_str_pins_the_ipc_stage_vocabulary() {
+    // The wire values are the JS contract (gui/dist/batch_controller.js
+    // branches on them) and must stay byte-identical to the historical
+    // `&'static str` literals.
+    assert_eq!(batch::BatchStage::Processing.as_str(), "processing");
+    assert_eq!(batch::BatchStage::Ocr.as_str(), "ocr");
+    assert_eq!(batch::BatchStage::Model.as_str(), "model");
+    assert_eq!(batch::BatchStage::Ai.as_str(), "ai");
+    assert_eq!(batch::BatchStage::Save.as_str(), "save");
+    assert_eq!(batch::BatchStage::Done.as_str(), "done");
+    assert_eq!(batch::BatchStage::Error.as_str(), "error");
+}
+
+#[test]
+fn progress_event_serialization_keeps_camel_case_and_stage_from_enum() {
+    let event = batch::ProgressEvent {
+        file_index: 1,
+        total_files: 2,
+        page_done: Some(3),
+        page_total: Some(4),
+        percent: 42,
+        file_path: "/tmp/scan.pdf".to_string(),
+        file_name: "scan.pdf".to_string(),
+        stage: batch::BatchStage::Ocr.as_str(),
+        message: "OCR処理中".to_string(),
+    };
+    let json = serde_json::to_value(&event).unwrap();
+    assert_eq!(json["fileIndex"], 1);
+    assert_eq!(json["totalFiles"], 2);
+    assert_eq!(json["pageDone"], 3);
+    assert_eq!(json["pageTotal"], 4);
+    assert_eq!(json["filePath"], "/tmp/scan.pdf");
+    assert_eq!(json["fileName"], "scan.pdf");
+    assert_eq!(json["stage"], batch::BatchStage::Ocr.as_str());
+    assert_eq!(json["stage"], "ocr");
+    assert_eq!(json["message"], "OCR処理中");
 }
 
 fn sample_download(index: usize, done: u64, total: Option<u64>) -> ModelDownloadProgress {
@@ -1258,7 +1318,13 @@ fn model_stage_progress_is_monotonic_and_capped_at_99() {
         for step in 0..=4u64 {
             let p = sample_download(index, step * mb, Some(4 * mb));
             let units = ocr::model_download_units(&p);
-            let pct = batch::compute_progress_percent(0, 1, "model", Some(units), Some(1000));
+            let pct = batch::compute_progress_percent(
+                0,
+                1,
+                batch::BatchStage::Model,
+                Some(units),
+                Some(1000),
+            );
             assert!(pct >= last, "{index}/{step}: {pct} < {last}");
             assert!(pct <= 99);
             last = pct;
@@ -2351,15 +2417,15 @@ fn schedule_speculative_skips_when_super_res_model_is_not_local() {
 #[test]
 fn batch_progress_and_super_res_download_message() {
     assert_eq!(
-        batch::compute_progress_percent(0, 1, "processing", None, None),
+        batch::compute_progress_percent(0, 1, batch::BatchStage::Processing, None, None),
         0
     );
     assert_eq!(
-        batch::compute_progress_percent(0, 1, "processing", Some(1), Some(2)),
+        batch::compute_progress_percent(0, 1, batch::BatchStage::Processing, Some(1), Some(2)),
         50
     );
     assert_eq!(
-        batch::compute_progress_percent(0, 1, "processing", Some(2), Some(2)),
+        batch::compute_progress_percent(0, 1, batch::BatchStage::Processing, Some(2), Some(2)),
         99
     );
     let msg = ocr::format_download_message(
@@ -2615,6 +2681,10 @@ fn record_failure_matches_batch_validation_and_processing_failures() {
     assert!(!results[0].ok);
     assert_eq!(results[0].input_path, "a.pdf");
     assert_eq!(results[0].error.as_deref(), Some("boom"));
+    assert!(
+        results[0].page_actions.is_empty(),
+        "failed results carry no page actions, like logs"
+    );
     let events = events.into_inner();
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].stage, "error");
@@ -2722,6 +2792,7 @@ fn process_single_file_panic_is_recorded_as_japanese_per_file_failure() {
         effective_rtl: false,
         direction_reason: "horizontal text".to_string(),
         logs: Vec::new(),
+        page_actions: Vec::new(),
         metadata: None,
     }];
     let mut failed = 0usize;

@@ -9,6 +9,25 @@ import {
 } from "./ai_metadata.js";
 import { toCleanBackendPayload } from "./clean_controls.js";
 
+/**
+ * Batch stage vocabulary shared with the Rust `BatchStage` enum
+ * (gui/src-tauri/src/batch.rs, pinned there via `as_str()`). The IPC values
+ * are part of the contract; tests/batch_stage_boundary.test.mjs guards that
+ * both sides stay in sync. Branch on these constants, never on raw literals.
+ */
+export const BATCH_STAGE = Object.freeze({
+  processing: "processing",
+  ocr: "ocr",
+  model: "model",
+  ai: "ai",
+  save: "save",
+  done: "done",
+  error: "error",
+});
+
+const TERMINAL_STAGES = new Set([BATCH_STAGE.done, BATCH_STAGE.error]);
+const TICKER_STAGES = new Set([BATCH_STAGE.ai, BATCH_STAGE.save]);
+
 export function buildBatchPayload(state, { sessionKey = "" } = {}) {
   const files = state.queue.map((item) => item.path);
   const fileOverrides = {};
@@ -48,10 +67,9 @@ export function computeProgressPercent(payload) {
     return Math.max(0, Math.min(100, Math.round(payload.percent)));
   }
   if (payload.totalFiles > 0) {
-    const fileIndex =
-      payload.stage === "done" || payload.stage === "error"
-        ? payload.fileIndex
-        : Math.max(0, payload.fileIndex - 1);
+    const fileIndex = TERMINAL_STAGES.has(payload.stage)
+      ? payload.fileIndex
+      : Math.max(0, payload.fileIndex - 1);
     return Math.round((fileIndex / payload.totalFiles) * 100);
   }
   return 0;
@@ -101,7 +119,7 @@ export function createProgressController({
     ui.setBar(pct);
     ui.setPercent(`${pct}%`);
     ui.setLabel(payload.message);
-    if (payload.stage === "ai" || payload.stage === "save") {
+    if (TICKER_STAGES.has(payload.stage)) {
       startTicker(payload.message);
     }
   }
@@ -148,6 +166,54 @@ export function collectLogOverflow(children, maxLines) {
   const overflow = total - limit;
   if (overflow <= 0) return [];
   return Array.prototype.slice.call(children, 0, overflow);
+}
+
+/**
+ * Log kind for one page's result line, derived from the structured page
+ * action (`SplitDecision::action_code()` on the Rust side, carried by
+ * `FileProcessResult.pageActions`). Vertical spreads report `split_tb`,
+ * which the legacy substring rule also colored as a split; every other
+ * action keeps the default kind. Unknown codes stay safe (keep).
+ */
+export function logKindForPageAction(action) {
+  return action === "split" || action === "split_tb" ? "split" : "keep";
+}
+
+/**
+ * Append one file's result logs. `logs` is human-readable display text only;
+ * when the backend provides structured `pageActions`
+ * (`{ pageNumber, action, logIndex }`), each line's kind comes from the
+ * action mapped at its `logIndex`, so incidental "SPLIT" substrings in the
+ * display wording can never misclassify a line. Legacy backends without the
+ * field fall back to the historical substring rule.
+ */
+export function appendFileLogEntries(entries, fileRes) {
+  const pageActions = Array.isArray(fileRes.pageActions)
+    ? fileRes.pageActions
+    : null;
+  if (pageActions) {
+    const actionByLogIndex = new Map();
+    for (const pa of pageActions) {
+      if (pa && typeof pa.logIndex === "number") {
+        actionByLogIndex.set(pa.logIndex, pa.action);
+      }
+    }
+    for (let i = 0; i < fileRes.logs.length; i++) {
+      const action = actionByLogIndex.get(i);
+      entries.push({
+        text: `  ${fileRes.logs[i]}`,
+        kind:
+          action !== undefined ? logKindForPageAction(action) : "keep",
+      });
+    }
+    return;
+  }
+  for (const line of fileRes.logs) {
+    entries.push({
+      text: `  ${line}`,
+      kind: line.includes("SPLIT") ? "split" : "keep",
+    });
+  }
 }
 
 export function createBatchController({
@@ -201,12 +267,7 @@ export function createBatchController({
             text: `[完了] ${fileRes.fileName}: ${fileRes.inputPages}p -> ${fileRes.outputPages}p (${fileRes.splitCount}見開き分割) -> ${fileRes.outputPath}`,
             kind: "heading",
           });
-          for (const line of fileRes.logs) {
-            entries.push({
-              text: `  ${line}`,
-              kind: line.includes("SPLIT") ? "split" : "keep",
-            });
-          }
+          appendFileLogEntries(entries, fileRes);
         } else {
           entries.push({
             text: `[失敗] ${fileRes.fileName}: ${fileRes.error}`,

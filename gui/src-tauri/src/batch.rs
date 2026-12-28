@@ -55,6 +55,45 @@ pub(crate) fn latest_batch_measurement_markdown() -> Option<String> {
         .map(|m| m.to_markdown(pdfukei::ocr::measurement::peak_rss_bytes()))
 }
 
+/// Batch progress stage vocabulary. This enum is the single source of truth
+/// for the stage values on the wire: [`BatchStage::as_str`] pins the IPC
+/// strings, and `gui/tests/batch_stage_boundary.test.mjs` guards that the JS
+/// side branches on exactly the same set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BatchStage {
+    /// Per-file work started (split, super-resolution page progress).
+    Processing,
+    /// OCR page progress.
+    Ocr,
+    /// Model download progress (OCR or super-resolution).
+    Model,
+    /// AI metadata suggestion.
+    Ai,
+    /// Output PDF/sidecar commit.
+    Save,
+    /// File finished successfully (terminal).
+    Done,
+    /// File failed (terminal).
+    Error,
+}
+
+impl BatchStage {
+    /// IPC string carried by `ProgressEvent.stage`. These values are part of
+    /// the JS contract (`gui/dist/batch_controller.js` branches on them) and
+    /// must stay byte-identical to the historical `&'static str` literals.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Processing => "processing",
+            Self::Ocr => "ocr",
+            Self::Model => "model",
+            Self::Ai => "ai",
+            Self::Save => "save",
+            Self::Done => "done",
+            Self::Error => "error",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ProgressEvent {
@@ -72,13 +111,13 @@ pub(crate) struct ProgressEvent {
 /// Compute overall batch progress percentage (`0..=100`) accounting for both
 /// completed files (`idx`) and intra-file stage/page progress.
 ///
-/// Only terminal stages (`"done"`, `"error"`) may reach `100%`; in-flight
-/// stages (`"processing"`, `"ocr"`, `"ai"`) are capped at `99%` so a single-file
-/// job never falsely displays `100%` while pages are still being OCR'd.
+/// Only terminal stages ([`BatchStage::Done`], [`BatchStage::Error`]) may
+/// reach `100%`; in-flight stages are capped at `99%` so a single-file job
+/// never falsely displays `100%` while pages are still being OCR'd.
 pub(crate) fn compute_progress_percent(
     idx: usize,
     total_files: usize,
-    stage: &str,
+    stage: BatchStage,
     page_done: Option<usize>,
     page_total: Option<usize>,
 ) -> u8 {
@@ -86,16 +125,15 @@ pub(crate) fn compute_progress_percent(
         return 0;
     }
     let (in_file, cap): (f64, u8) = match stage {
-        "done" | "error" => (1.0, 100),
-        "ocr" | "model" | "processing" => {
+        BatchStage::Done | BatchStage::Error => (1.0, 100),
+        BatchStage::Ocr | BatchStage::Model | BatchStage::Processing => {
             let frac = match (page_done, page_total) {
                 (Some(done), Some(total)) if total > 0 => (done.min(total) as f64) / (total as f64),
                 _ => 0.0,
             };
             (frac, 99)
         }
-        "ai" | "save" => (1.0, 99),
-        _ => (0.0, 99),
+        BatchStage::Ai | BatchStage::Save => (1.0, 99),
     };
     let ratio = ((idx as f64) + in_file) / (total_files as f64);
     let pct = (ratio * 100.0).round().clamp(0.0, 100.0) as u8;
@@ -118,7 +156,7 @@ impl<'a> ProgressEmitter<'a> {
         total_files: usize,
         file_str: &str,
         file_name: &str,
-        stage: &'static str,
+        stage: BatchStage,
         message: String,
     ) {
         self.emit_with_pages(
@@ -142,7 +180,7 @@ impl<'a> ProgressEmitter<'a> {
         page_total: Option<usize>,
         file_str: &str,
         file_name: &str,
-        stage: &'static str,
+        stage: BatchStage,
         message: String,
     ) {
         let percent = compute_progress_percent(idx, total_files, stage, page_done, page_total);
@@ -154,10 +192,23 @@ impl<'a> ProgressEmitter<'a> {
             percent,
             file_path: file_str.to_string(),
             file_name: file_name.to_string(),
-            stage,
+            stage: stage.as_str(),
             message,
         });
     }
+}
+
+/// Machine-readable per-page action record for one detection, aligned with
+/// the human-readable `FileProcessResult.logs` entry at `log_index`. The GUI
+/// colors log lines from `action` (`SplitDecision::action_code()`), so the
+/// display wording in `logs` can change without breaking the UI. Added-only
+/// field: `logs` stays the display source and keeps its exact wording.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PageAction {
+    pub(crate) page_number: usize,
+    pub(crate) action: &'static str,
+    pub(crate) log_index: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -174,6 +225,7 @@ pub(crate) struct FileProcessResult {
     pub(crate) effective_rtl: bool,
     pub(crate) direction_reason: String,
     pub(crate) logs: Vec<String>,
+    pub(crate) page_actions: Vec<PageAction>,
     pub(crate) metadata: Option<MetadataSuggestion>,
 }
 
@@ -191,6 +243,7 @@ impl FileProcessResult {
             effective_rtl: false,
             direction_reason: String::new(),
             logs: Vec::new(),
+            page_actions: Vec::new(),
             metadata: None,
         }
     }
@@ -276,6 +329,7 @@ pub(crate) struct FileSuccess {
     report: pdfukei::splitter::SplitReport,
     metadata: Option<FileMetadata>,
     logs: Vec<String>,
+    page_actions: Vec<PageAction>,
 }
 
 pub(crate) struct FileMetadata {
@@ -303,7 +357,7 @@ pub(crate) fn record_failure(
         total_files,
         &file_str,
         &file_name,
-        "error",
+        BatchStage::Error,
         format!("失敗: {file_name}: {err_msg}"),
     );
     results.push(FileProcessResult::failed(file_str, file_name, err_msg));
@@ -407,6 +461,7 @@ pub(crate) fn process_batch_impl(
                 report,
                 metadata,
                 mut logs,
+                page_actions,
             }) => {
                 succeeded += 1;
                 if let Some(ref meta) = metadata {
@@ -426,7 +481,14 @@ pub(crate) fn process_batch_impl(
                 {
                     message.push_str(&format!(" -> {}", meta.output_path));
                 }
-                progress.emit_progress(idx, total_files, &file_str, &file_name, "done", message);
+                progress.emit_progress(
+                    idx,
+                    total_files,
+                    &file_str,
+                    &file_name,
+                    BatchStage::Done,
+                    message,
+                );
                 results.push(FileProcessResult {
                     input_path: file_str,
                     output_path: Some(output_path),
@@ -439,6 +501,7 @@ pub(crate) fn process_batch_impl(
                     effective_rtl: report.effective_rtl,
                     direction_reason: report.direction_reason,
                     logs,
+                    page_actions,
                     metadata: metadata.map(|m| m.suggestion),
                 });
             }
@@ -534,7 +597,7 @@ impl SingleFileContext<'_> {
             self.total_files,
             self.file_str,
             self.file_name,
-            "processing",
+            BatchStage::Processing,
             format!(
                 "処理中 ({}/{}): {}",
                 self.idx + 1,
@@ -588,7 +651,7 @@ impl SingleFileContext<'_> {
                             Some(MODEL_PROGRESS_UNITS),
                             self.file_str,
                             self.file_name,
-                            "model",
+                            BatchStage::Model,
                             format_download_message(
                                 SUPER_RES_MODEL_DOWNLOAD_LABEL,
                                 self.idx,
@@ -620,7 +683,7 @@ impl SingleFileContext<'_> {
                             Some(total),
                             self.file_str,
                             self.file_name,
-                            "processing",
+                            BatchStage::Processing,
                             message,
                         );
                     };
@@ -679,7 +742,7 @@ impl SingleFileContext<'_> {
                         Some(MODEL_PROGRESS_UNITS),
                         file_str,
                         file_name,
-                        "model",
+                        BatchStage::Model,
                         format_download_message(OCR_MODEL_DOWNLOAD_LABEL, idx, total_files, p),
                     );
                 };
@@ -699,7 +762,7 @@ impl SingleFileContext<'_> {
                         Some(total),
                         file_str,
                         file_name,
-                        "ocr",
+                        BatchStage::Ocr,
                         message,
                     );
                 };
@@ -743,7 +806,7 @@ impl SingleFileContext<'_> {
                 total_files,
                 file_str,
                 file_name,
-                "ai",
+                BatchStage::Ai,
                 format!("AI提案を生成中: {file_name}"),
             );
             let suggestion =
@@ -787,7 +850,7 @@ impl SingleFileContext<'_> {
             self.total_files,
             self.file_str,
             self.file_name,
-            "save",
+            BatchStage::Save,
             format!("出力PDFを保存しています: {}", self.file_name),
         );
         commit_document_with_sidecar(
@@ -833,28 +896,48 @@ pub(crate) fn restore_consumed_cache(
     }
 }
 
+/// Human-readable log lines plus the structured page-action records for the
+/// GUI. `lines` is display-only wording; `page_actions` is the machine-
+/// readable coloring source (`logs[page_actions[i].log_index]` is the line
+/// for that page, so the GUI never re-parses display text).
+struct BuiltLogs {
+    lines: Vec<String>,
+    page_actions: Vec<PageAction>,
+}
+
 fn build_logs(
     report: &SplitReport,
     ocr_result: Option<&OcrDocumentResult>,
     sidecar_paths: Option<&SidecarPaths>,
-) -> Vec<String> {
-    let mut logs = Vec::with_capacity(report.detections.len() + 3);
-    logs.push(format!("Direction: {}", report.direction_reason));
-    logs.extend(report.detections.iter().map(|d| d.format_log()));
+) -> BuiltLogs {
+    let mut lines = Vec::with_capacity(report.detections.len() + 3);
+    let mut page_actions = Vec::with_capacity(report.detections.len());
+    lines.push(format!("Direction: {}", report.direction_reason));
+    for d in &report.detections {
+        page_actions.push(PageAction {
+            page_number: d.page_number,
+            action: d.decision.action_code(),
+            log_index: lines.len(),
+        });
+        lines.push(d.format_log());
+    }
     if let Some(ocr) = ocr_result {
-        logs.push(format!(
+        lines.push(format!(
             "OCR: {}行を抽出 (モデル={}, 信頼度しきい値={})",
             ocr.total_lines, ocr.model, ocr.min_score
         ));
     }
     if let Some(sidecar) = sidecar_paths {
-        logs.push(format!(
+        lines.push(format!(
             "OCR sidecar: {} , {}",
             sidecar.markdown.display(),
             sidecar.html.display()
         ));
     }
-    logs
+    BuiltLogs {
+        lines,
+        page_actions,
+    }
 }
 
 pub(crate) fn process_single_file(mut ctx: SingleFileContext<'_>) -> Result<FileSuccess, String> {
@@ -921,12 +1004,13 @@ pub(crate) fn process_single_file(mut ctx: SingleFileContext<'_>) -> Result<File
         ocr_result.as_ref(),
         metadata.as_ref(),
     )?;
-    let logs = build_logs(&report, ocr_result.as_ref(), sidecar_paths.as_ref());
+    let built_logs = build_logs(&report, ocr_result.as_ref(), sidecar_paths.as_ref());
 
     Ok(FileSuccess {
         output_path: final_output.to_string_lossy().to_string(),
         report,
         metadata,
-        logs,
+        logs: built_logs.lines,
+        page_actions: built_logs.page_actions,
     })
 }

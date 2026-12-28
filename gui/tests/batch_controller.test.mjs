@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  BATCH_STAGE,
+  appendFileLogEntries,
   buildBatchPayload,
   computeProgressPercent,
   createBatchController,
   createProgressController,
+  logKindForPageAction,
 } from "../dist/batch_controller.js";
 import { DEFAULT_AI_METADATA_SETTINGS } from "../dist/ai_metadata.js";
 import {
@@ -87,6 +90,58 @@ test("progress percent falls back to file/stage position when percent is absent"
   assert.equal(computeProgressPercent({ stage: "processing", fileIndex: 2, totalFiles: 4 }), 25);
   assert.equal(computeProgressPercent({ stage: "done", fileIndex: 2, totalFiles: 4 }), 50);
   assert.equal(computeProgressPercent({ stage: "done", fileIndex: 1, totalFiles: 0 }), 0);
+});
+
+test("log kind mapping derives from structured page actions, not display wording", () => {
+  assert.deepEqual(Object.values(BATCH_STAGE).sort(), [
+    "ai",
+    "done",
+    "error",
+    "model",
+    "ocr",
+    "processing",
+    "save",
+  ]);
+  assert.equal(Object.isFrozen(BATCH_STAGE), true);
+  assert.equal(logKindForPageAction("split"), "split");
+  assert.equal(logKindForPageAction("split_tb"), "split");
+  for (const action of ["keep", "left", "right", "drop", "top", "bottom"]) {
+    assert.equal(logKindForPageAction(action), "keep");
+  }
+});
+
+test("structured pageActions color result logs without re-parsing display text", () => {
+  const entries = [];
+  appendFileLogEntries(entries, {
+    logs: [
+      "Direction: horizontal text",
+      "Page    1: KEEP  (ratio=0.67, below threshold)",
+      "Page    2: SPLIT (ratio=1.67, gutter detected: min_col_stddev=3.00, page_stddev=40.00)",
+      "Page    3: SPLITV(ratio=1.45, visual check skipped)",
+      "OCR: 12行を抽出 (モデル=SPLIT-model.onnx, 信頼度しきい値=0.5)",
+      "AI提案: report-SPLIT.pdf [書類] (heuristic)",
+    ],
+    pageActions: [
+      { pageNumber: 1, action: "keep", logIndex: 1 },
+      { pageNumber: 2, action: "split", logIndex: 2 },
+      { pageNumber: 3, action: "split_tb", logIndex: 3 },
+    ],
+  });
+  assert.deepEqual(
+    entries.map((entry) => entry.kind),
+    ["keep", "keep", "split", "split", "keep", "keep"]
+  );
+});
+
+test("missing pageActions falls back to the legacy substring rule", () => {
+  const entries = [];
+  appendFileLogEntries(entries, {
+    logs: ["Page    1: SPLIT (ratio=1.67)", "Page    2: KEEP  (ratio=0.67)"],
+  });
+  assert.deepEqual(
+    entries.map((entry) => entry.kind),
+    ["split", "keep"]
+  );
 });
 
 test("progress controller manages ticker transitions and UI updates with injected timers", () => {
@@ -228,6 +283,64 @@ test("batch controller preserves result ordering, queue status updates, and erro
   assert.ok(logs.some((l) => l.text.includes("SPLIT P.1") && l.kind === "split"));
   assert.ok(logs.some((l) => l.text.includes("keep P.2") && l.kind === "keep"));
   assert.ok(logs.some((l) => l.text.includes("[失敗] b.pdf") && l.kind === "error"));
+});
+
+test("batch controller colors result logs from structured pageActions end to end", async () => {
+  const state = makeState();
+  const path = "/tmp/a.pdf";
+  state.queue = [{ path, name: "a.pdf", overrides: {}, status: "queued" }];
+  const logs = [];
+  const controller = createBatchController({
+    state,
+    invoke: async () => ({
+      totalFiles: 1,
+      succeeded: 1,
+      failed: 0,
+      results: [
+        {
+          inputPath: path,
+          outputPath: "/tmp/out/a.pdf",
+          fileName: "a.pdf",
+          ok: true,
+          error: null,
+          inputPages: 2,
+          outputPages: 3,
+          splitCount: 1,
+          logs: [
+            "Direction: horizontal text",
+            "Page    1: KEEP  (ratio=0.67)",
+            "Page    2: SPLIT (ratio=1.67)",
+            "OCR: 8行を抽出 (モデル=SPLIT-model.onnx, 信頼度しきい値=0.5)",
+          ],
+          pageActions: [
+            { pageNumber: 1, action: "keep", logIndex: 1 },
+            { pageNumber: 2, action: "split", logIndex: 2 },
+          ],
+        },
+      ],
+    }),
+    appendLog: (text, kind) => logs.push({ text, kind }),
+    renderQueue: () => {},
+    progress: {
+      begin: () => {},
+      finish: () => {},
+      error: () => {},
+      stopTicker: () => {},
+    },
+  });
+  await controller.runBatchSplit();
+  // Page lines get their kind from the structured action; the OCR display
+  // line contains "SPLIT" incidentally but must not be misclassified.
+  assert.ok(
+    logs.some(
+      (l) => l.text.includes("Page    2: SPLIT") && l.kind === "split"
+    )
+  );
+  assert.ok(
+    logs.some(
+      (l) => l.text.includes("SPLIT-model.onnx") && l.kind === "keep"
+    )
+  );
 });
 
 test("batch controller reports backend failures and always clears busy state", async () => {
