@@ -10,6 +10,50 @@
 //! GUI value table (`CLEAN_OPTION_FIELDS` / `DEFAULT_OPTIONS`) against the
 //! same file, which is what keeps core, GUI DTO, and GUI value table aligned.
 //!
+//! # Probe roles: tightening vs loosening
+//!
+//! The two probe directions divide the detection work:
+//!
+//! - Acceptance probes (`validate_accepts_snapshot_min_and_max_bounds`) pin
+//!   the core bounds from the inside: if the core *tightens* a bound below
+//!   the snapshot min/max, the snapshot value stops validating and this
+//!   guard fails (tightening detection).
+//! - Rejection probes (`validate_rejects_values_outside_snapshot_bounds`)
+//!   pin the core bounds from the outside: if the core *loosens* a bound
+//!   beyond the snapshot, an out-of-bounds probe starts validating and this
+//!   guard fails (loosening detection). Their density decides how small a
+//!   loosening is still caught — see `OUT_OF_BOUNDS_OFFSETS`.
+//!
+//! # Probe density and the precision floor
+//!
+//! Rejection probes walk a coarse-to-fine offset ladder on both sides of
+//! every field (`OUT_OF_BOUNDS_OFFSETS` = 0.1 / 0.05 / 0.01), so any core
+//! bound widening of 0.01 or more fails this guard. The old single-point
+//! probe at ±0.1 let a one-slider-step widening such as strength max
+//! 1.0 -> 1.05 (verified against HEAD 58839e1: all guards stayed green) or
+//! `cleanDpi` max 600.0 -> 600.05 through. Each rung mirrors a GUI
+//! granularity from `gui/dist/index.html` / `gui/dist/settings.js`:
+//!
+//! - 0.1: the historical probe distance (e.g. 71.9 for min 72.0), equal to
+//!   the `dewarpDepth` slider step.
+//! - 0.05: the strength sliders' step, so a single GUI tick of boundary
+//!   movement is never missed.
+//! - 0.01: the strength outputs' display resolution (`outputDecimals: 2`)
+//!   and this guard's precision floor — widenings below 0.01 are invisible
+//!   in the GUI and pass by design. 0.01 is also ~160x the f32 ULP at the
+//!   `cleanDpi` maximum (600.0, ULP 2^-14), so the `f64 -> f32` cast in the
+//!   `cleanDpi` setter cannot swallow the offset.
+//!
+//! # Named-constant double protection
+//!
+//! Fields whose core bounds are exported as named constants get a second,
+//! exact comparison in `snapshot_matches_named_core_constants` (currently
+//! only `dewarpDepth` via `MIN_/MAX_DEWARP_DEPTH` in `src/clean/dewarp`):
+//! the constants pin the snapshot itself, and the probes above pin
+//! `validate()`. Fields with inline literals in `validate()` (strengths,
+//! `cleanDpi`) are protected by probe density alone. If a field grows
+//! exported MIN/MAX constants, extend that test to pin them too.
+//!
 //! `cliFlag` string parity is intentionally out of scope (revisit trigger:
 //! CLI flag mapping changes).
 
@@ -21,8 +65,11 @@ use pdfukei::clean::{CleanOptions, DEFAULT_ENHANCE_STRENGTH, DEFAULT_INK_STRENGT
 /// Tolerance for float comparisons (`dpi` is `f32` in core, `f64` elsewhere).
 const EPSILON: f64 = 1e-6;
 
-/// Probe distance outside a bound for rejection checks (e.g. 71.9 for min 72.0).
-const OUT_OF_BOUNDS_STEP: f64 = 0.1;
+/// Out-of-bounds rejection probe offsets, coarse to fine. Any core bound
+/// widened past the snapshot by one of these offsets (or more) starts
+/// accepting the matching probe and fails the guard; see the module docs
+/// ("Probe density and the precision floor") for why these three rungs.
+const OUT_OF_BOUNDS_OFFSETS: [f64; 3] = [0.1, 0.05, 0.01];
 
 type FieldGetter = fn(&CleanOptions) -> f64;
 type FieldSetter = fn(&mut CleanOptions, f64);
@@ -111,7 +158,16 @@ fn snapshot_covers_exactly_the_numeric_clean_fields() {
     let mut expected_keys: Vec<&str> = NUMERIC_FIELDS.iter().map(|field| field.key).collect();
     snapshot_keys.sort_unstable();
     expected_keys.sort_unstable();
-    assert_eq!(snapshot_keys, expected_keys, "snapshot field set drift");
+    assert_eq!(
+        snapshot_keys, expected_keys,
+        "snapshot field set drift: the keys of tests/fixtures/option_bounds.json and this \
+         guard's NUMERIC_FIELDS table differ (both key lists are printed below). Fix both in \
+         lockstep: add/remove the key in the snapshot JSON AND the paired NumericField entry \
+         (get/set closures) in NUMERIC_FIELDS. Then, in the SAME commit, sync \
+         gui/dist/settings.js (CLEAN_OPTION_FIELDS, which also feeds DEFAULT_CLEAN_OPTIONS / \
+         DEFAULT_OPTIONS.clean) or the JS guard gui/tests/option_boundary.test.mjs fails with \
+         \"missing snapshot entry\" — editing the JSON alone only bounces the failure there."
+    );
 }
 
 #[test]
@@ -141,7 +197,8 @@ fn clean_option_defaults_match_snapshot() {
         let actual = (field.get)(&options);
         assert!(
             (actual - snapshot.default).abs() <= EPSILON,
-            "default drift for {} ({}): core={} vs snapshot={}",
+            "default drift for {} ({}): core={} vs snapshot={} — if intentional, update \
+             tests/fixtures/option_bounds.json and gui/dist/settings.js in the same commit",
             field.key,
             field.rust_field,
             actual,
@@ -178,19 +235,33 @@ fn validate_rejects_values_outside_snapshot_bounds() {
     let json = option_bounds();
     for field in NUMERIC_FIELDS {
         let snapshot = snapshot_bounds(&json, field.key);
-        for out_of_bounds in [
-            snapshot.min - OUT_OF_BOUNDS_STEP,
-            snapshot.max + OUT_OF_BOUNDS_STEP,
-        ] {
-            let mut options = CleanOptions::default();
-            (field.set)(&mut options, out_of_bounds);
-            assert!(
-                options.validate().is_err(),
-                "validate() must reject out-of-bounds {}={} ({})",
-                field.key,
-                out_of_bounds,
-                field.rust_field
-            );
+        // Coarse to fine: the first failure reports the widest value the
+        // core still accepts, so the message doubles as a widening ruler
+        // (accepted max+0.1 -> loosened by >= 0.1; accepted max+0.01 ->
+        // loosened by 0.01..0.05, and so on).
+        for offset in OUT_OF_BOUNDS_OFFSETS {
+            for out_of_bounds in [snapshot.min - offset, snapshot.max + offset] {
+                let mut options = CleanOptions::default();
+                (field.set)(&mut options, out_of_bounds);
+                assert!(
+                    options.validate().is_err(),
+                    "validate() must reject out-of-bounds {}={} ({}; snapshot min={}, max={}, \
+                     probe {} outside it). An accepted probe means the core bound was widened \
+                     past the snapshot: if that widening is intentional, update \
+                     tests/fixtures/option_bounds.json — and gui/dist/settings.js \
+                     (CLEAN_OPTION_FIELDS) — in the same commit as the core change.",
+                    field.key,
+                    out_of_bounds,
+                    field.rust_field,
+                    snapshot.min,
+                    snapshot.max,
+                    if out_of_bounds < snapshot.min {
+                        "below min"
+                    } else {
+                        "above max"
+                    }
+                );
+            }
         }
         let mut options = CleanOptions::default();
         (field.set)(&mut options, f64::NAN);
