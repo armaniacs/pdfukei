@@ -278,6 +278,12 @@ pub(crate) fn single_page_document_bytes(version: &str, page: PageSpec) -> Vec<u
     document_bytes(&single_page_document(version, page).0)
 }
 
+/// Minimal single-page (600x800, PDF 1.7) document shared by the metadata
+/// unit tests (formerly duplicated in `metadata::info` and `metadata::xmp`).
+pub(crate) fn minimal_doc() -> Document {
+    single_page_document("1.7", PageSpec::new(600, 800)).0
+}
+
 /// Build a document with an empty Pages tree.
 pub(crate) fn empty_document(version: &str) -> Document {
     PdfBuilder::new(version).finish()

@@ -1,4 +1,13 @@
 //! OS extended file metadata (xattr) preservation between input and output files.
+//!
+//! cfg discipline: macOS-only helpers (like the `macos_xattr` module below)
+//! must carry `#[cfg(target_os = "macos")]`. Ubuntu/Windows CI runs
+//! `clippy -D warnings`, so an un-cfg'd macOS-only helper fails there as dead
+//! code — that failure is the enforcement mechanism for this rule, not a
+//! nuisance. Conversely, the non-macOS branch of [`preserve_file_metadata`]
+//! is a no-op and is covered by a `#[cfg(not(target_os = "macos"))]` test in
+//! this file; macOS cannot execute it, so ubuntu/windows CI is its only
+//! runner.
 
 use std::path::Path;
 
@@ -124,6 +133,9 @@ mod tests {
     #[cfg(target_os = "macos")]
     use super::{macos_xattr, preserve_file_metadata};
 
+    #[cfg(not(target_os = "macos"))]
+    use super::preserve_file_metadata;
+
     #[cfg(target_os = "macos")]
     #[test]
     fn preserves_where_froms_xattr_on_macos() {
@@ -141,5 +153,26 @@ mod tests {
 
         let copied = macos_xattr::get(&dst, attr).expect("xattr should be preserved on output");
         assert_eq!(copied, payload);
+    }
+
+    /// On non-macOS `preserve_file_metadata` is a documented no-op: it must
+    /// neither panic nor touch the output file. Compiled only off macOS, so
+    /// ubuntu/windows CI is the runner for this test (macOS never sees it).
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn preserve_file_metadata_is_a_noop_without_panic_on_non_macos() {
+        let dir = tempfile::tempdir().expect("create tempdir");
+        let src = dir.path().join("src.pdf");
+        let dst = dir.path().join("dst.pdf");
+        std::fs::write(&src, b"dummy").expect("write src");
+        std::fs::write(&dst, b"dummy").expect("write dst");
+
+        preserve_file_metadata(&src, &dst);
+
+        assert_eq!(
+            std::fs::read(&dst).expect("read dst"),
+            b"dummy",
+            "output file must remain byte-identical (no-op)"
+        );
     }
 }
