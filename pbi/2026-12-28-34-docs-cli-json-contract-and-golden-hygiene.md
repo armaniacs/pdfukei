@@ -44,13 +44,20 @@ Scenario: unit テストの文言 pin が golden に一元化される
 ```
 
 ## 受け入れ基準
-- [ ] docs/cli.html と docs/en/cli.html の #json-output を実出力と同期する（`pages[]` に `split_axis` / `split_frac` / `top_half_blank` / `bottom_half_blank` を追記、`text_layer`・`clean` オブジェクトの記載を追加、PBI 26 の追加キーも反映。「実出力と突き合わせ済み」の主張が真になる範囲に限定）
-- [ ] `tests/guards/docs_site.rs` に #json-output のキー検査 guard を追加する（正本（SSOT）は golden JSON。docs のキー列挙と突き合わせ、report.rs doc との二重 SSOT にしない。JA と EN の両ページを検査）
-- [ ] golden 定数と golden セクションコメント（tests/e2e/e2e_cli.rs:2261-2269）に pin 対象を記録する（構造 pin と detector telemetry pin の区別・失敗時の読み方）。可能なら telemetry をマスクした補助 assert を golden 改変なしで追加する
-- [ ] report.rs unit テストのうち golden と同一句の文言 pin（:606 / :748 / :777 / :790 付近）を golden 側へ委譲して削減する（golden が pin しない文言・golden に無い出力経路の保護は全て残す。削減前後のテスト件数変化を記録し、失われた保護が golden 側で代替されることを明示）
-- [ ] `@@TMP@@` 正規化を強健化する（`to_string_lossy` 化・`/var` と `/private/var` の別名吸収）と、「CLI が与えられたパスを canonicalize しない」仕様への依存を golden 側 doc comment に記録する
-- [ ] src/report.rs の doc comment に serde_json `preserve_order` 非有効化前提（現状は BTreeMap ソート順・transitive 有効化で全 JSON のキー順が insertion order に変わり golden 全滅）を明記し、README または .github/workflows/ci.yml のコメントにも輸出契約として記録する
-- [ ] CLI の出力（Text・JSON・stderr・exit code）と golden 期待値定数の byte は一切変更しない
+- [x] docs/cli.html と docs/en/cli.html の #json-output を実出力と同期する（`pages[]` に `split_axis` / `split_frac` / `top_half_blank` / `bottom_half_blank` を追記、`text_layer`・`clean` オブジェクトの記載を追加、PBI 26 の追加キーも反映。「実出力と突き合わせ済み」の主張が真になる範囲に限定）
+  - 実施: コミット a58ee9f。pages[] に 4 キー追記、`text_layer`（ドライラン限定・`pages` / `pages_with_text` / `total_output_pages`）と `clean`（`layer1_enabled` / `layer2_enabled` / `pages[]`・付与位置 3 パターン）を JA/EN 両方に記載。EN 版には PBI 26 の `panicked` / `panic_location` が未反映だったため再同期した（JA 版のみ更新済みだった）
+- [x] `tests/guards/docs_site.rs` に #json-output のキー検査 guard を追加する（正本（SSOT）は golden JSON。docs のキー列挙と突き合わせ、report.rs doc との二重 SSOT にしない。JA と EN の両ページを検査）
+  - 実施: コミット ce2f188。`json_output_docs_match_golden_keys`。SSOT は e2e_cli.rs の `GOLDEN_*_JSON` を include_str! で原文から復元（新規 SSOT ファイルを作らないため。from_str で復元して照合）。pages[] 段落は golden 19 キーと厳密一致、単発 dry-run 項目はトップレベルキーと厳密一致、バッチ系全キーと text_layer サブキーは言及必須、golden で生成されない条件付きキー（panicked / panic_location / clean）は言及の存在のみ検査
+- [x] golden 定数と golden セクションコメント（tests/e2e/e2e_cli.rs:2261-2269）に pin 対象を記録する（構造 pin と detector telemetry pin の区別・失敗時の読み方）。可能なら telemetry をマスクした補助 assert を golden 改変なしで追加する
+  - 実施: コミット ad66bea。セクションコメントに pin 分類の定義・9/11 の依存関係・失敗時の読み方を記録、全 golden 定数の doc comment に Pin class 行を追記。`e2e_cli_golden_structure_survives_telemetry_changes` を golden 改変なし（mask_telemetry で実行時マスク）で追加し、全 telemetry 依存 golden を独立に構造検証
+- [x] report.rs unit テストのうち golden と同一句の文言 pin（:606 / :748 / :777 / :790 付近）を golden 側へ委譲して削減する（golden が pin しない文言・golden に無い出力経路の保護は全て残す。削減前後のテスト件数変化を記録し、失われた保護が golden 側で代替されることを明示）
+  - 実施: コミット 7877754。4 箇所（Would process / Done / Failed / Batch サマリ）の完全一致 pin を値マッピング + ストリーム分離の確認に置換。lib テスト件数 572 -> 572（不変・関数削減なし）。代替: GOLDEN_SINGLE_DRY_RUN_TEXT / GOLDEN_BATCH_SUCCESS_TEXT / GOLDEN_BATCH_MIXED_TEXT_STDERR / GOLDEN_BATCH_MIXED_TEXT_STDOUT が同一句を byte pin。OCR 行・clean 警告・Metadata/Fallback 行・Text layer 非ゼロ文言・panicked 不変性・error 逐語性は全件維持
+- [x] `@@TMP@@` 正規化を強健化する（`to_string_lossy` 化・`/var` と `/private/var` の別名吸収）と、「CLI が与えられたパスを canonicalize しない」仕様への依存を golden 側 doc comment に記録する
+  - 実施: コミット ad66bea。to_string_lossy と slash 正規化は既存実装（PR #180）を維持したまま、`/var` 別名吸収のみ追加（長い別名を先に置換する順序固定・Windows 動作不変）。canonicalize 非依存の仕様依存を golden_normalize とセクションコメントの doc に記録。動作確認の小テストを追加
+- [x] src/report.rs の doc comment に serde_json `preserve_order` 非有効化前提（現状は BTreeMap ソート順・transitive 有効化で全 JSON のキー順が insertion order に変わり golden 全滅）を明記し、README または .github/workflows/ci.yml のコメントにも輸出契約として記録する
+  - 実施: コミット d33f0f7。report.rs モジュール doc に前提を明記（insertion order 相当の誤記は書かず現状の BTreeMap ソート順に限定）し、docs 更新忘れを guard が検出する形に寄せた。.github/workflows/ci.yml に輸出契約コメントを記録
+- [x] CLI の出力（Text・JSON・stderr・exit code）と golden 期待値定数の byte は一切変更しない
+  - 実施: golden 定数行の diff は 0（`git diff` に `^[+-]const GOLDEN` なし）。src/ の実装コードは doc comment とテストのみ変更。make ci 969 テスト全緑で e2e byte pin も含め確認
 
 ## テスト戦略
 
@@ -128,8 +135,10 @@ cargo tree --workspace --edges features --format "{p} [{f}]" | grep "serde_json 
 - unit pin の削減で保護を失わない: golden が pin しない出力（OCR 行・clean 警告・fallback 行等）の assert は残す。削減対象は golden と同一句の pin のみ
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす（CLI 出力・golden 期待値の byte-identical を含む）
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
-- [ ] ドキュメント更新済み（docs/cli.html・docs/en/cli.html・src/report.rs の doc comment・README または CI コメント・CHANGELOG.md を含む）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+  - 実施: シナリオ 1（docs と golden のキー一致）= `json_output_docs_match_golden_keys`、シナリオ 2（/var 別名でも golden が壊れない）= `golden_normalize_absorbs_macos_var_aliases_into_one_placeholder`、シナリオ 3（unit pin の golden 一元化）= 削減後の `text_lines_keep_done_batch_and_failed_wording` 等が全 green のことで検証
+- [x] 受け入れ基準をすべて満たす（CLI 出力・golden 期待値の byte-identical を含む）
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
+  - 実施: 969 tests run: 969 passed, 0 skipped（fmt / clippy `-D warnings` / JS・Python・shell・JSON 検査込み）
+- [x] ドキュメント更新済み（docs/cli.html・docs/en/cli.html・src/report.rs の doc comment・README または CI コメント・CHANGELOG.md を含む）
 - [ ] 完了後 `pbi/archive/` へアーカイブし台帳のステータス表を更新する
