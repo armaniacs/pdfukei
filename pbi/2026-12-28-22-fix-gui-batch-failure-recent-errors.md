@@ -41,14 +41,14 @@ Scenario: per-line フォールバック経路でも二重記録されない
 ```
 
 ## 受け入れ基準
-- [ ] `appendLogEntries`（bulk コールバック）経路でも `kind === "error"` の entry が `state.recentErrors` へ `String(text)` で記録される（`appendLog` 経路と同一の記録規約）
-- [ ] `state.recentErrors` の 20 件キャップの算術（`app.js:619-622` の `> 20` / `splice(0, length - 20)`）は変更せず、記録処理を共通化する場合はキャップロジックを 1 箇所に集約する（重複実装を作らない）
-- [ ] legacy per-line フォールバック経路（`appendLogEntries` 未注入）でも失敗行が `recentErrors` に 2 回記録されない
-- [ ] 失敗行の文言・kind・DOM クラス（`log-line log-error`）・行順・bulk 投入 1 回・scrollTop 更新回数は不変である
-- [ ] `gui/dist/report_dialog.js` は変更せず、全ファイル失敗のバッチ直後にレポートダイアログの診断情報へ直近 5 件のエラーが反映される
-- [ ] `gui/tests/`（node --test・fake DOM/state）に、bulk 経路で `recentErrors` が更新されることを検証するテストを追加する（既存テストの検証内容は緩和しない）
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑であり、`make e2e-app` も成功する
-- [ ] `CHANGELOG.md` の `[Unreleased]` に本回帰の修正を記載する（「`recentErrors` の挙動は不変」の記述が実際の挙動と再び一致する）
+- [x] `appendLogEntries`（bulk コールバック）経路でも `kind === "error"` の entry が `state.recentErrors` へ `String(text)` で記録される（`appendLog` 経路と同一の記録規約）
+- [x] `state.recentErrors` の 20 件キャップの算術（`app.js:619-622` の `> 20` / `splice(0, length - 20)`）は変更せず、記録処理を共通化する場合はキャップロジックを 1 箇所に集約する（重複実装を作らない）
+- [x] legacy per-line フォールバック経路（`appendLogEntries` 未注入）でも失敗行が `recentErrors` に 2 回記録されない
+- [x] 失敗行の文言・kind・DOM クラス（`log-line log-error`）・行順・bulk 投入 1 回・scrollTop 更新回数は不変である
+- [x] `gui/dist/report_dialog.js` は変更せず、全ファイル失敗のバッチ直後にレポートダイアログの診断情報へ直近 5 件のエラーが反映される
+- [x] `gui/tests/`（node --test・fake DOM/state）に、bulk 経路で `recentErrors` が更新されることを検証するテストを追加する（既存テストの検証内容は緩和しない）
+- [x] `RUSTC_WRAPPER="" make ci` が全緑であり、`make e2e-app` も成功する
+- [x] `CHANGELOG.md` の `[Unreleased]` に本回帰の修正を記載する（「`recentErrors` の挙動は不変」の記述が実際の挙動と再び一致する）
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -114,8 +114,8 @@ git show origin/main:gui/dist/batch_controller.js | grep -n "失敗"
 - `document.createDocumentFragment` 等の DOM API が Node に無いこと。fake DOM または記録処理の分離で node --test から検証できる設計にする
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑（かつ `make e2e-app` 成功）
-- [ ] ドキュメント更新済み（`CHANGELOG.md` を含む。README は CLI 変更がないため更新不要であることを確認済みのこと）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす
+- [x] `RUSTC_WRAPPER="" make ci` が全緑（かつ `make e2e-app` 成功）
+- [x] ドキュメント更新済み（`CHANGELOG.md` を含む。README は CLI 変更がないため更新不要であることを確認済みのこと）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、台帳のステータスを更新する
