@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use clap::{Parser, ValueEnum};
 
 use crate::clean::{
-    CleanOptions, MarginMode, parse_clean_mode_pages, parse_content_boxes, parse_rotate_pages,
+    CleanOptions, MarginMode, PageCleanOverride, parse_clean_mode_pages, parse_content_boxes,
+    parse_rotate_pages,
 };
 use crate::detector::{DirectionMode, PageOverride, SplitAxisMode, VerticalOrder};
 use crate::ocr::{DEFAULT_ENGINE_ID, DEFAULT_OCR_DPI, DEFAULT_OCR_MIN_SCORE, OcrOptions};
@@ -606,6 +607,14 @@ impl Cli {
         opts.no_split = self.no_split;
         opts.vertical_order = self.vertical_order.into();
         opts.split_axis = self.split_axis.into();
+        self.apply_clean_settings(&mut opts)?;
+        self.register_clean_page_overrides(&mut opts)?;
+        opts.validate()?;
+        Ok(opts)
+    }
+
+    /// Apply document-level clean settings to `opts`.
+    fn apply_clean_settings(&self, opts: &mut SplitOptions) -> Result<()> {
         opts.clean.auto_rotate = self.auto_rotate;
         opts.clean.adaptive_gutter = self.adaptive_gutter;
         opts.clean.rotate_pages = parse_rotate_pages(&self.rotate_pages)?;
@@ -613,21 +622,6 @@ impl Cli {
         opts.clean.crop_border = self.clean || self.crop_border;
         opts.clean.unify_margins = self.clean || self.unify_margins;
         opts.clean.margin_mode = self.margin_mode.into();
-        for (page, rect) in parse_content_boxes(&self.content_box)? {
-            opts.clean
-                .page_overrides
-                .entry(page)
-                .or_default()
-                .content_box = Some(rect);
-        }
-        for &p in &self.no_clean_pages {
-            if p == 0 {
-                return Err(PdfukeiError::ZeroPageNumber {
-                    flag: "--no-clean-pages",
-                });
-            }
-            opts.clean.page_overrides.entry(p).or_default().no_clean = true;
-        }
         opts.clean.whiten = self.whiten;
         opts.clean.whiten_strength = self.whiten_strength;
         opts.clean.darken_ink = self.darken_ink;
@@ -642,26 +636,34 @@ impl Cli {
         opts.clean.despeckle = self.despeckle;
         opts.clean.dewarp = self.dewarp;
         opts.clean.dewarp_depth = self.dewarp_depth;
+        Ok(())
+    }
+
+    /// Parse per-page CLI overrides and register them on `opts.clean.page_overrides`,
+    /// merging multiple override flags targeting the same page.
+    fn register_clean_page_overrides(&self, opts: &mut SplitOptions) -> Result<()> {
+        for (page, rect) in parse_content_boxes(&self.content_box)? {
+            clean_override_mut(opts, page).content_box = Some(rect);
+        }
+        for &p in &self.no_clean_pages {
+            if p == 0 {
+                return Err(PdfukeiError::ZeroPageNumber {
+                    flag: "--no-clean-pages",
+                });
+            }
+            clean_override_mut(opts, p).no_clean = true;
+        }
         for (page, mode) in parse_clean_mode_pages(&self.clean_mode_pages)? {
-            opts.clean.page_overrides.entry(page).or_default().mode = Some(mode);
+            clean_override_mut(opts, page).mode = Some(mode);
         }
         for (page, mode) in crate::clean::parse_dewarp_pages(&self.dewarp_pages)? {
-            opts.clean
-                .page_overrides
-                .entry(page)
-                .or_default()
-                .dewarp_mode = Some(mode);
+            clean_override_mut(opts, page).dewarp_mode = Some(mode);
         }
         for (page, mesh) in crate::clean::parse_dewarp_meshes(&self.dewarp_mesh, self.dewarp_depth)?
         {
-            opts.clean
-                .page_overrides
-                .entry(page)
-                .or_default()
-                .dewarp_mesh = Some(mesh);
+            clean_override_mut(opts, page).dewarp_mesh = Some(mesh);
         }
-        opts.validate()?;
-        Ok(opts)
+        Ok(())
     }
 
     /// Build and validate [`OcrOptions`] from parsed CLI arguments.
@@ -704,6 +706,11 @@ impl Cli {
             Ok(Some(AiRequest::Suggest(self.ai_provider)))
         }
     }
+}
+
+/// Mutable per-page clean override slot, creating the default entry on first use.
+fn clean_override_mut(opts: &mut SplitOptions, page: usize) -> &mut PageCleanOverride {
+    opts.clean.page_overrides.entry(page).or_default()
 }
 
 /// Engine id from `--ocr-engine`, else `PDFUKEI_OCR_ENGINE`, else the default engine.
@@ -1499,6 +1506,60 @@ mod tests {
             no_protect_help.contains("--enhance-text"),
             "no-protect-figures help must mention --enhance-text: {no_protect_help}"
         );
+    }
+
+    #[test]
+    fn cli_to_split_options_merges_multiple_overrides_for_same_page() {
+        let cli = Cli::parse_from([
+            "pdfukei",
+            "--content-box",
+            "2:0.05,0.06,0.95,0.96",
+            "--no-clean-pages",
+            "2",
+            "--clean-mode-pages",
+            "2:gray",
+            "--dewarp-pages",
+            "2:auto",
+            "--dewarp-mesh",
+            "2:0,0.02,0.5,0,1,0.02|0,0.98,0.5,1,1,0.98",
+            "--dewarp-depth",
+            "3.0",
+            "scan.pdf",
+        ]);
+        let opts = cli.to_split_options().unwrap();
+        let ov = opts.clean.page_overrides.get(&2).expect("page 2 override");
+        let rect = ov.content_box.expect("content box registered");
+        assert!((rect.x0 - 0.05).abs() < 1e-9);
+        assert!((rect.y1 - 0.96).abs() < 1e-9);
+        assert!(ov.no_clean);
+        assert_eq!(ov.mode, Some(crate::clean::PageCleanModeOverride::Gray));
+        assert_eq!(ov.dewarp_mode, Some(crate::clean::PageDewarpOverride::Auto));
+        let mesh = ov.dewarp_mesh.as_ref().expect("dewarp mesh registered");
+        assert!((mesh.depth_perception - 3.0).abs() < 1e-9);
+        assert_eq!(opts.clean.page_overrides.len(), 1);
+    }
+
+    #[test]
+    fn cli_to_split_options_preserves_override_validation_precedence() {
+        let zero_no_clean = Cli::parse_from([
+            "pdfukei",
+            "--no-clean-pages",
+            "0",
+            "--dewarp-mesh",
+            "1:bad",
+            "scan.pdf",
+        ]);
+        assert!(matches!(
+            zero_no_clean.to_split_options(),
+            Err(PdfukeiError::ZeroPageNumber {
+                flag: "--no-clean-pages"
+            })
+        ));
+        let bad_mesh = Cli::parse_from(["pdfukei", "--dewarp-mesh", "1:bad", "scan.pdf"]);
+        assert!(matches!(
+            bad_mesh.to_split_options(),
+            Err(PdfukeiError::InvalidDewarpMeshSpec(_))
+        ));
     }
 
     #[test]

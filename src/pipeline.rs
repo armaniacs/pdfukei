@@ -25,7 +25,13 @@ use crate::ocr::{
 };
 use crate::pdf_text::{TextEmbedMode, embed_transparent_text_layer, extract_document_text};
 use crate::safe_fs::OutputBackup;
-use crate::splitter::{OutputPageLayout, SplitOptions, SplitReport, save_split_document};
+
+// Failure paths in this module rely on `OutputBackup`'s `Drop` rollback;
+// keep the explicit consume-on-rollback helper referenced for non-test builds.
+const _: fn(OutputBackup) = OutputBackup::restore;
+use crate::splitter::{
+    OutputPageLayout, SplitOptions, SplitReport, read_input_bytes, save_split_document,
+};
 
 /// Run OCR on an already-split document, accumulating elapsed time into the
 /// caller-owned measurement slot. Returns the extraction result.
@@ -126,10 +132,7 @@ pub fn split_pdf_file_with_ocr_and_super_res<B: OcrBackend + ?Sized>(
     super_res_progress: Option<&dyn Fn(usize, usize)>,
 ) -> Result<PreparedSplitDocument> {
     options.validate()?;
-    let raw_bytes = std::fs::read(input).map_err(|source| PdfukeiError::Io {
-        path: input.to_path_buf(),
-        source,
-    })?;
+    let raw_bytes = read_input_bytes(input)?;
     let (mut doc, report) = crate::splitter::split_pdf_bytes_with_cancel_and_super_res(
         raw_bytes,
         options,
@@ -259,7 +262,9 @@ pub fn commit_document_with_sidecar(
         }
         (None, _) => None,
     };
-    let mut backup = if sidecar.is_some() {
+    // Any early return below drops an active backup, which restores the
+    // previously existing output PDF; success explicitly discards it.
+    let backup = if sidecar.is_some() {
         Some(
             OutputBackup::capture(output)
                 .map_err(|source| PdfukeiError::Sidecar(source.to_string()))?,
@@ -267,21 +272,11 @@ pub fn commit_document_with_sidecar(
     } else {
         None
     };
-    if let Err(err) = commit_document(input, output, doc, report, ocr_result, metadata, text_mode) {
-        if let Some(backup) = backup.take() {
-            backup.restore();
-        }
-        return Err(err);
-    }
+    commit_document(input, output, doc, report, ocr_result, metadata, text_mode)?;
     let Some((paths, staged)) = sidecar else {
         return Ok(None);
     };
-    if let Err(err) = staged.commit(force) {
-        if let Some(backup) = backup.take() {
-            backup.restore();
-        }
-        return Err(err);
-    }
+    staged.commit(force)?;
     if let Some(backup) = backup {
         backup.discard();
     }
@@ -365,5 +360,172 @@ mod tests {
         )
         .unwrap();
         assert!(output.is_file());
+    }
+
+    fn failing_sidecar_fixture() -> (
+        tempfile::TempDir,
+        std::path::PathBuf,
+        std::path::PathBuf,
+        std::path::PathBuf,
+        Document,
+        SplitReport,
+        OcrDocumentResult,
+    ) {
+        use crate::geometry::{PdfRect, Rotation};
+        use crate::ocr::model_store::OcrModelSource;
+        use crate::ocr::{OcrPageResult, OcrTextLine};
+        use crate::splitter::OutputPageLayout;
+
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("scan.pdf");
+        std::fs::write(&input, b"%PDF-1.7 input").unwrap();
+        let output = dir.path().join("out.pdf");
+        std::fs::write(&output, b"old pdf bytes").unwrap();
+        let sidecar_dir = dir.path().join("sidecars");
+        std::fs::create_dir_all(&sidecar_dir).unwrap();
+        std::fs::write(sidecar_dir.join("scan.md"), "old md").unwrap();
+        std::fs::write(sidecar_dir.join("scan.html"), "old html").unwrap();
+
+        // Empty document: layout references output page 1, so transparent text
+        // embedding fails after sidecar staging and backup capture.
+        let doc = Document::with_version("1.7");
+        let report = SplitReport {
+            input_pages: 1,
+            output_pages: 1,
+            split_count: 0,
+            dropped_count: 0,
+            detected_direction: crate::detector::DetectedDirection::Unknown,
+            effective_rtl: false,
+            direction_reason: String::new(),
+            detections: Vec::new(),
+            output_layout: vec![OutputPageLayout {
+                output_page_number: 1,
+                source_input_page: 1,
+                crop_box: PdfRect::new(0.0, 0.0, 100.0, 100.0),
+                rotation: Rotation::Deg0,
+            }],
+            clean: None,
+        };
+        let ocr = OcrDocumentResult {
+            engine: "custom".to_string(),
+            model: "custom".to_string(),
+            model_source: OcrModelSource::CustomBackend,
+            min_score: 0.85,
+            total_lines: 1,
+            pages: vec![OcrPageResult {
+                output_page_number: 1,
+                source_input_page: 1,
+                image_width_px: 100,
+                image_height_px: 100,
+                crop_box: PdfRect::new(0.0, 0.0, 100.0, 100.0),
+                rotation_degrees: 0,
+                vertical_layout: false,
+                lines: vec![OcrTextLine {
+                    text: "hello".to_string(),
+                    confidence: 0.9,
+                    quad: [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+                    polygon: vec![],
+                    vertical: false,
+                }],
+            }],
+        };
+        (dir, input, output, sidecar_dir, doc, report, ocr)
+    }
+
+    #[test]
+    fn commit_failure_restores_existing_output_via_drop() {
+        let (dir, input, output, sidecar_dir, mut doc, report, ocr) = failing_sidecar_fixture();
+        let err = commit_document_with_sidecar(
+            &input,
+            &output,
+            &mut doc,
+            &report,
+            Some(&ocr),
+            None,
+            TextEmbedMode::KeepExisting,
+            Some(&sidecar_dir),
+            true,
+        )
+        .expect_err("embedding into a document without pages must fail");
+        assert!(matches!(err, PdfukeiError::PdfStructure(_)), "{err:?}");
+        assert_eq!(
+            std::fs::read(&output).unwrap(),
+            b"old pdf bytes",
+            "existing output must be restored by OutputBackup::drop"
+        );
+        assert_eq!(
+            std::fs::read_to_string(sidecar_dir.join("scan.md")).unwrap(),
+            "old md"
+        );
+        assert_eq!(
+            std::fs::read_to_string(sidecar_dir.join("scan.html")).unwrap(),
+            "old html"
+        );
+        let hidden: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with('.'))
+            .collect();
+        assert!(hidden.is_empty(), "no backup leftovers: {hidden:?}");
+        let sidecar_names: Vec<String> = std::fs::read_dir(&sidecar_dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            sidecar_names.len(),
+            2,
+            "no staged temp leftovers: {sidecar_names:?}"
+        );
+    }
+
+    #[test]
+    fn successful_sidecar_commit_discards_backup_and_replaces_files() {
+        let (dir, input, output, sidecar_dir, _doc, report, ocr) = failing_sidecar_fixture();
+        let mut doc = Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let content_id = doc.add_object(lopdf::Stream::new(dictionary! {}, Vec::new()));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 100.into(), 100.into()],
+            "Contents" => content_id,
+            "Resources" => dictionary! {},
+        });
+        doc.objects.insert(
+            pages_id,
+            lopdf::Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![lopdf::Object::Reference(page_id)],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", catalog_id);
+
+        let paths = commit_document_with_sidecar(
+            &input,
+            &output,
+            &mut doc,
+            &report,
+            Some(&ocr),
+            None,
+            TextEmbedMode::KeepExisting,
+            Some(&sidecar_dir),
+            true,
+        )
+        .expect("commit must succeed")
+        .expect("sidecar paths");
+        assert_eq!(paths.markdown, sidecar_dir.join("scan.md"));
+        assert_ne!(std::fs::read(&output).unwrap(), b"old pdf bytes");
+        assert_ne!(
+            std::fs::read_to_string(sidecar_dir.join("scan.md")).unwrap(),
+            "old md"
+        );
+        let hidden: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with('.'))
+            .collect();
+        assert!(hidden.is_empty(), "backup must be discarded: {hidden:?}");
     }
 }

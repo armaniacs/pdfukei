@@ -521,12 +521,13 @@ impl SpeculativeManager {
                     panic_payload_message(payload.as_ref())
                 ))),
             };
-            let outcome = if job_for_task.cancel.load(Ordering::SeqCst) {
+            let mut cache_candidate = None;
+            let mut outcome = if job_for_task.cancel.load(Ordering::SeqCst) {
                 JobOutcome::Cancelled
             } else {
                 match result {
                     Ok(result) => {
-                        let approx_bytes = result.approx_bytes;
+                        cache_candidate = Some(result.approx_bytes);
                         {
                             let mut slot = job_for_task
                                 .result
@@ -534,31 +535,14 @@ impl SpeculativeManager {
                                 .unwrap_or_else(|e| e.into_inner());
                             *slot = Some(result);
                         }
-                        let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
-                        if guard
-                            .running
-                            .get(&run_key)
-                            .is_some_and(|current| current.id == job_for_task.id)
-                        {
-                            guard.running.remove(&run_key);
-                        }
-                        if job_for_task.cancel.load(Ordering::SeqCst) {
-                            JobOutcome::Cancelled
-                        } else {
-                            if guard.cache.can_fit(approx_bytes) {
-                                guard.cache.insert_shared(
-                                    run_key.clone(),
-                                    Arc::clone(&job_for_task.result),
-                                    approx_bytes,
-                                );
-                            }
-                            JobOutcome::Success
-                        }
+                        JobOutcome::Success
                     }
                     Err(PdfukeiError::CleanCancelled) => JobOutcome::Cancelled,
                     Err(err) => JobOutcome::Failed(format!("{err}")),
                 }
             };
+            // Single cleanup point: remove this job from the running map and,
+            // unless cancellation raced with completion, publish its cached result.
             {
                 let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
                 if guard
@@ -567,6 +551,17 @@ impl SpeculativeManager {
                     .is_some_and(|current| current.id == job_for_task.id)
                 {
                     guard.running.remove(&run_key);
+                }
+                if let Some(approx_bytes) = cache_candidate {
+                    if job_for_task.cancel.load(Ordering::SeqCst) {
+                        outcome = JobOutcome::Cancelled;
+                    } else if guard.cache.can_fit(approx_bytes) {
+                        guard.cache.insert_shared(
+                            run_key.clone(),
+                            Arc::clone(&job_for_task.result),
+                            approx_bytes,
+                        );
+                    }
                 }
             }
             job_for_task.finish(outcome);
@@ -636,8 +631,8 @@ impl SpeculativeManager {
                 job.cancel.store(true, Ordering::SeqCst);
             }
         }
-        let removed = inner.cache.remove_by_canonical_path(&canonical);
-        removed + inner.cache.remove_by_path(path)
+        // `remove_by_path` matches both the canonical and the raw input path.
+        inner.cache.remove_by_path(path)
     }
 
     /// Cancel everything and release all cached results (window close).
@@ -697,10 +692,14 @@ impl SpeculativeManager {
     /// limits). Used by GUI batch processing when a later validation/AI step
     /// fails before the result is committed to disk.
     pub fn restore_cached(&self, key: SpeculativeKey, result: SpeculativeResult) {
-        self.lock_inner().cache.insert(key, result);
+        self.insert_cached(key, result);
     }
 
-    /// Test/diagnostic helper: insert a ready result directly into the cache.
+    /// Insert a ready result directly into the cache.
+    ///
+    /// Shared implementation for both [`Self::restore_cached`] (re-insert after
+    /// a failed commit step) and test/diagnostic seeding; both obey the same
+    /// LRU entry and memory caps.
     pub fn insert_cached(&self, key: SpeculativeKey, result: SpeculativeResult) {
         self.lock_inner().cache.insert(key, result);
     }
@@ -916,6 +915,75 @@ mod tests {
             .expect("png");
         assert!(rendered.png_bytes.starts_with(&[0x89, b'P', b'N', b'G']));
     }
+    #[test]
+    fn cancel_and_remove_file_returns_removed_count_for_canonical_and_raw_paths() {
+        let manager = SpeculativeManager::new();
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("queue.pdf");
+        std::fs::write(&input, b"%PDF-1.7").unwrap();
+        let canonical = std::fs::canonicalize(&input).unwrap();
+        let canonical_key = SpeculativeKey::from_parts(canonical.clone(), 10, 1, [1; 32]);
+        let raw_key = SpeculativeKey::from_parts(input.clone(), 10, 1, [2; 32]);
+        manager.insert_cached(
+            canonical_key.clone(),
+            SpeculativeResult::with_approx_bytes(Document::new(), empty_split_report(), None, 16),
+        );
+        manager.insert_cached(
+            raw_key.clone(),
+            SpeculativeResult::with_approx_bytes(Document::new(), empty_split_report(), None, 16),
+        );
+        assert_eq!(manager.cached_len(), 2);
+        assert_eq!(manager.cancel_and_remove_file(&input), 2);
+        assert_eq!(manager.cached_len(), 0);
+        assert_eq!(manager.status(&canonical_key), SpeculativeStatus::Missing);
+        assert_eq!(manager.status(&raw_key), SpeculativeStatus::Missing);
+
+        // Already empty: nothing removed.
+        assert_eq!(manager.cancel_and_remove_file(&input), 0);
+    }
+
+    #[test]
+    fn restore_cached_and_insert_cached_share_consumption_and_lru_behavior() {
+        let manager = SpeculativeManager::new();
+        let key_a = SpeculativeKey::from_parts(PathBuf::from("/tmp/a.pdf"), 1, 1, [1; 32]);
+        let key_b = SpeculativeKey::from_parts(PathBuf::from("/tmp/b.pdf"), 1, 1, [2; 32]);
+        let key_c = SpeculativeKey::from_parts(PathBuf::from("/tmp/c.pdf"), 1, 1, [3; 32]);
+        manager.insert_cached(
+            key_a.clone(),
+            SpeculativeResult::with_approx_bytes(Document::new(), empty_split_report(), None, 11),
+        );
+        manager.restore_cached(
+            key_b.clone(),
+            SpeculativeResult::with_approx_bytes(Document::new(), empty_split_report(), None, 22),
+        );
+        assert_eq!(
+            manager.take_or_join(&key_a).unwrap().unwrap().approx_bytes,
+            11
+        );
+        assert_eq!(
+            manager.take_or_join(&key_b).unwrap().unwrap().approx_bytes,
+            22
+        );
+        assert!(manager.take_or_join(&key_a).is_none());
+
+        // Both entry points share the same 2-entry LRU limit.
+        manager.insert_cached(
+            key_a.clone(),
+            SpeculativeResult::with_approx_bytes(Document::new(), empty_split_report(), None, 1),
+        );
+        manager.restore_cached(
+            key_b.clone(),
+            SpeculativeResult::with_approx_bytes(Document::new(), empty_split_report(), None, 2),
+        );
+        manager.insert_cached(
+            key_c.clone(),
+            SpeculativeResult::with_approx_bytes(Document::new(), empty_split_report(), None, 3),
+        );
+        assert_eq!(manager.status(&key_a), SpeculativeStatus::Missing);
+        assert_eq!(manager.status(&key_b), SpeculativeStatus::Ready);
+        assert_eq!(manager.status(&key_c), SpeculativeStatus::Ready);
+    }
+
     #[test]
     fn ocr_model_readiness_uses_engine_descriptor_for_both_engines() {
         // Unknown engine is rejected without panicking.

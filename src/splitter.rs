@@ -352,15 +352,20 @@ fn tmp_sibling_path(output: &Path) -> PathBuf {
     crate::safe_fs::unique_temp_path(output, "tmp-pdfukei")
 }
 
+/// Read an input PDF into memory, mapping I/O failures to [`PdfukeiError::Io`].
+pub fn read_input_bytes(input: &Path) -> Result<Vec<u8>> {
+    std::fs::read(input).map_err(|source| PdfukeiError::Io {
+        path: input.to_path_buf(),
+        source,
+    })
+}
+
 /// Read `input` PDF, detect spreads, split them losslessly by rewriting `CropBox`,
 /// stamp `pdfukei` version into PDF `/Info` `/Producer`, write to `output`,
 /// and preserve macOS extended metadata (`kMDItemWhereFroms` etc.).
 pub fn split_pdf_file(input: &Path, output: &Path, options: &SplitOptions) -> Result<SplitReport> {
     options.validate()?;
-    let raw_bytes = std::fs::read(input).map_err(|source| PdfukeiError::Io {
-        path: input.to_path_buf(),
-        source,
-    })?;
+    let raw_bytes = read_input_bytes(input)?;
     let (mut doc, report) = split_pdf_bytes(raw_bytes, options)?;
     save_split_document(input, output, &mut doc)?;
     Ok(report)
@@ -387,6 +392,44 @@ pub(crate) struct PlannedOutputPage {
     pub(crate) redaction: Option<crate::redact::RedactPageTarget>,
 }
 
+/// Split `rect` along the requested visual axis, returning the first half
+/// (left or top) followed by the second half (right or bottom).
+fn split_visual_axis_boxes(
+    rect: PdfRect,
+    axis: SplitAxis,
+    rotation: Rotation,
+    split_frac: f64,
+    overlap: f64,
+) -> (PdfRect, PdfRect) {
+    match axis {
+        SplitAxis::TopBottom => rect.split_visual_top_bottom_at(rotation, split_frac, overlap),
+        SplitAxis::LeftRight => rect.split_visual_left_right_at(rotation, split_frac, overlap),
+    }
+}
+
+/// Order split halves for output: top/bottom follows `vertical_order`,
+/// left/right follows the effective reading direction (RTL reverses).
+fn order_split_boxes(
+    axis: SplitAxis,
+    (first, second): (PdfRect, PdfRect),
+    vertical_order: VerticalOrder,
+    effective_rtl: bool,
+) -> [PdfRect; 2] {
+    match axis {
+        SplitAxis::TopBottom => match vertical_order {
+            VerticalOrder::TopToBottom => [first, second],
+            VerticalOrder::BottomToTop => [second, first],
+        },
+        SplitAxis::LeftRight => {
+            if effective_rtl {
+                [second, first]
+            } else {
+                [first, second]
+            }
+        }
+    }
+}
+
 /// Pure output-page planner shared by splitting and preview text-layer summaries.
 ///
 /// It owns all `SplitDecision` -> output page/CropBox/RTL order/redaction target
@@ -404,28 +447,15 @@ pub(crate) fn plan_output_pages(
         match detection.decision {
             SplitDecision::DropPage(_) => {}
             SplitDecision::SplitSpread(_) | SplitDecision::SplitVerticalSpread(_) => {
-                let ordered = if detection.decision.axis() == SplitAxis::TopBottom {
-                    let (top_box, bottom_box) = info.effective_box.split_visual_top_bottom_at(
-                        info.rotation,
-                        split_frac,
-                        options.overlap,
-                    );
-                    match options.vertical_order {
-                        VerticalOrder::TopToBottom => [top_box, bottom_box],
-                        VerticalOrder::BottomToTop => [bottom_box, top_box],
-                    }
-                } else {
-                    let (left_box, right_box) = info.effective_box.split_visual_left_right_at(
-                        info.rotation,
-                        split_frac,
-                        options.overlap,
-                    );
-                    if effective_rtl {
-                        [right_box, left_box]
-                    } else {
-                        [left_box, right_box]
-                    }
-                };
+                let axis = detection.decision.axis();
+                let boxes = split_visual_axis_boxes(
+                    info.effective_box,
+                    axis,
+                    info.rotation,
+                    split_frac,
+                    options.overlap,
+                );
+                let ordered = order_split_boxes(axis, boxes, options.vertical_order, effective_rtl);
                 for (part, crop_box) in ordered.into_iter().enumerate() {
                     planned.push(PlannedOutputPage {
                         source_index,
@@ -442,19 +472,13 @@ pub(crate) fn plan_output_pages(
             | SplitDecision::KeepTopOnly(_)
             | SplitDecision::KeepBottomOnly(_) => {
                 let out_num = planned.len() + 1;
-                let (first_box, second_box) = if detection.decision.axis() == SplitAxis::TopBottom {
-                    info.effective_box.split_visual_top_bottom_at(
-                        info.rotation,
-                        split_frac,
-                        options.overlap,
-                    )
-                } else {
-                    info.effective_box.split_visual_left_right_at(
-                        info.rotation,
-                        split_frac,
-                        options.overlap,
-                    )
-                };
+                let (first_box, second_box) = split_visual_axis_boxes(
+                    info.effective_box,
+                    detection.decision.axis(),
+                    info.rotation,
+                    split_frac,
+                    options.overlap,
+                );
                 let crop_box = if matches!(
                     detection.decision,
                     SplitDecision::KeepLeftOnly(_) | SplitDecision::KeepTopOnly(_)
@@ -1148,6 +1172,141 @@ mod tests {
         let mut out = Vec::new();
         doc.save_to(&mut out).unwrap();
         out
+    }
+
+    #[test]
+    fn read_input_bytes_maps_missing_file_to_io_error_with_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.pdf");
+        let err = read_input_bytes(&missing).unwrap_err();
+        assert!(matches!(
+            err,
+            PdfukeiError::Io { ref path, .. } if path == &missing
+        ));
+    }
+
+    #[test]
+    fn plan_output_pages_keeps_axis_split_and_order_contract() {
+        let doc = Document::with_version("1.5");
+        let info = ResolvedPageInfo {
+            page_number: 1,
+            page_id: (1, 0),
+            effective_box: PdfRect {
+                x0: 10.0,
+                y0: 20.0,
+                x1: 410.0,
+                y1: 320.0,
+            },
+            rotation: Rotation::Deg0,
+            inherited_media_box: None,
+            inherited_resources: None,
+            inherited_rotate: None,
+        };
+
+        // Horizontal split: LTR keeps left then right; RTL reverses.
+        let lr = vec![make_detection(
+            1,
+            SplitDecision::SplitSpread(crate::detector::SplitReason::ManualOverride),
+        )];
+        let options = SplitOptions::default();
+        let ltr =
+            plan_output_pages(&doc, std::slice::from_ref(&info), &lr, &options, false).unwrap();
+        let (left, right) =
+            info.effective_box
+                .split_visual_left_right_at(Rotation::Deg0, 0.5, options.overlap);
+        assert_eq!(
+            ltr.iter().map(|p| p.crop_box).collect::<Vec<_>>(),
+            vec![left, right]
+        );
+        assert_eq!(
+            ltr.iter().map(|p| p.split_part).collect::<Vec<_>>(),
+            vec![Some(0), Some(1)]
+        );
+        let rtl =
+            plan_output_pages(&doc, std::slice::from_ref(&info), &lr, &options, true).unwrap();
+        assert_eq!(
+            rtl.iter().map(|p| p.crop_box).collect::<Vec<_>>(),
+            vec![right, left]
+        );
+
+        // Vertical split: vertical_order chooses top/bottom order.
+        let tb = vec![make_detection(
+            1,
+            SplitDecision::SplitVerticalSpread(crate::detector::SplitReason::ManualOverride),
+        )];
+        let (top, bottom) =
+            info.effective_box
+                .split_visual_top_bottom_at(Rotation::Deg0, 0.5, options.overlap);
+        let top_down =
+            plan_output_pages(&doc, std::slice::from_ref(&info), &tb, &options, true).unwrap();
+        assert_eq!(
+            top_down.iter().map(|p| p.crop_box).collect::<Vec<_>>(),
+            vec![top, bottom]
+        );
+        let bottom_up_options = SplitOptions {
+            vertical_order: VerticalOrder::BottomToTop,
+            ..SplitOptions::default()
+        };
+        let bottom_up = plan_output_pages(
+            &doc,
+            std::slice::from_ref(&info),
+            &tb,
+            &bottom_up_options,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            bottom_up.iter().map(|p| p.crop_box).collect::<Vec<_>>(),
+            vec![bottom, top]
+        );
+
+        // Keep-half decisions pick the matching half without ordering.
+        for (decision, expected) in [
+            (
+                SplitDecision::KeepLeftOnly(crate::detector::HalfKeepReason::ManualOverride),
+                left,
+            ),
+            (
+                SplitDecision::KeepRightOnly(crate::detector::HalfKeepReason::ManualOverride),
+                right,
+            ),
+        ] {
+            let detections = vec![make_detection(1, decision)];
+            let planned = plan_output_pages(
+                &doc,
+                std::slice::from_ref(&info),
+                &detections,
+                &options,
+                true,
+            )
+            .unwrap();
+            assert_eq!(planned.len(), 1);
+            assert_eq!(planned[0].crop_box, expected);
+            assert_eq!(planned[0].split_part, None);
+        }
+        for (decision, expected) in [
+            (
+                SplitDecision::KeepTopOnly(crate::detector::HalfKeepReason::ManualOverride),
+                top,
+            ),
+            (
+                SplitDecision::KeepBottomOnly(crate::detector::HalfKeepReason::ManualOverride),
+                bottom,
+            ),
+        ] {
+            let detections = vec![make_detection(1, decision)];
+            let planned = plan_output_pages(
+                &doc,
+                std::slice::from_ref(&info),
+                &detections,
+                &options,
+                false,
+            )
+            .unwrap();
+            assert_eq!(planned.len(), 1);
+            assert_eq!(planned[0].crop_box, expected);
+            assert_eq!(planned[0].split_part, None);
+        }
     }
 
     #[test]
