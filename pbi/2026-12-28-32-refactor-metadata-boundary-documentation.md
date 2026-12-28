@@ -44,14 +44,14 @@ Scenario: テストヘルパ共有化後も metadata テストの検証力は変
 ```
 
 ## 受け入れ基準
-- [ ] `src/metadata/mod.rs` のモジュール doc に「re-export 一覧 = 公開 API 台帳」規約を記録する（新規 `pub fn` / `pub(crate) fn` は mod.rs への re-export 追記が必須であること、追記漏れでも metadata 内利用では dead_code 警告が出ず外部から黙って到達不能になる罠）
-- [ ] `tests/guards/` に「metadata サブモジュール（info.rs・os_attrs.rs・xmp.rs）の `pub` / `pub(crate)` トップレベル項目が mod.rs の re-export 台帳に全て収載されているか」をソースパースで検証する guard テストを追加し、`tests/guards/main.rs` に登録する（追加直後の現行コードで green であること）
-- [ ] mod.rs の doc（または当該ヘルパの doc）に `ensure_info_dict_id` / `read_info_dict_string` / `read_info_string` を mod.rs 共通部に置く根拠（info・xmp 両責務から参照するため private のまま共有）を記録する。実装者が info.rs への移転を選択した場合は出力が byte-identical の純移動であることを受入条件に加える
-- [ ] `src/metadata/xmp.rs` のモジュール doc を実態に合わせ修正する（`/Info` の `/Keywords`・`/Subject` 書き込みと `read_info_metadata_string` に言及）。最小解は doc 修正とし、`/Info` 処理の info.rs への移転は実装者の選択肢（実施する場合は byte-identical の純移動）
-- [ ] `minimal_doc` の重複を解消する（`crate::test_support` または metadata 内の共有テストモジュールに 1 か所化し、info.rs と xmp.rs のテストから参照する。実装・引数・戻り値は現行どおり）
-- [ ] `src/metadata/os_attrs.rs` に `#[cfg(not(target_os = "macos"))]` の no-op テストを追加する（テンポラリ入出力で `preserve_file_metadata` が無変更・無 panic であること）
-- [ ] cfg 規律（macOS 専用ヘルパは `#[cfg(target_os = "macos")]` を付けること、ubuntu/windows の clippy -D warnings がその規律の強制装置であること）を os_attrs.rs または mod.rs の doc に記録する
-- [ ] 挙動・公開 API・出力 PDF バイト・CLI 出力は一切変更しない（変更は doc comment・テスト・ヘルパ共有のみ。可視性変更は doc 目的の最小限）
+- [x] `src/metadata/mod.rs` のモジュール doc に「re-export 一覧 = 公開 API 台帳」規約を記録する（新規 `pub fn` / `pub(crate) fn` は mod.rs への re-export 追記が必須であること、追記漏れでも metadata 内利用では dead_code 警告が出ず外部から黙って到達不能になる罠）
+- [x] `tests/guards/` に「metadata サブモジュール（info.rs・os_attrs.rs・xmp.rs）の `pub` / `pub(crate)` トップレベル項目が mod.rs の re-export 台帳に全て収載されているか」をソースパースで検証する guard テストを追加し、`tests/guards/main.rs` に登録する（追加直後の現行コードで green であること）
+- [x] mod.rs の doc（または当該ヘルパの doc）に `ensure_info_dict_id` / `read_info_dict_string` / `read_info_string` を mod.rs 共通部に置く根拠（info・xmp 両責務から参照するため private のまま共有）を記録する。実装者が info.rs への移転を選択した場合は出力が byte-identical の純移動であることを受入条件に加える
+- [x] `src/metadata/xmp.rs` のモジュール doc を実態に合わせ修正する（`/Info` の `/Keywords`・`/Subject` 書き込みと `read_info_metadata_string` に言及）。最小解は doc 修正とし、`/Info` 処理の info.rs への移転は実装者の選択肢（実施する場合は byte-identical の純移動）
+- [x] `minimal_doc` の重複を解消する（`crate::test_support` または metadata 内の共有テストモジュールに 1 か所化し、info.rs と xmp.rs のテストから参照する。実装・引数・戻り値は現行どおり）
+- [x] `src/metadata/os_attrs.rs` に `#[cfg(not(target_os = "macos"))]` の no-op テストを追加する（テンポラリ入出力で `preserve_file_metadata` が無変更・無 panic であること）
+- [x] cfg 規律（macOS 専用ヘルパは `#[cfg(target_os = "macos")]` を付けること、ubuntu/windows の clippy -D warnings がその規律の強制装置であること）を os_attrs.rs または mod.rs の doc に記録する
+- [x] 挙動・公開 API・出力 PDF バイト・CLI 出力は一切変更しない（変更は doc comment・テスト・ヘルパ共有のみ。可視性変更は doc 目的の最小限）
 
 ## テスト戦略
 
@@ -123,8 +123,8 @@ rg -n "preserve_file_metadata" src/metadata/os_attrs.rs
 - 移動（ヘルパ移設・/Info 処理の移転）を行う場合は byte-identical の純移動に限定し、移動と編集を同一コミットに混ぜない
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす（挙動・公開 API・出力 PDF バイトの無変更を含む）
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
-- [ ] ドキュメント更新済み（mod.rs / xmp.rs のモジュール doc。必要に応じ CHANGELOG.md の Unreleased へ内部整理としての 1 行を記載）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする（シナリオ 2 は `#[cfg(not(target_os = "macos"))]` のため ubuntu/windows CI が正本の実行環境。macOS ローカルでは cfg 反転による型確認・実行で検証済み）
+- [x] 受け入れ基準をすべて満たす（挙動・公開 API・出力 PDF バイトの無変更を含む）
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] ドキュメント更新済み（mod.rs / xmp.rs のモジュール doc。必要に応じ CHANGELOG.md の Unreleased へ内部整理としての 1 行を記載）
 - [ ] 完了後 `pbi/archive/` へアーカイブし台帳のステータス表を更新する
