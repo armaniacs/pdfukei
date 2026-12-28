@@ -39,12 +39,12 @@ Scenario: 包囲の単位が doc と全実行境界で一致する
 ```
 
 ## 受け入れ基準
-- [ ] 包囲の単位を「untrusted 入力の解析・変換処理」に狭める（レポート出力・print を包囲外へ）か、EPIPE を明示的にハンドルして clean に終了する。選択した方針と理由を doc コメントに記録する
-- [ ] 正常系の出力は変更前とバイト一致する（単一・バッチ・Text/JSON・dry-run・既存 golden 全部）
-- [ ] レポート出力中の panic が生 panic（exit 101）で一貫するのか、意図的なエラー終了なのかを doc とテストで明文化する
-- [ ] 単一・バッチ・GUI で印刷系 panic の扱いが整合することを確認する（少なくとも単一とバッチの印刷 panic をテストまたは観察で比較し、GUI の扱いを doc に記録する）
-- [ ] `src/panic_guard.rs:1-4` の doc を包囲の単位の実態と一致させる（"untrusted-input processing" の範囲定義を明記する）
-- [ ] stdout を先に閉じる再現テスト（`| true` 相当）を追加し、誤報告文字列が出ないこと・終了コードが意図どおりであることを検証する。`RUSTC_WRAPPER="" make ci` 全緑
+- [x] 包囲の単位を「untrusted 入力の解析・変換処理」に狭める（レポート出力・print を包囲外へ）か、EPIPE を明示的にハンドルして clean に終了する。選択した方針と理由を doc コメントに記録する → **包囲を狭める方針を採用**。`run_single` を解析（`inspect_dry_run` / split+resolve+save ブロック）と表示に分離し、バッチ `work` クロージャと同一の seam のみを包囲。方針と EPIPE 明示ハンドル不採用の理由は `src/panic_guard.rs` モジュール doc・`with_panic_contained` doc に記録
+- [x] 正常系の出力は変更前とバイト一致する（単一・バッチ・Text/JSON・dry-run・既存 golden 全部） → `tests/e2e/e2e_cli.rs` の golden 固定テスト（Text/JSON・単一/バッチ・dry-run）を無編集で通過（`RUSTC_WRAPPER="" make ci` 全緑で確認）
+- [x] レポート出力中の panic が生 panic（exit 101）で一貫するのか、意図的なエラー終了なのかを doc とテストで明文化する → **生 panic（exit 101）で一貫**。`src/panic_guard.rs` doc・`with_panic_contained` doc・`print_report_lines` doc に明文化し、e2e 3 本（単一 Text / バッチ Text / 単一 JSON）が exit 101 をアサート
+- [x] 単一・バッチ・GUI で印刷系 panic の扱いが整合することを確認する → 単一（`emit_report_now`）とバッチ（`emit_batch_entry`）の印刷 panic を e2e で比較し両者とも生 panic exit 101・誤報告なしを確認。GUI は CLI と印刷経路が異なる（ProgressEvent 経由・解析のみ包囲）ことを `src/panic_guard.rs` doc に記録
+- [x] `src/panic_guard.rs:1-4` の doc を包囲の単位の実態と一致させる → モジュール doc を全面更新し「untrusted 入力の解析・変換処理」の範囲定義・包囲外（レポート描画と印刷）・境界一覧（単一 / バッチ `work` / GUI）を明記
+- [x] stdout を先に閉じる再現テスト（`| true` 相当）を追加し、誤報告文字列が出ないこと・終了コードが意図どおりであることを検証する。`RUSTC_WRAPPER="" make ci` 全緑 → `std::io::pipe` で読み手を spawn 前に閉じて EPIPE を決定化した e2e 3 本を追加（誤報告文字列なし・exit 101・生 panic メッセージ `failed printing to stdout` をアサート）。make ci 全緑
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -108,10 +108,10 @@ rg -n "catch_panic" gui/src-tauri/src/batch.rs
 - EPIPE ハンドルを選ぶ場合、stderr への書き込み（`eprintln!`）の扱いも考慮する。stdout と stderr で扱いを分けるかどうかを doc に記録
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす（方針決定の doc 記録を含む）
-- [ ] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数差分を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑
-- [ ] ドキュメント更新済み（`CHANGELOG.md`。ユーザー向け挙動変化の有無を確認し README・docs も必要に応じて同期）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする（シナリオ 1: stdout 先閉じ e2e 2 本が誤報告なし・exit 101 を検証、シナリオ 2: 単一/バッチ/JSON 印刷 panic e2e 3 本 + `panic_guard.rs` doc の範囲定義 + PBI 23 のバッチ注入 unit テストが包囲単位の一致を検証）
+- [x] 受け入れ基準をすべて満たす（方針決定の doc 記録を含む）
+- [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数差分: 943 → 946、`tests/e2e/e2e_cli.rs` は +130/-0 の純追加）
+- [x] `RUSTC_WRAPPER="" make ci` 全緑（946 tests run: 946 passed, 0 skipped）
+- [x] ドキュメント更新済み（`CHANGELOG.md`。CLI オプション・出力契約は不変のため README・docs/cli.html の同期は不要）
 - [ ] コードレビュー完了
 - [ ] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する

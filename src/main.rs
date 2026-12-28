@@ -128,16 +128,14 @@ fn main() -> Result<()> {
 
     let mut ocr_measurement: Option<OcrMeasurement> = None;
     let outcome = if cli.inputs.len() == 1 {
-        with_panic_contained(|| {
-            run_single(
-                &cli,
-                &options,
-                &ocr_options,
-                ocr_backend.as_deref_mut(),
-                super_res_ref,
-                &mut ocr_measurement,
-            )
-        })
+        run_single(
+            &cli,
+            &options,
+            &ocr_options,
+            ocr_backend.as_deref_mut(),
+            super_res_ref,
+            &mut ocr_measurement,
+        )
     } else {
         run_batch(
             &cli,
@@ -165,9 +163,18 @@ fn print_ocr_report(measurement: Option<&OcrMeasurement>) {
     }
 }
 
-/// Run one unit of work (single input or one batch file), containing any
-/// panic from third-party crates as a regular error so the batch or process
-/// survives and the panic flows through the existing error path.
+/// Contain one unit of untrusted-input processing: run `work` and convert a
+/// panic from third-party crates (lopdf, hayro, dct-io, doc-restoration, …)
+/// into a regular error, so the boundary survives and the panic flows through
+/// the existing error path.
+///
+/// The containment unit is the per-file analysis and conversion only. Report
+/// rendering and printing are never wrapped: they do not touch untrusted
+/// input, and wrapping them would misreport a print failure (a closed stdout
+/// surfaces as a `println!` panic because Rust ignores SIGPIPE) as an
+/// analysis error. A print panic therefore unwinds as a raw panic (exit 101),
+/// identically on the single and batch paths — see `src/panic_guard.rs` for
+/// the full boundary contract.
 fn with_panic_contained<T>(work: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
     match pdfukei::panic_guard::catch_panic(work) {
         Ok(outcome) => outcome,
@@ -188,16 +195,21 @@ fn run_single(
     let mut ocr_backend = ocr_backend;
 
     if cli.dry_run {
-        let dry_run_outcome = inspect_dry_run(
-            cli,
-            input,
-            options,
-            ocr_options,
-            ai_request,
-            &mut ocr_backend,
-            super_res_backend,
-            ocr_measurement,
-        )?;
+        // Containment unit: only the untrusted-input processing, the same
+        // seam as the batch `work` closure. The note and the report print
+        // below stay outside it (see `with_panic_contained`).
+        let dry_run_outcome = with_panic_contained(|| {
+            inspect_dry_run(
+                cli,
+                input,
+                options,
+                ocr_options,
+                ai_request,
+                &mut ocr_backend,
+                super_res_backend,
+                ocr_measurement,
+            )
+        })?;
         if let Some(note) = apply_rename_dry_run_note(cli.format, cli.quiet, ai_request.as_ref()) {
             eprintln!("{note}");
         }
@@ -211,44 +223,49 @@ fn run_single(
         return Ok(());
     }
 
-    let (mut doc, report, ocr_result) = split_and_extract_ocr(
-        input,
-        options,
-        ocr_options,
-        ocr_backend,
-        super_res_backend,
-        ocr_measurement,
-    )?;
-    let mut used_names = std::collections::HashSet::new();
-    let base_output = cli.resolved_output_path()?;
-    let (metadata, output_path) = resolve_real_output(
-        cli,
-        input,
-        &base_output,
-        ai_request,
-        ocr_result.as_ref(),
-        &doc,
-        &mut used_names,
-    )?;
-    let sidecar = embed_and_save(
-        input,
-        &output_path,
-        &mut doc,
-        &report,
-        ocr_result.as_ref(),
-        metadata.as_ref(),
-        cli.force_ocr,
-        cli.ocr_sidecar.as_deref(),
-        cli.force,
-    )?;
+    // Containment unit: only the untrusted-input processing (split, OCR, AI
+    // metadata, document save) — the same seam as the batch `work` closure.
+    // The report print below stays outside it (see `with_panic_contained`).
+    let outcome = with_panic_contained(|| -> Result<BatchFileOutcome> {
+        let (mut doc, report, ocr_result) = split_and_extract_ocr(
+            input,
+            options,
+            ocr_options,
+            ocr_backend,
+            super_res_backend,
+            ocr_measurement,
+        )?;
+        let mut used_names = std::collections::HashSet::new();
+        let base_output = cli.resolved_output_path()?;
+        let (metadata, output_path) = resolve_real_output(
+            cli,
+            input,
+            &base_output,
+            ai_request,
+            ocr_result.as_ref(),
+            &doc,
+            &mut used_names,
+        )?;
+        let sidecar = embed_and_save(
+            input,
+            &output_path,
+            &mut doc,
+            &report,
+            ocr_result.as_ref(),
+            metadata.as_ref(),
+            cli.force_ocr,
+            cli.ocr_sidecar.as_deref(),
+            cli.force,
+        )?;
+        Ok(BatchFileOutcome {
+            report,
+            ocr_result,
+            metadata,
+            output_path,
+            sidecar,
+        })
+    })?;
 
-    let outcome = BatchFileOutcome {
-        report,
-        ocr_result,
-        metadata,
-        output_path,
-        sidecar,
-    };
     emit_report_now(render_report(
         ReportEvent::SingleRun {
             input,
@@ -261,6 +278,11 @@ fn run_single(
 }
 
 /// Print rendered Text lines: stderr first, then stdout (historical order).
+///
+/// Printing is outside the panic containment: a failing stream (e.g. a stdout
+/// reader that exited first) panics here and unwinds as a raw panic
+/// (exit 101), never as the contained analysis error — see
+/// `with_panic_contained` and `src/panic_guard.rs`.
 fn print_report_lines(stderr: &[String], stdout: &[String]) {
     for line in stderr {
         eprintln!("{line}");
@@ -272,6 +294,7 @@ fn print_report_lines(stderr: &[String], stdout: &[String]) {
 
 /// Emit a fully rendered report: Text lines to their streams, JSON values
 /// straight to stdout (single runs and the batch summary print immediately).
+/// Must be called outside the panic containment — see `print_report_lines`.
 fn emit_report_now(rendered: RenderedReport) {
     match rendered {
         RenderedReport::Text { stderr, stdout } => print_report_lines(&stderr, &stdout),

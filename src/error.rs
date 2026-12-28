@@ -217,6 +217,9 @@ pub enum PdfukeiError {
     /// A panic from untrusted-input processing (third-party crates), contained
     /// at every per-file execution boundary: CLI single input, CLI batch
     /// real-run and `--dry-run` per-file work, and GUI batch file processing.
+    /// Report printing is outside the containment — a print panic (e.g. EPIPE
+    /// from a closed stdout) unwinds as a raw panic (exit 101) on the single
+    /// and batch paths alike and never becomes this error.
     #[error("unexpected panic while processing: {0}")]
     Panic(String),
 }
