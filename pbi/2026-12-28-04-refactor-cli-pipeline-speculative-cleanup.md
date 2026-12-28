@@ -1,6 +1,6 @@
 # PBI: `main`/`cli`/`pipeline`/`speculative`/`splitter` の重複分岐・冗長コードを整理する
 
-> ステータス: **READY**（2026-12-28 起票・挙動不変リファクタリング）
+> ステータス: **DONE**（2026-12-28 完了・挙動不変リファクタリング）
 
 ## ユーザーストーリー
 CLI 保守担当として、`main.rs` の dry-run 表示重複・no-op `map_err`、`cli.rs` の `to_split_options`、`pipeline.rs` の二重バックアップ復元、`speculative.rs` の冗長削除、`splitter.rs` の軸分岐重複を整理したい、なぜなら CLI/GUI の共有経路に同じ分岐が散在し、変更時に片方だけ更新する事故が起きるから
@@ -40,18 +40,18 @@ Scenario: speculative キャッシュの削除と復元が従来どおり動く
 ```
 
 ## 受け入れ基準
-- [ ] `src/main.rs:679-682` の no-op `map_err` を削除し、`commit_document_with_sidecar(...)` を直接 `?` で返す
-- [ ] `src/main.rs:335-355` `resolve_real_output` の `Suggest` / `SuggestAndRename` で重複する提案生成を 1 回にまとめ、`_renamed_flag` を整理する（提案内容・リネーム結果は同一）
-- [ ] `src/main.rs:460-493`（バッチ dry-run 表示）と `737-782`（`print_inspection`）の共通表示処理を `print_inspection_body` 等へ抽出し、テキスト出力順・JSON 付加順を変えない
-- [ ] `src/main.rs:60-88` の super-res/OCR ダウンロード進捗 closure をラベル引数付き共通 reporter に統合し、表示文言・スロットリング間隔を維持する
-- [ ] `src/cli.rs:594-665` `to_split_options` から clean 設定適用とページ上書き登録の private ヘルパを切り出し、4 種の上書き（content_box/no_clean/clean_mode/dewarp_mode/dewarp_mesh）の重複 `entry().or_default()` を整理する
-- [ ] `src/pipeline.rs:262-288` の明示的 `backup.take(); backup.restore()` を `OutputBackup` の `Drop` 復元に委ね、成功時のみ `discard()` を呼ぶ形へ整理する（失敗時の復元結果は同一）
-- [ ] `src/speculative.rs:631-641` `cancel_and_remove_file` の `remove_by_canonical_path` + `remove_by_path` を `remove_by_path(path)` 1 回に整理する（削除件数・キャンセル対象を維持）
-- [ ] `src/speculative.rs:699-706` の同一実装 `restore_cached` / `insert_cached` を意図コメント付きの単一実装に統一する
-- [ ] `src/splitter.rs:413-434` と `451-463` の `TopBottom` 軸分岐・分割関数選択を共通ヘルパにまとめ、RTL/vertical_order の順序ロジックを分離する
-- [ ] `src/pipeline.rs:129-132`、`src/main.rs:315-318`, `692-697`、`src/splitter.rs:359-362` の `std::fs::read` + `PdfukeiError::Io { path, source }` 定型を共有ヘルパに寄せる
-- [ ] 公開 API のうち CHANGELOG に記載された `pipeline::*` 関数群は互換のため維持し、シグネチャ・エラー種別を変更しない
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑である
+- [x] `src/main.rs:679-682` の no-op `map_err` を削除し、`commit_document_with_sidecar(...)` を直接 `?` で返す
+- [x] `src/main.rs:335-355` `resolve_real_output` の `Suggest` / `SuggestAndRename` で重複する提案生成を 1 回にまとめ、`_renamed_flag` を整理する（提案内容・リネーム結果は同一）
+- [x] `src/main.rs:460-493`（バッチ dry-run 表示）と `737-782`（`print_inspection`）の共通表示処理を `print_inspection_body` 等へ抽出し、テキスト出力順・JSON 付加順を変えない
+- [x] `src/main.rs:60-88` の super-res/OCR ダウンロード進捗 closure をラベル引数付き共通 reporter に統合し、表示文言・スロットリング間隔を維持する
+- [x] `src/cli.rs:594-665` `to_split_options` から clean 設定適用とページ上書き登録の private ヘルパを切り出し、4 種の上書き（content_box/no_clean/clean_mode/dewarp_mode/dewarp_mesh）の重複 `entry().or_default()` を整理する
+- [x] `src/pipeline.rs:262-288` の明示的 `backup.take(); backup.restore()` を `OutputBackup` の `Drop` 復元に委ね、成功時のみ `discard()` を呼ぶ形へ整理する（失敗時の復元結果は同一）
+- [x] `src/speculative.rs:631-641` `cancel_and_remove_file` の `remove_by_canonical_path` + `remove_by_path` を `remove_by_path(path)` 1 回に整理する（削除件数・キャンセル対象を維持）
+- [x] `src/speculative.rs:699-706` の同一実装 `restore_cached` / `insert_cached` を意図コメント付きの単一実装に統一する
+- [x] `src/splitter.rs:413-434` と `451-463` の `TopBottom` 軸分岐・分割関数選択を共通ヘルパにまとめ、RTL/vertical_order の順序ロジックを分離する
+- [x] `src/pipeline.rs:129-132`、`src/main.rs:315-318`, `692-697`、`src/splitter.rs:359-362` の `std::fs::read` + `PdfukeiError::Io { path, source }` 定型を共有ヘルパに寄せる
+- [x] 公開 API のうち CHANGELOG に記載された `pipeline::*` 関数群は互換のため維持し、シグネチャ・エラー種別を変更しない
+- [x] `RUSTC_WRAPPER="" make ci` が全緑である
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -120,9 +120,20 @@ rg -n "plan_output_pages|split_visual_top_bottom_at" src/splitter.rs
 - `pipeline::*` の公開関数名は CHANGELOG/外部利用の可能性があるため削除しない
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [ ] コードレビュー完了
-- [ ] リファクタリング完了（グリーン後）
+- [x] リファクタリング完了（グリーン後）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する
+
+## 実装結果メモ（2026-12-28）
+
+- 変更ファイル: `src/main.rs`, `src/cli.rs`, `src/pipeline.rs`, `src/speculative.rs`, `src/splitter.rs`
+- `src/main.rs`: no-op `map_err` 削除、`resolve_real_output` の提案生成 1 回化、dry-run の表示行/JSON 組み立てを共通化（`print_inspection_body` / `inspection_body_lines` / `inspection_json`）、ダウンロード進捗 closure を `download_progress_reporter(label)` に統合、`read_input_bytes` 利用
+- `src/cli.rs`: `to_split_options` から `apply_clean_settings` / `register_clean_page_overrides` を分離し、`clean_override_mut` で同一ページへの複数上書きをマージ
+- `src/pipeline.rs`: `OutputBackup` 復元を `Drop` に委譲し成功時のみ `discard()`、`read_input_bytes` 利用。`OutputBackup::restore` は `safe_fs` の既存テスト用に残るため非テストビルド向けに参照を保持
+- `src/speculative.rs`: `cancel_and_remove_file` を `remove_by_path` 1 回に統一、`restore_cached` は `insert_cached` へ委譲、`schedule` の running 削除/キャッシュ公開を単一クリーンアップに集約
+- `src/splitter.rs`: `read_input_bytes` を追加（`Io { path, source }` 変換を共有）、`split_visual_axis_boxes` / `order_split_boxes` に軸分割と RTL/vertical_order 順序を分離
+- 追加テスト: main の dry-run 本文行・JSON 契約と進捗ラベル、cli の同一ページ上書きマージ・検証順序、pipeline の失敗時 Drop 復元と成功時 discard、speculative の削除件数と `restore_cached`/`insert_cached` の LRU 挙動、splitter の軸分割 crop_box と `read_input_bytes` の Io 変換
+- 検証: `RUSTC_WRAPPER="" CARGO_TARGET_DIR=/Users/yaar/Playground/pdfukei/target make ci` 全緑（fmt / clippy `-D warnings` / JS・shell・Python・JSON 検査 / `cargo nextest run --workspace` 833 passed）
