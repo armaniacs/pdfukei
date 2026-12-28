@@ -1,6 +1,6 @@
 # PBI: `redact` の JPEG マーカー走査・画像 dispatch・CCITT/色空間処理を整理する
 
-> ステータス: **READY**（2026-12-28 起票・挙動不変リファクタリング）
+> ステータス: **DONE**（2026-12-28 起票・挙動不変リファクタリング完了）
 
 ## ユーザーストーリー
 墨消し機能の保守担当として、JPEG メタデータ解析と除去で重複するマーカー走査、画像ツリーの重複 dispatch、CCITT の不要 clone、配列 ColorSpace の再列挙を整理したい、なぜなら JPEG 境界条件の修正が 2 実装に分かれていると片方だけ直す取りこぼしが起きるから
@@ -35,14 +35,14 @@ Scenario: ImageKind ごとの墨消しと SMask/Mask 処理が従来と同じ結
 ```
 
 ## 受け入れ基準
-- [ ] `src/redact/jpeg.rs:40-64` `parse_jpeg_meta` と `399-430` `strip_jpeg_metadata_segments` の JPEG マーカー走査を共通のセグメントイテレータ/パーサへ統合する（マーカー列挙・長さ検証・エラー文言維持）
-- [ ] `src/redact/jpeg.rs:321-338`, `344-367`, `363` の可視ブロック判定を 8x8 の可視 bool 配列 1 回計算へ整理し、不要な `let _ = (nx, ny);` dead binding を除去する
-- [ ] `src/redact/tree.rs:52-64`, `94-107` の base / SMask・Mask dispatch 重複を `redact_stream_by_kind(...)` 等へ抽出する
-- [ ] `src/redact/ccitt.rs:113-123` の `rows.clone()` による全体差し替えを `rows.iter_mut()` の直接変更へ整理する（出力ビット列同一）
-- [ ] `src/redact/raster.rs:505-534`, `542-552` の配列 ColorSpace 分岐から `CalGray`/`CalRGB`/`Lab` の再列挙を外し、`color_space_name_components` の既存フォールバックへ委ねる（Indexed/ICCBased/DeviceN の特殊処理は維持）
-- [ ] キャンセル判定重複（`src/redact/mod.rs:79-81`, `89-91`）は PBI 03 の共有ヘルパへ委ね、本 PBI では触らない（03 未実施なら先に 03 を実施）
-- [ ] 画像データ・除去セグメント・エラー文言・ログを変更しない
-- [ ] JPEG マーカー境界、可視ブロック、ColorSpace フォールバックの単体テストを追加し、`RUSTC_WRAPPER="" make ci` が全緑である
+- [x] `src/redact/jpeg.rs:40-64` `parse_jpeg_meta` と `399-430` `strip_jpeg_metadata_segments` の JPEG マーカー走査を共通のセグメントイテレータ/パーサへ統合する（マーカー列挙・長さ検証・エラー文言維持）
+- [x] `src/redact/jpeg.rs:321-338`, `344-367`, `363` の可視ブロック判定を 8x8 の可視 bool 配列 1 回計算へ整理し、不要な `let _ = (nx, ny);` dead binding を除去する
+- [x] `src/redact/tree.rs:52-64`, `94-107` の base / SMask・Mask dispatch 重複を `redact_stream_by_kind(...)` 等へ抽出する
+- [x] `src/redact/ccitt.rs:113-123` の `rows.clone()` による全体差し替えを `rows.iter_mut()` の直接変更へ整理する（出力ビット列同一）
+- [x] `src/redact/raster.rs:505-534`, `542-552` の配列 ColorSpace 分岐から `CalGray`/`CalRGB`/`Lab` の再列挙を外し、`color_space_name_components` の既存フォールバックへ委ねる（Indexed/ICCBased/DeviceN の特殊処理は維持）
+- [x] キャンセル判定重複（`src/redact/mod.rs:79-81`, `89-91`）は PBI 03 の共有ヘルパへ委ね、本 PBI では触らない（03 未実施なら先に 03 を実施）
+- [x] 画像データ・除去セグメント・エラー文言・ログを変更しない
+- [x] JPEG マーカー境界、可視ブロック、ColorSpace フォールバックの単体テストを追加し、`RUSTC_WRAPPER="" make ci` が全緑である
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -106,9 +106,17 @@ rg -n "CalGray|CalRGB|Lab|color_space_name_components" src/redact/raster.rs
 - `redact/mod.rs` のキャンセル判定は 03 の所有。重複変更を避ける
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [ ] コードレビュー完了（墨消し漏れ・除去対象不変の確認を含む）
-- [ ] リファクタリング完了（グリーン後）
+- [x] リファクタリング完了（グリーン後）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する
+
+## 実装結果メモ（2026-12-28）
+- 変更ファイル:
+  - `src/redact/jpeg.rs`: 共通 `JpegSegments`/`JpegSegment` を追加し `parse_jpeg_meta` と `strip_jpeg_metadata_segments` を移行（既存のエラー文言・0xFF パディング・SOI/EOI/RST/長さ検証を維持）。可視サンプル判定を `[[bool; 8]; 8]` で 1 回計算に統一し、dead binding を削除。JPEG 境界・可視ブロックの単体テストを追加。
+  - `src/redact/tree.rs`: base / SMask・Mask の dispatch を `redact_stream_by_kind` に共通化。ImageKind 全網羅とマスク同一結果の単体テストを追加。
+  - `src/redact/ccitt.rs`: `rows.clone()` を `rows.iter_mut()` の直接変更に変更。出力ビット列一致・決定性の単体テストを追加。
+  - `src/redact/raster.rs`: 配列 ColorSpace の `CalGray`/`CalRGB`/`Lab` 分岐を削除して `color_space_name_components` へ委譲。Indexed/ICCBased/DeviceN は維持。ColorSpace 名解決と特殊分岐の単体テストを追加。
+- 検証: `RUSTC_WRAPPER="" CARGO_TARGET_DIR=/Users/yaar/Playground/pdfukei/target make ci` 全緑（nextest 816 passed / 0 failed、JS 255 passed、シェル・Python・JSON 検査 OK）。`src/redact/mod.rs` は未変更。

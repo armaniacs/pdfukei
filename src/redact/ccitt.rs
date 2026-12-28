@@ -110,8 +110,7 @@ pub(super) fn ccitt_redact_stream(
             }),
         )
     } else {
-        let mut modified = rows.clone();
-        for (y, row) in modified.iter_mut().enumerate() {
+        for (y, row) in rows.iter_mut().enumerate() {
             let t = (y as f64 + 0.5) / height as f64;
             for (x, bit) in row.iter_mut().enumerate() {
                 let u = (x as f64 + 0.5) / width as f64;
@@ -120,7 +119,6 @@ pub(super) fn ccitt_redact_stream(
                 }
             }
         }
-        rows = modified;
         (width, height, None)
     };
 
@@ -226,5 +224,73 @@ mod tests {
         let msg = err.to_string();
         assert!(matches!(err, crate::PdfukeiError::Redact(_)));
         assert!(msg.contains("page 5") && msg.contains("pixels"), "{msg}");
+    }
+
+    fn encode_g4_rows(rows: &[Vec<bool>], width: usize) -> Vec<u8> {
+        let mut encoder = fax::encoder::Encoder::new(fax::VecWriter::new());
+        for row in rows {
+            let pels = row.iter().map(|&black| {
+                if black {
+                    fax::Color::Black
+                } else {
+                    fax::Color::White
+                }
+            });
+            encoder.encode_line(pels, width as u32).unwrap();
+        }
+        encoder.finish().unwrap().finish()
+    }
+
+    fn decode_g4_rows(bytes: &[u8], width: usize, height: usize) -> Vec<Vec<bool>> {
+        let mut rows = Vec::new();
+        let decoded = fax::decoder::decode_g4(
+            bytes.iter().copied(),
+            width as u32,
+            Some(height as u32),
+            |transitions| {
+                rows.push(
+                    fax::decoder::pels(transitions, width as u32)
+                        .map(|c| matches!(c, fax::Color::Black))
+                        .collect(),
+                );
+            },
+        );
+        assert!(decoded.is_some());
+        assert_eq!(rows.len(), height);
+        rows
+    }
+
+    #[test]
+    fn blanking_hidden_pixels_in_place_produces_identical_deterministic_bytes() {
+        let doc = Document::new();
+        let width = 8usize;
+        let height = 8usize;
+        let rows: Vec<Vec<bool>> = (0..height)
+            .map(|y| (0..width).map(|x| (x + y) % 2 == 0).collect())
+            .collect();
+        let mut stream = ccitt_stream(width as i64, height as i64);
+        stream.content = encode_g4_rows(&rows, width);
+
+        let visible = VisibleSet::new(vec![VisibleRect {
+            u0: 0.5,
+            u1: 1.0,
+            t0: 0.0,
+            t1: 1.0,
+        }]);
+        let (first, crop_info) = ccitt_redact_stream(&doc, &stream, &visible, false, 1).unwrap();
+        assert!(crop_info.is_none());
+        assert_eq!(first.dict.get(b"Width").unwrap().as_i64().unwrap(), 8);
+        assert_eq!(first.dict.get(b"Height").unwrap().as_i64().unwrap(), 8);
+
+        let decoded = decode_g4_rows(&first.content, width, height);
+        for y in 0..height {
+            for x in 0..width {
+                let expected = x >= 4 && rows[y][x];
+                assert_eq!(decoded[y][x], expected, "pixel ({x},{y})");
+            }
+        }
+
+        let (second, _) = ccitt_redact_stream(&doc, &stream, &visible, false, 1).unwrap();
+        assert_eq!(first.content, second.content);
     }
 }
