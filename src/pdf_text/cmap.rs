@@ -31,39 +31,35 @@ impl ToUnicodeMap {
         let mut i = 0;
         let mut matched_any = false;
         while i < bytes.len() {
-            if self.prefer_two_byte && i + 1 < bytes.len() {
-                let code = u16::from_be_bytes([bytes[i], bytes[i + 1]]);
-                if let Some(s) = self.map_2byte.get(&code) {
-                    out.push_str(s);
-                    matched_any = true;
-                    i += 2;
-                    continue;
+            let two_byte_code =
+                (i + 1 < bytes.len()).then(|| u16::from_be_bytes([bytes[i], bytes[i + 1]]));
+            let prefer_two = self.prefer_two_byte && two_byte_code.is_some();
+            // When two-byte decoding is preferred, try the two-byte map first
+            // and advance by two even on a miss; otherwise try one byte first.
+            let one_byte_match = self.map_1byte.get(&bytes[i]);
+            let two_byte_match = two_byte_code.and_then(|code| self.map_2byte.get(&code));
+            let (advance, decoded) = if prefer_two {
+                match two_byte_match {
+                    Some(s) => (2, Some(s)),
+                    None => match one_byte_match {
+                        Some(s) => (1, Some(s)),
+                        None => (2, None),
+                    },
                 }
-                if let Some(s) = self.map_1byte.get(&bytes[i]) {
-                    out.push_str(s);
-                    matched_any = true;
-                    i += 1;
-                    continue;
-                }
-                i += 2;
             } else {
-                if let Some(s) = self.map_1byte.get(&bytes[i]) {
-                    out.push_str(s);
-                    matched_any = true;
-                    i += 1;
-                    continue;
+                match one_byte_match {
+                    Some(s) => (1, Some(s)),
+                    None => match two_byte_match {
+                        Some(s) => (2, Some(s)),
+                        None => (1, None),
+                    },
                 }
-                if i + 1 < bytes.len() {
-                    let code = u16::from_be_bytes([bytes[i], bytes[i + 1]]);
-                    if let Some(s) = self.map_2byte.get(&code) {
-                        out.push_str(s);
-                        matched_any = true;
-                        i += 2;
-                        continue;
-                    }
-                }
-                i += 1;
+            };
+            if let Some(s) = decoded {
+                out.push_str(s);
+                matched_any = true;
             }
+            i += advance;
         }
         matched_any.then_some(out)
     }
@@ -235,6 +231,26 @@ fn bytes_to_code(bytes: &[u8]) -> Option<(usize, u16)> {
     }
 }
 
+/// Scan tokens inside a `begin*`/`end*` directive block, calling `step` with
+/// the current index; `step` returns the next index. Returns the index just
+/// past the matching end word (or the end of `tokens` when unclosed).
+fn scan_cmap_block(
+    tokens: &[CmapToken],
+    start: usize,
+    end_word: &str,
+    map: &mut ToUnicodeMap,
+    mut step: impl FnMut(&[CmapToken], usize, &mut ToUnicodeMap) -> usize,
+) -> usize {
+    let mut i = start;
+    while i < tokens.len() {
+        if matches!(&tokens[i], CmapToken::Word(end) if end == end_word) {
+            return i + 1;
+        }
+        i = step(tokens, i, map);
+    }
+    tokens.len()
+}
+
 pub(super) fn parse_to_unicode_cmap(data: &[u8]) -> ToUnicodeMap {
     let tokens = tokenize_cmap(data);
     let mut map = ToUnicodeMap::default();
@@ -244,31 +260,27 @@ pub(super) fn parse_to_unicode_cmap(data: &[u8]) -> ToUnicodeMap {
     while i < n {
         match &tokens[i] {
             CmapToken::Word(w) if w == "begincodespacerange" => {
-                i += 1;
-                while i < n {
-                    if matches!(&tokens[i], CmapToken::Word(end) if end == "endcodespacerange") {
-                        i += 1;
-                        break;
-                    }
-                    if let (Some(CmapToken::Hex(lo)), Some(CmapToken::Hex(hi))) =
-                        (tokens.get(i), tokens.get(i + 1))
-                    {
-                        if lo.len() == 2 && hi.len() == 2 {
-                            map.prefer_two_byte = true;
+                i = scan_cmap_block(
+                    &tokens,
+                    i + 1,
+                    "endcodespacerange",
+                    &mut map,
+                    |tokens, i, map| {
+                        if let (Some(CmapToken::Hex(lo)), Some(CmapToken::Hex(hi))) =
+                            (tokens.get(i), tokens.get(i + 1))
+                        {
+                            if lo.len() == 2 && hi.len() == 2 {
+                                map.prefer_two_byte = true;
+                            }
+                            i + 2
+                        } else {
+                            i + 1
                         }
-                        i += 2;
-                    } else {
-                        i += 1;
-                    }
-                }
+                    },
+                );
             }
             CmapToken::Word(w) if w == "beginbfchar" => {
-                i += 1;
-                while i < n {
-                    if matches!(&tokens[i], CmapToken::Word(end) if end == "endbfchar") {
-                        i += 1;
-                        break;
-                    }
+                i = scan_cmap_block(&tokens, i + 1, "endbfchar", &mut map, |tokens, i, map| {
                     if let (Some(CmapToken::Hex(src)), Some(CmapToken::Hex(dst))) =
                         (tokens.get(i), tokens.get(i + 1))
                     {
@@ -277,34 +289,26 @@ pub(super) fn parse_to_unicode_cmap(data: &[u8]) -> ToUnicodeMap {
                         {
                             map.insert(len, code, text);
                         }
-                        i += 2;
+                        i + 2
                     } else {
-                        i += 1;
+                        i + 1
                     }
-                }
+                });
             }
             CmapToken::Word(w) if w == "beginbfrange" => {
-                i += 1;
-                while i < n {
-                    if matches!(&tokens[i], CmapToken::Word(end) if end == "endbfrange") {
-                        i += 1;
-                        break;
-                    }
+                i = scan_cmap_block(&tokens, i + 1, "endbfrange", &mut map, |tokens, i, map| {
                     let (Some(CmapToken::Hex(lo_b)), Some(CmapToken::Hex(hi_b))) =
                         (tokens.get(i), tokens.get(i + 1))
                     else {
-                        i += 1;
-                        continue;
+                        return i + 1;
                     };
                     let (Some((len, lo)), Some((hi_len, hi))) =
                         (bytes_to_code(lo_b), bytes_to_code(hi_b))
                     else {
-                        i += 2;
-                        continue;
+                        return i + 2;
                     };
                     if len != hi_len || lo > hi {
-                        i += 2;
-                        continue;
+                        return i + 2;
                     }
                     match tokens.get(i + 2) {
                         Some(CmapToken::Hex(dst_start)) => {
@@ -329,15 +333,15 @@ pub(super) fn parse_to_unicode_cmap(data: &[u8]) -> ToUnicodeMap {
                                     }
                                 }
                             }
-                            i += 3;
+                            i + 3
                         }
                         Some(CmapToken::LBracket) => {
-                            i += 3;
+                            let mut j = i + 3;
                             let mut offset = 0u16;
-                            while i < n {
-                                match &tokens[i] {
+                            while j < tokens.len() {
+                                match &tokens[j] {
                                     CmapToken::RBracket => {
-                                        i += 1;
+                                        j += 1;
                                         break;
                                     }
                                     CmapToken::Hex(dst) => {
@@ -348,15 +352,16 @@ pub(super) fn parse_to_unicode_cmap(data: &[u8]) -> ToUnicodeMap {
                                             map.insert(len, code, text);
                                         }
                                         offset = offset.saturating_add(1);
-                                        i += 1;
+                                        j += 1;
                                     }
-                                    _ => i += 1,
+                                    _ => j += 1,
                                 }
                             }
+                            j
                         }
-                        _ => i += 2,
+                        _ => i + 2,
                     }
-                }
+                });
             }
             _ => i += 1,
         }

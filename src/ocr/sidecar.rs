@@ -19,8 +19,14 @@ pub const SIDECAR_MIN_CONFIDENCE: f64 = 0.85;
 /// Pure numeric equations at or above this confidence are kept as text.
 pub const SIDECAR_NUMERIC_EQUATION_MIN_CONFIDENCE: f64 = 0.95;
 
-const SIDECAR_NOTE_MD: &str = "注記: この sidecar は原本 PDF の OCR 補助テキストです。ルビ・色・図版・レイアウト装飾は含みません。正式な表示は原本 PDF を確認してください。";
-const SIDECAR_NOTE_HTML: &str = "注記: この sidecar は原本 PDF の OCR 補助テキストです。ルビ・色・図版・レイアウト装飾は含みません。正式な表示は原本 PDF を確認してください。";
+const SIDECAR_NOTE: &str = "注記: この sidecar は原本 PDF の OCR 補助テキストです。ルビ・色・図版・レイアウト装飾は含みません。正式な表示は原本 PDF を確認してください。";
+
+/// Shared suffix of the Markdown/HTML warnings for omitted uncertain lines.
+fn uncertain_lines_notice(uncertain: usize) -> String {
+    format!(
+        "表・数式・低信頼度など不確実な OCR 行 {uncertain} 件を省略しました（原本画像を確認してください）。"
+    )
+}
 
 /// Rendered sidecar text for one OCR document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,18 +230,18 @@ fn is_numeric_grid(page: &OcrPageResult, lines: &[EvaluatedLine]) -> bool {
     }
     let page_w = f64::from(page.image_width_px);
     let page_h = f64::from(page.image_height_px);
-    let (xs, ys): (Vec<f64>, Vec<f64>) = if page_w > 0.0 && page_h > 0.0 {
-        (
-            cells.iter().map(|(x, _)| x / page_w).collect(),
-            cells.iter().map(|(_, y)| y / page_h).collect(),
-        )
+    // When page pixel dimensions are known, normalize cell centers by them and
+    // use a fixed normalized tolerance; otherwise keep raw coordinates and scale
+    // the tolerance by the largest absolute coordinate.
+    let normalized = page_w > 0.0 && page_h > 0.0;
+    let (sx, sy) = if normalized {
+        (page_w, page_h)
     } else {
-        (
-            cells.iter().map(|(x, _)| *x).collect(),
-            cells.iter().map(|(_, y)| *y).collect(),
-        )
+        (1.0, 1.0)
     };
-    let tolerance = if page_w > 0.0 && page_h > 0.0 {
+    let xs: Vec<f64> = cells.iter().map(|(x, _)| x / sx).collect();
+    let ys: Vec<f64> = cells.iter().map(|(_, y)| y / sy).collect();
+    let tolerance = if normalized {
         0.025
     } else {
         let max_span = xs
@@ -285,30 +291,46 @@ fn evaluate_page(page: &OcrPageResult) -> Vec<EvaluatedLine> {
     lines
 }
 
+/// Escape the characters shared by HTML and Markdown output.
+/// Returns `true` when `ch` was a shared escapable character.
+fn push_common_escape(out: &mut String, ch: char) -> bool {
+    match ch {
+        '&' => out.push_str("&amp;"),
+        '<' => out.push_str("&lt;"),
+        '>' => out.push_str("&gt;"),
+        _ => return false,
+    }
+    true
+}
+
+/// Neutralise URL-looking text so sidecars never render external links or
+/// absolute local URLs as clickable/autolink targets.
+fn neutralize_url_scheme(escaped: String) -> String {
+    escaped.replace("://", "&#58;//")
+}
+
 fn escape_html(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
+        if push_common_escape(&mut out, ch) {
+            continue;
+        }
         match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&#39;"),
             _ => out.push(ch),
         }
     }
-    // Neutralise URL-looking text so the sidecar never renders external links
-    // or absolute local URLs as clickable targets.
-    out.replace("://", "&#58;//")
+    neutralize_url_scheme(out)
 }
 
 fn escape_markdown(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
+        if push_common_escape(&mut out, ch) {
+            continue;
+        }
         match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
             '\\' => out.push_str("\\\\"),
             '`' => out.push_str("\\`"),
             '*' => out.push_str("\\*"),
@@ -327,8 +349,7 @@ fn escape_markdown(text: &str) -> String {
             _ => out.push(ch),
         }
     }
-    // Keep raw URL schemes out of Markdown autolink/link syntax.
-    out.replace("://", "&#58;//")
+    neutralize_url_scheme(out)
 }
 
 fn median_height(lines: &[EvaluatedLine]) -> f64 {
@@ -467,10 +488,7 @@ fn format_page_markdown(
         let _ = writeln!(out);
     }
     if uncertain > 0 {
-        let _ = writeln!(
-            out,
-            "> **⚠ 要確認**: 表・数式・低信頼度など不確実な OCR 行 {uncertain} 件を省略しました（原本画像を確認してください）。"
-        );
+        let _ = writeln!(out, "> **⚠ 要確認**: {}", uncertain_lines_notice(uncertain));
         let _ = writeln!(out);
     }
 }
@@ -528,7 +546,8 @@ fn format_page_html(page: &OcrPageResult, blocks: &[Block], uncertain: usize, ou
     if uncertain > 0 {
         let _ = writeln!(
             out,
-            "<aside class=\"ocr-uncertain\" role=\"note\">表・数式・低信頼度など不確実な OCR 行 {uncertain} 件を省略しました（原本画像を確認してください）。</aside>"
+            "<aside class=\"ocr-uncertain\" role=\"note\">{}</aside>",
+            uncertain_lines_notice(uncertain)
         );
     }
     let _ = writeln!(out, "</article>");
@@ -541,7 +560,7 @@ pub fn format_ocr_sidecar(ocr: &OcrDocumentResult) -> OcrSidecar {
         markdown,
         "<!-- pdfukei OCR sidecar: supplementary to the original PDF (not authoritative) -->"
     );
-    let _ = writeln!(markdown, "> {SIDECAR_NOTE_MD}");
+    let _ = writeln!(markdown, "> {SIDECAR_NOTE}");
     let _ = writeln!(markdown);
 
     let mut html = String::new();
@@ -549,7 +568,7 @@ pub fn format_ocr_sidecar(ocr: &OcrDocumentResult) -> OcrSidecar {
     let _ = writeln!(
         html,
         "<aside class=\"ocr-note\" role=\"note\">{}</aside>",
-        escape_html(SIDECAR_NOTE_HTML)
+        escape_html(SIDECAR_NOTE)
     );
     html.push_str("<main>\n");
 
@@ -668,7 +687,8 @@ impl StagedSidecar {
                 paths.directory.display()
             ))
         })?;
-        let (markdown, html) = write_pair_temp(paths, content)?;
+        let markdown = write_temp_payload(&paths.markdown, &content.markdown)?;
+        let html = write_temp_payload(&paths.html, &content.html)?;
         Ok(Self {
             input: input.map(Path::to_path_buf),
             paths: paths.clone(),
@@ -693,20 +713,20 @@ impl StagedSidecar {
             html,
             ..
         } = self;
-        if let Err(source) = markdown.commit() {
-            drop(md_backup);
-            drop(html_backup);
-            return Err(PdfukeiError::Sidecar(format!(
-                "failed to publish sidecar '{}': {source}",
-                paths.markdown.display()
-            )));
+        let mut publish_error = None;
+        for (target, staged) in [(&paths.markdown, markdown), (&paths.html, html)] {
+            if let Err(source) = staged.commit() {
+                publish_error = Some((target, source));
+                break;
+            }
         }
-        if let Err(source) = html.commit() {
+        if let Some((target, source)) = publish_error {
+            // Dropping the backups restores any already-published first file.
             drop(md_backup);
             drop(html_backup);
             return Err(PdfukeiError::Sidecar(format!(
                 "failed to publish sidecar '{}': {source}",
-                paths.html.display()
+                target.display()
             )));
         }
         md_backup.discard();
@@ -731,12 +751,6 @@ fn write_temp_payload(target: &Path, content: &str) -> Result<StagedFile> {
         )));
     }
     Ok(staged)
-}
-
-fn write_pair_temp(paths: &SidecarPaths, content: &OcrSidecar) -> Result<(StagedFile, StagedFile)> {
-    let md = write_temp_payload(&paths.markdown, &content.markdown)?;
-    let html = write_temp_payload(&paths.html, &content.html)?;
-    Ok((md, html))
 }
 
 /// Convenience helper: stage and immediately commit both sidecar files.
@@ -1374,6 +1388,81 @@ mod tests {
         );
         assert_eq!(std::fs::read_to_string(&paths.html).unwrap(), content.html);
         assert_eq!(dir_entry_names(&side_dir), vec!["scan.html", "scan.md"]);
+    }
+
+    #[test]
+    fn shared_escape_helpers_preserve_html_and_markdown_escaping_order() {
+        assert_eq!(
+            escape_html("a&b<c>d\"e'f https://x/y"),
+            "a&amp;b&lt;c&gt;d&quot;e&#39;f https&#58;//x/y"
+        );
+        assert_eq!(
+            escape_markdown("a&b<c>d*_ [x](y) https://x/y"),
+            "a&amp;b&lt;c&gt;d\\*\\_ \\[x\\]\\(y\\) https&#58;//x/y"
+        );
+        // URL neutralisation happens after character escaping in both formats.
+        assert_eq!(neutralize_url_scheme("a://b".to_string()), "a&#58;//b");
+    }
+
+    #[test]
+    fn uncertain_lines_notice_is_shared_by_markdown_and_html_outputs() {
+        assert_eq!(
+            uncertain_lines_notice(3),
+            "表・数式・低信頼度など不確実な OCR 行 3 件を省略しました（原本画像を確認してください）。"
+        );
+        let d = doc(vec![page(
+            vec![line("みにくい", 0.60, 50.0, 50.0, 300.0, 40.0, false)],
+            false,
+        )]);
+        let out = format_ocr_sidecar(&d);
+        let notice = uncertain_lines_notice(1);
+        assert!(out.markdown.contains(&format!("> **⚠ 要確認**: {notice}")));
+        assert!(out.html.contains(&format!(
+            "<aside class=\"ocr-uncertain\" role=\"note\">{notice}</aside>"
+        )));
+    }
+
+    fn grid_lines() -> Vec<EvaluatedLine> {
+        let mut lines = Vec::new();
+        for r in 0..3 {
+            for c in 0..3 {
+                let x = 50.0 + c as f64 * 220.0;
+                let y = 50.0 + r as f64 * 110.0;
+                lines.push(EvaluatedLine {
+                    text: format!("{}{}", r + 1, c + 1),
+                    vertical: false,
+                    bbox: Some(BBox {
+                        min_x: x,
+                        min_y: y,
+                        max_x: x + 160.0,
+                        max_y: y + 50.0,
+                    }),
+                    short_numeric_cell: true,
+                    uncertain: false,
+                });
+            }
+        }
+        lines
+    }
+
+    #[test]
+    fn numeric_grid_detection_handles_normalized_and_unnormalized_coordinates() {
+        let lines = grid_lines();
+        let mut normalized_page = page(Vec::new(), false);
+        normalized_page.image_width_px = 1000;
+        normalized_page.image_height_px = 1000;
+        assert!(is_numeric_grid(&normalized_page, &lines));
+
+        // Zero page dimensions fall back to raw coordinates with a scaled tolerance.
+        let mut raw_page = page(Vec::new(), false);
+        raw_page.image_width_px = 0;
+        raw_page.image_height_px = 0;
+        assert!(is_numeric_grid(&raw_page, &lines));
+
+        // Fewer than three rows is never a grid in either coordinate space.
+        let two_rows: Vec<EvaluatedLine> = lines.into_iter().take(6).collect();
+        assert!(!is_numeric_grid(&normalized_page, &two_rows));
+        assert!(!is_numeric_grid(&raw_page, &two_rows));
     }
 
     #[test]

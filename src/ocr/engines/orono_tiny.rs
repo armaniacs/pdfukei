@@ -36,10 +36,29 @@ fn is_locally_ready(options: &OcrOptions) -> bool {
 
 fn build_backend(
     options: &OcrOptions,
-    _variant: &str,
+    variant: &str,
     progress: Option<ModelProgressFn<'_>>,
 ) -> Result<Box<dyn OcrBackend>> {
-    let ctx = OronoStoreContext::from_process_env(options.model_dir.clone());
+    build_backend_with_download(options, variant, progress, true)
+}
+
+fn build_backend_local(
+    options: &OcrOptions,
+    variant: &str,
+    progress: Option<ModelProgressFn<'_>>,
+) -> Result<Box<dyn OcrBackend>> {
+    build_backend_with_download(options, variant, progress, false)
+}
+
+/// Shared factory for normal and local-only backend builds; `allow_download`
+/// can only narrow the process-environment offline policy, never widen it.
+fn build_backend_with_download(
+    options: &OcrOptions,
+    _variant: &str,
+    progress: Option<ModelProgressFn<'_>>,
+    allow_download: bool,
+) -> Result<Box<dyn OcrBackend>> {
+    let ctx = context_with_download_policy(options, allow_download);
     let resolved = resolve_orono_model_dir_with_progress(&ctx, progress)?;
     Ok(Box::new(OronoBackend::from_dir(
         &resolved.dir,
@@ -47,18 +66,10 @@ fn build_backend(
     )?))
 }
 
-fn build_backend_local(
-    options: &OcrOptions,
-    _variant: &str,
-    progress: Option<ModelProgressFn<'_>>,
-) -> Result<Box<dyn OcrBackend>> {
+fn context_with_download_policy(options: &OcrOptions, allow_download: bool) -> OronoStoreContext {
     let mut ctx = OronoStoreContext::from_process_env(options.model_dir.clone());
-    ctx.allow_download = false;
-    let resolved = resolve_orono_model_dir_with_progress(&ctx, progress)?;
-    Ok(Box::new(OronoBackend::from_dir(
-        &resolved.dir,
-        resolved.source,
-    )?))
+    ctx.allow_download &= allow_download;
+    ctx
 }
 
 /// `OcrBackend` over one [`OronoOcr`] instance reused across pages.
@@ -186,6 +197,28 @@ mod tests {
             detection_score: 0.9,
             recognition_confidence: 0.75,
         }
+    }
+
+    #[test]
+    fn build_backend_and_local_differ_only_in_download_permission() {
+        let options = OcrOptions {
+            model_dir: Some(std::path::PathBuf::from("/tmp/pdfukei-test-orono-model")),
+            ..OcrOptions::default()
+        };
+        let baseline = OronoStoreContext::from_process_env(options.model_dir.clone());
+        let normal = context_with_download_policy(&options, true);
+        let local = context_with_download_policy(&options, false);
+        assert_eq!(normal.explicit_dir, local.explicit_dir);
+        assert_eq!(normal.env_dir, local.env_dir);
+        assert_eq!(normal.bundled_dirs, local.bundled_dirs);
+        assert_eq!(normal.cache_dir, local.cache_dir);
+        assert_eq!(normal.download_base_url, local.download_base_url);
+        assert_eq!(
+            normal.expected_hashes_override,
+            local.expected_hashes_override
+        );
+        assert_eq!(normal.allow_download, baseline.allow_download);
+        assert!(!local.allow_download);
     }
 
     #[test]

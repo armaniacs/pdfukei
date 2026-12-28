@@ -1,6 +1,6 @@
 # PBI: `preview`/`ocr`/`pdf_text`/`metadata` の重複ヘルパと薄いラッパを整理する
 
-> ステータス: **READY**（2026-12-28 起票・挙動不変リファクタリング）
+> ステータス: **DONE**（2026-12-28 実装完了・挙動不変リファクタリング）
 
 ## ユーザーストーリー
 OCR・テキスト埋め込み・プレビュー保守担当として、sidecar の定数/エスケープ/commit 重複、エンジン `build_backend*` の二重実装、model_store 可用性判定、`pdf_text` の座標/CMap/埋め込み重複、`metadata` の Info/XML 走査、`preview` 要求生成の重複を整理したい、なぜなら OCR/テキスト/プレビュー契約の変更が複数コピーに分散して検証コストが増えているから
@@ -34,20 +34,20 @@ Scenario: テキスト埋め込み抽出・メタデータ読取・プレビュ�
 ```
 
 ## 受け入れ基準
-- [ ] `src/ocr/sidecar.rs:22-23` の同一文字列 `SIDECAR_NOTE_MD`/`SIDECAR_NOTE_HTML` を単一定数へ統合し、`469-475` と `528-533` の要確認警告文重複を共通フォーマット関数/定数にする
-- [ ] `src/ocr/sidecar.rs:288-332` の `escape_html`/`escape_markdown` 共通前置エスケープを整理し、`216-251` の `is_numeric_grid` の正規化あり/なしの xs/ys/tolerance 二重計算を 1 回の `(sx, sy)` 決定に整理する
-- [ ] `src/ocr/sidecar.rs:684-715` の md/html 同一 commit ブロックをループまたはヘルパに統合し、`736-740` の単一用途 `write_pair_temp` を `stage` へ整理する
-- [ ] `src/ocr/engines/pp_ocrv6.rs:39-60` と `src/ocr/engines/orono_tiny.rs:37-62` の `build_backend`/`build_backend_local` を `allow_download` 引数付き共通ヘルパに統合する
-- [ ] `src/ocr/mod.rs:377-412` のバッチ/逐次ページ蓄積ループの重複を共通 push ヘルパへ寄せる（03 のキャンセル共有ヘルパと整合）
-- [ ] `src/ocr/model_store/ppocr.rs:131-151` と `pinned.rs:254-274` のローカル可用性 tier 判定を解決ロジックと共有し、`download.rs:175-180` と `pinned.rs:37-48` のキャッシュ欠落メッセージを共通化する（文言は同一）
-- [ ] `src/pdf_text/coords.rs:43-53`, `66-76` の px→display pt スケール計算を `display_scale(...)` 等に抽出する
-- [ ] `src/pdf_text/cmap.rs:26-69` の `prefer_two_byte` 逆順分岐と `238-366` の `beginbfchar`/`beginbfrange`/`begincodespacerange` 走査ループの反復を整理する
-- [ ] `src/pdf_text/embed.rs:204-259` の `font_cids` 構築と `src/pdf_text/font.rs:32-38` `GlyphlessFont::cid_of` の二重マッピングを片方に統一し、`embed_transparent_text_layer`（`156-330`）からフォント構築ブロックを切り出す
-- [ ] `src/metadata.rs:44-50` と `185-192` の `/Info` 文字列読取を共通ヘルパに統一し、`21-41` の `ensure_info_dict_id` の二段 `Option`/`match` を単一分岐に整理する
-- [ ] `src/metadata.rs:336-433` の `extract_dc_subject_items` と `strip_xml_element` のタグ走査を共通スキャナに抽出し、`strip_attr_in_tag:467-509` の空白スキップ反復を整理する
-- [ ] `src/preview/render.rs:54-86` の `CleanPreviewRequest::from_path`/`from_bytes` 共通コンストラクタ化と、`665-701` の `estimate_cleaned_page_dewarp_bytes` と `125-141` の対象ページ解決重複を共通ヘルパにする
-- [ ] 公開 API シグネチャ・出力 PDF/Markdown/HTML/PNG・エラー文言・ログを変更しない
-- [ ] 各領域の単体テストを追加し、`RUSTC_WRAPPER="" make ci` が全緑である（OCR E2E を含む）
+- [x] `src/ocr/sidecar.rs:22-23` の同一文字列 `SIDECAR_NOTE_MD`/`SIDECAR_NOTE_HTML` を単一定数へ統合し、`469-475` と `528-533` の要確認警告文重複を共通フォーマット関数/定数にする
+- [x] `src/ocr/sidecar.rs:288-332` の `escape_html`/`escape_markdown` 共通前置エスケープを整理し、`216-251` の `is_numeric_grid` の正規化あり/なしの xs/ys/tolerance 二重計算を 1 回の `(sx, sy)` 決定に整理する
+- [x] `src/ocr/sidecar.rs:684-715` の md/html 同一 commit ブロックをループまたはヘルパに統合し、`736-740` の単一用途 `write_pair_temp` を `stage` へ整理する
+- [x] `src/ocr/engines/pp_ocrv6.rs:39-60` と `src/ocr/engines/orono_tiny.rs:37-62` の `build_backend`/`build_backend_local` を `allow_download` 引数付き共通ヘルパに統合する
+- [x] `src/ocr/mod.rs:377-412` のバッチ/逐次ページ蓄積ループの重複を共通 push ヘルパへ寄せる（03 のキャンセル共有ヘルパと整合）
+- [x] `src/ocr/model_store/ppocr.rs:131-151` と `pinned.rs:254-274` のローカル可用性 tier 判定を解決ロジックと共有し、`download.rs:175-180` と `pinned.rs:37-48` のキャッシュ欠落メッセージを共通化する（文言は同一）
+- [x] `src/pdf_text/coords.rs:43-53`, `66-76` の px→display pt スケール計算を `display_scale(...)` 等に抽出する
+- [x] `src/pdf_text/cmap.rs:26-69` の `prefer_two_byte` 逆順分岐と `238-366` の `beginbfchar`/`beginbfrange`/`begincodespacerange` 走査ループの反復を整理する
+- [x] `src/pdf_text/embed.rs:204-259` の `font_cids` 構築と `src/pdf_text/font.rs:32-38` `GlyphlessFont::cid_of` の二重マッピングを片方に統一し、`embed_transparent_text_layer`（`156-330`）からフォント構築ブロックを切り出す
+- [x] `src/metadata.rs:44-50` と `185-192` の `/Info` 文字列読取を共通ヘルパに統一し、`21-41` の `ensure_info_dict_id` の二段 `Option`/`match` を単一分岐に整理する
+- [x] `src/metadata.rs:336-433` の `extract_dc_subject_items` と `strip_xml_element` のタグ走査を共通スキャナに抽出し、`strip_attr_in_tag:467-509` の空白スキップ反復を整理する
+- [x] `src/preview/render.rs:54-86` の `CleanPreviewRequest::from_path`/`from_bytes` 共通コンストラクタ化と、`665-701` の `estimate_cleaned_page_dewarp_bytes` と `125-141` の対象ページ解決重複を共通ヘルパにする
+- [x] 公開 API シグネチャ・出力 PDF/Markdown/HTML/PNG・エラー文言・ログを変更しない
+- [x] 各領域の単体テストを追加し、`RUSTC_WRAPPER="" make ci` が全緑である（OCR E2E を含む）
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -121,9 +121,22 @@ rg -n "from_path|from_bytes|estimate_cleaned_page_dewarp_bytes" src/preview/rend
 - `ocr/mod.rs` は 03 の変更と競合するため 03 完了後に着手する
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [ ] コードレビュー完了（sidecar/PDF/メタデータ出力不変の確認を含む）
-- [ ] リファクタリング完了（グリーン後）
+- [x] リファクタリング完了（グリーン後）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する
+
+## 実装結果メモ（2026-12-28）
+
+- `src/ocr/sidecar.rs`: `SIDECAR_NOTE` 単一定数化、要確認警告文の共通フォーマット関数化、HTML/Markdown 共通エスケープ前置処理、`is_numeric_grid` のスケール決定を 1 回の `(sx, sy)` に整理、commit を共通ループ化、`write_pair_temp` を `stage` へ統合。エスケープ・要確認警告・グリッド判定（正規化あり/なし）の単体テストを追加
+- `src/ocr/engines/pp_ocrv6.rs`, `src/ocr/engines/orono_tiny.rs`: `build_backend`/`build_backend_local` を `allow_download` 引数付きの共通ヘルパへ統合（環境由来のオフライン方針は狭める方向のみ）。差が `allow_download` のみであることを検証する単体テストを追加
+- `src/ocr/mod.rs`: バッチ/逐次共通の `OcrPageAccumulator::push_page` を導入
+- `src/ocr/model_store/context.rs`, `ppocr.rs`, `pinned.rs`, `download.rs`: ローカル可用性 tier 判定を `is_tiered_source_available_locally` に集約し、キャッシュ欠落メッセージを `cached_model_missing_message` に共通化（文言不変）。tier 優先順位・欠落文言の単体テストを追加
+- `src/pdf_text/coords.rs`: `display_scale` を抽出し座標変換と display bbox で共有。スケール/等価性の単体テストを追加
+- `src/pdf_text/cmap.rs`: `decode` の 1byte/2byte 優先分岐を整理し、directive 走査を `scan_cmap_block` に集約。優先順位・未閉ブロックの単体テストを追加
+- `src/pdf_text/embed.rs`, `font.rs`: CID マッピングを `GlyphlessFont::cid_of` に一本化し、フォントオブジェクト構築を `add_shared_overlay_font` に切り出し。CID 一致テストを追加（既存テストは新シグネチャへ追従）
+- `src/metadata.rs`: `/Info` 文字列読取を `read_info_dict_string` に統一、`ensure_info_dict_id` を単一 match 化、XMP タグ走査を `OpenTag`/`find_open_tag` に共通化、`strip_attr_in_tag` の空白スキップを `skip_ascii_whitespace` に整理。Info/XML 境界の単体テストを追加
+- `src/preview/render.rs`: `CleanPreviewRequest` の共通コンストラクタ `new` と `resolve_target_page_indices` を抽出。path/bytes 等価性・ページ解決一致のテストを `src/preview/tests.rs` に追加
+- 検証: `RUSTC_WRAPPER="" CARGO_TARGET_DIR=/Users/yaar/Playground/pdfukei/target make ci` 全緑（fmt / clippy `-D warnings` / 各種検査 / Rust 841 tests、0 failed）

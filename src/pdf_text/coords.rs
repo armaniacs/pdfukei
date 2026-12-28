@@ -29,12 +29,8 @@ pub fn display_pt_to_pdf_user_space(
     }
 }
 
-/// Convert one rendered-image point (`px`, top-left origin, in `image_w_px` x
-/// `image_h_px`) to PDF user-space pt (bottom-left origin) inside `crop_box`
-/// viewed under `rotation`.
-pub fn px_to_pdf_user_space(
-    px: f64,
-    py: f64,
+/// Display-space points per rendered image pixel `(sx, sy)` for one page.
+fn display_scale(
     crop_box: PdfRect,
     rotation: Rotation,
     image_w_px: u32,
@@ -51,6 +47,21 @@ pub fn px_to_pdf_user_space(
     } else {
         0.0
     };
+    (sx, sy)
+}
+
+/// Convert one rendered-image point (`px`, top-left origin, in `image_w_px` x
+/// `image_h_px`) to PDF user-space pt (bottom-left origin) inside `crop_box`
+/// viewed under `rotation`.
+pub fn px_to_pdf_user_space(
+    px: f64,
+    py: f64,
+    crop_box: PdfRect,
+    rotation: Rotation,
+    image_w_px: u32,
+    image_h_px: u32,
+) -> (f64, f64) {
+    let (sx, sy) = display_scale(crop_box, rotation, image_w_px, image_h_px);
     display_pt_to_pdf_user_space(px * sx, py * sy, crop_box, rotation)
 }
 
@@ -63,17 +74,7 @@ pub fn quad_to_display_bbox(
     image_w_px: u32,
     image_h_px: u32,
 ) -> (f64, f64, f64, f64) {
-    let (disp_w, disp_h) = crop_box.display_size(rotation);
-    let sx = if image_w_px > 0 {
-        disp_w / f64::from(image_w_px)
-    } else {
-        0.0
-    };
-    let sy = if image_h_px > 0 {
-        disp_h / f64::from(image_h_px)
-    } else {
-        0.0
-    };
+    let (sx, sy) = display_scale(crop_box, rotation, image_w_px, image_h_px);
     let mut dx0 = f64::INFINITY;
     let mut dy0 = f64::INFINITY;
     let mut dx1 = f64::NEG_INFINITY;
@@ -247,6 +248,57 @@ mod tests {
         assert_eq!((x, y), (700.0, 1000.0));
         let (x2, y2) = px_to_pdf_user_space(2000.0, 1400.0, crop, Rotation::Deg270, 2000, 1400);
         assert_eq!((x2, y2), (0.0, 0.0));
+    }
+
+    #[test]
+    fn display_scale_matches_expected_orientation_and_zero_guard() {
+        let portrait = PdfRect::new(0.0, 0.0, 700.0, 1000.0);
+        let x_scale = 700.0 / 2000.0;
+        let y_scale = 1000.0 / 2000.0;
+        assert_eq!(
+            display_scale(portrait, Rotation::Deg0, 2000, 2000),
+            (x_scale, y_scale)
+        );
+        // Under /Rotate 90 the display size is swapped to 1000x700 pt.
+        assert_eq!(
+            display_scale(portrait, Rotation::Deg90, 2000, 2000),
+            (y_scale, x_scale)
+        );
+        assert_eq!(
+            display_scale(portrait, Rotation::Deg90, 0, 2000),
+            (0.0, x_scale)
+        );
+        assert_eq!(
+            display_scale(portrait, Rotation::Deg90, 2000, 0),
+            (y_scale, 0.0)
+        );
+    }
+
+    #[test]
+    fn px_conversion_and_display_bbox_agree_on_scale() {
+        let crop = PdfRect::new(10.0, 20.0, 610.0, 820.0);
+        for rotation in [
+            Rotation::Deg0,
+            Rotation::Deg90,
+            Rotation::Deg180,
+            Rotation::Deg270,
+        ] {
+            let (sx, sy) = display_scale(crop, rotation, 1200, 1600);
+            assert_eq!(
+                quad_to_display_bbox(
+                    &[[0.0, 0.0], [1200.0, 0.0], [1200.0, 1600.0], [0.0, 1600.0]],
+                    crop,
+                    rotation,
+                    1200,
+                    1600,
+                ),
+                (0.0, 0.0, 1200.0 * sx, 1600.0 * sy)
+            );
+            let (x, y) = px_to_pdf_user_space(300.0, 400.0, crop, rotation, 1200, 1600);
+            let (expected_x, expected_y) =
+                display_pt_to_pdf_user_space(300.0 * sx, 400.0 * sy, crop, rotation);
+            assert_eq!((x, y), (expected_x, expected_y));
+        }
     }
 
     #[test]

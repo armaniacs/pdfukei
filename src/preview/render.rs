@@ -51,14 +51,14 @@ pub(super) struct CleanPreviewRequest<'a> {
 }
 
 impl<'a> CleanPreviewRequest<'a> {
-    pub(super) fn from_path(
-        input: &'a Path,
+    fn new(
+        source: PreviewSource<'a>,
         output_page_numbers: &'a [usize],
         options: &'a SplitOptions,
         max_width: f32,
     ) -> Self {
         Self {
-            source: PreviewSource::Path(input),
+            source,
             output_page_numbers,
             options,
             max_width,
@@ -68,21 +68,32 @@ impl<'a> CleanPreviewRequest<'a> {
         }
     }
 
+    pub(super) fn from_path(
+        input: &'a Path,
+        output_page_numbers: &'a [usize],
+        options: &'a SplitOptions,
+        max_width: f32,
+    ) -> Self {
+        Self::new(
+            PreviewSource::Path(input),
+            output_page_numbers,
+            options,
+            max_width,
+        )
+    }
+
     pub(super) fn from_bytes(
         raw_bytes: Vec<u8>,
         output_page_numbers: &'a [usize],
         options: &'a SplitOptions,
         max_width: f32,
     ) -> Self {
-        Self {
-            source: PreviewSource::Bytes(raw_bytes),
+        Self::new(
+            PreviewSource::Bytes(raw_bytes),
             output_page_numbers,
             options,
             max_width,
-            super_res_backend: None,
-            use_super_res_render_budget: options.clean.super_res,
-            model_progress: None,
-        }
+        )
     }
 
     pub(super) fn with_backend(
@@ -111,6 +122,26 @@ fn resolve_preview_source(source: PreviewSource<'_>) -> Result<Vec<u8>> {
     }
 }
 
+/// Resolve 1-based requested output page numbers to sorted, deduplicated
+/// 0-based layout indices, rejecting any page beyond `layout_len`.
+pub(super) fn resolve_target_page_indices(
+    layout_len: usize,
+    output_page_numbers: &[usize],
+) -> Result<Vec<usize>> {
+    let mut unique_indices = std::collections::BTreeSet::new();
+    for &page_num in output_page_numbers {
+        let idx = page_num - 1;
+        if idx >= layout_len {
+            return Err(PdfukeiError::PageOutOfRange {
+                page: page_num,
+                total: layout_len,
+            });
+        }
+        unique_indices.insert(idx);
+    }
+    Ok(unique_indices.into_iter().collect())
+}
+
 pub(super) fn render_cleaned_pages_with_request(
     request: CleanPreviewRequest<'_>,
 ) -> Result<Vec<RenderedPreview>> {
@@ -127,18 +158,7 @@ pub(super) fn render_cleaned_pages_with_request(
     let single_kept =
         crate::splitter::single_kept_flags_for_layout(&report.output_layout, &report.detections);
     let mut layout = report.output_layout;
-    let mut unique_indices = std::collections::BTreeSet::new();
-    for &page_num in request.output_page_numbers {
-        let idx = page_num - 1;
-        if idx >= layout.len() {
-            return Err(PdfukeiError::PageOutOfRange {
-                page: page_num,
-                total: layout.len(),
-            });
-        }
-        unique_indices.insert(idx);
-    }
-    let target_indices: Vec<usize> = unique_indices.into_iter().collect();
+    let target_indices = resolve_target_page_indices(layout.len(), request.output_page_numbers)?;
     let resolved_dewarp = crate::clean::dewarp::resolve_dewarp_for_pages(
         &mut doc,
         &layout,
@@ -672,17 +692,11 @@ pub fn estimate_cleaned_page_dewarp_bytes(
     let base_opts = pre_layer_split_options(options);
     let (mut doc, report) = crate::splitter::split_pdf_bytes(raw_bytes, &base_opts)?;
     let layout = report.output_layout;
-    let idx = output_page_number - 1;
-    if idx >= layout.len() {
-        return Err(PdfukeiError::PageOutOfRange {
-            page: output_page_number,
-            total: layout.len(),
-        });
-    }
+    let target_indices = resolve_target_page_indices(layout.len(), &[output_page_number])?;
     let resolved = crate::clean::dewarp::resolve_dewarp_for_pages(
         &mut doc,
         &layout,
-        &[idx],
+        &target_indices,
         &options.clean,
         None,
     )?;

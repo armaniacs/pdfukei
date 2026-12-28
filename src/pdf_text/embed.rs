@@ -12,7 +12,7 @@ use crate::{PdfukeiError, Result};
 
 use super::coords::line_text_matrix;
 use super::extract::{has_existing_text_operations, output_page_id, strip_text_showing_operators};
-use super::font::{build_glyphless_font, to_unicode_cmap};
+use super::font::{GlyphlessFont, build_glyphless_font, to_unicode_cmap};
 
 /// Resource name of the shared overlay font (avoids collisions with `/F1` etc.).
 pub const OVERLAY_FONT_RESOURCE_NAME: &str = "PdfukeiOcr0";
@@ -49,10 +49,7 @@ fn fmt_num(v: f64) -> String {
 
 /// Build one overlay content stream for a page: `q BT ... ET Q` with invisible
 /// (`3 Tr`) glyph runs placed at user-space line boxes.
-pub(super) fn build_overlay_stream(
-    page: &OcrPageResult,
-    font_cids: &BTreeMap<char, u32>,
-) -> Result<Vec<u8>> {
+pub(super) fn build_overlay_stream(page: &OcrPageResult, font: &GlyphlessFont) -> Result<Vec<u8>> {
     let rotation = Rotation::from_degrees(page.rotation_degrees);
     let mut out = String::from("q\n");
     for line in &page.lines {
@@ -71,7 +68,7 @@ pub(super) fn build_overlay_stream(
         );
         let mut cid_bytes: Vec<u8> = Vec::with_capacity(char_count * 2);
         for ch in line.text.chars() {
-            let cid = font_cids.get(&ch).copied().ok_or_else(|| {
+            let cid = font.cid_of(ch).ok_or_else(|| {
                 PdfukeiError::PdfStructure(format!(
                     "Overlay font is missing glyph mapping for {ch:?} on output page {}",
                     page.output_page_number
@@ -147,6 +144,56 @@ fn missing_page_dictionary(page_id: ObjectId) -> PdfukeiError {
     PdfukeiError::PdfStructure(format!("Missing page dictionary {page_id:?}"))
 }
 
+/// Add the shared glyphless font object graph to `doc` and return it with the
+/// Type0 font object id referenced from each page's `/Resources /Font`.
+fn add_shared_overlay_font(doc: &mut Document, all_text: &str) -> (GlyphlessFont, ObjectId) {
+    let font = build_glyphless_font(all_text);
+    let font_file_id = doc.add_object(Stream::new(
+        dictionary! {
+            "Length1" => Object::Integer(font.ttf_bytes.len() as i64),
+        },
+        font.ttf_bytes.clone(),
+    ));
+    let descriptor_id = doc.add_object(Object::Dictionary(dictionary! {
+        "Type" => "FontDescriptor",
+        "FontName" => Object::Name(OVERLAY_BASE_FONT_NAME.as_bytes().to_vec()),
+        "Flags" => Object::Integer(4),
+        "FontBBox" => vec![0.into(), 0.into(), 1000.into(), 1000.into()],
+        "ItalicAngle" => Object::Integer(0),
+        "Ascent" => Object::Integer(800),
+        "Descent" => Object::Integer(-200),
+        "CapHeight" => Object::Integer(700),
+        "StemV" => Object::Integer(0),
+        "FontFile2" => Object::Reference(font_file_id),
+    }));
+    let cid_font_id = doc.add_object(Object::Dictionary(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "CIDFontType2",
+        "BaseFont" => Object::Name(OVERLAY_BASE_FONT_NAME.as_bytes().to_vec()),
+        "CIDSystemInfo" => dictionary! {
+            "Registry" => Object::String(b"Adobe".to_vec(), StringFormat::Literal),
+            "Ordering" => Object::String(b"Identity".to_vec(), StringFormat::Literal),
+            "Supplement" => Object::Integer(0),
+        },
+        "DW" => Object::Integer(1000),
+        "FontDescriptor" => Object::Reference(descriptor_id),
+        "CIDToGIDMap" => Object::Name(b"Identity".to_vec()),
+    }));
+    let cmap_id = doc.add_object(Stream::new(
+        dictionary! {},
+        to_unicode_cmap(&font.chars_in_order),
+    ));
+    let type0_id = doc.add_object(Object::Dictionary(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type0",
+        "BaseFont" => Object::Name(OVERLAY_BASE_FONT_NAME.as_bytes().to_vec()),
+        "Encoding" => Object::Name(b"Identity-H".to_vec()),
+        "DescendantFonts" => vec![Object::Reference(cid_font_id)],
+        "ToUnicode" => Object::Reference(cmap_id),
+    }));
+    (font, type0_id)
+}
+
 /// Append transparent-text overlays for `ocr_pages` to the already-split `doc`.
 ///
 /// Pages that already carry text are skipped unless `mode` is `ReplaceExisting`; pages
@@ -206,57 +253,7 @@ pub fn embed_transparent_text_layer(
         .iter()
         .flat_map(|(_, p)| p.lines.iter().map(|l| l.text.as_str()))
         .collect();
-    let font = build_glyphless_font(&all_text);
-    let font_cids: BTreeMap<char, u32> = font
-        .chars_in_order
-        .iter()
-        .enumerate()
-        .map(|(i, c)| (*c, i as u32 + 1))
-        .collect();
-
-    let font_file_id = doc.add_object(Stream::new(
-        dictionary! {
-            "Length1" => Object::Integer(font.ttf_bytes.len() as i64),
-        },
-        font.ttf_bytes.clone(),
-    ));
-    let descriptor_id = doc.add_object(Object::Dictionary(dictionary! {
-        "Type" => "FontDescriptor",
-        "FontName" => Object::Name(OVERLAY_BASE_FONT_NAME.as_bytes().to_vec()),
-        "Flags" => Object::Integer(4),
-        "FontBBox" => vec![0.into(), 0.into(), 1000.into(), 1000.into()],
-        "ItalicAngle" => Object::Integer(0),
-        "Ascent" => Object::Integer(800),
-        "Descent" => Object::Integer(-200),
-        "CapHeight" => Object::Integer(700),
-        "StemV" => Object::Integer(0),
-        "FontFile2" => Object::Reference(font_file_id),
-    }));
-    let cid_font_id = doc.add_object(Object::Dictionary(dictionary! {
-        "Type" => "Font",
-        "Subtype" => "CIDFontType2",
-        "BaseFont" => Object::Name(OVERLAY_BASE_FONT_NAME.as_bytes().to_vec()),
-        "CIDSystemInfo" => dictionary! {
-            "Registry" => Object::String(b"Adobe".to_vec(), StringFormat::Literal),
-            "Ordering" => Object::String(b"Identity".to_vec(), StringFormat::Literal),
-            "Supplement" => Object::Integer(0),
-        },
-        "DW" => Object::Integer(1000),
-        "FontDescriptor" => Object::Reference(descriptor_id),
-        "CIDToGIDMap" => Object::Name(b"Identity".to_vec()),
-    }));
-    let cmap_id = doc.add_object(Stream::new(
-        dictionary! {},
-        to_unicode_cmap(&font.chars_in_order),
-    ));
-    let type0_id = doc.add_object(Object::Dictionary(dictionary! {
-        "Type" => "Font",
-        "Subtype" => "Type0",
-        "BaseFont" => Object::Name(OVERLAY_BASE_FONT_NAME.as_bytes().to_vec()),
-        "Encoding" => Object::Name(b"Identity-H".to_vec()),
-        "DescendantFonts" => vec![Object::Reference(cid_font_id)],
-        "ToUnicode" => Object::Reference(cmap_id),
-    }));
+    let (font, type0_id) = add_shared_overlay_font(doc, &all_text);
 
     // Pages split from one spread share a `/Resources` reference; reuse the
     // rewritten dictionary instead of duplicating the font entry per page.
@@ -270,7 +267,7 @@ pub fn embed_transparent_text_layer(
     for (layout, ocr_page) in &plan {
         let page_id = output_page_id(&page_map, layout.output_page_number)?;
 
-        let overlay_stream = build_overlay_stream(ocr_page, &font_cids)?;
+        let overlay_stream = build_overlay_stream(ocr_page, &font)?;
         let overlay_id = doc.add_object(Stream::new(dictionary! {}, overlay_stream));
         {
             let page_dict = doc

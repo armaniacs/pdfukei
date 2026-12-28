@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
-use super::context::{ModelAsset, SharedResult, SharedStoreError};
+use super::context::{ModelAsset, SharedResult, SharedStoreError, cached_model_missing_message};
 use super::manifest::{bytes_to_lower_hex, compute_file_sha256_hex_shared};
 use crate::net::build_http_agent;
 use crate::{PdfukeiError, Result};
@@ -172,12 +172,8 @@ pub(crate) fn ensure_cached_assets(
     progress: Option<ModelProgressFn<'_>>,
     mut asset_url: impl FnMut(&str, &ModelAsset) -> String,
 ) -> Result<()> {
-    let missing_error = |path: &Path| {
-        SharedStoreError::new(format!(
-            "Cached OCR model file '{}' is missing or unverified and offline mode is active",
-            path.display()
-        ))
-    };
+    let missing_error =
+        |path: &Path| SharedStoreError::new(cached_model_missing_message("OCR", path));
     ensure_cached_assets_impl(
         cache_root,
         base_url,
@@ -312,4 +308,40 @@ fn download_and_verify_atomic_shared(
         })?;
         Ok(())
     })()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offline_missing_cache_file_uses_shared_ocr_wording() {
+        let dir = tempfile::tempdir().unwrap();
+        let asset = ModelAsset {
+            repo_dir: "",
+            file_name: "missing.onnx",
+            sha256_hex: "00",
+        };
+        let err = ensure_cached_assets(
+            dir.path(),
+            "http://127.0.0.1:9",
+            &[asset],
+            false,
+            None,
+            None,
+            |base_url, asset| format!("{base_url}/{}", asset.file_name),
+        )
+        .unwrap_err();
+        let message = match err {
+            PdfukeiError::OcrModel(message) => message,
+            other => panic!("expected OcrModel error, got {other:?}"),
+        };
+        assert_eq!(
+            message,
+            format!(
+                "Cached OCR model file '{}' is missing or unverified and offline mode is active",
+                dir.path().join("missing.onnx").display()
+            )
+        );
+    }
 }
