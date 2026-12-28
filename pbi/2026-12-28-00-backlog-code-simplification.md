@@ -17,17 +17,17 @@
 | 順位 | PBI | テーマ | SP | R | I | C | E | RICE | 依存 |
 |---:|---|---|---:|---:|---:|---:|---:|---:|---|
 | 1 | [2026-12-28-03-refactor-rust-shared-simplification-helpers.md](archive/2026-12-28-03-refactor-rust-shared-simplification-helpers.md) | キャンセル判定・`CleanPageDto` 生成・dewarp 状態・境界定数の共有ヘルパ化 | 3 | 9 | 2 | 0.95 | 3.0 | **5.70** | なし（DONE・PR #164） |
-| 2 | [2026-12-28-04-refactor-cli-pipeline-speculative-cleanup.md](2026-12-28-04-refactor-cli-pipeline-speculative-cleanup.md) | `main`/`cli`/`pipeline`/`speculative`/`splitter` の重複・冗長コード整理 | 3 | 8 | 2 | 0.95 | 3.0 | **5.07** | なし |
+| 2 | [2026-12-28-04-refactor-cli-pipeline-speculative-cleanup.md](archive/2026-12-28-04-refactor-cli-pipeline-speculative-cleanup.md) | `main`/`cli`/`pipeline`/`speculative`/`splitter` の重複・冗長コード整理 | 3 | 8 | 2 | 0.95 | 3.0 | **5.07** | なし（DONE・PR #166） |
 | 3 | [2026-12-28-05-refactor-redact-jpeg-tree-simplification.md](archive/2026-12-28-05-refactor-redact-jpeg-tree-simplification.md) | `redact` の JPEG マーカー走査・画像 dispatch・CCITT/色空間整理 | 3 | 6 | 2 | 0.90 | 3.0 | **3.60** | なし（DONE・PR #163） |
-| 4 | [2026-12-28-06-refactor-preview-ocr-pdftext-metadata-dedup.md](2026-12-28-06-refactor-preview-ocr-pdftext-metadata-dedup.md) | `preview`/`ocr`/`pdf_text`/`metadata` の重複ヘルパ・薄いラッパ整理 | 4 | 7 | 2 | 0.90 | 4.0 | **3.15** | 03 完了後推奨（`ocr/mod.rs` 共有） |
+| 4 | [2026-12-28-06-refactor-preview-ocr-pdftext-metadata-dedup.md](archive/2026-12-28-06-refactor-preview-ocr-pdftext-metadata-dedup.md) | `preview`/`ocr`/`pdf_text`/`metadata` の重複ヘルパ・薄いラッパ整理 | 4 | 7 | 2 | 0.90 | 4.0 | **3.15** | 03 完了後（DONE・PR #167） |
 | 5 | [2026-12-28-07-refactor-gui-js-shared-helpers-dead-code-css.md](archive/2026-12-28-07-refactor-gui-js-shared-helpers-dead-code-css.md) | GUI JS 共通ヘルパ・デッドコード削除・CSS 重複宣言整理 | 2 | 6 | 1 | 0.95 | 2.0 | **2.85** | なし（DONE・PR #162） |
-| 6 | [2026-12-28-08-refactor-gui-js-preview-workflow-simplification.md](2026-12-28-08-refactor-gui-js-preview-workflow-simplification.md) | プレビュー 3 モード処理・レイアウト・清書/設定ハンドラの重複整理 | 5 | 8 | 2 | 0.85 | 5.0 | **2.72** | 07 とファイル所有権非重複（並列可） |
-| 7 | [2026-12-28-09-refactor-rust-numeric-component-primitives.md](2026-12-28-09-refactor-rust-numeric-component-primitives.md) | ガウス消去・8 連結成分・輝度/クロマ・DPI 計算の共有プリミティブ化 | 5 | 7 | 2 | 0.85 | 5.0 | **2.38** | 03 完了後推奨（`border.rs` 共有） |
-| 8 | [2026-12-28-10-refactor-gui-tauri-batch-main-simplification.md](2026-12-28-10-refactor-gui-tauri-batch-main-simplification.md) | `process_single_file` 分割・Tauri `spawn_blocking`/進捗定型の共通化 | 5 | 7 | 2 | 0.85 | 5.0 | **2.38** | なし |
-| 9 | [2026-12-28-11-refactor-scripts-duplication.md](2026-12-28-11-refactor-scripts-duplication.md) | Python/シェル/スクリーンショットスクリプトの重複整理 | 2 | 4 | 1 | 0.95 | 2.0 | **1.90** | なし |
-| 10 | [2026-12-28-12-refactor-test-pdf-fixture-helper.md](2026-12-28-12-refactor-test-pdf-fixture-helper.md) | テストの PDF フィクスチャ生成ヘルパ共有化 | 2 | 4 | 1 | 0.90 | 2.0 | **1.80** | なし |
-| 11 | [2026-12-28-13-refactor-ai-heuristic-provider-simplification.md](2026-12-28-13-refactor-ai-heuristic-provider-simplification.md) | `ai/heuristic` の反復構造・元号/漢数字定数、provider/通信ログ整理 | 3 | 5 | 1 | 0.85 | 3.0 | **1.42** | なし |
-| 12 | [2026-12-28-14-refactor-dense-function-splits.md](2026-12-28-14-refactor-dense-function-splits.md) | `redact_page`・dewarp 輪郭/フィット・Layer 2 エンコード等の過密関数分割 | 5 | 6 | 1 | 0.85 | 5.0 | **1.02** | 03/05/09 完了後推奨 |
+| 6 | [2026-12-28-08-refactor-gui-js-preview-workflow-simplification.md](archive/2026-12-28-08-refactor-gui-js-preview-workflow-simplification.md) | プレビュー 3 モード処理・レイアウト・清書/設定ハンドラの重複整理 | 5 | 8 | 2 | 0.85 | 5.0 | **2.72** | 07 とファイル所有権非重複（DONE・PR #168） |
+| 7 | [2026-12-28-09-refactor-rust-numeric-component-primitives.md](archive/2026-12-28-09-refactor-rust-numeric-component-primitives.md) | ガウス消去・8 連結成分・輝度/クロマ・DPI 計算の共有プリミティブ化 | 5 | 7 | 2 | 0.85 | 5.0 | **2.38** | 03 完了後（DONE・PR #170） |
+| 8 | [2026-12-28-10-refactor-gui-tauri-batch-main-simplification.md](archive/2026-12-28-10-refactor-gui-tauri-batch-main-simplification.md) | `process_single_file` 分割・Tauri `spawn_blocking`/進捗定型の共通化 | 5 | 7 | 2 | 0.85 | 5.0 | **2.38** | なし（DONE・PR #171） |
+| 9 | [2026-12-28-11-refactor-scripts-duplication.md](archive/2026-12-28-11-refactor-scripts-duplication.md) | Python/シェル/スクリーンショットスクリプトの重複整理 | 2 | 4 | 1 | 0.95 | 2.0 | **1.90** | なし（DONE・PR #169） |
+| 10 | [2026-12-28-12-refactor-test-pdf-fixture-helper.md](archive/2026-12-28-12-refactor-test-pdf-fixture-helper.md) | テストの PDF フィクスチャ生成ヘルパ共有化 | 2 | 4 | 1 | 0.90 | 2.0 | **1.80** | なし（DONE・PR #173） |
+| 11 | [2026-12-28-13-refactor-ai-heuristic-provider-simplification.md](archive/2026-12-28-13-refactor-ai-heuristic-provider-simplification.md) | `ai/heuristic` の反復構造・元号/漢数字定数、provider/通信ログ整理 | 3 | 5 | 1 | 0.85 | 3.0 | **1.42** | なし（DONE・PR #172） |
+| 12 | [2026-12-28-14-refactor-dense-function-splits.md](archive/2026-12-28-14-refactor-dense-function-splits.md) | `redact_page`・dewarp 輪郭/フィット・Layer 2 エンコード等の過密関数分割 | 5 | 6 | 1 | 0.85 | 5.0 | **1.02** | 03/05/09 完了後（DONE・PR #174） |
 
 ## 発見事項の網羅マッピング
 
@@ -59,6 +59,11 @@
 - **Wave 1（完了）**: 03 / 05 / 07 を並列 worktree で実装し、PR #162（07）→ #164（03）→ #163（05）の順で CI 全緑確認後に `main` へマージ。PR #163 は macOS ジョブのインフラキャンセルを 1 回再実行して全緑化。
 - マージ後の `main`（`7c9ffc2`）で `RUSTC_WRAPPER="" make ci` を再実行し、Rust 822 passed / Node 265 passed / Python 20 passed を確認。
 - Wave 1 の PBI ファイルは `pbi/archive/` へ移動済み。
+- **Wave 2（完了）**: 04 / 06 / 08 を並列実装。PR #166（04）→ #167（06、macOS ジョブを 1 回再実行）→ #168（08）の順で CI 全緑確認後に `main` へマージ。
+- **Wave 3（完了）**: 09 / 10 / 11 を並列実装。PR #169（11）→ #170（09）→ #171（10）の順で CI 全緑確認後に `main` へマージ。
+- **Wave 4/5（完了）**: 13（PR #172）と 12（PR #173）をマージし、最後に 14（PR #174）をマージ。PR #174 は GitHub macOS runner のキュー待ち 15 分キャンセルが 3 回続いたが、復旧後の再実行で全緑を確認。最終マージは `a342058`（14 マージ時点の `main`）。
+- 最終 `main`（`a342058`）で `RUSTC_WRAPPER="" make ci` を実行し、Rust 906 passed / 0 skipped（fmt / clippy / JS / Python / shell / JSON 検査含む）を確認。`make e2e-app` はビルド・バンドル検証までは成功したが、外部 Hugging Face の HTTP 502 により OCR モデルのステージングで失敗（コード起因ではない。各 GUI 変更 PR のワーカー実行時には `make e2e-app` 全緑を確認済み）。
+- 全 12 PBI のファイルを `pbi/archive/` へ移動済み。
 
 ## 完了条件（ラウンド全体）
 
