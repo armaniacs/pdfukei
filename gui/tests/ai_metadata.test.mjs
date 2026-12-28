@@ -306,6 +306,23 @@ test("text decisions build per-file overrides with explicit keep", () => {
   assert.deepEqual(buildTextOverrides(decisions), { "/b.pdf": false });
 });
 
+test("sanitizeAiSettings accepts minScore boundaries and rejects out-of-range values", () => {
+  for (const [input, expected] of [
+    [0, 0],
+    [1, 1],
+    [0.5, 0.5],
+    [-0.01, DEFAULT_OCR_SETTINGS.minScore],
+    [1.01, DEFAULT_OCR_SETTINGS.minScore],
+    [Number.NaN, DEFAULT_OCR_SETTINGS.minScore],
+    [Number.POSITIVE_INFINITY, DEFAULT_OCR_SETTINGS.minScore],
+    ["0.5", DEFAULT_OCR_SETTINGS.minScore],
+    [null, DEFAULT_OCR_SETTINGS.minScore],
+  ]) {
+    const sanitized = sanitizeAiSettings({ ocr: { minScore: input } });
+    assert.equal(sanitized.ocr.minScore, expected, `minScore input ${String(input)}`);
+  }
+});
+
 test("extractOutputFilename returns converted basename for POSIX and Windows paths", () => {
   assert.equal(
     extractOutputFilename("/Users/a/docs/2023年度_江戸川学園取手中学校_社会.pdf"),

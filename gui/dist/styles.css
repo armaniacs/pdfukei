@@ -431,14 +431,6 @@ body {
   color: var(--text-secondary);
 }
 
-.option-status.is-error {
-  color: var(--err-text);
-}
-
-.option-status.is-ready {
-  color: var(--ok-text);
-}
-
 .inline-progress {
   display: block;
   margin: -2px 0 8px;
@@ -917,16 +909,8 @@ progress {
   white-space: nowrap;
 }
 
-.verdict-status.is-split {
-  color: var(--ok-text);
-}
-
 .verdict-status.is-keep {
   color: var(--text-secondary);
-}
-
-.verdict-status.is-drop {
-  color: var(--err-text);
 }
 
 .verdict-reason {
@@ -1768,16 +1752,8 @@ progress {
   word-break: break-word;
 }
 
-.log-split {
-  color: var(--ok-text);
-}
-
 .log-keep {
   color: var(--text-secondary);
-}
-
-.log-error {
-  color: var(--err-text);
 }
 
 .log-heading {
@@ -1830,10 +1806,8 @@ progress {
   padding: 4px 8px;
 }
 
-#report-dialog {
-  width: min(560px, calc(100vw - 48px));
-  max-height: calc(100vh - 96px);
-  overflow-y: auto;
+#report-dialog,
+#ocr-engine-dialog {
   padding: 20px 22px;
   border: 1px solid #d7dce3;
   border-radius: 10px;
@@ -1842,22 +1816,31 @@ progress {
   font-family: inherit;
 }
 
+#report-dialog {
+  width: min(560px, calc(100vw - 48px));
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+}
+
 /* The dialog lives in the top layer, where WebKit pins color resolution to
    light regardless of page scheme. Drive its theme from a data attribute
    set in JS (measured from the body's computed background), not from
    prefers-color-scheme or light-dark(). */
-#report-dialog[data-scheme="dark"] {
+#report-dialog[data-scheme="dark"],
+#ocr-engine-dialog[data-scheme="dark"] {
   border-color: #2a2f3b;
   background: #171a21;
   color: #f1f3f7;
   color-scheme: dark;
 }
 
-#report-dialog::backdrop {
+#report-dialog::backdrop,
+#ocr-engine-dialog::backdrop {
   background: rgba(10, 12, 18, 0.45);
 }
 
-#report-dialog h2 {
+#report-dialog h2,
+#ocr-engine-dialog h2 {
   margin: 0 0 8px;
   font-size: var(--text-lg);
 }
@@ -1868,7 +1851,8 @@ progress {
   color: #4f5869;
 }
 
-#report-dialog[data-scheme="dark"] .report-note {
+#report-dialog[data-scheme="dark"] .report-note,
+#ocr-engine-dialog[data-scheme="dark"] .report-note {
   color: #9ca5b7;
 }
 
@@ -2042,8 +2026,18 @@ progress {
   min-height: 1.2em;
 }
 
+/* Shared status colors across option, verdict, log, and status lines. */
+.option-status.is-error,
+.verdict-status.is-drop,
+.log-error,
 .status-line.is-error {
   color: var(--err-text);
+}
+
+.option-status.is-ready,
+.verdict-status.is-split,
+.log-split {
+  color: var(--ok-text);
 }
 
 .comm-badge {
@@ -2227,32 +2221,6 @@ progress {
 /* First-run OCR engine dialog */
 #ocr-engine-dialog {
   width: min(480px, calc(100vw - 48px));
-  padding: 20px 22px;
-  border: 1px solid #d7dce3;
-  border-radius: 10px;
-  background: #f9fafb;
-  color: #14171f;
-  font-family: inherit;
-}
-
-#ocr-engine-dialog[data-scheme="dark"] {
-  border-color: #2a2f3b;
-  background: #171a21;
-  color: #f1f3f7;
-  color-scheme: dark;
-}
-
-#ocr-engine-dialog[data-scheme="dark"] .report-note {
-  color: #9ca5b7;
-}
-
-#ocr-engine-dialog::backdrop {
-  background: rgba(10, 12, 18, 0.45);
-}
-
-#ocr-engine-dialog h2 {
-  margin: 0 0 8px;
-  font-size: var(--text-lg);
 }
 
 .engine-choice {

@@ -1,5 +1,7 @@
 // Persistent GUI preferences with strict validation against core SplitOptions bounds.
 
+import { isFiniteInRange } from "./queue.js";
+
 export const SETTINGS_STORAGE_KEY = "pdfukei.gui.settings.v1";
 
 function cleanBooleanField(key, defaultValue, domId, extra = {}) {
@@ -133,10 +135,6 @@ export function isGuiPreferencesModified(preferences) {
 const VALID_DIRECTION_MODES = new Set(["auto", "rtl", "ltr"]);
 const VALID_SPLIT_AXES = new Set(["auto", "lr", "tb"]);
 const VALID_VERTICAL_ORDERS = new Set(["ttb", "btt"]);
-
-function isFiniteInRange(value, min, max) {
-  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
-}
 
 function clampFinite(value, min, max, fallback) {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback;

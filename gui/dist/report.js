@@ -3,6 +3,8 @@
 // Pure functions only: body generation, path redaction, URL assembly.
 // The Tauri backend pins the destination URL; this module never opens anything.
 
+import { basename } from "./queue.js";
+
 export const ISSUE_NEW_URL = "https://github.com/armaniacs/pdfukei/issues/new";
 
 // Encoded-length threshold for falling back to clipboard copy.
@@ -15,10 +17,6 @@ const REDACTED_PATH = "<path>";
 const REDACTED_FILE = "<file>";
 const REDACTED_USER = "<user>";
 
-function escapeRegExp(s) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 function replaceKnownPaths(text, knownPaths) {
   let out = String(text ?? "");
   const paths = Array.isArray(knownPaths) ? knownPaths : [];
@@ -26,7 +24,7 @@ function replaceKnownPaths(text, knownPaths) {
   for (const p of paths) {
     if (typeof p !== "string" || p.length === 0) continue;
     needles.push(p);
-    const base = p.split(/[\\/]/).pop();
+    const base = basename(p);
     if (base && base.length > 0 && !needles.includes(base)) needles.push(base);
   }
   // Longest first so a full path wins over its basename.
@@ -171,7 +169,3 @@ export function detectOsInfo({ userAgent = "", platform = "" } = {}) {
   return { os, arch };
 }
 
-// Used only to keep escapeRegExp covered: callers may pass extra needles.
-export function _testOnlyEscapeForTest(s) {
-  return escapeRegExp(s);
-}

@@ -59,6 +59,15 @@ test("redacts known input paths and their basenames", () => {
   assert.ok(!out.includes("manga vol1.pdf"), `leaked basename: ${out}`);
 });
 
+test("redacts known Windows path basenames too", () => {
+  const known = ["C:\\Users\\user\\Books\\資料 1.pdf"];
+  const out = redactText(
+    "cannot read C:\\Users\\user\\Books\\資料 1.pdf (資料 1.pdf)",
+    known
+  );
+  assert.ok(!out.includes("資料 1.pdf"), `leaked Windows basename: ${out}`);
+});
+
 test("keeps option values and japanese sentences intact", () => {
   const out = redactText("比率 1.20 で分割しました。エラーはありません。", []);
   assert.ok(out.includes("1.20"));
