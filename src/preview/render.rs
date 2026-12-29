@@ -8,9 +8,7 @@ use hayro::RenderCache;
 
 use crate::clean::{CleanMode, CleanOptions, PageCleanOverride};
 use crate::ocr::model_store::ModelProgressFn;
-use crate::render_session::{
-    page_at, parse_pdf_for_render, render_page_scaled, render_scale_for,
-};
+use crate::render_session::{page_at, parse_pdf_for_render, render_page_scaled, render_scale_for};
 use crate::splitter::SplitOptions;
 use crate::{PdfukeiError, Result};
 
@@ -253,6 +251,7 @@ pub fn render_page_preview_png(
 }
 
 /// In-memory PNG preview renderer for a 1-based page number.
+/// 本番経路: [`render_page_preview_png`] ／ 統合テスト用。
 pub fn render_page_preview_png_bytes(
     raw_bytes: Vec<u8>,
     page_number: usize,
@@ -265,6 +264,7 @@ pub fn render_page_preview_png_bytes(
 /// Render the cleaned (Layer 1 + Layer 2) form of one 1-based output page to
 /// PNG. Only the requested page is analyzed/encoded; other pages are not
 /// rewritten or re-encoded.
+/// 本番経路: なし（本番は [`render_cleaned_pages_preview_png_with_progress`] を使用）／ 統合テスト用。
 pub fn render_cleaned_page_preview_png(
     input: &Path,
     output_page_number: usize,
@@ -282,7 +282,7 @@ pub fn render_cleaned_page_preview_png(
 
 /// [`render_cleaned_page_preview_png`] forwarding optional super-resolution
 /// model download progress.
-pub fn render_cleaned_page_preview_png_with_progress(
+pub(crate) fn render_cleaned_page_preview_png_with_progress(
     input: &Path,
     output_page_number: usize,
     options: &SplitOptions,
@@ -299,6 +299,7 @@ pub fn render_cleaned_page_preview_png_with_progress(
 /// Render the cleaned (Layer 1 + Layer 2) form of multiple 1-based output pages
 /// in a single load/split/analysis pass, returning previews in the exact caller
 /// order (supporting RTL reverse order and duplicate indices).
+/// 本番経路: [`render_cleaned_pages_preview_png_with_progress`] ／ 統合テスト用。
 pub fn render_cleaned_pages_preview_png(
     input: &Path,
     output_page_numbers: &[usize],
@@ -435,6 +436,7 @@ pub(super) fn ensure_comparison_dimensions_match(
 }
 
 /// Render the Before/After comparison pair for one 1-based output page.
+/// 本番経路: [`render_cleaned_comparison_page_preview_png_with_progress`] ／ 統合テスト用。
 pub fn render_cleaned_comparison_page_preview_png(
     input: &Path,
     output_page_number: usize,
@@ -467,6 +469,7 @@ pub fn render_cleaned_comparison_page_preview_png_with_progress(
 }
 
 /// In-memory variant of [`render_cleaned_comparison_page_preview_png`].
+/// 本番経路: なし（本番は [`render_cleaned_comparison_page_preview_png_with_progress`] を使用）／ 統合テスト用。
 pub fn render_cleaned_comparison_page_preview_png_bytes(
     raw_bytes: Vec<u8>,
     output_page_number: usize,
@@ -483,7 +486,7 @@ pub fn render_cleaned_comparison_page_preview_png_bytes(
 }
 
 /// In-memory variant of [`render_cleaned_comparison_page_preview_png_with_progress`].
-pub fn render_cleaned_comparison_page_preview_png_bytes_with_progress(
+pub(crate) fn render_cleaned_comparison_page_preview_png_bytes_with_progress(
     raw_bytes: Vec<u8>,
     output_page_number: usize,
     options: &SplitOptions,
@@ -514,6 +517,7 @@ pub(crate) fn render_cleaned_comparison_page_preview_png_bytes_with_backend(
 }
 
 /// In-memory variant of [`render_cleaned_page_preview_png`].
+/// 本番経路: なし（本番は [`render_cleaned_pages_preview_png_with_progress`] を使用）／ 統合テスト用。
 pub fn render_cleaned_page_preview_png_bytes(
     raw_bytes: Vec<u8>,
     output_page_number: usize,
@@ -531,7 +535,7 @@ pub fn render_cleaned_page_preview_png_bytes(
 
 /// [`render_cleaned_page_preview_png_bytes`] forwarding optional
 /// super-resolution model download progress.
-pub fn render_cleaned_page_preview_png_bytes_with_progress(
+pub(crate) fn render_cleaned_page_preview_png_bytes_with_progress(
     raw_bytes: Vec<u8>,
     output_page_number: usize,
     options: &SplitOptions,
@@ -585,6 +589,7 @@ pub(super) fn pre_layer_split_options(options: &SplitOptions) -> SplitOptions {
 }
 
 /// In-memory variant of [`render_cleaned_pages_preview_png`].
+/// 本番経路: なし（本番は [`render_cleaned_pages_preview_png_with_progress`] を使用）／ 統合テスト用。
 pub fn render_cleaned_pages_preview_png_bytes(
     raw_bytes: Vec<u8>,
     output_page_numbers: &[usize],
@@ -602,7 +607,7 @@ pub fn render_cleaned_pages_preview_png_bytes(
 
 /// [`render_cleaned_pages_preview_png_bytes`] forwarding optional
 /// super-resolution model download progress.
-pub fn render_cleaned_pages_preview_png_bytes_with_progress(
+pub(crate) fn render_cleaned_pages_preview_png_bytes_with_progress(
     raw_bytes: Vec<u8>,
     output_page_numbers: &[usize],
     options: &SplitOptions,

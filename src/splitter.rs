@@ -390,6 +390,7 @@ pub(crate) fn plan_output_pages(
 
 /// In-memory PDF splitting with cooperative cancellation checked at page
 /// boundaries (and forwarded to Layer 1/2 cleanup loops).
+/// 本番経路: [`split_pdf_bytes`] ／ 統合テスト用。
 pub fn split_pdf_bytes_with_cancel(
     raw_bytes: Vec<u8>,
     options: &SplitOptions,
@@ -707,6 +708,7 @@ pub(crate) fn single_kept_flags_for_layout(
 }
 
 /// Read the effective `CropBox` (or fallback `MediaBox`) of a page from a `lopdf::Document`.
+/// 本番経路: `resolve_page_info`（分割ページ情報の解決）／ 統合テスト用。
 pub fn read_page_effective_box(doc: &Document, page_id: ObjectId) -> Result<PdfRect> {
     if let Some(obj) = get_inheritable_attr(doc, page_id, b"CropBox") {
         return parse_pdf_rect(doc, obj);
@@ -720,6 +722,7 @@ pub fn read_page_effective_box(doc: &Document, page_id: ObjectId) -> Result<PdfR
 }
 
 /// Read the normalized `/Rotate` of a page from a `lopdf::Document`.
+/// 本番経路: `resolve_page_info`（分割ページ情報の解決）／ 統合テスト用。
 pub fn read_page_rotation(doc: &Document, page_id: ObjectId) -> Result<Rotation> {
     if let Some(obj) = get_inheritable_attr(doc, page_id, b"Rotate") {
         let resolved = deref_object(doc, obj)?;

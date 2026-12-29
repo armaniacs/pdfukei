@@ -229,7 +229,10 @@ pub trait OcrBackend {
 }
 
 /// Run spread splitting in memory and extract OCR across all resulting output pages from a PDF file.
-pub fn extract_ocr_from_pdf_file(
+// 本番経路: なし（デッドチェーン root・削除候補）。本番・テストとも呼び出しがないため
+// dead_code 検査を抑止する（pub(crate) 降格の代償）。
+#[allow(dead_code)]
+pub(crate) fn extract_ocr_from_pdf_file(
     input: &Path,
     split_options: &SplitOptions,
     ocr_options: &OcrOptions,
@@ -251,7 +254,9 @@ pub fn extract_ocr_from_pdf_file(
 }
 
 /// Run OCR across an already-split `lopdf::Document` using a caller-owned (reusable) [`OcrBackend`].
-pub fn extract_ocr_on_split_document<B: OcrBackend + ?Sized>(
+// 本番経路: なし（デッドチェーン・削除候補）。[`extract_ocr_from_pdf_file`] からの委譲のみ。
+#[allow(dead_code)]
+pub(crate) fn extract_ocr_on_split_document<B: OcrBackend + ?Sized>(
     split_doc: &mut Document,
     output_layout: &[OutputPageLayout],
     ocr_options: &OcrOptions,
@@ -343,7 +348,10 @@ impl OcrPageAccumulator {
 }
 
 /// Run OCR across pre-rendered output pages, warming up once and filtering/sorting lines per page.
-pub fn extract_ocr_on_rendered_pages<B: OcrBackend + ?Sized>(
+// 本番経路からは呼ばれず ocr 内の単体テストからのみ使用するため、非テストビルドの
+// dead_code 検査を抑止する（pub(crate) 降格の代償）。
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn extract_ocr_on_rendered_pages<B: OcrBackend + ?Sized>(
     rendered_pages: &[RenderedOcrPage],
     ocr_options: &OcrOptions,
     backend: &mut B,
@@ -354,7 +362,7 @@ pub fn extract_ocr_on_rendered_pages<B: OcrBackend + ?Sized>(
 
 /// [`extract_ocr_on_rendered_pages`] with cooperative cancellation checked at
 /// page boundaries.
-pub fn extract_ocr_on_rendered_pages_with_cancel<B: OcrBackend + ?Sized>(
+pub(crate) fn extract_ocr_on_rendered_pages_with_cancel<B: OcrBackend + ?Sized>(
     rendered_pages: &[RenderedOcrPage],
     ocr_options: &OcrOptions,
     backend: &mut B,

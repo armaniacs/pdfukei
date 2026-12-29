@@ -702,6 +702,7 @@ impl SpeculativeManager {
 }
 
 /// Configured dedicated worker threads: `(logical cores / 2).max(1)`.
+/// 本番経路: `SpeculativeManager::new`（専用スレッドプール構築）／ 統合テスト用。
 pub fn speculative_thread_count() -> usize {
     (std::thread::available_parallelism()
         .map(|n| n.get())
@@ -711,6 +712,7 @@ pub fn speculative_thread_count() -> usize {
 }
 
 /// Check whether the requested OCR model already exists locally (no network check).
+/// 本番経路: `run_local_speculative_stage_with_backend`（ローカルモデル存在判定）／ 統合テスト用。
 pub fn ocr_model_ready_locally(options: &OcrOptions) -> bool {
     let registry = crate::ocr::engine::registry();
     let Ok((desc, _variant)) =
@@ -796,6 +798,7 @@ pub fn run_local_speculative_stage_with_backend(
 }
 
 /// Convenience helper to build a split report only (tests).
+/// 本番経路: なし（本番コードからは呼ばれない）／ 統合テスト用。
 #[doc(hidden)]
 pub fn empty_split_report() -> SplitReport {
     SplitReport {
