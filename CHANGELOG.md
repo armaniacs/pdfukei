@@ -7,8 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.4] - 2026-12-30
+
+### Added
+- GUI の一括分割に停止ボタンと `cancel_batch` IPC を追加した。停止中は進行中のファイルが既存のキャンセルエラーとして記録され、未着手のファイルは処理されず、完了済みファイルの結果は保持される。停止ラベルは「停止しました: 成功 X / 失敗 Y」で、停止要求が未受理（バッチが既に終了）のときは従来の完了ラベルを維持する
+- GUI バッチ実行中に二重に `process_batch` が呼ばれた場合は「別のバッチ処理が実行中です」エラーで拒否し、実行中の停止フラグや他方の実行を上書きしないようにした（フロントエンドの `state.busy` ガードに依存しない単一実行制御）
+
 ### Changed
-- ライブラリ公開 API の一部を非公開化した（`pub` → `pub(crate)` または削除）: preview の `render_cleaned_page_preview_png_with_progress`・`render_cleaned_page_preview_png_bytes_with_progress`・`render_cleaned_pages_preview_png_bytes_with_progress`・`render_cleaned_comparison_page_preview_png_bytes_with_progress` の 4 種、ocr の `extract_ocr_from_pdf_file`・`extract_ocr_on_split_document`（削除）・`extract_ocr_on_rendered_pages`・`extract_ocr_on_rendered_pages_with_cancel`（非公開化）。外部クレートから直接呼んでいた場合は公開済みの通常経路（例: `render_cleaned_page_preview_png_bytes`・`extract_ocr_on_split_document_with_progress_and_cancel`）または CLI/GUI 経由へ移行する必要がある。0.x 系のため互換ラッパーは残さない（同 PR の `cli::OutputFormat` 互換 re-export とは別判断）
+- ライブラリ公開 API の一部を非公開化した（`pub` → `pub(crate)` または削除）: preview の `render_cleaned_page_preview_png_with_progress`・`render_cleaned_page_preview_png_bytes_with_progress`・`render_cleaned_pages_preview_png_bytes_with_progress`・`render_cleaned_comparison_page_preview_png_bytes_with_progress` の 4 種、ocr の `extract_ocr_from_pdf_file`・`extract_ocr_on_split_document`（2 種とも削除）・`extract_ocr_on_rendered_pages`・`extract_ocr_on_rendered_pages_with_cancel`（非公開化）。外部クレートから直接呼んでいた場合は公開済みの通常経路（例: `render_cleaned_page_preview_png_bytes`・`extract_ocr_on_split_document_with_progress_and_cancel`）または CLI/GUI 経由へ移行する必要がある。0.x 系のため互換ラッパーは残さない（`cli::OutputFormat` の互換 re-export とは別判断）
+
+### Fixed
+- 巨大または非有限の MediaBox（40 桁整数などで f32 が infinity になるものを含む）を持つ PDF で、プレビュー・方向判定・OCR・解析の描画スケールが上限を超えて巨大 pixmap の確保に失敗しプロセスが abort する問題を修正した。長辺の上限（preview 2400px・方向判定/解析 2048px・OCR 4096px・Layer 2 4200px）と非有限・非正ジオメトリの明示エラー化で abort を防ぐ（上限内の通常ページ出力は byte-identical）
+- GUI 単一ファイル系 IPC（検査・プレビュー・dewarp 推定・AI 提案）で第三者クレートの panic が起きた場合、英語の生メッセージ（`Task join error: …`）ではなく既存の日本語エラー文言＋発生位置を返すようにした（GUI バッチ経路と同じ panic 整形）
+- GUI バッチで出力保存（commit）に失敗した場合に speculative キャッシュを復元し、rename 予約を解放するようにした。以前は書き込みに到達しなかったファイルの予約が残り、後続の同名提案ファイルに不要な `_2` 接尾辞を強制していた（CLI バッチと同じ予約ガードを GUI 側へ適用）
+- GUI バッチの OCR 計測レポートの elapsed にモデルダウンロード・バックエンド初期化の時間が算入されていたのを修正し、従来どおり推論区間のみを計測するようにした
 
 ## [0.10.3] - 2026-12-29
 
