@@ -8,7 +8,9 @@ use hayro::RenderCache;
 
 use crate::clean::{CleanMode, CleanOptions, PageCleanOverride};
 use crate::ocr::model_store::ModelProgressFn;
-use crate::render_session::{page_at, parse_pdf_for_render, render_page_scaled};
+use crate::render_session::{
+    page_at, parse_pdf_for_render, render_page_scaled, render_scale_for,
+};
 use crate::splitter::SplitOptions;
 use crate::{PdfukeiError, Result};
 
@@ -722,6 +724,18 @@ pub(crate) fn render_pdf_bytes_to_preview(
     Ok(rendered.remove(0))
 }
 
+/// Long-side pixel cap for preview pixmaps.
+///
+/// Equal to the largest target width a preview can request
+/// (`max_width.clamp(200.0, 2400.0)`), so every page whose long side
+/// previously rendered at or below the requested target keeps its exact
+/// scale — and therefore byte-identical PNG output. Only pages whose long
+/// side previously blew past it (the `0.4`-floored scale on very wide pages,
+/// and tall/narrow pages whose height scaled without bound) shrink to the
+/// cap, avoiding the multi-GB `Pixmap` allocation — a `vec!` failure aborts,
+/// past the panic guard — that a huge MediaBox used to trigger.
+const MAX_PREVIEW_RENDER_DIM_PX: f32 = 2400.0;
+
 pub(crate) fn render_pdf_bytes_to_previews(
     raw_bytes: Vec<u8>,
     page_numbers: &[usize],
@@ -740,11 +754,12 @@ pub(crate) fn render_pdf_bytes_to_previews(
     for &page_number in page_numbers {
         let page = page_at(pages, page_number - 1)?;
         let (base_w, base_h) = page.render_dimensions();
-        let scale = if base_w > 0.0 {
+        let base_scale = if base_w > 0.0 {
             (target_w / base_w).clamp(0.4, 2.0)
         } else {
             1.0
         };
+        let scale = render_scale_for(base_w.max(base_h), base_scale, MAX_PREVIEW_RENDER_DIM_PX);
         let pixmap = render_page_scaled(page, &cache, scale);
         let width = pixmap.width() as u32;
         let height = pixmap.height() as u32;

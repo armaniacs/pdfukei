@@ -13,15 +13,19 @@
 //!
 //! Discipline: every helper is a pure move of the previously copied code —
 //! same arguments, same defaults, same error variants — with per-path error
-//! wordings reproduced byte-for-byte via the `context` parameter. Scale
-//! computation stays at the call sites (DPI-based, target-width, and
-//! analysis-capped scales are intentional per-path differences), and
-//! `RenderCache` reuse is kept caller-owned via a borrowed argument.
+//! wordings reproduced byte-for-byte via the `context` parameter. Base-scale
+//! computation stays at the call sites (DPI-based, target-width, and fixed
+//! 1.0 are intentional per-path differences); the long-side pixel cap is
+//! centralized in [`render_scale_for`], which every pixmap-rendering path
+//! applies on top of its base scale. `RenderCache` reuse is kept
+//! caller-owned via a borrowed argument.
 //!
-//! Deliberate variants that do NOT use these helpers: `detector/analyze.rs`
-//! (scale-modulated `VisualRenderContext` session struct) and
-//! `clean/orientation.rs` (`Option<RenderCache>` created only when the visual
-//! direction check is enabled).
+//! Deliberate variants that do NOT use the session helpers:
+//! `detector/analyze.rs` (scale-modulated `VisualRenderContext` session
+//! struct). `clean/orientation.rs` keeps its own session creation
+//! (`Option<RenderCache>` built only when the visual direction check is
+//! enabled) but renders votes through [`render_page_scaled`] with the shared
+//! [`render_scale_for`] cap.
 //!
 //! Location rationale: a new neutral top-level module, named after the domain
 //! concept (a hayro render session) rather than any consumer, so neither
@@ -83,6 +87,33 @@ pub(crate) fn page_at<'a, 'p>(pages: &'p Pages<'a>, idx: usize) -> Result<&'p Pa
         page: idx + 1,
         total: pages.len(),
     })
+}
+
+/// Cap a caller-chosen base scale so the rendered page's long side stays
+/// within `max_px` pixels: `cap = (max_px / max_side_pt).min(base_scale)`,
+/// floored at "at least 1 px on the long side" (`(1.0 / max_side_pt)
+/// .min(base_scale)`), which can never push the long side past `max_px`.
+///
+/// hayro sizes the pixmap as `(render_dimensions() × scale) as u16`
+/// (saturating) and `Pixmap::new` backs it with one `vec![…; w × h]`
+/// allocation whose failure aborts the process — past any `catch_unwind`
+/// panic guard. Normal pages keep `base_scale` bit-identically (their long
+/// side already renders under `max_px`, so `cap` selects `base_scale`),
+/// while extreme MediaBoxes (long side in the tens of thousands of pt and
+/// beyond) shrink to `max_px` instead of saturating at 65,535 px
+/// (≈17 GB RGBA).
+///
+/// Generalized from `analysis_render_scale` (`clean::compose`, which applies
+/// it with `crate::detector::MAX_ANALYSIS_DIM_PX`); preview, orientation, and
+/// OCR rendering apply it with their own per-path caps.
+pub(crate) fn render_scale_for(max_side_pt: f32, base_scale: f32, max_px: f32) -> f32 {
+    let max_side_pt = f64::from(max_side_pt);
+    if !max_side_pt.is_finite() || max_side_pt <= 0.0 {
+        return base_scale;
+    }
+    let cap = (f64::from(max_px) / max_side_pt).min(f64::from(base_scale));
+    let at_least_one_px = (1.0 / max_side_pt).min(f64::from(base_scale));
+    cap.max(at_least_one_px) as f32
 }
 
 #[cfg(test)]
@@ -203,5 +234,40 @@ mod tests {
             via_helper.data_as_u8_slice(),
             first.data_as_u8_slice()
         );
+    }
+
+    #[test]
+    fn render_scale_for_caps_long_side_and_keeps_normal_pages_bit_identical() {
+        // Normal pages: the helper returns base_scale bit-identically whenever
+        // the long side already renders under the cap (min/max select it
+        // without arithmetic).
+        assert_eq!(render_scale_for(842.0, 1.0, 2048.0), 1.0);
+        assert_eq!(render_scale_for(842.0, 2.0, 2400.0), 2.0);
+        assert_eq!(render_scale_for(595.0, 0.5, 4096.0), 0.5);
+        assert_eq!(render_scale_for(1024.0, 4.0, 4096.0), 4.0);
+        // Degenerate geometry falls back to base_scale (pre-extraction
+        // behavior for the zero-size guard).
+        assert_eq!(render_scale_for(0.0, 1.0, 2048.0), 1.0);
+        assert_eq!(render_scale_for(f32::NAN, 2.0, 2400.0), 2.0);
+
+        // Huge geometry: the long side never exceeds the cap, for every
+        // (base_scale, cap) shape the pixmap-rendering paths feed it.
+        for huge_pt in [16_384.0f32, 65_536.0, 262_140.0] {
+            for (cap_px, base) in [
+                (2048.0, 1.0), // orientation direction vote (fixed 1.0)
+                (2400.0, 0.4), // preview (0.4-floored target-width scale)
+                (2400.0, 2.0), // preview (2.0-ceilinged target-width scale)
+                (4096.0, 0.5), // OCR (DPI floor)
+                (4096.0, 4.0), // OCR (DPI ceiling)
+            ] {
+                let scale = render_scale_for(huge_pt, base, cap_px);
+                assert!(
+                    huge_pt * scale <= cap_px + 1e-3,
+                    "pt={huge_pt}, base={base}, cap={cap_px}: long side {} px",
+                    huge_pt * scale
+                );
+                assert!(scale > 0.0, "pt={huge_pt}: scale must stay positive");
+            }
+        }
     }
 }

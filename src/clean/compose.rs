@@ -11,7 +11,7 @@ use crate::cancel::check_cancel;
 use crate::detector::{MAX_ANALYSIS_DIM_PX, rgba_premul_to_grayscale_on_white};
 use crate::geometry::{PdfRect, Rotation};
 use crate::pdf_obj::deref_object;
-use crate::render_session::{page_at, parse_pdf_for_render, render_page_scaled};
+use crate::render_session::{page_at, parse_pdf_for_render, render_page_scaled, render_scale_for};
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
 
@@ -486,14 +486,10 @@ fn analyze_rendered_page<'a>(
     Ok(())
 }
 
+/// Clean-analysis long-side cap: the shared [`render_scale_for`] helper
+/// applied with the crate-wide analysis pixel budget.
 pub(crate) fn analysis_render_scale(max_side_pt: f32, base_scale: f32) -> f32 {
-    let max_side_pt = f64::from(max_side_pt);
-    if !max_side_pt.is_finite() || max_side_pt <= 0.0 {
-        return base_scale;
-    }
-    let cap = (MAX_ANALYSIS_DIM_PX / max_side_pt).min(f64::from(base_scale));
-    let at_least_one_px = (1.0 / max_side_pt).min(f64::from(base_scale));
-    cap.max(at_least_one_px) as f32
+    render_scale_for(max_side_pt, base_scale, MAX_ANALYSIS_DIM_PX as f32)
 }
 
 fn unified_target_size(plans: &[PlannedPage], mode: MarginMode) -> (f64, f64) {
@@ -820,6 +816,37 @@ mod tests {
         );
         // Normal pages keep the 150 DPI base scale.
         assert_eq!(analysis_render_scale(842.0, base), base);
+    }
+
+    /// The three render paths that had no long-side pixel cap before the
+    /// unification, with the (base_scale, cap px) shapes they feed the shared
+    /// `render_scale_for` helper:
+    /// - preview (`preview::render`): target-width scale clamped to
+    ///   `[0.4, 2.0]`, cap `MAX_PREVIEW_RENDER_DIM_PX` (2400 px);
+    /// - orientation direction vote (`clean::orientation`): fixed 1.0,
+    ///   cap `MAX_ANALYSIS_DIM_PX` (2048 px);
+    /// - OCR (`ocr::render`): DPI scale clamped to `[0.5, 4.0]`, cap
+    ///   `MAX_OCR_RENDER_DIM_PX` (4096 px).
+    #[test]
+    fn render_scale_for_caps_long_side_for_preview_orientation_and_ocr_paths() {
+        let paths = [
+            ("preview floor 0.4", 0.4_f32, 2400.0_f32),
+            ("preview ceiling 2.0", 2.0, 2400.0),
+            ("orientation fixed 1.0", 1.0, 2048.0),
+            ("ocr dpi floor 0.5", 0.5, 4096.0),
+            ("ocr dpi ceiling 4.0", 4.0, 4096.0),
+        ];
+        for huge_pt in [16_384.0f32, 65_536.0, 262_140.0] {
+            for (path, base, cap_px) in paths {
+                let scale = render_scale_for(huge_pt, base, cap_px);
+                assert!(
+                    huge_pt * scale <= cap_px + 1e-3,
+                    "{path}: long side at {huge_pt} pt renders {} px > cap {cap_px}",
+                    huge_pt * scale
+                );
+                assert!(scale > 0.0, "{path}: scale must stay positive");
+            }
+        }
     }
 
     fn fnv1a64(bytes: &[u8]) -> u64 {
