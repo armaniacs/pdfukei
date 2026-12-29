@@ -308,16 +308,26 @@ fn split_validate_accepts_snapshot_min_and_max_bounds() {
     let json = option_bounds();
     for field in &SPLIT_NUMERIC_FIELDS {
         let snapshot = snapshot_bounds(&json, field.key);
-        for bound in [snapshot.min, snapshot.max] {
+        // Probe the endpoints plus interior samples (quarters): a core
+        // `validate` that tightens an interior sub-range while still
+        // accepting min/max would otherwise pass unnoticed.
+        let span = snapshot.max - snapshot.min;
+        for sample in [
+            snapshot.min,
+            snapshot.min + span * 0.25,
+            snapshot.min + span * 0.5,
+            snapshot.min + span * 0.75,
+            snapshot.max,
+        ] {
             let mut options = SplitOptions::default();
-            (field.set)(&mut options, bound);
+            (field.set)(&mut options, sample);
             assert!(
                 options.validate().is_ok(),
-                "validate() must accept GUI boundary {}={} ({}): the GUI slider range pinned \
-                 by the snapshot must stay inside the core bound; a failure means the core \
-                 tightened a bound into the GUI range",
+                "validate() must accept GUI range sample {}={} ({}): the GUI slider range \
+                 pinned by the snapshot must stay inside the core bound; a failure means the \
+                 core tightened a bound into the GUI range",
                 field.key,
-                bound,
+                sample,
                 field.rust_field
             );
         }
@@ -335,8 +345,20 @@ fn split_validate_rejects_values_outside_core_bounds() {
     // core boundary itself is pinned from the outside by each field's
     // `out_of_core` probes; if a core bound intentionally moved, update
     // `out_of_core` here and the snapshot / GUI bounds together.
+    let json = option_bounds();
     for field in &SPLIT_NUMERIC_FIELDS {
+        let snapshot = snapshot_bounds(&json, field.key);
         for out_of_core in field.out_of_core {
+            assert!(
+                *out_of_core < snapshot.min || *out_of_core > snapshot.max,
+                "out_of_core probe {}={} ({}) must sit outside the GUI snapshot range \
+                 [{}..{}]",
+                field.key,
+                out_of_core,
+                field.rust_field,
+                snapshot.min,
+                snapshot.max
+            );
             let mut options = SplitOptions::default();
             (field.set)(&mut options, *out_of_core);
             assert!(
