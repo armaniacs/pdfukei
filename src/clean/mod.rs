@@ -10,6 +10,7 @@ pub(crate) mod geometry_plan;
 pub(crate) mod orientation;
 pub(crate) mod plan;
 pub mod protect;
+pub(crate) mod resample;
 pub mod super_res;
 pub mod super_res_model_store;
 
