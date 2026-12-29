@@ -100,13 +100,13 @@ test("clean advanced settings include enhance text checkbox, slider, and wiring"
   assert.match(inner, /id="opt-clean-enhance-strength"/);
   assert.match(inner, /id="val-clean-enhance-strength"/);
   assert.match(inner, /id="enhance-strength-row"/);
+  // Schema-driven wiring (PBI 2026-12-29-13): element lookup and event
+  // registration are generated from CLEAN_OPTION_FIELDS, so the enhance pair
+  // is wired through the schema loop; the per-field domId/outputId assertions
+  // below pin both fields, and clean_binding.test.mjs pins the 1:1 set.
   assert.match(
     appJs,
-    /optCleanEnhanceText:\s*document\.getElementById\("opt-clean-enhance-text"\)/
-  );
-  assert.match(
-    appJs,
-    /optCleanEnhanceStrength:\s*document\.getElementById\("opt-clean-enhance-strength"\)/
+    /for \(const field of CLEAN_OPTION_FIELDS\) \{[\s\S]*?document\.getElementById\(field\.domId\)\?\.addEventListener\("change", onCleanOptionChange\)/
   );
   const enhanceStrengthField = CLEAN_OPTION_FIELDS.find(
     (field) => field.key === "enhanceStrength"
@@ -129,14 +129,17 @@ test("scan cleanup top-level exposes super-resolution toggle outside 詳細設�
   assert.ok(sectionMatch, "missing top-level #scan-cleanup-section before #clean-advanced-options");
   assert.match(sectionMatch[1], /id="opt-clean-super-res"/);
   assert.doesNotMatch(sectionMatch[1], /id="opt-clean-super-res"[^>]*checked/);
-  assert.match(
-    appJs,
-    /optCleanSuperRes:\s*document\.getElementById\("opt-clean-super-res"\)/
-  );
-  assert.match(appJs, /el\.optCleanSuperRes,/);
   const srField = CLEAN_OPTION_FIELDS.find((field) => field.key === "superRes");
   assert.equal(srField?.domId, "opt-clean-super-res");
   assert.equal(srField?.default, false);
+  assert.equal(srField?.kind, "boolean");
+  // PBI 2026-12-29-13: super-res is a schema boolean, so the generated loop's
+  // shared change handler wires it (the old `el.optCleanSuperRes` literal and
+  // manual change array are gone; the 1:1 set is pinned in clean_binding).
+  assert.match(
+    appJs,
+    /for \(const field of CLEAN_OPTION_FIELDS\) \{[\s\S]*?document\.getElementById\(field\.domId\)\?\.addEventListener\("change", onCleanOptionChange\)/
+  );
   assert.equal(
     isCleanOptionsModified({ ...DEFAULT_CLEAN_OPTIONS, superRes: true }),
     true

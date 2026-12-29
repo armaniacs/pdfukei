@@ -196,34 +196,14 @@ const el = {
   valGutter: document.getElementById("val-gutter"),
 
   btnResetClean: document.getElementById("btn-reset-clean"),
-  optCleanEnabled: document.getElementById("opt-clean-enabled"),
-  optCleanWhiten: document.getElementById("opt-clean-whiten"),
-  optCleanAutoRotate: document.getElementById("opt-clean-auto-rotate"),
-  optCleanAdaptiveGutter: document.getElementById("opt-clean-adaptive-gutter"),
-  optCleanMarginMode: document.getElementById("opt-clean-margin-mode"),
-  optCleanMode: document.getElementById("opt-clean-mode"),
-  optCleanDespeckle: document.getElementById("opt-clean-despeckle"),
-  optCleanWhitenStrength: document.getElementById("opt-clean-whiten-strength"),
-  valCleanWhitenStrength: document.getElementById("val-clean-whiten-strength"),
-  optCleanDarkenInk: document.getElementById("opt-clean-darken-ink"),
-  optCleanInkStrength: document.getElementById("opt-clean-ink-strength"),
-  valCleanInkStrength: document.getElementById("val-clean-ink-strength"),
-  inkStrengthRow: document.getElementById("ink-strength-row"),
-  optCleanEnhanceText: document.getElementById("opt-clean-enhance-text"),
-  optCleanEnhanceStrength: document.getElementById("opt-clean-enhance-strength"),
-  valCleanEnhanceStrength: document.getElementById("val-clean-enhance-strength"),
-  enhanceStrengthRow: document.getElementById("enhance-strength-row"),
-  optCleanProtectFigures: document.getElementById("opt-clean-protect-figures"),
-  protectFiguresRow: document.getElementById("protect-figures-row"),
+  // Schema-driven clean options (CLEAN_OPTION_FIELDS domId/outputId/rowId) bind
+  // themselves in registerCleanOptionEvents; a new clean option needs only its
+  // schema entry and index.html element.
   cleanAdvancedOptionsBadge: document.getElementById("clean-advanced-options-badge"),
-  optCleanDpi: document.getElementById("opt-clean-dpi"),
-  optCleanDewarp: document.getElementById("opt-clean-dewarp"),
-  optCleanSuperRes: document.getElementById("opt-clean-super-res"),
   btnProvisionSuperRes: document.getElementById("btn-provision-super-res"),
   superResModelStatus: document.getElementById("super-res-model-status"),
   superResModelProgress: document.getElementById("super-res-model-progress"),
-  optCleanDewarpDepth: document.getElementById("opt-clean-dewarp-depth"),
-  valCleanDewarpDepth: document.getElementById("val-clean-dewarp-depth"),
+  // GUI-only preference kept outside the clean-option schema (hand-bound).
   optCleanSpeculativeBackground: document.getElementById("opt-clean-speculative-background"),
 
   cleanPageControls: document.getElementById("clean-page-controls"),
@@ -867,21 +847,17 @@ function registerCleanOptionEvents() {
     scheduleReinspect();
   };
 
-  for (const input of [
-    el.optCleanEnabled,
-    el.optCleanWhiten,
-    el.optCleanAutoRotate,
-    el.optCleanAdaptiveGutter,
-    el.optCleanMarginMode,
-    el.optCleanMode,
-    el.optCleanDespeckle,
-    el.optCleanDarkenInk,
-    el.optCleanEnhanceText,
-    el.optCleanProtectFigures,
-    el.optCleanDewarp,
-    el.optCleanSuperRes,
-  ]) {
-    input?.addEventListener("change", onCleanOptionChange);
+  // Schema-driven wiring: element lookup and event registration are generated
+  // from CLEAN_OPTION_FIELDS. Range sliders (number + outputId) keep their
+  // "input" registration via bindCleanRangeSlider; every other field gets the
+  // shared change handler — same elements, events, and behavior as the previous
+  // hand-written wiring (pinned by gui/tests/clean_binding.test.mjs).
+  for (const field of CLEAN_OPTION_FIELDS) {
+    if (field.kind === "number" && field.outputId) {
+      bindCleanRangeSlider(field);
+    } else {
+      document.getElementById(field.domId)?.addEventListener("change", onCleanOptionChange);
+    }
   }
 
   el.optCleanSpeculativeBackground?.addEventListener("change", () => {
@@ -892,14 +868,6 @@ function registerCleanOptionEvents() {
     persistSettings();
     speculativeScheduler.setEnabled(state.guiPreferences.speculativeBackground);
   });
-
-  for (const field of CLEAN_OPTION_FIELDS) {
-    if (field.kind === "number" && field.outputId) {
-      bindCleanRangeSlider(field);
-    }
-  }
-
-  el.optCleanDpi?.addEventListener("change", onCleanOptionChange);
 
   el.btnProvisionSuperRes?.addEventListener("click", () => {
     provisionSuperResModel();
