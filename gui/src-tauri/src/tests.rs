@@ -3089,18 +3089,54 @@ fn single_file_failure_paths_restore_speculative_cache() {
 
 #[test]
 fn run_blocking_returns_value_and_formats_join_errors() {
-    let value = tauri::async_runtime::block_on(run_blocking(|| 7usize)).unwrap();
+    let value = tauri::async_runtime::block_on(run_blocking(|| Ok::<usize, String>(7))).unwrap();
     assert_eq!(value, 7);
 
-    let inner =
-        tauri::async_runtime::block_on(run_blocking(|| Err::<(), _>("inner".to_string()))).unwrap();
+    let inner = tauri::async_runtime::block_on(run_blocking(|| Err::<(), _>("inner".to_string())));
     assert_eq!(inner, Err("inner".to_string()));
 
+    // A task panic is absorbed by the scaffold instead of surfacing as the
+    // raw join message; the wording and position contract is pinned in
+    // run_blocking_panic_is_formatted_as_japanese_panic_error_with_position.
     let err =
         tauri::async_runtime::block_on(run_blocking(|| -> Result<(), String> { panic!("boom") }))
             .unwrap_err();
-    assert!(err.starts_with("Task join error: "), "{err}");
-    assert!(err.contains("boom"), "{err}");
+    assert!(err.contains("予期しない問題"), "{err}");
+    assert!(!err.starts_with("Task join error: "), "{err}");
+}
+
+#[test]
+fn run_blocking_panic_is_formatted_as_japanese_panic_error_with_position() {
+    // Single-file IPC containment at the run_blocking level: every blocking
+    // single-file command (inspect / page previews / cleaned previews /
+    // dewarp estimate / metadata suggestion) funnels its untrusted-input
+    // work through run_blocking, so unlike the batch per-file test above
+    // this drives the real scaffold directly. An injected third-party panic
+    // must come back as the existing Japanese PdfukeiError::Panic wording
+    // with the recorded panic position, never as the raw join message.
+    let err = tauri::async_runtime::block_on(run_blocking(|| -> Result<(), String> {
+        panic!("simulated third-party panic: bad pdf");
+    }))
+    .unwrap_err();
+    assert!(
+        err.contains("予期しない問題") && err.contains("simulated third-party panic"),
+        "panic must be formatted as the Japanese Panic variant: {err}"
+    );
+    assert!(
+        !err.contains("Task join error"),
+        "the raw join-error wording must not appear on the panic path: {err}"
+    );
+    assert!(
+        err.contains("発生位置: ") && err.contains("tests.rs"),
+        "the recorded panic position must reach the frontend message: {err}"
+    );
+
+    // Panic-free responses stay byte-identical: values pass through and an
+    // ordinary Err keeps its own message untouched.
+    let value = tauri::async_runtime::block_on(run_blocking(|| Ok::<usize, String>(42))).unwrap();
+    assert_eq!(value, 42);
+    let inner = tauri::async_runtime::block_on(run_blocking(|| Err::<(), _>("inner".to_string())));
+    assert_eq!(inner, Err("inner".to_string()));
 }
 
 #[test]

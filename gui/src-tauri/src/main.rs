@@ -82,20 +82,31 @@ struct OpenIssueResult {
     reason: Option<String>,
 }
 
-/// Run a blocking task on the Tauri async runtime, mapping join failures to
-/// the shared command error string.
+/// Run a blocking task on the Tauri async runtime. This is the shared
+/// scaffold for every blocking command: the task returns `Result<T, String>`
+/// and the scaffold absorbs a task panic through `catch_panic`, formatting it
+/// with `format_gui_error` so single-file IPC commands report the same
+/// Japanese `PdfukeiError::Panic` wording (with the recorded panic position)
+/// as the GUI batch path. Join failures that are not task panics keep the
+/// existing raw join-error wording.
 #[allow(clippy::redundant_closure)]
 async fn run_blocking<T, F>(task: F) -> Result<T, String>
 where
     T: Send + 'static,
-    F: FnOnce() -> T + Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
 {
     tauri::async_runtime::spawn_blocking(move || {
         // Keep the explicit block closure shared by every blocking command.
-        task()
+        // Panic containment mirrors the GUI batch composition
+        // (gui/src-tauri/src/batch.rs): catch_panic -> format_gui_error.
+        match pdfukei::panic_guard::catch_panic(task) {
+            Ok(inner) => inner,
+            Err(err) => Err(format_gui_error(err)),
+        }
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))
+    .flatten()
 }
 
 #[tauri::command]
@@ -166,7 +177,7 @@ async fn inspect_pdf_file(
 ) -> Result<InspectResponseDto, String> {
     let core_opts =
         resolve_gui_split_options(&options, page_overrides, clean_overrides.as_ref(), None)?;
-    run_blocking(move || inspect_pdf_impl(path, &core_opts)).await?
+    run_blocking(move || inspect_pdf_impl(path, &core_opts)).await
 }
 
 #[tauri::command]
@@ -177,7 +188,7 @@ async fn render_page_preview(
 ) -> Result<preview::PreviewResponse, String> {
     let target_w = preview_target_width(max_width);
     run_blocking(move || preview::render_page_preview_impl(Path::new(&path), page_number, target_w))
-        .await?
+        .await
 }
 
 #[derive(Clone)]
@@ -357,7 +368,7 @@ where
         + 'static,
 {
     let target_w = preview_target_width(max_width);
-    run_blocking(move || run(target_w, Some(&on_model))).await?
+    run_blocking(move || run(target_w, Some(&on_model))).await
 }
 
 /// Shared blocking scaffold for speculative-cache cleaned preview commands:
@@ -504,7 +515,7 @@ async fn provision_super_res_model(
         }
         result
     })
-    .await?
+    .await
 }
 
 /// One-page dewarp mesh/curvature estimate for the GUI mesh editor.
@@ -541,7 +552,7 @@ async fn estimate_dewarp_mesh(
             clean_overrides,
         )
     })
-    .await?
+    .await
 }
 
 fn estimate_dewarp_mesh_impl(
@@ -607,7 +618,7 @@ async fn process_batch(
             force_ocr_overrides,
         )
     })
-    .await?
+    .await
 }
 
 /// Preview a metadata suggestion for one file (no output is written).
@@ -653,7 +664,7 @@ async fn suggest_metadata(
         emit_suggest_progress(Some(&app), false, stage, "", None, None);
         result
     })
-    .await?
+    .await
 }
 
 /// Reveal the 7-day communication-log folder after purging expired logs.
