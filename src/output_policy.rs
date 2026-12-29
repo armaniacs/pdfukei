@@ -22,9 +22,12 @@ use crate::{PdfukeiError, Result};
 ///
 /// Constructed by the CLI
 /// ([`Cli::to_split_options`](crate::cli::Cli::to_split_options)) and the GUI
-/// (`GuiSplitOptions::to_core`). Adding a split option means adding a field
-/// here; the exhaustive destructuring in [`build_split_options`] then turns
-/// every missed thread-through into a compile error.
+/// (`GuiSplitOptions::to_core`). Adding a field here is what the exhaustive
+/// destructuring in [`build_split_options`] protects: a new `SplitSettings`
+/// field is a compile error until it participates in the shared construction
+/// rule. `SplitOptions` fields that are not in `SplitSettings` (`no_split`,
+/// `split_axis`, `vertical_order`, `clean`) are layered on afterwards by each
+/// frontend and are outside this compile-time guarantee.
 pub struct SplitSettings {
     pub direction_mode: DirectionMode,
     pub ratio: f64,
@@ -46,6 +49,12 @@ pub struct SplitSettings {
 /// identical options from identical logical settings. The resolved direction
 /// is unchanged relative to the previous CLI behavior (`--rtl` forces `Rtl`),
 /// therefore existing outputs are byte-identical.
+///
+/// The exhaustive destructuring below protects only the [`SplitSettings`]
+/// fields: a new option goes here first and the compile error finds every
+/// call site. The remaining [`SplitOptions`] fields (`no_split`, `split_axis`,
+/// `vertical_order`, `clean`) are not part of [`SplitSettings`] — each
+/// frontend layers its own values on the returned options afterwards.
 pub fn build_split_options(settings: SplitSettings) -> Result<SplitOptions> {
     // Exhaustive destructuring (no `..`): a newly added `SplitSettings` field
     // is a compile error here until it participates in the shared

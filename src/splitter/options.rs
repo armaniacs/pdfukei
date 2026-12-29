@@ -1,7 +1,9 @@
-//! CLI/GUI shared options for spread detection and splitting.
+//! Core split-option representation for spread detection and splitting.
 //!
-//! [`SplitOptions`] is the single source of truth for the options shared by the
-//! CLI and the GUI, kept separate from the execution pipeline that lives in the
+//! [`SplitOptions`] is the validated core representation produced from the
+//! shared CLI/GUI resolved inputs ([`crate::output_policy::SplitSettings`])
+//! plus each frontend's own extras (`no_split`, `split_axis`, `vertical_order`,
+//! `clean`). It is kept separate from the execution pipeline that lives in the
 //! parent [`crate::splitter`] module.
 
 use std::collections::BTreeMap;
