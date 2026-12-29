@@ -80,15 +80,9 @@ impl From<CliVerticalOrder> for VerticalOrder {
     }
 }
 
-/// Machine-readable output format for inspection reports.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
-pub enum OutputFormat {
-    /// Human-readable per-page logs (default, backward compatible).
-    #[default]
-    Text,
-    /// Single JSON document for agents and scripts.
-    Json,
-}
+// `OutputFormat` lives in `report` (the report vocabulary's home); this
+// re-export keeps the historical `crate::cli::OutputFormat` path compiling.
+pub use crate::report::OutputFormat;
 
 /// Split two-page spreads in scanned PDFs into single pages without quality loss.
 #[derive(Debug, Clone, Parser)]

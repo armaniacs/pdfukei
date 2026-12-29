@@ -38,15 +38,25 @@
 use std::path::Path;
 
 use anyhow::Error;
+use clap::ValueEnum;
 
 use crate::ai::MetadataSuggestion;
 use crate::clean::CleanReport;
-use crate::cli::OutputFormat;
 use crate::ocr::{OcrDocumentResult, SidecarPaths};
 use crate::output_policy::file_name_of;
 use crate::pdf_text::TextLayerPage;
 use crate::preview::{PdfInspection, inspection_to_json, text_layer_summary_to_json};
 use crate::splitter::SplitReport;
+
+/// Machine-readable output format for inspection reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
+pub enum OutputFormat {
+    /// Human-readable per-page logs (default, backward compatible).
+    #[default]
+    Text,
+    /// Single JSON document for agents and scripts.
+    Json,
+}
 
 /// Collected per-file result for a real run: split statistics, OCR result,
 /// metadata suggestion, output path, and sidecar. One real run — single or
