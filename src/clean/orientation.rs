@@ -3,8 +3,8 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use hayro::hayro_syntax::Pdf;
 use hayro::RenderCache;
+use hayro::hayro_syntax::Pdf;
 use lopdf::{Document, Object};
 
 use crate::cancel::check_cancel;

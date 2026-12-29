@@ -8,9 +8,7 @@ use image::{DynamicImage, RgbImage};
 use lopdf::Document;
 
 use crate::cancel::check_cancel;
-use crate::render_session::{
-    page_at, parse_pdf_for_render, render_page_scaled, render_scale_for,
-};
+use crate::render_session::{page_at, parse_pdf_for_render, render_page_scaled, render_scale_for};
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
 
@@ -84,8 +82,7 @@ pub fn render_split_pdf_bytes_with_cancel(
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<RenderedOcrPage>> {
     check_cancel(cancel)?;
-    let pdf =
-        parse_pdf_for_render(Arc::new(split_pdf_bytes), "split PDF with hayro for OCR")?;
+    let pdf = parse_pdf_for_render(Arc::new(split_pdf_bytes), "split PDF with hayro for OCR")?;
     let pages = pdf.pages();
     if pages.len() != output_layout.len() {
         return Err(PdfukeiError::PdfStructure(format!(

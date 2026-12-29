@@ -677,8 +677,7 @@ impl SingleFileContext<'_> {
         .ok()
         .and_then(|key| {
             take_or_join_cancellable(self.speculative, &key, self.cancel).map(|res| (key, res))
-        })
-        {
+        }) {
             Some((key, Ok(result))) => {
                 let SpeculativeResult {
                     document,

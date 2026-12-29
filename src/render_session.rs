@@ -34,9 +34,9 @@
 use std::sync::Arc;
 
 use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::page::Page;
 use hayro::hayro_syntax::page::Pages;
-use hayro::hayro_syntax::Pdf;
 use hayro::vello_cpu::Pixmap;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 
@@ -50,9 +50,8 @@ use crate::{PdfukeiError, Result};
 /// `": {e:?}"` of the pre-extraction messages, e.g.
 /// `"split PDF with hayro for OCR"`.
 pub(crate) fn parse_pdf_for_render(bytes: Arc<Vec<u8>>, context: &str) -> Result<Pdf> {
-    Pdf::new(bytes).map_err(|e| {
-        PdfukeiError::VisualRender(format!("Failed to parse {context}: {e:?}"))
-    })
+    Pdf::new(bytes)
+        .map_err(|e| PdfukeiError::VisualRender(format!("Failed to parse {context}: {e:?}")))
 }
 
 /// Render `page` at `scale` with the crate-wide default session settings
@@ -167,7 +166,10 @@ mod tests {
                 Ok(_) => panic!("expected direct parse failure"),
                 Err(err) => err,
             };
-            assert_eq!(message, &format!("Failed to parse {context}: {direct_err:?}"));
+            assert_eq!(
+                message,
+                &format!("Failed to parse {context}: {direct_err:?}")
+            );
             assert!(
                 message.starts_with(expected_prefix),
                 "context={context}: message {message:?} does not start with {expected_prefix:?}"
@@ -177,10 +179,7 @@ mod tests {
 
     #[test]
     fn page_at_maps_out_of_range_to_one_based_page_out_of_range() {
-        let bytes = single_page_document_bytes(
-            "1.5",
-            PageSpec::new(200, 100).empty_resources(),
-        );
+        let bytes = single_page_document_bytes("1.5", PageSpec::new(200, 100).empty_resources());
         let pdf = Pdf::new(Arc::new(bytes)).unwrap();
         let pages = pdf.pages();
 
@@ -230,10 +229,7 @@ mod tests {
         let first = render_page_scaled(page, &cache, 1.5);
         let second = render_page_scaled(page, &cache, 1.5);
         assert_eq!(first.data_as_u8_slice(), second.data_as_u8_slice());
-        assert_eq!(
-            via_helper.data_as_u8_slice(),
-            first.data_as_u8_slice()
-        );
+        assert_eq!(via_helper.data_as_u8_slice(), first.data_as_u8_slice());
     }
 
     #[test]
