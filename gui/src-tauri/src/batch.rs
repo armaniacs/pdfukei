@@ -5,10 +5,23 @@
 //! input/option validation -> per-file output/sidecar guard -> speculative cache
 //! reuse/restore -> OCR -> AI suggestion/rename -> overwrite check -> atomic
 //! PDF/sidecar commit.
+//!
+//! Cancellation: `process_batch` creates a fresh `Arc<AtomicBool>` per run
+//! and `cancel_batch` sets it. The flag is checked before each file, at the
+//! split entry, inside `split_pdf_bytes_with_cancel_and_super_res` (page
+//! boundaries), inside the cancel-aware OCR extraction, and while joining an
+//! in-progress speculative job ([`take_or_join_cancellable`]). A stopped file
+//! fails with the pinned `CleanCancelled` wording (`cancelled_message`); a
+//! normal cancel runs the usual `Drop` cleanup, so `StagedFile` staged
+//! temporaries are removed like on any other error path. SIGINT/SIGKILL and
+//! power loss still bypass `Drop` and can leave staged temporaries behind —
+//! that remains a known ledger limitation untouched by this flag.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use lopdf::Document;
 use pdfukei::PdfukeiError;
@@ -24,9 +37,7 @@ use pdfukei::pipeline::{
     resolve_rename_decision, suggest_metadata_for_pages,
 };
 use pdfukei::speculative::{SpeculativeKey, SpeculativeManager, SpeculativeResult};
-use pdfukei::splitter::{
-    SplitOptions, SplitReport, split_pdf_bytes, split_pdf_bytes_with_cancel_and_super_res,
-};
+use pdfukei::splitter::{SplitOptions, SplitReport, split_pdf_bytes_with_cancel_and_super_res};
 use serde::Serialize;
 
 use super::ai;
@@ -54,6 +65,17 @@ pub(crate) fn latest_batch_measurement_markdown() -> Option<String> {
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .map(|m| m.to_markdown(pdfukei::ocr::measurement::peak_rss_bytes()))
+}
+
+/// Poll interval of the cancellable speculative join ([`take_or_join_cancellable`]).
+const CANCEL_POLL_MS: u64 = 50;
+
+/// Per-file error message of the batch stop. This is the only new failure
+/// mode this PBI adds: it reuses the pinned `CleanCancelled` wording from
+/// `format_gui_error`, so no existing error/log wording changes and the
+/// wording stays identical no matter which stage observed the stop.
+pub(crate) fn cancelled_message() -> String {
+    format_gui_error(PdfukeiError::CleanCancelled)
 }
 
 /// Batch progress stage vocabulary. This enum is the single source of truth
@@ -371,7 +393,8 @@ pub(crate) fn record_failure(
 pub(crate) fn process_batch_impl(
     progress: &ProgressEmitter<'_>,
     network_sink: Option<&ai::NetworkSink>,
-    speculative: &SpeculativeManager,
+    speculative: &Arc<SpeculativeManager>,
+    cancel: &AtomicBool,
     files: Vec<String>,
     output_dir: Option<String>,
     options: GuiSplitOptions,
@@ -406,6 +429,22 @@ pub(crate) fn process_batch_impl(
     let mut measurement: Option<OcrMeasurement> = None;
 
     for (idx, file_str) in files.into_iter().enumerate() {
+        // Stop requested before this file started: it is never processed
+        // ("未着手のファイルはこれ以上処理されない"). It is recorded through
+        // the same CleanCancelled failure mode so every file keeps a result
+        // entry and the queue shows why nothing happened.
+        if cancel.load(Ordering::Relaxed) {
+            record_failure(
+                progress,
+                &mut results,
+                &mut failed,
+                idx,
+                total_files,
+                file_str,
+                cancelled_message(),
+            );
+            continue;
+        }
         let input_path = PathBuf::from(&file_str);
         let file_name = file_name_of(&input_path);
 
@@ -438,6 +477,7 @@ pub(crate) fn process_batch_impl(
                 progress,
                 network_sink,
                 speculative,
+                cancel,
                 input_path: &input_path,
                 file_str: &file_str,
                 file_name: &file_name,
@@ -533,7 +573,10 @@ pub(crate) fn process_batch_impl(
 pub(crate) struct SingleFileContext<'a> {
     pub(crate) progress: &'a ProgressEmitter<'a>,
     pub(crate) network_sink: Option<&'a ai::NetworkSink>,
-    pub(crate) speculative: &'a SpeculativeManager,
+    pub(crate) speculative: &'a Arc<SpeculativeManager>,
+    /// Batch-scoped stop flag (`process_batch` creates one per run and
+    /// `cancel_batch` sets it). Checked at every cooperative seam below.
+    pub(crate) cancel: &'a AtomicBool,
     pub(crate) input_path: &'a Path,
     pub(crate) file_str: &'a str,
     pub(crate) file_name: &'a str,
@@ -618,6 +661,11 @@ impl SingleFileContext<'_> {
     /// Speculative-cache consumption or in-memory split, preserving the
     /// existing progress callbacks for model downloads and super-resolution.
     fn load_split(&self, prepared: &PreparedFile) -> Result<LoadedSplit, String> {
+        // Stop requested: never start split work (the direct-split path below
+        // would fail fast on its own entry check, so skip the read too).
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(cancelled_message());
+        }
         let core_opts = &prepared.core_opts;
         let mut precomputed_ocr = None;
         let mut consumed_cache = None;
@@ -627,7 +675,9 @@ impl SingleFileContext<'_> {
             prepared.local_ocr_options.as_ref(),
         )
         .ok()
-        .and_then(|key| self.speculative.take_or_join(&key).map(|res| (key, res)))
+        .and_then(|key| {
+            take_or_join_cancellable(self.speculative, &key, self.cancel).map(|res| (key, res))
+        })
         {
             Some((key, Ok(result))) => {
                 let SpeculativeResult {
@@ -691,14 +741,20 @@ impl SingleFileContext<'_> {
                     split_pdf_bytes_with_cancel_and_super_res(
                         raw,
                         core_opts,
-                        None,
+                        Some(self.cancel),
                         Some(sr_backend.as_ref()),
                         Some(&on_sr_page),
                     )
                     .map_err(|e| format!("{:#}", format_gui_error(e)))?
                 } else {
-                    split_pdf_bytes(raw, core_opts)
-                        .map_err(|e| format!("{:#}", format_gui_error(e)))?
+                    split_pdf_bytes_with_cancel_and_super_res(
+                        raw,
+                        core_opts,
+                        Some(self.cancel),
+                        None,
+                        None,
+                    )
+                    .map_err(|e| format!("{:#}", format_gui_error(e)))?
                 }
             }
         };
@@ -767,13 +823,14 @@ impl SingleFileContext<'_> {
                         message,
                     );
                 };
-                super::ocr::extract_with_progress(
+                super::ocr::extract_with_progress_and_cancel(
                     doc,
                     &report.output_layout,
                     &ocr_options,
                     &on_model,
                     &on_page,
                     self.ocr_measurement,
+                    Some(self.cancel),
                 )
             };
         extracted_result.map(Some)
@@ -893,6 +950,68 @@ impl SingleFileContext<'_> {
                 drop(reservation);
                 Err(format!("{:#}", format_gui_error(err)))
             }
+        }
+    }
+}
+
+/// [`SpeculativeManager::take_or_join`] with a batch-stop escape hatch.
+///
+/// The core `take_or_join` waits without a timeout for an in-progress job
+/// (`wait_outcome`, src/speculative.rs), so a batch joining a heavy job could
+/// only be stopped by killing the app. The join therefore runs on a detached
+/// helper thread while this thread polls the batch cancel flag with
+/// `recv_timeout`. On cancel the joined job is cancelled through the manager
+/// so it winds down at its next page boundary instead of running to
+/// completion; the helper thread exits as soon as the job finishes and never
+/// blocks the batch loop. Returns `None` when stopped, which routes the file
+/// into the direct-split path that fails fast on the same flag.
+pub(crate) fn take_or_join_cancellable(
+    speculative: &Arc<SpeculativeManager>,
+    key: &SpeculativeKey,
+    cancel: &AtomicBool,
+) -> Option<Result<SpeculativeResult, PdfukeiError>> {
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let manager_for_helper = Arc::clone(speculative);
+    let key_for_helper = key.clone();
+    let helper = std::thread::Builder::new()
+        .name("pdfukei-batch-join".to_string())
+        .spawn(move || {
+            let _ = tx.send(manager_for_helper.take_or_join(&key_for_helper));
+        });
+    let Ok(_helper) = helper else {
+        // Degraded fallback (thread spawn failed): wait inline like before
+        // this PBI; the batch flag is then only observed after the join.
+        return speculative.take_or_join(key);
+    };
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            // Stop the joined job too: the user asked the batch to stop, so
+            // the background job must not keep burning CPU. (If the job had
+            // already finished, this also drops its fresh cache entry —
+            // acceptable on an explicit stop.)
+            speculative.cancel(key);
+            return None;
+        }
+        match rx.recv_timeout(Duration::from_millis(CANCEL_POLL_MS)) {
+            Ok(joined) => {
+                if cancel.load(Ordering::Relaxed) {
+                    // Stop landed while the joined result arrived: put the
+                    // result back so a retry can reuse it, then honour the
+                    // stop. (The job has finished here, so there is nothing
+                    // left to cancel — and `cancel` would drop the entry we
+                    // just restored.)
+                    if let Some(Ok(result)) = joined {
+                        speculative.restore_cached(key.clone(), result);
+                    }
+                    return None;
+                }
+                return joined;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
         }
     }
 }

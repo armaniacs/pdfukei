@@ -18,6 +18,12 @@ use pdfukei::output_policy::{
 use pdfukei::pdf_text::TextEmbedMode;
 use pdfukei::pipeline::RenameAction;
 
+/// Serializes tests around the process-wide latest-batch OCR measurement
+/// slot: `process_batch_impl` stores (or clears) that slot at the end of
+/// every run, so concurrent batch tests would race the preview test's
+/// "the slot must not change" assertion and the direct slot pokes below.
+static MEASUREMENT_SLOT_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 fn production_source() -> String {
     [
         include_str!("main.rs"),
@@ -473,11 +479,13 @@ fn default_gui_options() -> GuiSplitOptions {
 
 #[test]
 fn process_batch_impl_emits_progress_and_commits_without_app_handle() {
+    let _slot_guard = MEASUREMENT_SLOT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("scan.pdf");
     write_inspect_parity_pdf(&input, false);
     let out_dir = dir.path().join("out");
-    let manager = SpeculativeManager::new();
+    let manager = Arc::new(SpeculativeManager::new());
+    let cancel = std::sync::atomic::AtomicBool::new(false);
     let events = std::cell::RefCell::new(Vec::new());
     let emit = |event: batch::ProgressEvent| events.borrow_mut().push(event);
     let progress = batch::ProgressEmitter::new(&emit);
@@ -486,6 +494,7 @@ fn process_batch_impl_emits_progress_and_commits_without_app_handle() {
         &progress,
         None,
         &manager,
+        &cancel,
         vec![input.to_string_lossy().to_string()],
         Some(out_dir.to_string_lossy().to_string()),
         default_gui_options(),
@@ -536,7 +545,282 @@ fn process_batch_impl_emits_progress_and_commits_without_app_handle() {
 }
 
 #[test]
+fn batch_stop_flag_set_upfront_records_every_file_as_cancelled() {
+    use std::sync::atomic::AtomicBool;
+
+    let _slot_guard = MEASUREMENT_SLOT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let out_dir = dir.path().join("out");
+    let first = dir.path().join("first.pdf");
+    let second = dir.path().join("second.pdf");
+    write_inspect_parity_pdf(&first, false);
+    write_inspect_parity_pdf(&second, false);
+    let manager = Arc::new(SpeculativeManager::new());
+    let cancel = AtomicBool::new(true);
+    let events = std::cell::RefCell::new(Vec::new());
+    let emit = |event: batch::ProgressEvent| events.borrow_mut().push(event);
+    let progress = batch::ProgressEmitter::new(&emit);
+    let response = batch::process_batch_impl(
+        &progress,
+        None,
+        &manager,
+        &cancel,
+        vec![
+            first.to_string_lossy().to_string(),
+            second.to_string_lossy().to_string(),
+        ],
+        Some(out_dir.to_string_lossy().to_string()),
+        default_gui_options(),
+        None,
+        None,
+        Some(false),
+        None,
+        None,
+        None,
+    )
+    .expect("a stopped batch still returns the full result shape");
+    assert_eq!(response.total_files, 2);
+    assert_eq!(response.succeeded, 0);
+    assert_eq!(response.failed, 2);
+    for result in &response.results {
+        assert!(!result.ok);
+        assert_eq!(
+            result.error.as_deref(),
+            Some(batch::cancelled_message().as_str()),
+            "stopped files fail with the pinned CleanCancelled wording"
+        );
+    }
+    // Nothing was processed: no output written, only terminal error events.
+    assert!(!out_dir.exists(), "a stopped batch must not write outputs");
+    let events = events.into_inner();
+    assert_eq!(events.len(), 2);
+    assert!(
+        events.iter().all(|e| e.stage == "error"),
+        "unstarted files get only the terminal error event: {events:?}"
+    );
+}
+
+#[test]
+fn batch_stop_during_first_file_records_cancelled_and_skips_the_rest() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    let _slot_guard = MEASUREMENT_SLOT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let out_dir = dir.path().join("out");
+    let first = dir.path().join("first.pdf");
+    let second = dir.path().join("second.pdf");
+    write_inspect_parity_pdf(&first, false);
+    write_inspect_parity_pdf(&second, false);
+    let first_str = first.to_string_lossy().to_string();
+    let second_str = second.to_string_lossy().to_string();
+
+    let manager = Arc::new(SpeculativeManager::new());
+    let options = default_gui_options();
+    let (core_opts, _) = build_speculative_inputs(options, None, None, None).unwrap();
+    let key = SpeculativeKey::new(&first, &core_opts, None).unwrap();
+    // A speculative job for the first file that only ends when cancelled
+    // (bounded by a deadline so a broken cancel path fails the test instead
+    // of hanging): the batch must join it and escape through the stop flag.
+    manager.schedule(key.clone(), |cancel| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !cancel.load(Ordering::Relaxed) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Err(PdfukeiError::CleanCancelled)
+    });
+    assert_eq!(manager.status(&key), SpeculativeStatus::Running);
+
+    let events = Arc::new(std::sync::Mutex::new(Vec::<batch::ProgressEvent>::new()));
+    let cancel = Arc::new(AtomicBool::new(false));
+    // Watchdog thread: stop the batch once the first file starts processing,
+    // i.e. in practice while it waits on the speculative join above.
+    let events_for_watch = Arc::clone(&events);
+    let cancel_for_watch = Arc::clone(&cancel);
+    let watchdog = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let seen = events_for_watch
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .any(|e| e.stage == "processing");
+            if seen || Instant::now() >= deadline {
+                cancel_for_watch.store(true, Ordering::Relaxed);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    });
+
+    let events_for_emit = Arc::clone(&events);
+    let emit = move |event: batch::ProgressEvent| {
+        events_for_emit
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(event);
+    };
+    let progress = batch::ProgressEmitter::new(&emit);
+    let response = batch::process_batch_impl(
+        &progress,
+        None,
+        &manager,
+        &cancel,
+        vec![first_str.clone(), second_str.clone()],
+        Some(out_dir.to_string_lossy().to_string()),
+        default_gui_options(),
+        None,
+        None,
+        Some(false),
+        None,
+        None,
+        None,
+    )
+    .expect("a stopped batch still returns the full result shape");
+    watchdog.join().unwrap();
+
+    assert_eq!(response.total_files, 2);
+    assert_eq!(response.succeeded, 0, "the stop must prevent any output");
+    assert_eq!(response.failed, 2);
+    assert_eq!(response.results[0].input_path, first_str);
+    assert_eq!(response.results[1].input_path, second_str);
+    for result in &response.results {
+        assert!(!result.ok);
+        assert_eq!(
+            result.error.as_deref(),
+            Some(batch::cancelled_message().as_str()),
+            "in-progress and unstarted files both fail with the pinned CleanCancelled wording"
+        );
+    }
+    assert!(
+        !out_dir.exists(),
+        "a stopped batch must not write any output PDF"
+    );
+    let events = events.lock().unwrap_or_else(|e| e.into_inner());
+    assert!(
+        !events
+            .iter()
+            .any(|e| e.stage == "processing" && e.file_path == second_str),
+        "unstarted files must not be processed: {events:?}"
+    );
+    // The joined speculative job winds down and leaves the running map.
+    let mut missing = false;
+    for _ in 0..200 {
+        if manager.status(&key) == SpeculativeStatus::Missing {
+            missing = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(missing, "the joined job must be cancelled with the batch");
+}
+
+#[test]
+fn batch_join_wait_escapes_through_cancel_flag() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("join.pdf");
+    write_inspect_parity_pdf(&input, false);
+    let options = default_gui_options();
+    let (core_opts, _) = build_speculative_inputs(options, None, None, None).unwrap();
+    let key = SpeculativeKey::new(&input, &core_opts, None).unwrap();
+
+    // Normal path parity: a cache hit comes back through the wrapper untouched.
+    let raw = std::fs::read(&input).unwrap();
+    let result =
+        run_local_speculative_stage(raw, &core_opts, None, &AtomicBool::new(false)).unwrap();
+    let manager = Arc::new(SpeculativeManager::new());
+    manager.insert_cached(key.clone(), result);
+    let not_cancelled = AtomicBool::new(false);
+    let cached = batch::take_or_join_cancellable(&manager, &key, &not_cancelled)
+        .expect("cache hit joins through the wrapper");
+    assert!(cached.is_ok(), "cache hit must stay a success: {cached:?}");
+    assert_eq!(manager.status(&key), SpeculativeStatus::Missing);
+
+    // Wait-escape: a job that never finishes on its own (deadline-bounded so
+    // a broken escape fails instead of hanging) can only be left through the
+    // cancel flag, which must also cancel the underlying job.
+    let saw_cancel = Arc::new(AtomicBool::new(false));
+    let saw_cancel_for_job = Arc::clone(&saw_cancel);
+    let outcome = manager.schedule(key.clone(), move |cancel| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !cancel.load(Ordering::Relaxed) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        if cancel.load(Ordering::Relaxed) {
+            saw_cancel_for_job.store(true, Ordering::Relaxed);
+        }
+        Err(PdfukeiError::CleanCancelled)
+    });
+    assert_eq!(outcome, ScheduleOutcome::Started);
+    assert_eq!(manager.status(&key), SpeculativeStatus::Running);
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel_for_wait = Arc::clone(&cancel);
+    let manager_for_wait = Arc::clone(&manager);
+    let key_for_wait = key.clone();
+    let waiter = std::thread::spawn(move || {
+        batch::take_or_join_cancellable(&manager_for_wait, &key_for_wait, &cancel_for_wait)
+    });
+    // The join cannot complete on its own (the job spins until cancelled), so
+    // the only way the waiter can return after this point is the cancel path.
+    std::thread::sleep(Duration::from_millis(100));
+    cancel.store(true, Ordering::Relaxed);
+
+    let joined = waiter.join().unwrap();
+    assert!(
+        joined.is_none(),
+        "a cancelled join returns None so the direct split fails fast on the same flag: {joined:?}"
+    );
+    let mut job_stopped = false;
+    for _ in 0..200 {
+        if saw_cancel.load(Ordering::Relaxed)
+            && manager.status(&key) == SpeculativeStatus::Missing
+        {
+            job_stopped = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        job_stopped,
+        "the joined job must observe the flag and leave the running map"
+    );
+}
+
+#[test]
+fn batch_stop_wiring_pins_split_ocr_and_join_propagation() {
+    // Wiring pins at the source level; the behaviour is covered by the
+    // batch_stop_* and batch_join_* tests above.
+    let source = production_source();
+    assert!(
+        source.matches("Some(self.cancel)").count() >= 3,
+        "the super-res split, the plain split, and the OCR extraction must all receive the batch flag"
+    );
+    assert!(
+        source.contains("take_or_join_cancellable(self.speculative, &key, self.cancel)"),
+        "load_split must join speculative jobs through the cancellable wrapper"
+    );
+    assert!(
+        !source.contains("split_pdf_bytes(raw, core_opts)"),
+        "the cancel-less split helper must not remain on the batch path"
+    );
+    let ocr_source = include_str!("ocr.rs");
+    assert!(
+        ocr_source.contains("extract_ocr_on_split_document_with_progress_and_cancel"),
+        "the cancel-aware OCR extraction must flow into the core page-boundary checks"
+    );
+    assert!(
+        ocr_source.contains("OcrMeasurement::accumulate"),
+        "the cancel-aware wrapper must keep the OCR measurement accumulation"
+    );
+}
+
+#[test]
 fn suggest_metadata_preview_does_not_touch_latest_batch_measurement() {
+    let _slot_guard = MEASUREMENT_SLOT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("scan.pdf");
     write_text_pdf(&input, &["Seikyu-sho"]);
@@ -1458,6 +1742,7 @@ fn validate_batch_inputs_rejects_exact_and_symlink_duplicates() {
 
 #[test]
 fn latest_batch_measurement_report_is_scoped_to_stored_batch() {
+    let _slot_guard = MEASUREMENT_SLOT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     batch::store_last_batch_measurement(None);
     assert!(get_ocr_measurement_report().is_none());
 
@@ -2505,7 +2790,8 @@ fn batch_super_res_missing_model_returns_japanese_error_and_leaves_no_output() {
     let missing_model = dir.path().join("missing-sr-model");
     std::fs::create_dir_all(&out_dir).unwrap();
     write_inspect_parity_pdf(&input, false);
-    let manager = SpeculativeManager::new();
+    let manager = Arc::new(SpeculativeManager::new());
+    let cancel = std::sync::atomic::AtomicBool::new(false);
     let events = std::cell::RefCell::new(Vec::<batch::ProgressEvent>::new());
     let emit = |ev| events.borrow_mut().push(ev);
     let emitter = batch::ProgressEmitter::new(&emit);
@@ -2519,6 +2805,7 @@ fn batch_super_res_missing_model_returns_japanese_error_and_leaves_no_output() {
         progress: &emitter,
         network_sink: None,
         speculative: &manager,
+        cancel: &cancel,
         input_path: &input,
         file_str: &input_str,
         file_name: "sr.pdf",
@@ -2712,6 +2999,7 @@ fn gui_clean_dtos_reject_unknown_and_gui_only_fields() {
 
 #[test]
 fn record_failure_matches_batch_validation_and_processing_failures() {
+    let _slot_guard = MEASUREMENT_SLOT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let events = std::cell::RefCell::new(Vec::<batch::ProgressEvent>::new());
     let emit = |ev| events.borrow_mut().push(ev);
     let progress = batch::ProgressEmitter::new(&emit);
@@ -2758,11 +3046,13 @@ fn record_failure_matches_batch_validation_and_processing_failures() {
     let events = std::cell::RefCell::new(Vec::<batch::ProgressEvent>::new());
     let emit = |ev| events.borrow_mut().push(ev);
     let progress = batch::ProgressEmitter::new(&emit);
-    let manager = SpeculativeManager::new();
+    let manager = Arc::new(SpeculativeManager::new());
+    let cancel = std::sync::atomic::AtomicBool::new(false);
     let response = batch::process_batch_impl(
         &progress,
         None,
         &manager,
+        &cancel,
         vec![bad_str.clone(), missing_str.clone()],
         Some(dir.path().join("out").to_string_lossy().to_string()),
         default_gui_options(),
@@ -2974,7 +3264,8 @@ fn single_file_failure_paths_restore_speculative_cache() {
 
     let dir = tempfile::tempdir().unwrap();
     let (core_opts, _) = build_speculative_inputs(default_gui_options(), None, None, None).unwrap();
-    let manager = SpeculativeManager::new();
+    let manager = Arc::new(SpeculativeManager::new());
+    let cancel = AtomicBool::new(false);
 
     // AI stage failure (missing network sink) restores the consumed cache.
     let input = dir.path().join("ai-fail.pdf");
@@ -3011,6 +3302,7 @@ fn single_file_failure_paths_restore_speculative_cache() {
         progress: &emitter,
         network_sink: None,
         speculative: &manager,
+        cancel: &cancel,
         input_path: &input,
         file_str: &input_str,
         file_name: "ai-fail.pdf",
@@ -3065,6 +3357,7 @@ fn single_file_failure_paths_restore_speculative_cache() {
         progress: &emitter,
         network_sink: None,
         speculative: &manager,
+        cancel: &cancel,
         input_path: &input2,
         file_str: &input2_str,
         file_name: "overwrite.pdf",
@@ -3095,7 +3388,8 @@ fn single_file_commit_failure_restores_speculative_cache() {
     let out_dir = dir.path().join("out");
     std::fs::create_dir_all(&out_dir).unwrap();
     let (core_opts, _) = build_speculative_inputs(default_gui_options(), None, None, None).unwrap();
-    let manager = SpeculativeManager::new();
+    let manager = Arc::new(SpeculativeManager::new());
+    let cancel = AtomicBool::new(false);
 
     let input = dir.path().join("commit-fail.pdf");
     write_inspect_parity_pdf(&input, false);
@@ -3124,6 +3418,7 @@ fn single_file_commit_failure_restores_speculative_cache() {
         progress: &emitter,
         network_sink: None,
         speculative: &manager,
+        cancel: &cancel,
         input_path: &input,
         file_str: &input_str,
         file_name: "commit-fail.pdf",
@@ -3157,7 +3452,8 @@ fn single_file_commit_failure_releases_renamed_reservation_for_later_files() {
     let out_dir = dir.path().join("out");
     std::fs::create_dir_all(&out_dir).unwrap();
     let (core_opts, _) = build_speculative_inputs(default_gui_options(), None, None, None).unwrap();
-    let manager = SpeculativeManager::new();
+    let manager = Arc::new(SpeculativeManager::new());
+    let cancel = AtomicBool::new(false);
 
     // Three files steered to the same rename target via per-file overrides
     // (heuristic provider needs no network). `rename_overrides` is keyed by
@@ -3216,6 +3512,7 @@ fn single_file_commit_failure_releases_renamed_reservation_for_later_files() {
             progress: &emitter,
             network_sink: None,
             speculative: &manager,
+            cancel: &cancel,
             input_path: &input1,
             file_str: &input1_str,
             file_name: "one.pdf",
@@ -3251,6 +3548,7 @@ fn single_file_commit_failure_releases_renamed_reservation_for_later_files() {
         progress: &emitter,
         network_sink: None,
         speculative: &manager,
+        cancel: &cancel,
         input_path: &input2,
         file_str: &input2_str,
         file_name: "two.pdf",
@@ -3282,6 +3580,7 @@ fn single_file_commit_failure_releases_renamed_reservation_for_later_files() {
         progress: &emitter,
         network_sink: None,
         speculative: &manager,
+        cancel: &cancel,
         input_path: &input3,
         file_str: &input3_str,
         file_name: "three.pdf",

@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 use pdfukei::PdfukeiError;
 use pdfukei::ai::MetadataSuggestion;
@@ -194,6 +196,15 @@ async fn render_page_preview(
 #[derive(Clone)]
 struct SpeculativeState {
     manager: Arc<SpeculativeManager>,
+}
+
+/// Cancel flag slot of the currently running batch. `process_batch` installs
+/// a fresh flag per run and clears it when the run settles; `cancel_batch`
+/// sets the flag. At most one batch runs at a time (the frontend guards with
+/// `state.busy`), so a single slot suffices.
+#[derive(Default)]
+struct BatchCancelState {
+    current: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 fn build_speculative_inputs(
@@ -582,6 +593,7 @@ fn estimate_dewarp_mesh_impl(
 async fn process_batch(
     app: AppHandle,
     speculative: State<'_, SpeculativeState>,
+    batch_cancel: State<'_, BatchCancelState>,
     files: Vec<String>,
     output_dir: Option<String>,
     options: GuiSplitOptions,
@@ -593,7 +605,17 @@ async fn process_batch(
     force_ocr_overrides: Option<BTreeMap<String, bool>>,
 ) -> Result<batch::BatchResponse, String> {
     let manager = Arc::clone(&speculative.manager);
-    run_blocking(move || {
+    // One stop flag per batch run; `cancel_batch` flips it while the run is
+    // in flight and the slot is cleared once the run settles.
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut slot = batch_cancel
+            .current
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *slot = Some(Arc::clone(&cancel));
+    }
+    let result = run_blocking(move || {
         let progress_app = app.clone();
         let emit_progress = |event: batch::ProgressEvent| {
             let _ = progress_app.emit("pdfukei://progress", event);
@@ -607,6 +629,7 @@ async fn process_batch(
             &progress,
             Some(&network_sink),
             &manager,
+            &cancel,
             files,
             output_dir,
             options,
@@ -618,7 +641,32 @@ async fn process_batch(
             force_ocr_overrides,
         )
     })
-    .await
+    .await;
+    {
+        let mut slot = batch_cancel
+            .current
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *slot = None;
+    }
+    result
+}
+
+/// Set the current batch's stop flag (new IPC; existing command names are
+/// untouched). Returns whether a batch was actually running.
+#[tauri::command]
+fn cancel_batch(batch_cancel: State<'_, BatchCancelState>) -> Result<bool, String> {
+    let slot = batch_cancel
+        .current
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    match slot.as_ref() {
+        Some(flag) => {
+            flag.store(true, Ordering::Relaxed);
+            Ok(true)
+        }
+        None => Ok(false),
+    }
 }
 
 /// Preview a metadata suggestion for one file (no output is written).
@@ -768,6 +816,7 @@ fn main() {
         .manage(SpeculativeState {
             manager: Arc::new(SpeculativeManager::new()),
         })
+        .manage(BatchCancelState::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
@@ -786,6 +835,7 @@ fn main() {
             cancel_speculative_job,
             cancel_speculative_job_all,
             process_batch,
+            cancel_batch,
             list_ocr_engines,
             suggest_metadata,
             get_ai_comm_log_dir,

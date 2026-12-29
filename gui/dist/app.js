@@ -252,6 +252,7 @@ const el = {
   progressPercent: document.getElementById("progress-percent"),
   progressBar: document.getElementById("progress-bar"),
   btnRun: document.getElementById("btn-run"),
+  btnCancelBatch: document.getElementById("btn-cancel-batch"),
 
   tabPreview: document.getElementById("tab-preview"),
   tabLogs: document.getElementById("tab-logs"),
@@ -391,6 +392,11 @@ const batchController = createBatchController({
   progress: progressController,
   sessionKey: () => getSessionApiKey(),
   beforeRun: () => speculativeScheduler.cancelPending(),
+  ui: {
+    setStopVisible: (visible) => {
+      if (el.btnCancelBatch) el.btnCancelBatch.hidden = !visible;
+    },
+  },
 });
 
 const { runBatchSplit } = batchController;
@@ -827,6 +833,7 @@ function registerAppChromeEvents() {
   });
 
   el.btnRun.addEventListener("click", () => runBatchSplit());
+  el.btnCancelBatch?.addEventListener("click", () => batchController.stopBatch());
   el.tabPreview.addEventListener("click", () => setActiveTab("preview"));
   el.tabLogs.addEventListener("click", () => setActiveTab("logs"));
   el.btnClearLogs.addEventListener("click", () => {
