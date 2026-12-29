@@ -198,13 +198,62 @@ struct SpeculativeState {
     manager: Arc<SpeculativeManager>,
 }
 
-/// Cancel flag slot of the currently running batch. `process_batch` installs
-/// a fresh flag per run and clears it when the run settles; `cancel_batch`
-/// sets the flag. At most one batch runs at a time (the frontend guards with
-/// `state.busy`), so a single slot suffices.
+/// Cancel flag slot of the currently running batch. `process_batch` acquires
+/// a run guard that installs a fresh flag and clears it on drop (success,
+/// error, panic containment, or a dropped future); `cancel_batch` sets the
+/// flag of the installed run. The backend admits at most one running batch —
+/// a concurrent `process_batch` is rejected while a guard is held — so the
+/// slot always maps 1:1 to the running batch instead of relying on the
+/// frontend's `state.busy` guard.
 #[derive(Default)]
 struct BatchCancelState {
     current: Mutex<Option<Arc<AtomicBool>>>,
+    running: AtomicBool,
+}
+
+/// New failure mode of a concurrent `process_batch` request.
+const BATCH_ALREADY_RUNNING_ERROR: &str = "別のバッチ処理が実行中です";
+
+/// RAII guard of one admitted batch run. Holds the single-run slot in
+/// `BatchCancelState` and clears it on drop so every exit path (including a
+/// future dropped mid-await) leaves `cancel_batch` returning `Ok(false)`.
+struct BatchRunGuard<'a> {
+    state: &'a BatchCancelState,
+}
+
+impl BatchCancelState {
+    /// Admit one batch run, installing `cancel` as the active stop flag.
+    /// Returns `None` when a batch is already running (the caller rejects the
+    /// second request with [`BATCH_ALREADY_RUNNING_ERROR`]).
+    fn try_acquire(&self, cancel: Arc<AtomicBool>) -> Option<BatchRunGuard<'_>> {
+        if self.running.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        *self.current.lock().unwrap_or_else(|e| e.into_inner()) = Some(cancel);
+        Some(BatchRunGuard { state: self })
+    }
+
+    /// Request the active batch to stop. Returns whether a batch was running
+    /// (`true`) or not (`false`).
+    fn request_stop(&self) -> bool {
+        let slot = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        match slot.as_ref() {
+            Some(flag) => {
+                flag.store(true, Ordering::Relaxed);
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+impl Drop for BatchRunGuard<'_> {
+    fn drop(&mut self) {
+        // Clear the slot before releasing the single-run flag so a newly
+        // admitted run cannot have its slot wiped by this guard's cleanup.
+        *self.state.current.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.state.running.store(false, Ordering::SeqCst);
+    }
 }
 
 fn build_speculative_inputs(
@@ -605,17 +654,14 @@ async fn process_batch(
     force_ocr_overrides: Option<BTreeMap<String, bool>>,
 ) -> Result<batch::BatchResponse, String> {
     let manager = Arc::clone(&speculative.manager);
-    // One stop flag per batch run; `cancel_batch` flips it while the run is
-    // in flight and the slot is cleared once the run settles.
+    // One stop flag per admitted batch run; the guard installs it and clears
+    // the slot on every exit path. A concurrent request is rejected and never
+    // steals the active stop flag.
     let cancel = Arc::new(AtomicBool::new(false));
-    {
-        let mut slot = batch_cancel
-            .current
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        *slot = Some(Arc::clone(&cancel));
-    }
-    let result = run_blocking(move || {
+    let Some(_run_guard) = batch_cancel.try_acquire(Arc::clone(&cancel)) else {
+        return Err(BATCH_ALREADY_RUNNING_ERROR.to_string());
+    };
+    run_blocking(move || {
         let progress_app = app.clone();
         let emit_progress = |event: batch::ProgressEvent| {
             let _ = progress_app.emit("pdfukei://progress", event);
@@ -641,32 +687,14 @@ async fn process_batch(
             force_ocr_overrides,
         )
     })
-    .await;
-    {
-        let mut slot = batch_cancel
-            .current
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        *slot = None;
-    }
-    result
+    .await
 }
 
 /// Set the current batch's stop flag (new IPC; existing command names are
 /// untouched). Returns whether a batch was actually running.
 #[tauri::command]
 fn cancel_batch(batch_cancel: State<'_, BatchCancelState>) -> Result<bool, String> {
-    let slot = batch_cancel
-        .current
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    match slot.as_ref() {
-        Some(flag) => {
-            flag.store(true, Ordering::Relaxed);
-            Ok(true)
-        }
-        None => Ok(false),
-    }
+    Ok(batch_cancel.request_stop())
 }
 
 /// Preview a metadata suggestion for one file (no output is written).

@@ -805,6 +805,48 @@ fn batch_join_wait_escapes_through_cancel_flag() {
 }
 
 #[test]
+fn batch_cancel_state_rejects_concurrent_runs_and_releases_slot() {
+    // PBI 2026-12-30-05: the backend holds at most one batch run; the slot
+    // maps 1:1 to the active run and is released on guard drop.
+    assert_eq!(BATCH_ALREADY_RUNNING_ERROR, "別のバッチ処理が実行中です");
+    let state = BatchCancelState::default();
+    let first = Arc::new(AtomicBool::new(false));
+    let guard = state
+        .try_acquire(Arc::clone(&first))
+        .expect("first run admitted");
+
+    // cancel_batch targets the active run's flag.
+    assert!(state.request_stop());
+    assert!(first.load(Ordering::Relaxed), "first run flag must be set");
+
+    // A concurrent request is rejected and must not steal the slot.
+    let second = Arc::new(AtomicBool::new(false));
+    assert!(
+        state.try_acquire(Arc::clone(&second)).is_none(),
+        "a second concurrent batch must be rejected"
+    );
+    assert!(state.request_stop());
+    assert!(
+        !second.load(Ordering::Relaxed),
+        "the rejected run's flag must stay untouched"
+    );
+
+    // After the run settles, the slot is empty and cancel_batch answers false.
+    drop(guard);
+    assert!(
+        !state.request_stop(),
+        "no active batch after the guard drops"
+    );
+
+    // A later run is admitted again.
+    assert!(
+        state
+            .try_acquire(Arc::new(AtomicBool::new(false)))
+            .is_some()
+    );
+}
+
+#[test]
 fn batch_stop_wiring_pins_split_ocr_and_join_propagation() {
     // Wiring pins at the source level; the behaviour is covered by the
     // batch_stop_* and batch_join_* tests above.
