@@ -242,7 +242,11 @@ export function createBatchController({
   async function stopBatch() {
     if (!state.busy || !invoke) return;
     try {
-      await invoke("cancel_batch");
+      // cancel_batch returns false when the backend batch has already settled
+      // (e.g. the user just finished and the result is still in flight), so
+      // only an accepted request (true) marks the run as stopped.
+      const accepted = await invoke("cancel_batch");
+      if (!accepted) return;
       stopRequested = true;
       appendLog("停止を要求しました。進行中のファイルを中断します…", "keep");
     } catch (err) {

@@ -136,6 +136,121 @@ test("stop during a run invokes cancel_batch and labels the run as stopped", asy
   assert.equal(progress.calls.at(-1), "stop");
 });
 
+test("a stop request rejected by the backend (Ok(false)) keeps the finished label", async () => {
+  // PBI 2026-12-30-06: cancel_batch answers false when the backend run has
+  // already settled; a fully-successful batch must not be labelled stopped.
+  const state = makeState({
+    queue: [{ path: "/tmp/a.pdf", name: "a.pdf", overrides: {}, status: "queued" }],
+  });
+  let releaseBatch;
+  const batchResult = {
+    totalFiles: 1,
+    succeeded: 1,
+    failed: 0,
+    results: [
+      {
+        inputPath: "/tmp/a.pdf",
+        outputPath: "/tmp/out/a_single.pdf",
+        fileName: "a.pdf",
+        ok: true,
+        error: null,
+        inputPages: 2,
+        outputPages: 2,
+        splitCount: 0,
+        logs: [],
+        pageActions: [],
+      },
+    ],
+  };
+  const batchGate = new Promise((resolve) => {
+    releaseBatch = () => resolve(batchResult);
+  });
+  const invoke = async (cmd) => {
+    if (cmd === "process_batch") return batchGate;
+    return false;
+  };
+  const progress = makeProgressRecorder();
+  const logs = [];
+  const controller = createBatchController({
+    state,
+    invoke,
+    appendLog: (text, kind) => logs.push({ text, kind }),
+    renderQueue: () => {},
+    progress,
+  });
+
+  const runPromise = controller.runBatchSplit();
+  await controller.stopBatch();
+  assert.equal(
+    logs.some((l) => l.text.includes("停止を要求しました")),
+    false,
+    "an unaccepted stop must not log the stop acknowledgement"
+  );
+  releaseBatch();
+  await runPromise;
+  assert.deepEqual(
+    progress.calls.at(-2),
+    ["finish", 1, 0],
+    "an unaccepted stop keeps the finished label"
+  );
+});
+
+test("a failing cancel_batch logs the failure and keeps the finished label", async () => {
+  const state = makeState({
+    queue: [{ path: "/tmp/a.pdf", name: "a.pdf", overrides: {}, status: "queued" }],
+  });
+  let releaseBatch;
+  const batchResult = {
+    totalFiles: 1,
+    succeeded: 1,
+    failed: 0,
+    results: [
+      {
+        inputPath: "/tmp/a.pdf",
+        outputPath: "/tmp/out/a_single.pdf",
+        fileName: "a.pdf",
+        ok: true,
+        error: null,
+        inputPages: 2,
+        outputPages: 2,
+        splitCount: 0,
+        logs: [],
+        pageActions: [],
+      },
+    ],
+  };
+  const batchGate = new Promise((resolve) => {
+    releaseBatch = () => resolve(batchResult);
+  });
+  const invoke = async (cmd) => {
+    if (cmd === "process_batch") return batchGate;
+    throw new Error("ipc down");
+  };
+  const progress = makeProgressRecorder();
+  const logs = [];
+  const controller = createBatchController({
+    state,
+    invoke,
+    appendLog: (text, kind) => logs.push({ text, kind }),
+    renderQueue: () => {},
+    progress,
+  });
+
+  const runPromise = controller.runBatchSplit();
+  await controller.stopBatch();
+  assert.ok(
+    logs.some((l) => l.text.includes("停止に失敗しました") && l.kind === "error"),
+    "a failing cancel_batch logs the failure"
+  );
+  releaseBatch();
+  await runPromise;
+  assert.deepEqual(
+    progress.calls.at(-2),
+    ["finish", 1, 0],
+    "a failed stop request must not mark the run as stopped"
+  );
+});
+
 test("a run without a stop request keeps the finished label", async () => {
   const state = makeState({
     queue: [{ path: "/tmp/a.pdf", name: "a.pdf", overrides: {}, status: "queued" }],
