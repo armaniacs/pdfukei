@@ -24,6 +24,24 @@ use pdfukei::pipeline::RenameAction;
 /// "the slot must not change" assertion and the direct slot pokes below.
 static MEASUREMENT_SLOT_TEST_LOCK: Mutex<()> = Mutex::new(());
 
+/// Concatenate the `use pdfukei::output_policy::{ ... };` blocks found in
+/// `source`. Callers pass a single file (the import-locality guard checks
+/// `batch.rs` alone) so a re-export in another GUI file cannot satisfy it.
+fn output_policy_import_block(source: &str) -> String {
+    let mut blocks = String::new();
+    let mut cursor = 0;
+    while let Some(offset) = source[cursor..].find("use pdfukei::output_policy::{") {
+        let start = cursor + offset;
+        let end = start
+            + source[start..]
+                .find("};")
+                .expect("multi-name use block must terminate");
+        blocks.push_str(&source[start..end]);
+        cursor = end;
+    }
+    blocks
+}
+
 fn production_source() -> String {
     [
         include_str!("main.rs"),
@@ -122,28 +140,24 @@ fn resolve_batch_output_path_uses_shared_core_policy() {
     // of `production_source()`): the shared policy functions must be
     // imported from the canonical module, actually called in batch code,
     // and never duplicated locally. A detour through the (removed)
-    // `pdfukei::cli` compat re-exports or a local copy fails here. dto.rs and
-    // batch.rs each carry their own `use pdfukei::output_policy` subset (the
-    // split-option struct move), so the blocks are scanned collectively.
+    // `pdfukei::cli` compat re-exports or a local copy fails here. The policy
+    // import check is local to `batch.rs` (PBI 2026-12-30-08): dto.rs carries
+    // its own `SplitSettings` import subset, but a re-export placed in dto.rs
+    // plus `use crate::dto::...` in batch.rs must not pass.
     let source = production_source();
     assert!(
         !source.contains("pdfukei::cli"),
         "GUI batch must not route output policy through pdfukei::cli"
     );
-    let mut import_blocks = String::new();
-    let mut cursor = 0;
-    while let Some(offset) = source[cursor..].find("use pdfukei::output_policy::{") {
-        let start = cursor + offset;
-        let end = start
-            + source[start..]
-                .find("};")
-                .expect("multi-name use block must terminate");
-        import_blocks.push_str(&source[start..end]);
-        cursor = end;
-    }
+    let batch_source = include_str!("batch.rs").replace("\r\n", "\n");
+    let batch_source = batch_source
+        .split("#[cfg(test)]")
+        .next()
+        .unwrap_or_default();
+    let batch_imports = output_policy_import_block(batch_source);
     assert!(
-        !import_blocks.is_empty(),
-        "GUI batch must import the shared core policy from pdfukei::output_policy"
+        !batch_imports.is_empty(),
+        "GUI batch must import the shared core policy directly from pdfukei::output_policy"
     );
     for policy_fn in [
         "ensure_writable_output",
@@ -152,8 +166,8 @@ fn resolve_batch_output_path_uses_shared_core_policy() {
         "resolve_batch_output_path",
     ] {
         assert!(
-            import_blocks.contains(policy_fn),
-            "GUI batch must import {policy_fn} from pdfukei::output_policy"
+            batch_imports.contains(policy_fn),
+            "GUI batch must import {policy_fn} directly from pdfukei::output_policy"
         );
         assert!(
             !source.contains(&format!("fn {policy_fn}")),
