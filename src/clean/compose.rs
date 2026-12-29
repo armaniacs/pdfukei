@@ -4,15 +4,14 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use hayro::hayro_interpret::InterpreterSettings;
-use hayro::hayro_syntax::Pdf;
-use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+use hayro::RenderCache;
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 
 use crate::cancel::check_cancel;
 use crate::detector::{MAX_ANALYSIS_DIM_PX, rgba_premul_to_grayscale_on_white};
 use crate::geometry::{PdfRect, Rotation};
 use crate::pdf_obj::deref_object;
+use crate::render_session::{page_at, parse_pdf_for_render, render_page_scaled};
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
 
@@ -433,24 +432,18 @@ fn analyze_pages_150dpi(
             "Failed to serialize split PDF for Layer 1 analysis: {e}"
         ))
     })?;
-    let pdf = Pdf::new(Arc::new(pdf_bytes)).map_err(|e| {
-        PdfukeiError::VisualRender(format!(
-            "Failed to parse split PDF with hayro for Layer 1 analysis: {e:?}"
-        ))
-    })?;
+    let pdf = parse_pdf_for_render(
+        Arc::new(pdf_bytes),
+        "split PDF with hayro for Layer 1 analysis",
+    )?;
     let pages = pdf.pages();
     let cache = RenderCache::new();
-    let interpreter = InterpreterSettings::default();
-    let render_settings = RenderSettings::default();
 
     for &idx in indices {
         check_cancel(cancel)?;
         let plan = &mut plans[idx];
-        let page = pages.get(idx).ok_or(PdfukeiError::PageOutOfRange {
-            page: idx + 1,
-            total: pages.len(),
-        })?;
-        analyze_rendered_page(page, plan, clean, &cache, &interpreter, &render_settings)?;
+        let page = page_at(pages, idx)?;
+        analyze_rendered_page(page, plan, clean, &cache)?;
     }
 
     Ok(())
@@ -461,8 +454,6 @@ fn analyze_rendered_page<'a>(
     plan: &mut PlannedPage,
     clean: &CleanOptions,
     cache: &RenderCache<'a>,
-    interpreter: &InterpreterSettings,
-    render_settings: &RenderSettings,
 ) -> Result<()> {
     let (disp_w, disp_h) = page.render_dimensions();
     let base_scale = ANALYSIS_DPI / 72.0;
@@ -470,17 +461,7 @@ fn analyze_rendered_page<'a>(
     let scale = analysis_render_scale(max_side, base_scale);
     let effective_dpi = f64::from(scale) * 72.0;
 
-    let pixmap = render(
-        page,
-        cache,
-        interpreter,
-        render_settings,
-        &PixmapSettings {
-            x_scale: scale,
-            y_scale: scale,
-            ..Default::default()
-        },
-    );
+    let pixmap = render_page_scaled(page, cache, scale);
     let w = pixmap.width() as usize;
     let h = pixmap.height() as usize;
     let gray = rgba_premul_to_grayscale_on_white(pixmap.data_as_u8_slice());

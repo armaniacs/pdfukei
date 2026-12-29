@@ -16,13 +16,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use hayro::hayro_interpret::InterpreterSettings;
-use hayro::hayro_syntax::Pdf;
-use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+use hayro::RenderCache;
 use lopdf::{Document, ObjectId};
 
 use crate::cancel::check_cancel;
 use crate::detector::rgba_premul_to_grayscale_on_white;
+use crate::render_session::{page_at, parse_pdf_for_render, render_page_scaled};
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
 
@@ -249,38 +248,22 @@ pub(crate) fn resolve_dewarp_for_pages(
             "Failed to serialize split PDF for automatic dewarp estimation: {e}"
         ))
     })?;
-    let pdf = Pdf::new(Arc::new(pdf_bytes)).map_err(|e| {
-        PdfukeiError::VisualRender(format!(
-            "Failed to parse split PDF with hayro for automatic dewarp estimation: {e:?}"
-        ))
-    })?;
+    let pdf = parse_pdf_for_render(
+        Arc::new(pdf_bytes),
+        "split PDF with hayro for automatic dewarp estimation",
+    )?;
     let pages = pdf.pages();
     let cache = RenderCache::new();
-    let interpreter = InterpreterSettings::default();
-    let render_settings = RenderSettings::default();
     let estimator = GeometricDewarpEstimator::with_depth(clean.dewarp_depth);
     let base_scale = ANALYSIS_DPI / 72.0;
 
     for idx in auto_indices {
         check_cancel(cancel)?;
         let out_num = output_layout[idx].output_page_number;
-        let page = pages.get(idx).ok_or(PdfukeiError::PageOutOfRange {
-            page: idx + 1,
-            total: pages.len(),
-        })?;
+        let page = page_at(pages, idx)?;
         let (disp_w, disp_h) = page.render_dimensions();
         let scale = analysis_render_scale(disp_w.max(disp_h), base_scale);
-        let pixmap = render(
-            page,
-            &cache,
-            &interpreter,
-            &render_settings,
-            &PixmapSettings {
-                x_scale: scale,
-                y_scale: scale,
-                ..Default::default()
-            },
-        );
+        let pixmap = render_page_scaled(page, &cache, scale);
         let w = pixmap.width() as usize;
         let h = pixmap.height() as usize;
         let gray_u8: Vec<u8> = rgba_premul_to_grayscale_on_white(pixmap.data_as_u8_slice())

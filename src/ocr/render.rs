@@ -3,13 +3,12 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use hayro::hayro_interpret::InterpreterSettings;
-use hayro::hayro_syntax::Pdf;
-use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+use hayro::RenderCache;
 use image::{DynamicImage, RgbImage};
 use lopdf::Document;
 
 use crate::cancel::check_cancel;
+use crate::render_session::{page_at, parse_pdf_for_render, render_page_scaled};
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
 
@@ -72,11 +71,8 @@ pub fn render_split_pdf_bytes_with_cancel(
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<RenderedOcrPage>> {
     check_cancel(cancel)?;
-    let pdf = Pdf::new(Arc::new(split_pdf_bytes)).map_err(|e| {
-        PdfukeiError::VisualRender(format!(
-            "Failed to parse split PDF with hayro for OCR: {e:?}"
-        ))
-    })?;
+    let pdf =
+        parse_pdf_for_render(Arc::new(split_pdf_bytes), "split PDF with hayro for OCR")?;
     let pages = pdf.pages();
     if pages.len() != output_layout.len() {
         return Err(PdfukeiError::PdfStructure(format!(
@@ -88,16 +84,11 @@ pub fn render_split_pdf_bytes_with_cancel(
 
     let base_scale = (dpi / 72.0).clamp(0.5, 4.0);
     let cache = RenderCache::new();
-    let interpreter = InterpreterSettings::default();
-    let render_settings = RenderSettings::default();
 
     let mut rendered = Vec::with_capacity(output_layout.len());
     for (idx, layout) in output_layout.iter().copied().enumerate() {
         check_cancel(cancel)?;
-        let page = pages.get(idx).ok_or(PdfukeiError::PageOutOfRange {
-            page: idx + 1,
-            total: pages.len(),
-        })?;
+        let page = page_at(pages, idx)?;
         let (disp_w, disp_h) = page.render_dimensions();
         let max_side = disp_w.max(disp_h);
         let scale = if max_side > 0.0 && max_side * base_scale > MAX_OCR_RENDER_DIM_PX {
@@ -106,17 +97,7 @@ pub fn render_split_pdf_bytes_with_cancel(
             base_scale
         };
 
-        let pixmap = render(
-            page,
-            &cache,
-            &interpreter,
-            &render_settings,
-            &PixmapSettings {
-                x_scale: scale,
-                y_scale: scale,
-                ..Default::default()
-            },
-        );
+        let pixmap = render_page_scaled(page, &cache, scale);
         let width_px = u32::from(pixmap.width());
         let height_px = u32::from(pixmap.height());
         let rgb = rgba_premul_to_rgb_on_white(pixmap.data_as_u8_slice(), width_px, height_px);

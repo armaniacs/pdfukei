@@ -4,12 +4,11 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use hayro::hayro_interpret::InterpreterSettings;
-use hayro::hayro_syntax::Pdf;
-use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+use hayro::RenderCache;
 
 use crate::clean::{CleanMode, CleanOptions, PageCleanOverride};
 use crate::ocr::model_store::ModelProgressFn;
+use crate::render_session::{page_at, parse_pdf_for_render, render_page_scaled};
 use crate::splitter::SplitOptions;
 use crate::{PdfukeiError, Result};
 
@@ -732,40 +731,21 @@ pub(crate) fn render_pdf_bytes_to_previews(
         return Ok(Vec::new());
     }
     ensure_nonzero_pages(page_numbers, "page_number")?;
-    let pdf = Pdf::new(Arc::new(raw_bytes)).map_err(|e| {
-        PdfukeiError::VisualRender(format!("Failed to parse PDF for preview rendering: {e:?}"))
-    })?;
+    let pdf = parse_pdf_for_render(Arc::new(raw_bytes), "PDF for preview rendering")?;
     let pages = pdf.pages();
     let target_w = max_width.clamp(200.0, 2400.0);
     let cache = RenderCache::new();
-    let interpreter = InterpreterSettings::default();
-    let render_settings = RenderSettings::default();
 
     let mut out = Vec::with_capacity(page_numbers.len());
     for &page_number in page_numbers {
-        let page = pages
-            .get(page_number - 1)
-            .ok_or(PdfukeiError::PageOutOfRange {
-                page: page_number,
-                total: pages.len(),
-            })?;
+        let page = page_at(pages, page_number - 1)?;
         let (base_w, base_h) = page.render_dimensions();
         let scale = if base_w > 0.0 {
             (target_w / base_w).clamp(0.4, 2.0)
         } else {
             1.0
         };
-        let pixmap = render(
-            page,
-            &cache,
-            &interpreter,
-            &render_settings,
-            &PixmapSettings {
-                x_scale: scale,
-                y_scale: scale,
-                ..Default::default()
-            },
-        );
+        let pixmap = render_page_scaled(page, &cache, scale);
         let width = pixmap.width() as u32;
         let height = pixmap.height() as u32;
         let png_bytes = pixmap.into_png().map_err(|e| {

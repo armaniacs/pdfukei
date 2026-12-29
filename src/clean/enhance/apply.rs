@@ -6,16 +6,16 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::page::Pages;
-use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+use hayro::RenderCache;
 use lopdf::Document;
 
 use crate::cancel::check_cancel;
 use crate::clean::super_res::SuperResBackend;
 use crate::geometry::{PdfRect, Rotation};
 use crate::ocr::render::rgba_premul_to_rgb_on_white;
+use crate::render_session::{page_at, parse_pdf_for_render, render_page_scaled};
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
 
@@ -103,8 +103,6 @@ struct Layer2PageSession<'a> {
     pdf: &'a Pdf,
     pages: &'a Pages<'a>,
     cache: RenderCache<'a>,
-    interpreter: InterpreterSettings,
-    render_settings: RenderSettings,
 }
 
 impl<'a> Layer2PageSession<'a> {
@@ -114,8 +112,6 @@ impl<'a> Layer2PageSession<'a> {
             pdf,
             pages,
             cache: RenderCache::new(),
-            interpreter: InterpreterSettings::default(),
-            render_settings: RenderSettings::default(),
         }
     }
 
@@ -127,24 +123,9 @@ impl<'a> Layer2PageSession<'a> {
         request: Layer2PageRequest,
     ) -> Result<Layer2ProcessedPage> {
         debug_assert_eq!(self.pdf.pages().len(), self.pages.len());
-        let page = self
-            .pages
-            .get(request.idx)
-            .ok_or(PdfukeiError::PageOutOfRange {
-                page: request.idx + 1,
-                total: self.pages.len(),
-            })?;
-        let pixmap = render(
-            page,
-            &self.cache,
-            &self.interpreter,
-            &self.render_settings,
-            &PixmapSettings {
-                x_scale: request.render_plan.render_scale,
-                y_scale: request.render_plan.render_scale,
-                ..Default::default()
-            },
-        );
+        let page = page_at(self.pages, request.idx)?;
+        let pixmap =
+            render_page_scaled(page, &self.cache, request.render_plan.render_scale);
         let width = u32::from(pixmap.width());
         let height = u32::from(pixmap.height());
         if width == 0 || height == 0 {
@@ -251,11 +232,10 @@ pub(super) fn apply_layer2_pages(
             "Failed to serialize split PDF for Layer 2 whitening: {e}"
         ))
     })?;
-    let pdf = Pdf::new(Arc::new(pdf_bytes)).map_err(|e| {
-        PdfukeiError::VisualRender(format!(
-            "Failed to parse split PDF with hayro for Layer 2 whitening: {e:?}"
-        ))
-    })?;
+    let pdf = parse_pdf_for_render(
+        Arc::new(pdf_bytes),
+        "split PDF with hayro for Layer 2 whitening",
+    )?;
     let session = Layer2PageSession::new(&pdf);
     let mut any_replaced = false;
     let mut processed_raster_pages = 0usize;
