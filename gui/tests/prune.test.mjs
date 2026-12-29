@@ -19,7 +19,10 @@ test("prune checkbox exists with Japanese label and is off by default", () => {
   assert.match(html, /id="opt-prune-dropped-pages"/);
   assert.match(html, /削除対象のページを出力PDFから完全に削除/);
   assert.match(html, /<input type="checkbox" id="opt-prune-dropped-pages" \/>/);
-  assert.match(settingsJs, /pruneDroppedPages: false,/);
+  assert.match(
+    settingsJs,
+    /cleanBooleanField\("pruneDroppedPages", false, "opt-prune-dropped-pages"/
+  );
 });
 
 test("app.js binds the prune checkbox and persists it with split options", () => {
@@ -40,7 +43,13 @@ test("app.js binds the prune checkbox and persists it with split options", () =>
 });
 
 test("settings.js sanitizes pruneDroppedPages as a boolean", () => {
-  assert.match(settingsJs, /typeof src\.pruneDroppedPages === "boolean"/);
+  assert.match(
+    settingsJs,
+    /cleanBooleanField\("pruneDroppedPages", false, "opt-prune-dropped-pages"/
+  );
+  // The schema's shared boolean sanitize: non-boolean values fall back to the
+  // field default instead of being coerced.
+  assert.match(settingsJs, /typeof value === "boolean" \? value : field\.default/);
 });
 
 test("Tauri backend accepts prune_dropped_pages and forwards it to core options", () => {

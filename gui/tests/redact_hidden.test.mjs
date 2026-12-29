@@ -20,7 +20,10 @@ test("redact-hidden checkbox exists with warning and is off by default", () => {
   assert.match(html, /外した側の画像データを除去/);
   assert.match(html, /再符号化/);
   assert.match(html, /未対応/);
-  assert.match(settingsJs, /redactHidden: false,/);
+  assert.match(
+    settingsJs,
+    /cleanBooleanField\("redactHidden", false, "opt-redact-hidden"/
+  );
 });
 
 test("app.js binds redact-hidden and persists it with split options", () => {

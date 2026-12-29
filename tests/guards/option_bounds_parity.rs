@@ -56,11 +56,35 @@
 //!
 //! `cliFlag` string parity is intentionally out of scope (revisit trigger:
 //! CLI flag mapping changes).
+//!
+//! # Split numeric fields: GUI bounds inside wider core bounds
+//!
+//! `SPLIT_NUMERIC_FIELDS` extends the same snapshot to the split options
+//! `ratio` / `overlap` / `gutterThreshold`. Their snapshot `min`/`max` are the
+//! *GUI slider bounds* (settings.js `SPLIT_OPTION_FIELDS`, index.html range
+//! inputs), which sit strictly inside the wider core bounds enforced by
+//! `SplitOptions::validate` (src/splitter/options.rs) — e.g. the core accepts
+//! any finite ratio > 0.0 while the GUI slider starts at 1.0. The probe
+//! strategy is therefore mirrored, not copied:
+//!
+//! - Acceptance probes (`split_validate_accepts_snapshot_min_and_max_bounds`)
+//!   pin the core bound from the inside at the snapshot min/max: the whole
+//!   GUI slider range must keep validating (tightening detection).
+//! - Rejection probes (`split_validate_rejects_values_outside_core_bounds`)
+//!   pin the core bound from the outside at the *core* boundary via each
+//!   field's `out_of_core` values (ratio 0.0, overlap 0.5, gutter threshold
+//!   below 0) plus NaN (loosening detection at the core boundary).
+//!
+//! Values between the GUI bound and the core bound are GUI narrowing by
+//! design; they are pinned on the JS side
+//! (gui/tests/option_boundary.test.mjs) against the same snapshot instead of
+//! here.
 
 use std::path::PathBuf;
 
 use pdfukei::clean::dewarp::{DEFAULT_DEWARP_DEPTH, MAX_DEWARP_DEPTH, MIN_DEWARP_DEPTH};
 use pdfukei::clean::{CleanOptions, DEFAULT_ENHANCE_STRENGTH, DEFAULT_INK_STRENGTH};
+use pdfukei::splitter::SplitOptions;
 
 /// Tolerance for float comparisons (`dpi` is `f32` in core, `f64` elsewhere).
 const EPSILON: f64 = 1e-6;
@@ -116,6 +140,52 @@ const NUMERIC_FIELDS: [NumericField; 5] = [
     },
 ];
 
+type SplitFieldGetter = fn(&SplitOptions) -> f64;
+type SplitFieldSetter = fn(&mut SplitOptions, f64);
+
+/// Maps a snapshot key (camelCase, shared with the GUI `SPLIT_OPTION_FIELDS`
+/// table) to the snake_case `SplitOptions` field it mirrors.
+///
+/// Unlike the clean fields, the snapshot min/max for these keys are the
+/// narrower GUI slider bounds, so `out_of_core` carries the per-field probe
+/// values that sit outside the *core* bound and must keep being rejected by
+/// `SplitOptions::validate` (see the module docs).
+struct SplitNumericField {
+    key: &'static str,
+    rust_field: &'static str,
+    get: SplitFieldGetter,
+    set: SplitFieldSetter,
+    /// Core-boundary rejection probes: values `validate()` must reject.
+    out_of_core: &'static [f64],
+}
+
+const SPLIT_NUMERIC_FIELDS: [SplitNumericField; 3] = [
+    SplitNumericField {
+        key: "ratio",
+        rust_field: "ratio",
+        get: |options: &SplitOptions| options.ratio,
+        set: |options: &mut SplitOptions, value: f64| options.ratio = value,
+        // Core requires a finite ratio > 0.0; the GUI slider narrows to 1.0..=2.0.
+        out_of_core: &[0.0, -1.0],
+    },
+    SplitNumericField {
+        key: "overlap",
+        rust_field: "overlap",
+        get: |options: &SplitOptions| options.overlap,
+        set: |options: &mut SplitOptions, value: f64| options.overlap = value,
+        // Core requires 0.0 <= overlap < 0.5; the GUI slider narrows to 0.0..=0.15.
+        out_of_core: &[0.5, -0.25],
+    },
+    SplitNumericField {
+        key: "gutterThreshold",
+        rust_field: "gutter_threshold",
+        get: |options: &SplitOptions| options.gutter_threshold,
+        set: |options: &mut SplitOptions, value: f64| options.gutter_threshold = value,
+        // Core requires >= 0.0; the GUI slider narrows to 5.0..=40.0.
+        out_of_core: &[-0.1],
+    },
+];
+
 struct Bounds {
     default: f64,
     min: f64,
@@ -147,7 +217,7 @@ fn snapshot_bounds(json: &serde_json::Value, key: &str) -> Bounds {
 }
 
 #[test]
-fn snapshot_covers_exactly_the_numeric_clean_fields() {
+fn snapshot_covers_exactly_the_numeric_clean_and_split_fields() {
     let json = option_bounds();
     let mut snapshot_keys: Vec<&str> = json["fields"]
         .as_object()
@@ -156,35 +226,41 @@ fn snapshot_covers_exactly_the_numeric_clean_fields() {
         .map(String::as_str)
         .collect();
     let mut expected_keys: Vec<&str> = NUMERIC_FIELDS.iter().map(|field| field.key).collect();
+    expected_keys.extend(SPLIT_NUMERIC_FIELDS.iter().map(|field| field.key));
     snapshot_keys.sort_unstable();
     expected_keys.sort_unstable();
     assert_eq!(
         snapshot_keys, expected_keys,
         "snapshot field set drift: the keys of tests/fixtures/option_bounds.json and this \
-         guard's NUMERIC_FIELDS table differ (both key lists are printed below). Fix both in \
-         lockstep: add/remove the key in the snapshot JSON AND the paired NumericField entry \
-         (get/set closures) in NUMERIC_FIELDS. Then, in the SAME commit, sync \
-         gui/dist/settings.js (CLEAN_OPTION_FIELDS, which also feeds DEFAULT_CLEAN_OPTIONS / \
-         DEFAULT_OPTIONS.clean) or the JS guard gui/tests/option_boundary.test.mjs fails with \
-         \"missing snapshot entry\" — editing the JSON alone only bounces the failure there."
+         guard's NUMERIC_FIELDS + SPLIT_NUMERIC_FIELDS tables differ (both key lists are \
+         printed below). Fix both in lockstep: add/remove the key in the snapshot JSON AND \
+         the paired entry (get/set closures, plus out_of_core probes for split fields) in \
+         this file. Then, in the SAME commit, sync gui/dist/settings.js (the split keys feed \
+         SPLIT_OPTION_FIELDS / DEFAULT_OPTIONS; the clean keys feed CLEAN_OPTION_FIELDS) or \
+         the JS guard gui/tests/option_boundary.test.mjs fails with \"missing snapshot \
+         entry\" — editing the JSON alone only bounces the failure there."
     );
 }
 
 #[test]
 fn snapshot_bounds_are_ordered_and_contain_the_default() {
     let json = option_bounds();
-    for field in NUMERIC_FIELDS {
-        let snapshot = snapshot_bounds(&json, field.key);
+    let check = |key: &str| {
+        let snapshot = snapshot_bounds(&json, key);
         assert!(
             snapshot.min < snapshot.max,
-            "snapshot min/max inverted for {}",
-            field.key
+            "snapshot min/max inverted for {key}"
         );
         assert!(
             snapshot.min <= snapshot.default && snapshot.default <= snapshot.max,
-            "snapshot default outside min/max for {}",
-            field.key
+            "snapshot default outside min/max for {key}"
         );
+    };
+    for field in &NUMERIC_FIELDS {
+        check(field.key);
+    }
+    for field in &SPLIT_NUMERIC_FIELDS {
+        check(field.key);
     }
 }
 
@@ -203,6 +279,82 @@ fn clean_option_defaults_match_snapshot() {
             field.rust_field,
             actual,
             snapshot.default
+        );
+    }
+}
+
+#[test]
+fn split_option_defaults_match_snapshot() {
+    let json = option_bounds();
+    let options = SplitOptions::default();
+    for field in &SPLIT_NUMERIC_FIELDS {
+        let snapshot = snapshot_bounds(&json, field.key);
+        let actual = (field.get)(&options);
+        assert!(
+            (actual - snapshot.default).abs() <= EPSILON,
+            "default drift for {} ({}): core={} vs snapshot={} — if intentional, update \
+             tests/fixtures/option_bounds.json and gui/dist/settings.js \
+             (SPLIT_OPTION_FIELDS) in the same commit",
+            field.key,
+            field.rust_field,
+            actual,
+            snapshot.default
+        );
+    }
+}
+
+#[test]
+fn split_validate_accepts_snapshot_min_and_max_bounds() {
+    let json = option_bounds();
+    for field in &SPLIT_NUMERIC_FIELDS {
+        let snapshot = snapshot_bounds(&json, field.key);
+        for bound in [snapshot.min, snapshot.max] {
+            let mut options = SplitOptions::default();
+            (field.set)(&mut options, bound);
+            assert!(
+                options.validate().is_ok(),
+                "validate() must accept GUI boundary {}={} ({}): the GUI slider range pinned \
+                 by the snapshot must stay inside the core bound; a failure means the core \
+                 tightened a bound into the GUI range",
+                field.key,
+                bound,
+                field.rust_field
+            );
+        }
+    }
+    assert!(
+        SplitOptions::default().validate().is_ok(),
+        "the split defaults themselves must validate"
+    );
+}
+
+#[test]
+fn split_validate_rejects_values_outside_core_bounds() {
+    // The snapshot min/max are the narrower GUI bounds, so unlike the clean
+    // fields the core *accepts* values between them and the core bound. The
+    // core boundary itself is pinned from the outside by each field's
+    // `out_of_core` probes; if a core bound intentionally moved, update
+    // `out_of_core` here and the snapshot / GUI bounds together.
+    for field in &SPLIT_NUMERIC_FIELDS {
+        for out_of_core in field.out_of_core {
+            let mut options = SplitOptions::default();
+            (field.set)(&mut options, *out_of_core);
+            assert!(
+                options.validate().is_err(),
+                "validate() must reject out-of-core {}={} ({}): this probe pins the core \
+                 bound from the outside, so an accepted probe means the core bound was \
+                 widened",
+                field.key,
+                out_of_core,
+                field.rust_field
+            );
+        }
+        let mut options = SplitOptions::default();
+        (field.set)(&mut options, f64::NAN);
+        assert!(
+            options.validate().is_err(),
+            "validate() must reject non-finite {} (NaN)",
+            field.key
         );
     }
 }

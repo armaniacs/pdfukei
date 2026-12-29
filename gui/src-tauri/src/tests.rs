@@ -13,7 +13,7 @@ use pdfukei::detector::{DirectionMode, PageOverride, SplitAxisMode, VerticalOrde
 use pdfukei::geometry::Rotation;
 use pdfukei::ocr::ModelDownloadProgress;
 use pdfukei::output_policy::{
-    build_split_options, ensure_writable_output, resolve_batch_output_path,
+    SplitSettings, build_split_options, ensure_writable_output, resolve_batch_output_path,
 };
 use pdfukei::pdf_text::TextEmbedMode;
 use pdfukei::pipeline::RenameAction;
@@ -122,20 +122,28 @@ fn resolve_batch_output_path_uses_shared_core_policy() {
     // of `production_source()`): the shared policy functions must be
     // imported from the canonical module, actually called in batch code,
     // and never duplicated locally. A detour through the (removed)
-    // `pdfukei::cli` compat re-exports or a local copy fails here.
+    // `pdfukei::cli` compat re-exports or a local copy fails here. dto.rs and
+    // batch.rs each carry their own `use pdfukei::output_policy` subset (the
+    // split-option struct move), so the blocks are scanned collectively.
     let source = production_source();
     assert!(
         !source.contains("pdfukei::cli"),
         "GUI batch must not route output policy through pdfukei::cli"
     );
-    let import_start = source
-        .find("use pdfukei::output_policy::{")
-        .expect("GUI batch must import the shared core policy from pdfukei::output_policy");
-    let import_end = source[import_start..]
-        .find("};")
-        .expect("multi-name use block must terminate")
-        + import_start;
-    let import_block = &source[import_start..import_end];
+    let mut import_blocks = String::new();
+    let mut cursor = 0;
+    while let Some(offset) = source[cursor..].find("use pdfukei::output_policy::{") {
+        let start = cursor + offset;
+        let end = start + source[start..]
+            .find("};")
+            .expect("multi-name use block must terminate");
+        import_blocks.push_str(&source[start..end]);
+        cursor = end;
+    }
+    assert!(
+        !import_blocks.is_empty(),
+        "GUI batch must import the shared core policy from pdfukei::output_policy"
+    );
     for policy_fn in [
         "ensure_writable_output",
         "file_name_of",
@@ -143,7 +151,7 @@ fn resolve_batch_output_path_uses_shared_core_policy() {
         "resolve_batch_output_path",
     ] {
         assert!(
-            import_block.contains(policy_fn),
+            import_blocks.contains(policy_fn),
             "GUI batch must import {policy_fn} from pdfukei::output_policy"
         );
         assert!(
@@ -188,17 +196,17 @@ fn gui_split_options_match_shared_core_construction() {
         clean: GuiCleanOptions::default(),
     };
     let via_gui = gui.to_core(BTreeMap::new()).expect("valid options");
-    let via_core = build_split_options(
-        DirectionMode::Rtl,
-        1.2,
-        0.02,
-        false,
-        18.0,
-        true,
-        true,
-        true,
-        BTreeMap::new(),
-    )
+    let via_core = build_split_options(SplitSettings {
+        direction_mode: DirectionMode::Rtl,
+        ratio: 1.2,
+        overlap: 0.02,
+        no_visual: false,
+        gutter_threshold: 18.0,
+        drop_blank_pages: true,
+        prune_dropped_pages: true,
+        redact_hidden: true,
+        page_overrides: BTreeMap::new(),
+    })
     .expect("valid options");
     assert_eq!(via_gui.rtl, via_core.rtl);
     assert_eq!(via_gui.direction_mode, via_core.direction_mode);
@@ -479,7 +487,9 @@ fn default_gui_options() -> GuiSplitOptions {
 
 #[test]
 fn process_batch_impl_emits_progress_and_commits_without_app_handle() {
-    let _slot_guard = MEASUREMENT_SLOT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _slot_guard = MEASUREMENT_SLOT_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("scan.pdf");
     write_inspect_parity_pdf(&input, false);
@@ -548,7 +558,9 @@ fn process_batch_impl_emits_progress_and_commits_without_app_handle() {
 fn batch_stop_flag_set_upfront_records_every_file_as_cancelled() {
     use std::sync::atomic::AtomicBool;
 
-    let _slot_guard = MEASUREMENT_SLOT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _slot_guard = MEASUREMENT_SLOT_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let out_dir = dir.path().join("out");
     let first = dir.path().join("first.pdf");
@@ -605,7 +617,9 @@ fn batch_stop_during_first_file_records_cancelled_and_skips_the_rest() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
-    let _slot_guard = MEASUREMENT_SLOT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _slot_guard = MEASUREMENT_SLOT_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let out_dir = dir.path().join("out");
     let first = dir.path().join("first.pdf");
@@ -776,8 +790,7 @@ fn batch_join_wait_escapes_through_cancel_flag() {
     );
     let mut job_stopped = false;
     for _ in 0..200 {
-        if saw_cancel.load(Ordering::Relaxed)
-            && manager.status(&key) == SpeculativeStatus::Missing
+        if saw_cancel.load(Ordering::Relaxed) && manager.status(&key) == SpeculativeStatus::Missing
         {
             job_stopped = true;
             break;
@@ -820,7 +833,9 @@ fn batch_stop_wiring_pins_split_ocr_and_join_propagation() {
 
 #[test]
 fn suggest_metadata_preview_does_not_touch_latest_batch_measurement() {
-    let _slot_guard = MEASUREMENT_SLOT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _slot_guard = MEASUREMENT_SLOT_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("scan.pdf");
     write_text_pdf(&input, &["Seikyu-sho"]);
@@ -1742,7 +1757,9 @@ fn validate_batch_inputs_rejects_exact_and_symlink_duplicates() {
 
 #[test]
 fn latest_batch_measurement_report_is_scoped_to_stored_batch() {
-    let _slot_guard = MEASUREMENT_SLOT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _slot_guard = MEASUREMENT_SLOT_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     batch::store_last_batch_measurement(None);
     assert!(get_ocr_measurement_report().is_none());
 
@@ -2999,7 +3016,9 @@ fn gui_clean_dtos_reject_unknown_and_gui_only_fields() {
 
 #[test]
 fn record_failure_matches_batch_validation_and_processing_failures() {
-    let _slot_guard = MEASUREMENT_SLOT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _slot_guard = MEASUREMENT_SLOT_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let events = std::cell::RefCell::new(Vec::<batch::ProgressEvent>::new());
     let emit = |ev| events.borrow_mut().push(ev);
     let progress = batch::ProgressEmitter::new(&emit);

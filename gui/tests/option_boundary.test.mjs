@@ -8,6 +8,7 @@ import {
   CLEAN_OPTION_FIELDS,
   DEFAULT_CLEAN_OPTIONS,
   DEFAULT_OPTIONS,
+  SPLIT_OPTION_FIELDS,
 } from "../dist/settings.js";
 import { createCleanState, toCleanBackendPayload } from "../dist/clean_controls.js";
 
@@ -129,13 +130,14 @@ test("Rust GuiCleanPageOverride and file override fields match backend payload k
   );
 });
 
-test("Numeric clean option defaults and bounds match the shared option bounds snapshot", () => {
-  const numericFields = CLEAN_OPTION_FIELDS.filter((field) => field.kind === "number");
+test("Numeric clean and split option defaults and bounds match the shared option bounds snapshot", () => {
+  const cleanNumericFields = CLEAN_OPTION_FIELDS.filter((field) => field.kind === "number");
+  const splitNumericFields = SPLIT_OPTION_FIELDS.filter((field) => field.kind === "number");
   assert.deepEqual(
-    numericFields.map((field) => field.key).sort(),
+    [...cleanNumericFields, ...splitNumericFields].map((field) => field.key).sort(),
     Object.keys(optionBoundsSnapshot.fields).sort()
   );
-  for (const field of numericFields) {
+  for (const field of [...cleanNumericFields, ...splitNumericFields]) {
     const expected = optionBoundsSnapshot.fields[field.key];
     assert.ok(expected, `missing snapshot entry for ${field.key}`);
     assert.equal(field.default, expected.default, `default drift for ${field.key}`);
@@ -144,14 +146,61 @@ test("Numeric clean option defaults and bounds match the shared option bounds sn
   }
 });
 
+test("Split numeric slider bounds in index.html match SPLIT_OPTION_FIELDS", () => {
+  // The GUI slider min/max are the snapshot-pinned bounds rendered into the
+  // DOM; this keeps the hand-written range attributes from drifting away from
+  // the schema (the third place the split bounds used to be hand-written).
+  const html = readFileSync(join(distDir, "index.html"), "utf8");
+  for (const field of SPLIT_OPTION_FIELDS) {
+    if (field.domId) assert.ok(html.includes(`id="${field.domId}"`), field.domId);
+    if (field.outputId) assert.ok(html.includes(`id="${field.outputId}"`), field.outputId);
+    if (field.rowId) assert.ok(html.includes(`id="${field.rowId}"`), field.rowId);
+    if (field.kind !== "number") continue;
+    const input = html.match(new RegExp(`<input type="range" id="${field.domId}"[^>]*>`));
+    assert.ok(input, `range input for ${field.key}`);
+    const min = input[0].match(/ min="([^"]+)"/);
+    const max = input[0].match(/ max="([^"]+)"/);
+    assert.ok(min && max, `min/max attributes for ${field.key}`);
+    assert.equal(Number(min[1]), field.min, `slider min drift for ${field.key}`);
+    assert.equal(Number(max[1]), field.max, `slider max drift for ${field.key}`);
+  }
+});
+
+test("Split option cliFlag strings match the README option table", () => {
+  // The README table is pinned to the real clap parser by
+  // tests/guards/cli_help_parity.rs, so matching it transitively pins the
+  // schema's cliFlag metadata to the actual CLI flags.
+  const readme = readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), "..", "..", "README.md"),
+    "utf8"
+  );
+  for (const field of SPLIT_OPTION_FIELDS) {
+    // The table writes value-taking flags as `--ratio <FLOAT>`.
+    const listed =
+      readme.includes(`\`${field.cliFlag}\``) || readme.includes(`\`${field.cliFlag} <`);
+    assert.ok(listed, `${field.key}: ${field.cliFlag}`);
+  }
+});
+
 test("DEFAULT_CLEAN_OPTIONS matches the snapshot and DEFAULT_OPTIONS.clean is that same object", () => {
   // DEFAULT_CLEAN_OPTIONS is *derived* in gui/dist/settings.js via
   // Object.fromEntries(CLEAN_OPTION_FIELDS...), so this loop detects a broken
   // derivation (wrong keys or values feeding the defaults map). It is not a
   // second copy of the per-field table check in the test above, which pins
-  // CLEAN_OPTION_FIELDS itself.
+  // CLEAN_OPTION_FIELDS itself. Split snapshot keys are derived the same way
+  // into DEFAULT_OPTIONS via SPLIT_OPTION_FIELDS.
   for (const [key, expected] of Object.entries(optionBoundsSnapshot.fields)) {
+    if (!CLEAN_OPTION_FIELDS.some((field) => field.key === key)) continue;
     assert.equal(DEFAULT_CLEAN_OPTIONS[key], expected.default, `derived default drift for ${key}`);
+  }
+  for (const field of SPLIT_OPTION_FIELDS) {
+    const expected = optionBoundsSnapshot.fields[field.key];
+    if (!expected) continue;
+    assert.equal(
+      DEFAULT_OPTIONS[field.key],
+      expected.default,
+      `derived split default drift for ${field.key}`
+    );
   }
   // DEFAULT_OPTIONS.clean must be the same object reference as
   // DEFAULT_CLEAN_OPTIONS (settings.js wires `clean: DEFAULT_CLEAN_OPTIONS`),
