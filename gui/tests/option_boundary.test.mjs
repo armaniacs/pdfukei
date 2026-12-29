@@ -161,3 +161,29 @@ test("DEFAULT_CLEAN_OPTIONS matches the snapshot and DEFAULT_OPTIONS.clean is th
   // `clean` key, all fail here.
   assert.equal(DEFAULT_OPTIONS.clean, DEFAULT_CLEAN_OPTIONS);
 });
+
+test("protectFigures.enabledWhen freezes the Layer 2 gate vocabulary minus despeckle", () => {
+  // Rust side (`layer2_feature_flags` in src/clean/mod.rs) classifies the
+  // document-level Layer 2 gate as whiten || darken_ink ||
+  // (enhance_text && enhance_strength > 0) || despeckle || super_res.
+  // The protectFigures row enables on that vocabulary minus `despeckle`,
+  // written in camelCase. Pinning the exact field set detects accidental
+  // additions/drops in settings.js; intentional divergence (like the missing
+  // `despeckle`) must update this list in the same commit.
+  const protectFigures = CLEAN_OPTION_FIELDS.find((field) => field.key === "protectFigures");
+  assert.ok(protectFigures, "missing protectFigures field");
+  assert.ok(protectFigures.enabledWhen, "protectFigures must keep an enabledWhen predicate");
+  const source = protectFigures.enabledWhen.toString();
+  const referenced = [
+    ...new Set([...source.matchAll(/\bc\.([A-Za-z][A-Za-z0-9_]*)/g)].map((m) => m[1])),
+  ].sort();
+  assert.deepEqual(referenced, [
+    "darkenInk",
+    "enhanceStrength",
+    "enhanceText",
+    "superRes",
+    "whiten",
+  ]);
+  // Keep the strength pair guarded like Rust's `enhance_strength > 0.0`.
+  assert.match(source.replace(/\s+/g, ""), /enhanceText&&c\.enhanceStrength>0/);
+});

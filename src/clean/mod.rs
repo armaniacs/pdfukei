@@ -303,6 +303,68 @@ impl Default for CleanOptions {
     }
 }
 
+/// Document-level Layer 2 feature gate classification derived from
+/// [`CleanOptions`]. One field per feature that activates Layer 2 on its own.
+/// `protect_figures` and dewarp deliberately never classify here: protection
+/// alone must not activate Layer 2, and dewarp gates through
+/// [`CleanOptions::is_dewarp_enabled`]. The GUI mirrors this gate minus
+/// `despeckle` in `protectFigures.enabledWhen` (gui/dist/settings.js), whose
+/// vocabulary is pinned by `gui/tests/option_boundary.test.mjs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Layer2FeatureFlags {
+    /// Background whitening; strength does not gate activation.
+    whiten: bool,
+    /// Ink darkening; strength does not gate activation.
+    darken_ink: bool,
+    /// Text readability enhancement, active only with `enhance_strength > 0`.
+    enhance_text: bool,
+    /// Speckle removal.
+    despeckle: bool,
+    /// Super resolution.
+    super_res: bool,
+}
+
+impl Layer2FeatureFlags {
+    /// Return `true` when any document-level Layer 2 feature is enabled.
+    /// Exhaustive destructuring mirrors the classification site so a flag
+    /// added there cannot silently skip this gate aggregation.
+    fn any_enabled(self) -> bool {
+        let Self {
+            whiten,
+            darken_ink,
+            enhance_text,
+            despeckle,
+            super_res,
+        } = self;
+        whiten || darken_ink || enhance_text || despeckle || super_res
+    }
+}
+
+/// Document-level Layer 1 feature gate classification derived from
+/// [`CleanOptions`]. Per-page `content_box` overrides gate directly in
+/// [`CleanOptions::is_layer1_enabled`] and never classify here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Layer1FeatureFlags {
+    /// Skew correction.
+    deskew: bool,
+    /// Border cropping.
+    crop_border: bool,
+    /// Margin unification.
+    unify_margins: bool,
+}
+
+impl Layer1FeatureFlags {
+    /// Return `true` when any document-level Layer 1 feature is enabled.
+    fn any_enabled(self) -> bool {
+        let Self {
+            deskew,
+            crop_border,
+            unify_margins,
+        } = self;
+        deskew || crop_border || unify_margins
+    }
+}
+
 impl CleanOptions {
     /// Validate numeric bounds, 1-based keys, normalized content boxes, and dewarp meshes.
     pub fn validate(&self) -> Result<()> {
@@ -386,13 +448,47 @@ impl CleanOptions {
                 .any(|ov| ov.dewarp_mesh.is_some() || ov.dewarp_mode.is_some())
     }
 
+    /// Classify every field of these options into the document-level Layer 2
+    /// feature gate. Exhaustive destructuring intentionally fails to compile
+    /// when a new field is added until its Layer 2 activation role is decided
+    /// here (same protection as [`CleanOptions::fingerprint`]).
+    fn layer2_feature_flags(&self) -> Layer2FeatureFlags {
+        let CleanOptions {
+            auto_rotate: _,
+            adaptive_gutter: _,
+            deskew: _,
+            crop_border: _,
+            unify_margins: _,
+            margin_mode: _,
+            whiten,
+            whiten_strength: _,
+            darken_ink,
+            ink_strength: _,
+            enhance_text,
+            enhance_strength,
+            protect_figures: _,
+            despeckle,
+            mode: _,
+            dpi: _,
+            dewarp: _,
+            dewarp_depth: _,
+            super_res,
+            super_res_model_dir: _,
+            rotate_pages: _,
+            page_overrides: _,
+        } = self;
+        Layer2FeatureFlags {
+            whiten: *whiten,
+            darken_ink: *darken_ink,
+            enhance_text: *enhance_text && *enhance_strength > 0.0,
+            despeckle: *despeckle,
+            super_res: *super_res,
+        }
+    }
+
     /// Return `true` when any document-level non-dewarp Layer 2 feature is enabled.
     fn layer2_document_features_enabled(&self) -> bool {
-        self.whiten
-            || self.darken_ink
-            || (self.enhance_text && self.enhance_strength > 0.0)
-            || self.despeckle
-            || self.super_res
+        self.layer2_feature_flags().any_enabled()
     }
 
     /// Return `true` when page `out_num` (1-based) requires Layer 2 rasterization regardless of dewarp.
@@ -418,11 +514,45 @@ impl CleanOptions {
             || matches!(self.effective_dewarp_mode(out_num), DewarpMode::Auto)
     }
 
+    /// Classify every field of these options into the document-level Layer 1
+    /// feature gate. Exhaustive destructuring intentionally fails to compile
+    /// when a new field is added until its Layer 1 activation role is decided
+    /// here (same protection as [`CleanOptions::fingerprint`]).
+    fn layer1_feature_flags(&self) -> Layer1FeatureFlags {
+        let CleanOptions {
+            auto_rotate: _,
+            adaptive_gutter: _,
+            deskew,
+            crop_border,
+            unify_margins,
+            margin_mode: _,
+            whiten: _,
+            whiten_strength: _,
+            darken_ink: _,
+            ink_strength: _,
+            enhance_text: _,
+            enhance_strength: _,
+            protect_figures: _,
+            despeckle: _,
+            mode: _,
+            dpi: _,
+            dewarp: _,
+            dewarp_depth: _,
+            super_res: _,
+            super_res_model_dir: _,
+            rotate_pages: _,
+            page_overrides: _,
+        } = self;
+        Layer1FeatureFlags {
+            deskew: *deskew,
+            crop_border: *crop_border,
+            unify_margins: *unify_margins,
+        }
+    }
+
     /// Return `true` when lossless Layer 1 geometry composition is active.
     pub fn is_layer1_enabled(&self) -> bool {
-        self.deskew
-            || self.crop_border
-            || self.unify_margins
+        self.layer1_feature_flags().any_enabled()
             || self
                 .page_overrides
                 .values()
@@ -1583,5 +1713,193 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn legacy_is_layer1_enabled(o: &CleanOptions) -> bool {
+        o.deskew
+            || o.crop_border
+            || o.unify_margins
+            || o.page_overrides.values().any(|o| o.content_box.is_some())
+    }
+
+    fn legacy_is_any_enabled(o: &CleanOptions) -> bool {
+        o.auto_rotate
+            || o.adaptive_gutter
+            || !o.rotate_pages.is_empty()
+            || legacy_is_layer1_enabled(o)
+            || legacy_is_layer2_enabled(o)
+    }
+
+    #[test]
+    fn layer1_and_any_predicates_pin_legacy_behavior_across_option_matrix() {
+        let content_box = NormalizedRect {
+            x0: 0.1,
+            y0: 0.1,
+            x1: 0.9,
+            y1: 0.9,
+        };
+        for bits in 0u16..512 {
+            let flag = |bit: u16| bits & (1 << bit) != 0;
+            let mut rotate_pages = BTreeMap::new();
+            if flag(7) {
+                rotate_pages.insert(1, Rotation::Deg90);
+            }
+            let mut page_overrides = BTreeMap::new();
+            for (page, bit) in [(1usize, 3u16), (2usize, 4u16)] {
+                page_overrides.insert(
+                    page,
+                    PageCleanOverride {
+                        content_box: if flag(bit) { Some(content_box) } else { None },
+                        ..Default::default()
+                    },
+                );
+            }
+            let opts = CleanOptions {
+                deskew: flag(0),
+                crop_border: flag(1),
+                unify_margins: flag(2),
+                auto_rotate: flag(5),
+                adaptive_gutter: flag(6),
+                whiten: flag(8),
+                rotate_pages,
+                page_overrides,
+                ..Default::default()
+            };
+            assert_eq!(
+                opts.is_layer1_enabled(),
+                legacy_is_layer1_enabled(&opts),
+                "is_layer1_enabled mismatch: {opts:?}"
+            );
+            assert_eq!(
+                opts.is_any_enabled(),
+                legacy_is_any_enabled(&opts),
+                "is_any_enabled mismatch: {opts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn layer2_feature_flags_classify_each_document_field() {
+        // Defaults classify into no Layer 2 feature at all.
+        assert_eq!(
+            CleanOptions::default().layer2_feature_flags(),
+            Layer2FeatureFlags::default()
+        );
+
+        // Each gate member classifies into its own flag.
+        let whiten = CleanOptions {
+            whiten: true,
+            ..Default::default()
+        };
+        assert!(whiten.layer2_feature_flags().whiten);
+        let darken = CleanOptions {
+            darken_ink: true,
+            ..Default::default()
+        };
+        assert!(darken.layer2_feature_flags().darken_ink);
+        let despeckle = CleanOptions {
+            despeckle: true,
+            ..Default::default()
+        };
+        assert!(despeckle.layer2_feature_flags().despeckle);
+        let super_res = CleanOptions {
+            super_res: true,
+            ..Default::default()
+        };
+        assert!(super_res.layer2_feature_flags().super_res);
+        let enhance = CleanOptions {
+            enhance_text: true,
+            enhance_strength: 0.25,
+            ..Default::default()
+        };
+        assert!(enhance.layer2_feature_flags().enhance_text);
+        // Zero-strength enhancement stays inactive (I1 pass-through).
+        let enhance_zero = CleanOptions {
+            enhance_text: true,
+            enhance_strength: 0.0,
+            ..Default::default()
+        };
+        assert!(!enhance_zero.layer2_feature_flags().enhance_text);
+
+        // Strengths, protection, dewarp, and per-page overrides never
+        // classify into the document-level feature gate.
+        let non_gating = CleanOptions {
+            whiten_strength: 1.0,
+            ink_strength: 1.0,
+            enhance_strength: 1.0,
+            protect_figures: false,
+            mode: CleanMode::Mono,
+            dpi: 600.0,
+            dewarp: true,
+            dewarp_depth: 5.0,
+            super_res_model_dir: Some("/models".into()),
+            rotate_pages: BTreeMap::from([(1, Rotation::Deg90)]),
+            page_overrides: BTreeMap::from([(
+                1,
+                PageCleanOverride {
+                    no_clean: true,
+                    mode: Some(PageCleanModeOverride::Gray),
+                    dewarp_mode: Some(PageDewarpOverride::Auto),
+                    ..Default::default()
+                },
+            )]),
+            ..Default::default()
+        };
+        assert_eq!(
+            non_gating.layer2_feature_flags(),
+            Layer2FeatureFlags::default()
+        );
+    }
+
+    #[test]
+    fn layer1_feature_flags_classify_each_document_field() {
+        assert_eq!(
+            CleanOptions::default().layer1_feature_flags(),
+            Layer1FeatureFlags::default()
+        );
+
+        let deskew = CleanOptions {
+            deskew: true,
+            ..Default::default()
+        };
+        assert!(deskew.layer1_feature_flags().deskew);
+        let crop = CleanOptions {
+            crop_border: true,
+            ..Default::default()
+        };
+        assert!(crop.layer1_feature_flags().crop_border);
+        let unify = CleanOptions {
+            unify_margins: true,
+            margin_mode: MarginMode::Trim,
+            ..Default::default()
+        };
+        assert!(unify.layer1_feature_flags().unify_margins);
+
+        // Orientation toggles, Layer 2 features, and per-page content boxes
+        // never classify into the document-level Layer 1 gate (content boxes
+        // gate directly in `is_layer1_enabled`).
+        let non_layer1 = CleanOptions {
+            auto_rotate: true,
+            adaptive_gutter: true,
+            whiten: true,
+            rotate_pages: BTreeMap::from([(1, Rotation::Deg90)]),
+            page_overrides: BTreeMap::from([(
+                1,
+                PageCleanOverride {
+                    content_box: Some(NormalizedRect {
+                        x0: 0.1,
+                        y0: 0.1,
+                        x1: 0.9,
+                        y1: 0.9,
+                    }),
+                    ..Default::default()
+                },
+            )]),
+            ..Default::default()
+        };
+        assert_eq!(
+            non_layer1.layer1_feature_flags(),
+            Layer1FeatureFlags::default()
+        );
     }
 }
