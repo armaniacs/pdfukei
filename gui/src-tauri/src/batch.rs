@@ -16,7 +16,8 @@ use pdfukei::ai::MetadataSuggestion;
 use pdfukei::ocr::measurement::OcrMeasurement;
 use pdfukei::ocr::{ModelDownloadProgress, OcrDocumentResult, OcrOptions, SidecarPaths};
 use pdfukei::output_policy::{
-    ensure_writable_output, file_name_of, find_duplicate_input, resolve_batch_output_path,
+    RenamedReservation, ensure_writable_output, file_name_of, find_duplicate_input,
+    resolve_batch_output_path,
 };
 use pdfukei::pipeline::{
     RenameAction, commit_document_with_sidecar, metadata_pages, resolve_output_path,
@@ -836,8 +837,15 @@ impl SingleFileContext<'_> {
 
     /// Save stage: emits the `save` progress event and atomically commits the
     /// PDF and optional OCR sidecars.
+    ///
+    /// The write is bracketed by a [`RenamedReservation`] with the same shape
+    /// as the CLI batch (src/main.rs): the reservation is committed only after
+    /// a successful save and released on drop otherwise, so a failed write —
+    /// or a panic unwinding through the batch containment — never leaves a
+    /// ghost rename that forces a needless `_2` suffix onto later
+    /// same-suggestion files.
     fn commit(
-        &self,
+        &mut self,
         prepared: &PreparedFile,
         final_output: &Path,
         doc: &mut Document,
@@ -853,7 +861,12 @@ impl SingleFileContext<'_> {
             BatchStage::Save,
             format!("出力PDFを保存しています: {}", self.file_name),
         );
-        commit_document_with_sidecar(
+        let reservation = RenamedReservation::acquire(
+            metadata.is_some_and(|m| m.renamed),
+            final_output,
+            self.used_names,
+        );
+        let outcome = commit_document_with_sidecar(
             self.input_path,
             final_output,
             doc,
@@ -867,8 +880,20 @@ impl SingleFileContext<'_> {
             ),
             prepared.sidecar_dir.as_deref(),
             self.force,
-        )
-        .map_err(|e| format!("{:#}", format_gui_error(e)))
+        );
+        match outcome {
+            Ok(paths) => {
+                // The file exists under this name now: keep the reservation.
+                reservation.commit();
+                Ok(paths)
+            }
+            Err(err) => {
+                // The write never happened: release the name so later files
+                // in the batch are not haunted by a ghost `_2` suffix.
+                drop(reservation);
+                Err(format!("{:#}", format_gui_error(err)))
+            }
+        }
     }
 }
 
@@ -996,14 +1021,27 @@ pub(crate) fn process_single_file(mut ctx: SingleFileContext<'_>) -> Result<File
         return Err(format!("{:#}", format_gui_error(err)));
     }
 
-    let sidecar_paths = ctx.commit(
+    let sidecar_paths = match ctx.commit(
         &prepared,
         &final_output,
         &mut doc,
         &report,
         ocr_result.as_ref(),
         metadata.as_ref(),
-    )?;
+    ) {
+        Ok(paths) => paths,
+        Err(msg) => {
+            restore_consumed_cache(
+                ctx.speculative,
+                &mut consumed_cache,
+                doc,
+                report,
+                &mut ocr_result,
+                &mut precomputed_ocr,
+            );
+            return Err(msg);
+        }
+    };
     let built_logs = build_logs(&report, ocr_result.as_ref(), sidecar_paths.as_ref());
 
     Ok(FileSuccess {

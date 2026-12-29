@@ -3088,6 +3088,226 @@ fn single_file_failure_paths_restore_speculative_cache() {
 }
 
 #[test]
+fn single_file_commit_failure_restores_speculative_cache() {
+    use std::sync::atomic::AtomicBool;
+
+    let dir = tempfile::tempdir().unwrap();
+    let out_dir = dir.path().join("out");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let (core_opts, _) = build_speculative_inputs(default_gui_options(), None, None, None).unwrap();
+    let manager = SpeculativeManager::new();
+
+    let input = dir.path().join("commit-fail.pdf");
+    write_inspect_parity_pdf(&input, false);
+    let key = SpeculativeKey::new(&input, &core_opts, None).unwrap();
+    let raw = std::fs::read(&input).unwrap();
+    let original =
+        run_local_speculative_stage(raw, &core_opts, None, &AtomicBool::new(false)).unwrap();
+    let expected_approx = original.approx_bytes;
+    let expected_pages = original.report.output_pages;
+    manager.insert_cached(key.clone(), original);
+
+    // Inject the failure at the commit stage itself, past every earlier
+    // guard: with `force` a directory at the default output path passes both
+    // overwrite checks, and the atomic save inside ctx.commit is what fails
+    // (the final rename cannot land on a directory).
+    let default_output = resolve_batch_output_path(&input, Some(&out_dir));
+    std::fs::create_dir(&default_output).unwrap();
+
+    let events = std::cell::RefCell::new(Vec::<batch::ProgressEvent>::new());
+    let emit = |ev| events.borrow_mut().push(ev);
+    let emitter = batch::ProgressEmitter::new(&emit);
+    let mut used_names = std::collections::HashSet::new();
+    let mut measurement = None;
+    let input_str = input.to_string_lossy().to_string();
+    let err = batch::process_single_file(batch::SingleFileContext {
+        progress: &emitter,
+        network_sink: None,
+        speculative: &manager,
+        input_path: &input,
+        file_str: &input_str,
+        file_name: "commit-fail.pdf",
+        core_opts,
+        out_dir: Some(&out_dir),
+        idx: 0,
+        total_files: 1,
+        ocr: None,
+        ai: None,
+        force: true,
+        force_ocr_overrides: None,
+        used_names: &mut used_names,
+        ocr_measurement: &mut measurement,
+    })
+    .err()
+    .expect("commit onto a directory must fail at the save stage");
+    assert!(err.contains("保存できませんでした"), "{err}");
+    // The consumed speculative result is restored for a retry, same as the
+    // OCR / AI / overwrite-guard failure paths.
+    assert_eq!(manager.status(&key), SpeculativeStatus::Ready);
+    let restored = manager.take_or_join(&key).unwrap().unwrap();
+    assert_eq!(restored.approx_bytes, expected_approx);
+    assert_eq!(restored.report.output_pages, expected_pages);
+}
+
+#[test]
+fn single_file_commit_failure_releases_renamed_reservation_for_later_files() {
+    use std::sync::atomic::AtomicBool;
+
+    let dir = tempfile::tempdir().unwrap();
+    let out_dir = dir.path().join("out");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let (core_opts, _) = build_speculative_inputs(default_gui_options(), None, None, None).unwrap();
+    let manager = SpeculativeManager::new();
+
+    // Three files steered to the same rename target via per-file overrides
+    // (heuristic provider needs no network). `rename_overrides` is keyed by
+    // the file path string, as the frontend sends it. `used_names` is shared
+    // across the three calls exactly as process_batch_impl shares it.
+    let input1 = dir.path().join("one.pdf");
+    let input2 = dir.path().join("two.pdf");
+    let input3 = dir.path().join("three.pdf");
+    write_inspect_parity_pdf(&input1, false);
+    write_inspect_parity_pdf(&input2, false);
+    write_inspect_parity_pdf(&input3, false);
+    for input in [&input1, &input2] {
+        let key = SpeculativeKey::new(input, &core_opts, None).unwrap();
+        let raw = std::fs::read(input).unwrap();
+        let original =
+            run_local_speculative_stage(raw, &core_opts, None, &AtomicBool::new(false)).unwrap();
+        manager.insert_cached(key, original);
+    }
+    let mut overrides = BTreeMap::new();
+    for path_str in [
+        input1.to_string_lossy(),
+        input2.to_string_lossy(),
+        input3.to_string_lossy(),
+    ] {
+        overrides.insert(path_str.to_string(), "同名資料".to_string());
+    }
+    let ai = GuiAiOptions {
+        ai: GuiAiRequestOptions {
+            provider: "heuristic".to_string(),
+            heuristic_refine: true,
+            ai_base_url: None,
+            ai_model: None,
+            ai_api_key_env: None,
+            ai_key_session: None,
+            ai_timeout_secs: None,
+            ai_comm_log: None,
+        },
+        apply_rename: false,
+        rename_overrides: Some(overrides),
+    };
+
+    // Inject file one's failure at the commit stage: the shared rename target
+    // is a directory, which passes the forced overwrite guards and fails the
+    // atomic save inside ctx.commit.
+    let shared = out_dir.join("同名資料.pdf");
+    std::fs::create_dir(&shared).unwrap();
+
+    let events = std::cell::RefCell::new(Vec::<batch::ProgressEvent>::new());
+    let emit = |ev| events.borrow_mut().push(ev);
+    let emitter = batch::ProgressEmitter::new(&emit);
+    let mut measurement = None;
+    let mut used_names = std::collections::HashSet::new();
+    {
+        let input1_str = input1.to_string_lossy().to_string();
+        let err = batch::process_single_file(batch::SingleFileContext {
+            progress: &emitter,
+            network_sink: None,
+            speculative: &manager,
+            input_path: &input1,
+            file_str: &input1_str,
+            file_name: "one.pdf",
+            core_opts: core_opts.clone(),
+            out_dir: Some(&out_dir),
+            idx: 0,
+            total_files: 3,
+            ocr: None,
+            ai: Some(&ai),
+            force: true,
+            force_ocr_overrides: None,
+            used_names: &mut used_names,
+            ocr_measurement: &mut measurement,
+        })
+        .err()
+        .expect("file one must fail at the save stage");
+        assert!(err.contains("保存できませんでした"), "{err}");
+    }
+    // The failed file's rename reservation is released on drop and the
+    // consumed speculative result is restored.
+    assert!(
+        !used_names.contains("同名資料.pdf"),
+        "the failed rename reservation must be released"
+    );
+    let key1 = SpeculativeKey::new(&input1, &core_opts, None).unwrap();
+    assert_eq!(manager.status(&key1), SpeculativeStatus::Ready);
+
+    // Unblock the target so file two can save under the freed name.
+    std::fs::remove_dir(&shared).unwrap();
+
+    let input2_str = input2.to_string_lossy().to_string();
+    batch::process_single_file(batch::SingleFileContext {
+        progress: &emitter,
+        network_sink: None,
+        speculative: &manager,
+        input_path: &input2,
+        file_str: &input2_str,
+        file_name: "two.pdf",
+        core_opts: core_opts.clone(),
+        out_dir: Some(&out_dir),
+        idx: 1,
+        total_files: 3,
+        ocr: None,
+        ai: Some(&ai),
+        force: true,
+        force_ocr_overrides: None,
+        used_names: &mut used_names,
+        ocr_measurement: &mut measurement,
+    })
+    .expect("file two must save under the freed name");
+    assert!(
+        shared.is_file(),
+        "file two must save under the plain suggestion, not a ghost _2"
+    );
+    assert!(
+        !out_dir.join("同名資料_2.pdf").exists(),
+        "no needless _2 suffix may appear after a failed commit"
+    );
+
+    // Successful saves keep their reservation: the same suggestion for file
+    // three still gets the `_2` collision suffix (unchanged normal path).
+    let input3_str = input3.to_string_lossy().to_string();
+    batch::process_single_file(batch::SingleFileContext {
+        progress: &emitter,
+        network_sink: None,
+        speculative: &manager,
+        input_path: &input3,
+        file_str: &input3_str,
+        file_name: "three.pdf",
+        core_opts,
+        out_dir: Some(&out_dir),
+        idx: 2,
+        total_files: 3,
+        ocr: None,
+        ai: Some(&ai),
+        force: true,
+        force_ocr_overrides: None,
+        used_names: &mut used_names,
+        ocr_measurement: &mut measurement,
+    })
+    .expect("file three must save with the _2 suffix");
+    assert!(
+        out_dir.join("同名資料_2.pdf").is_file(),
+        "a committed reservation still forces the _2 suffix onto later files"
+    );
+    assert!(
+        used_names.contains("同名資料.pdf") && used_names.contains("同名資料_2.pdf"),
+        "successful commits keep their reservations: {used_names:?}"
+    );
+}
+
+#[test]
 fn run_blocking_returns_value_and_formats_join_errors() {
     let value = tauri::async_runtime::block_on(run_blocking(|| Ok::<usize, String>(7))).unwrap();
     assert_eq!(value, 7);
