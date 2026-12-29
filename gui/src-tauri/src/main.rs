@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use pdfukei::PdfukeiError;
 use pdfukei::ai::MetadataSuggestion;
@@ -82,20 +84,31 @@ struct OpenIssueResult {
     reason: Option<String>,
 }
 
-/// Run a blocking task on the Tauri async runtime, mapping join failures to
-/// the shared command error string.
+/// Run a blocking task on the Tauri async runtime. This is the shared
+/// scaffold for every blocking command: the task returns `Result<T, String>`
+/// and the scaffold absorbs a task panic through `catch_panic`, formatting it
+/// with `format_gui_error` so single-file IPC commands report the same
+/// Japanese `PdfukeiError::Panic` wording (with the recorded panic position)
+/// as the GUI batch path. Join failures that are not task panics keep the
+/// existing raw join-error wording.
 #[allow(clippy::redundant_closure)]
 async fn run_blocking<T, F>(task: F) -> Result<T, String>
 where
     T: Send + 'static,
-    F: FnOnce() -> T + Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
 {
     tauri::async_runtime::spawn_blocking(move || {
         // Keep the explicit block closure shared by every blocking command.
-        task()
+        // Panic containment mirrors the GUI batch composition
+        // (gui/src-tauri/src/batch.rs): catch_panic -> format_gui_error.
+        match pdfukei::panic_guard::catch_panic(task) {
+            Ok(inner) => inner,
+            Err(err) => Err(format_gui_error(err)),
+        }
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))
+    .flatten()
 }
 
 #[tauri::command]
@@ -166,7 +179,7 @@ async fn inspect_pdf_file(
 ) -> Result<InspectResponseDto, String> {
     let core_opts =
         resolve_gui_split_options(&options, page_overrides, clean_overrides.as_ref(), None)?;
-    run_blocking(move || inspect_pdf_impl(path, &core_opts)).await?
+    run_blocking(move || inspect_pdf_impl(path, &core_opts)).await
 }
 
 #[tauri::command]
@@ -177,12 +190,70 @@ async fn render_page_preview(
 ) -> Result<preview::PreviewResponse, String> {
     let target_w = preview_target_width(max_width);
     run_blocking(move || preview::render_page_preview_impl(Path::new(&path), page_number, target_w))
-        .await?
+        .await
 }
 
 #[derive(Clone)]
 struct SpeculativeState {
     manager: Arc<SpeculativeManager>,
+}
+
+/// Cancel flag slot of the currently running batch. `process_batch` acquires
+/// a run guard that installs a fresh flag and clears it on drop (success,
+/// error, panic containment, or a dropped future); `cancel_batch` sets the
+/// flag of the installed run. The backend admits at most one running batch —
+/// a concurrent `process_batch` is rejected while a guard is held — so the
+/// slot always maps 1:1 to the running batch instead of relying on the
+/// frontend's `state.busy` guard.
+#[derive(Default)]
+struct BatchCancelState {
+    current: Mutex<Option<Arc<AtomicBool>>>,
+    running: AtomicBool,
+}
+
+/// New failure mode of a concurrent `process_batch` request.
+const BATCH_ALREADY_RUNNING_ERROR: &str = "別のバッチ処理が実行中です";
+
+/// RAII guard of one admitted batch run. Holds the single-run slot in
+/// `BatchCancelState` and clears it on drop so every exit path (including a
+/// future dropped mid-await) leaves `cancel_batch` returning `Ok(false)`.
+struct BatchRunGuard<'a> {
+    state: &'a BatchCancelState,
+}
+
+impl BatchCancelState {
+    /// Admit one batch run, installing `cancel` as the active stop flag.
+    /// Returns `None` when a batch is already running (the caller rejects the
+    /// second request with [`BATCH_ALREADY_RUNNING_ERROR`]).
+    fn try_acquire(&self, cancel: Arc<AtomicBool>) -> Option<BatchRunGuard<'_>> {
+        if self.running.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        *self.current.lock().unwrap_or_else(|e| e.into_inner()) = Some(cancel);
+        Some(BatchRunGuard { state: self })
+    }
+
+    /// Request the active batch to stop. Returns whether a batch was running
+    /// (`true`) or not (`false`).
+    fn request_stop(&self) -> bool {
+        let slot = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        match slot.as_ref() {
+            Some(flag) => {
+                flag.store(true, Ordering::Relaxed);
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+impl Drop for BatchRunGuard<'_> {
+    fn drop(&mut self) {
+        // Clear the slot before releasing the single-run flag so a newly
+        // admitted run cannot have its slot wiped by this guard's cleanup.
+        *self.state.current.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.state.running.store(false, Ordering::SeqCst);
+    }
 }
 
 fn build_speculative_inputs(
@@ -357,7 +428,7 @@ where
         + 'static,
 {
     let target_w = preview_target_width(max_width);
-    run_blocking(move || run(target_w, Some(&on_model))).await?
+    run_blocking(move || run(target_w, Some(&on_model))).await
 }
 
 /// Shared blocking scaffold for speculative-cache cleaned preview commands:
@@ -504,7 +575,7 @@ async fn provision_super_res_model(
         }
         result
     })
-    .await?
+    .await
 }
 
 /// One-page dewarp mesh/curvature estimate for the GUI mesh editor.
@@ -541,7 +612,7 @@ async fn estimate_dewarp_mesh(
             clean_overrides,
         )
     })
-    .await?
+    .await
 }
 
 fn estimate_dewarp_mesh_impl(
@@ -571,6 +642,7 @@ fn estimate_dewarp_mesh_impl(
 async fn process_batch(
     app: AppHandle,
     speculative: State<'_, SpeculativeState>,
+    batch_cancel: State<'_, BatchCancelState>,
     files: Vec<String>,
     output_dir: Option<String>,
     options: GuiSplitOptions,
@@ -582,6 +654,13 @@ async fn process_batch(
     force_ocr_overrides: Option<BTreeMap<String, bool>>,
 ) -> Result<batch::BatchResponse, String> {
     let manager = Arc::clone(&speculative.manager);
+    // One stop flag per admitted batch run; the guard installs it and clears
+    // the slot on every exit path. A concurrent request is rejected and never
+    // steals the active stop flag.
+    let cancel = Arc::new(AtomicBool::new(false));
+    let Some(_run_guard) = batch_cancel.try_acquire(Arc::clone(&cancel)) else {
+        return Err(BATCH_ALREADY_RUNNING_ERROR.to_string());
+    };
     run_blocking(move || {
         let progress_app = app.clone();
         let emit_progress = |event: batch::ProgressEvent| {
@@ -596,6 +675,7 @@ async fn process_batch(
             &progress,
             Some(&network_sink),
             &manager,
+            &cancel,
             files,
             output_dir,
             options,
@@ -607,7 +687,14 @@ async fn process_batch(
             force_ocr_overrides,
         )
     })
-    .await?
+    .await
+}
+
+/// Set the current batch's stop flag (new IPC; existing command names are
+/// untouched). Returns whether a batch was actually running.
+#[tauri::command]
+fn cancel_batch(batch_cancel: State<'_, BatchCancelState>) -> Result<bool, String> {
+    Ok(batch_cancel.request_stop())
 }
 
 /// Preview a metadata suggestion for one file (no output is written).
@@ -653,7 +740,7 @@ async fn suggest_metadata(
         emit_suggest_progress(Some(&app), false, stage, "", None, None);
         result
     })
-    .await?
+    .await
 }
 
 /// Reveal the 7-day communication-log folder after purging expired logs.
@@ -757,6 +844,7 @@ fn main() {
         .manage(SpeculativeState {
             manager: Arc::new(SpeculativeManager::new()),
         })
+        .manage(BatchCancelState::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
@@ -775,6 +863,7 @@ fn main() {
             cancel_speculative_job,
             cancel_speculative_job_all,
             process_batch,
+            cancel_batch,
             list_ocr_engines,
             suggest_metadata,
             get_ai_comm_log_dir,

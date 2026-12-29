@@ -10,7 +10,7 @@ pub mod render;
 pub mod sidecar;
 pub mod text_normalize;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use image::DynamicImage;
 use lopdf::Document;
@@ -20,7 +20,7 @@ use crate::cancel::check_cancel;
 use crate::fingerprint::{digest_f64, digest_str};
 
 use crate::geometry::PdfRect;
-use crate::splitter::{OutputPageLayout, SplitOptions, split_pdf_bytes};
+use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
 
 pub use engine::{DEFAULT_ENGINE_ID, EngineDescriptor, build_backend, build_backend_with_progress};
@@ -228,45 +228,7 @@ pub trait OcrBackend {
     }
 }
 
-/// Run spread splitting in memory and extract OCR across all resulting output pages from a PDF file.
-pub fn extract_ocr_from_pdf_file(
-    input: &Path,
-    split_options: &SplitOptions,
-    ocr_options: &OcrOptions,
-) -> Result<OcrDocumentResult> {
-    split_options.validate()?;
-    ocr_options.validate()?;
-    let raw_bytes = std::fs::read(input).map_err(|source| PdfukeiError::Io {
-        path: input.to_path_buf(),
-        source,
-    })?;
-    let mut backend = build_backend(ocr_options)?;
-    let (mut split_doc, report) = split_pdf_bytes(raw_bytes, split_options)?;
-    extract_ocr_on_split_document(
-        &mut split_doc,
-        &report.output_layout,
-        ocr_options,
-        &mut *backend,
-    )
-}
-
-/// Run OCR across an already-split `lopdf::Document` using a caller-owned (reusable) [`OcrBackend`].
-pub fn extract_ocr_on_split_document<B: OcrBackend + ?Sized>(
-    split_doc: &mut Document,
-    output_layout: &[OutputPageLayout],
-    ocr_options: &OcrOptions,
-    backend: &mut B,
-) -> Result<OcrDocumentResult> {
-    extract_ocr_on_split_document_with_progress(
-        split_doc,
-        output_layout,
-        ocr_options,
-        backend,
-        None,
-    )
-}
-
-/// [`extract_ocr_on_split_document`] with per-page progress reporting.
+/// [`extract_ocr_on_split_document_with_progress`] with per-page progress reporting.
 ///
 /// `progress`, when set, is invoked as `progress(done_pages, total_pages)`
 /// after each output page finishes inference (rendering included in page 1).
@@ -343,7 +305,10 @@ impl OcrPageAccumulator {
 }
 
 /// Run OCR across pre-rendered output pages, warming up once and filtering/sorting lines per page.
-pub fn extract_ocr_on_rendered_pages<B: OcrBackend + ?Sized>(
+// 本番経路は [`extract_ocr_on_rendered_pages_with_cancel`]（[`extract_ocr_on_split_document_with_progress_and_cancel`]
+// 経由）を使う。この関数は ocr 内の単体テスト専用のため非テストビルドから除去する。
+#[cfg(test)]
+pub(crate) fn extract_ocr_on_rendered_pages<B: OcrBackend + ?Sized>(
     rendered_pages: &[RenderedOcrPage],
     ocr_options: &OcrOptions,
     backend: &mut B,
@@ -354,7 +319,7 @@ pub fn extract_ocr_on_rendered_pages<B: OcrBackend + ?Sized>(
 
 /// [`extract_ocr_on_rendered_pages`] with cooperative cancellation checked at
 /// page boundaries.
-pub fn extract_ocr_on_rendered_pages_with_cancel<B: OcrBackend + ?Sized>(
+pub(crate) fn extract_ocr_on_rendered_pages_with_cancel<B: OcrBackend + ?Sized>(
     rendered_pages: &[RenderedOcrPage],
     ocr_options: &OcrOptions,
     backend: &mut B,

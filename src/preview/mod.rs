@@ -25,13 +25,10 @@ pub use render::{
     PageDewarpInfo, RenderedComparisonPreview, RenderedPreview, estimate_cleaned_page_dewarp,
     estimate_cleaned_page_dewarp_bytes, render_cleaned_comparison_page_preview_png,
     render_cleaned_comparison_page_preview_png_bytes,
-    render_cleaned_comparison_page_preview_png_bytes_with_progress,
     render_cleaned_comparison_page_preview_png_with_progress, render_cleaned_page_preview_png,
-    render_cleaned_page_preview_png_bytes, render_cleaned_page_preview_png_bytes_with_progress,
-    render_cleaned_page_preview_png_with_progress, render_cleaned_pages_preview_png,
-    render_cleaned_pages_preview_png_bytes, render_cleaned_pages_preview_png_bytes_with_progress,
-    render_cleaned_pages_preview_png_with_progress, render_page_preview_png,
-    render_page_preview_png_bytes,
+    render_cleaned_page_preview_png_bytes, render_cleaned_pages_preview_png,
+    render_cleaned_pages_preview_png_bytes, render_cleaned_pages_preview_png_with_progress,
+    render_page_preview_png, render_page_preview_png_bytes,
 };
 #[allow(unused_imports)]
 pub(crate) use render::{

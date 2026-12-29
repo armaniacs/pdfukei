@@ -33,8 +33,9 @@ const MAX_SUPER_RES_INPUT_LONG_SIDE_PX: f64 = MAX_RENDER_LONG_SIDE_PX / 2.0;
 /// Lower bound for 2x super-resolution input DPI (prevents pathological sub-36 DPI inputs).
 const MIN_SUPER_RES_INPUT_DPI: f64 = 36.0;
 /// Maximum long side for post-dewarp Layer 1 analysis grayscale downscaling
-/// and the detector's visual render pass (single source of truth).
-pub(crate) const MAX_ANALYSIS_DIM_PX: f64 = 2048.0;
+/// and the detector's visual render pass (single source of truth, defined in
+/// `detector::analyze` next to the detector's visual render cap).
+pub(crate) use crate::detector::MAX_ANALYSIS_DIM_PX;
 /// Estimated native DPI below which upscaling is allowed (and above which it is capped).
 const NATIVE_DPI_CAP_THRESHOLD: f64 = 150.0;
 /// Maximum Layer 2 requested DPI (mirrors `CleanOptions::validate`).

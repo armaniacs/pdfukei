@@ -20,16 +20,20 @@ test("redact-hidden checkbox exists with warning and is off by default", () => {
   assert.match(html, /外した側の画像データを除去/);
   assert.match(html, /再符号化/);
   assert.match(html, /未対応/);
-  assert.match(settingsJs, /redactHidden: false,/);
+  assert.match(
+    settingsJs,
+    /cleanBooleanField\("redactHidden", false, "opt-redact-hidden"/
+  );
 });
 
-test("app.js binds redact-hidden and persists it with split options", () => {
-  assert.match(appJs, /optRedactHidden: document\.getElementById\("opt-redact-hidden"\)/);
-  assert.match(appJs, /el\.optRedactHidden\.checked = Boolean\(state\.options\.redactHidden\)/);
-  assert.match(
-    appJs,
-    /el\.optRedactHidden\.addEventListener\("change", \(\) => \{[\s\S]*?state\.options\.redactHidden = el\.optRedactHidden\.checked;[\s\S]*?persistSettings\(\);/
-  );
+test("app.js wires redact-hidden from SPLIT_OPTION_FIELDS and persists it with split options", () => {
+  // PBI 2026-12-30-02: the per-element binding moved into the schema-driven
+  // split loop; the field's domId lives only in SPLIT_OPTION_FIELDS.
+  assert.match(appJs, /for \(const field of SPLIT_OPTION_FIELDS\) \{/);
+  assert.match(appJs, /document\.getElementById\(field\.domId\)/);
+  assert.match(appJs, /readSplitOptionsFromDom\(\)/);
+  assert.match(appJs, /redactHidden: Object\.freeze\(\{ reschedule: true \}\)/);
+  assert.doesNotMatch(appJs, /["']opt-redact-hidden["']/);
   assert.match(batchJs, /options: state\.options,/);
   assert.match(batchJs, /invoke\("process_batch", payload\)/);
 });

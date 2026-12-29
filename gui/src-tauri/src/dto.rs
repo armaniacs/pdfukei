@@ -14,7 +14,7 @@ use pdfukei::detector::{DirectionMode, PageOverride, SplitAxisMode, VerticalOrde
 use pdfukei::geometry::Rotation;
 use pdfukei::ocr::OcrOptions;
 use pdfukei::ocr::engine::DEFAULT_ENGINE_ID;
-use pdfukei::output_policy::build_split_options;
+use pdfukei::output_policy::{SplitSettings, build_split_options};
 use pdfukei::splitter::SplitOptions;
 use serde::{Deserialize, Serialize};
 
@@ -461,17 +461,17 @@ impl GuiSplitOptions {
     ) -> Result<SplitOptions, String> {
         let direction_mode =
             DirectionMode::from_str(&self.direction_mode).map_err(format_gui_error)?;
-        let mut options = build_split_options(
+        let mut options = build_split_options(SplitSettings {
             direction_mode,
-            self.ratio,
-            self.overlap,
-            self.no_visual,
-            self.gutter_threshold,
-            self.drop_blank_pages,
-            self.prune_dropped_pages,
-            self.redact_hidden,
+            ratio: self.ratio,
+            overlap: self.overlap,
+            no_visual: self.no_visual,
+            gutter_threshold: self.gutter_threshold,
+            drop_blank_pages: self.drop_blank_pages,
+            prune_dropped_pages: self.prune_dropped_pages,
+            redact_hidden: self.redact_hidden,
             page_overrides,
-        )
+        })
         .map_err(format_gui_error)?;
         options.split_axis = SplitAxisMode::from_str(&self.split_axis)
             .map_err(|()| format!("invalid splitAxis: {}", self.split_axis))?;

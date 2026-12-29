@@ -3,16 +3,17 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use hayro::hayro_interpret::InterpreterSettings;
+use hayro::RenderCache;
 use hayro::hayro_syntax::Pdf;
-use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 use lopdf::{Document, Object};
 
 use crate::cancel::check_cancel;
 use crate::detector::{
-    OrientationVote, PageMetrics, analyze_writing_direction_vote, rgba_premul_to_grayscale_on_white,
+    MAX_ANALYSIS_DIM_PX, OrientationVote, PageMetrics, analyze_writing_direction_vote,
+    rgba_premul_to_grayscale_on_white,
 };
 use crate::geometry::Rotation;
+use crate::render_session::{render_page_scaled, render_scale_for};
 use crate::splitter::ResolvedPageInfo;
 use crate::{PdfukeiError, Result};
 
@@ -240,6 +241,16 @@ fn modal_rotation(page_infos: &[ResolvedPageInfo], indices: &[usize]) -> Rotatio
     }
 }
 
+/// Long-side pixel cap for direction-vote pixmaps: the crate-wide analysis
+/// budget (`MAX_ANALYSIS_DIM_PX`, 2048 px). Only pages whose long side is at
+/// most 2048 pt keep the fixed 1.0 scale (byte-identical votes); pages above
+/// it shrink to `2048 / long_side` — e.g. an A4×2 spread (2380 pt) goes from
+/// 1.0 to 0.8605 — and huge MediaBoxes render capped instead of saturating at
+/// 65,535 px (a `vec!` allocation failure aborts past the panic guard).
+fn direction_vote_render_scale(max_side_pt: f32) -> f32 {
+    render_scale_for(max_side_pt, 1.0, MAX_ANALYSIS_DIM_PX as f32)
+}
+
 fn render_direction_vote<'a>(
     pdf: &'a Pdf,
     cache: &RenderCache<'a>,
@@ -248,16 +259,9 @@ fn render_direction_vote<'a>(
     display_height: f64,
 ) -> Option<OrientationVote> {
     let page = pdf.pages().get(idx)?;
-    let interpreter = InterpreterSettings::default();
-    let render_settings = RenderSettings::default();
-    let pixmap_settings = PixmapSettings::default();
-    let pixmap = render(
-        page,
-        cache,
-        &interpreter,
-        &render_settings,
-        &pixmap_settings,
-    );
+    let (w_pt, h_pt) = page.render_dimensions();
+    let scale = direction_vote_render_scale(w_pt.max(h_pt));
+    let pixmap = render_page_scaled(page, cache, scale).ok()?;
     let gray = rgba_premul_to_grayscale_on_white(pixmap.data_as_u8_slice());
     let is_spread = display_height > 0.0 && (display_width / display_height) >= 1.2;
     Some(analyze_writing_direction_vote(
@@ -385,6 +389,47 @@ mod tests {
             builder.add_page(page);
         }
         document_bytes(&builder.finish())
+    }
+
+    #[test]
+    fn direction_vote_scale_keeps_normal_pages_at_one_and_caps_huge_ones() {
+        // Pages with a long side of at most 2048 pt keep the fixed 1.0 scale,
+        // exactly as before the cap (842 pt A4 -> cap 2048/842 = 2.43 > 1.0).
+        assert_eq!(direction_vote_render_scale(842.0), 1.0);
+        assert_eq!(direction_vote_render_scale(1190.0), 1.0);
+        assert_eq!(direction_vote_render_scale(2048.0), 1.0);
+
+        // Huge MediaBoxes: the vote pixmap's long side stays within
+        // MAX_ANALYSIS_DIM_PX instead of saturating at 65,535 px.
+        for huge_pt in [16_384.0f32, 65_536.0, 262_140.0] {
+            let scale = direction_vote_render_scale(huge_pt);
+            assert!(
+                huge_pt * scale <= MAX_ANALYSIS_DIM_PX as f32 + 1e-3,
+                "{huge_pt} pt page renders {} px long side",
+                huge_pt * scale
+            );
+            assert!(scale > 0.0, "{huge_pt} pt: scale must stay positive");
+        }
+    }
+
+    #[test]
+    fn direction_vote_scale_switches_to_cap_above_2048_pt() {
+        // PBI 2026-12-30-03 boundary: the switch happens exactly at
+        // MAX_ANALYSIS_DIM_PX pt (base scale 1.0). Pages above it — e.g. an
+        // A4×2 spread at 2380 pt — shrink to the cap instead of keeping 1.0.
+        assert_eq!(direction_vote_render_scale(2048.0), 1.0);
+        let over = direction_vote_render_scale(2048.5);
+        assert!(over < 1.0, "2048.5 pt must shrink below 1.0: {over}");
+        assert!(
+            2048.5 * over <= MAX_ANALYSIS_DIM_PX as f32 + 1e-3,
+            "long side {} px",
+            2048.5 * over
+        );
+        let a4_double = direction_vote_render_scale(2380.0);
+        assert!(
+            (f64::from(a4_double) - 2048.0 / 2380.0).abs() < 1e-6,
+            "A4x2 (2380 pt) scale {a4_double}"
+        );
     }
 
     #[test]

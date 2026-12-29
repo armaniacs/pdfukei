@@ -23,7 +23,8 @@ use lopdf::{Document, Object, Stream, dictionary};
 use pdfukei::cli::Cli;
 use pdfukei::detector::DirectionMode;
 use pdfukei::output_policy::{
-    build_split_options, ensure_writable_output, file_name_of, resolve_batch_output_path,
+    SplitSettings, build_split_options, ensure_writable_output, file_name_of,
+    resolve_batch_output_path,
 };
 use pdfukei::splitter::{SplitOptions, split_pdf_file};
 
@@ -114,17 +115,17 @@ fn cli_and_gui_split_options_construction_agree() {
     // `build_split_options`: same logical settings => same core options.
     let cli = Cli::parse_from(["pdfukei", "--direction", "ltr", "in.pdf"]);
     let from_cli = cli.to_split_options().unwrap();
-    let from_core = build_split_options(
-        DirectionMode::Ltr,
-        cli.ratio,
-        cli.overlap,
-        cli.no_visual,
-        cli.gutter_threshold,
-        cli.drop_blank,
-        cli.prune_dropped_pages,
-        cli.redact_hidden,
-        BTreeMap::new(),
-    )
+    let from_core = build_split_options(SplitSettings {
+        direction_mode: DirectionMode::Ltr,
+        ratio: cli.ratio,
+        overlap: cli.overlap,
+        no_visual: cli.no_visual,
+        gutter_threshold: cli.gutter_threshold,
+        drop_blank_pages: cli.drop_blank,
+        prune_dropped_pages: cli.prune_dropped_pages,
+        redact_hidden: cli.redact_hidden,
+        page_overrides: BTreeMap::new(),
+    })
     .unwrap();
     assert_eq!(from_cli.rtl, from_core.rtl);
     assert_eq!(from_cli.direction_mode, from_core.direction_mode);
@@ -149,33 +150,33 @@ fn cli_and_gui_split_options_construction_agree() {
 
     // Invalid values are rejected by the single shared validation.
     assert!(
-        build_split_options(
-            DirectionMode::Auto,
-            1.2,
-            0.5,
-            false,
-            18.0,
-            false,
-            false,
-            false,
-            BTreeMap::new()
-        )
+        build_split_options(SplitSettings {
+            direction_mode: DirectionMode::Auto,
+            ratio: 1.2,
+            overlap: 0.5,
+            no_visual: false,
+            gutter_threshold: 18.0,
+            drop_blank_pages: false,
+            prune_dropped_pages: false,
+            redact_hidden: false,
+            page_overrides: BTreeMap::new(),
+        })
         .is_err()
     );
     assert!(
-        build_split_options(
-            DirectionMode::Auto,
-            1.2,
-            0.02,
-            false,
-            18.0,
-            false,
-            false,
-            false,
-            [(0, pdfukei::detector::PageOverride::ForceKeep)]
+        build_split_options(SplitSettings {
+            direction_mode: DirectionMode::Auto,
+            ratio: 1.2,
+            overlap: 0.02,
+            no_visual: false,
+            gutter_threshold: 18.0,
+            drop_blank_pages: false,
+            prune_dropped_pages: false,
+            redact_hidden: false,
+            page_overrides: [(0, pdfukei::detector::PageOverride::ForceKeep)]
                 .into_iter()
-                .collect()
-        )
+                .collect(),
+        })
         .is_err()
     );
     let _ = SplitOptions::default();

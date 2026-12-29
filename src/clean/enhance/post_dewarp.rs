@@ -3,6 +3,7 @@
 use super::raster::{clamp_u8, luma_rgb};
 use super::{MAX_ANALYSIS_DIM_PX, MAX_RENDER_LONG_SIDE_PX, clamp_long_side_to_pixels};
 use crate::clean::geometry_plan::{Layer1Mode, plan_layer1, should_apply_skew};
+use crate::clean::resample::{UprightRotation, bilerp4};
 use crate::clean::{CleanOptions, NormalizedRect};
 
 /// Apply Layer 1 equivalent geometry (`--deskew`, `--crop-border`, `--unify-margins`,
@@ -185,24 +186,13 @@ pub(super) fn rotate_rgb_upright(
     if skew_deg.abs() < 1e-6 || width == 0 || height == 0 || rgb.len() < width * height * 3 {
         return rgb.to_vec();
     }
-    let rad = skew_deg.to_radians();
-    let (cos_a, sin_a) = (rad.cos(), rad.sin());
-    let cx = (width as f64) * 0.5;
-    let cy = (height as f64) * 0.5;
+    let rot = UprightRotation::new(width, height, skew_deg);
     let mut out = vec![255u8; width * height * 3];
     for dy_i in 0..height {
-        let dy = (dy_i as f64) - cy;
         for dx_i in 0..width {
-            let dx = (dx_i as f64) - cx;
-            let sx = dx * cos_a - dy * sin_a + cx;
-            let sy = dx * sin_a + dy * cos_a + cy;
-            if sx < 0.0 || sy < 0.0 || sx >= (width - 1) as f64 || sy >= (height - 1) as f64 {
+            let Some((ix, iy, fx, fy)) = rot.coords(dx_i, dy_i) else {
                 continue;
-            }
-            let ix = sx.floor() as usize;
-            let iy = sy.floor() as usize;
-            let fx = sx - (ix as f64);
-            let fy = sy - (iy as f64);
+            };
             let base = (iy * width + ix) * 3;
             let right = base + 3;
             let down = base + width * 3;
@@ -213,9 +203,7 @@ pub(super) fn rotate_rgb_upright(
                 let p10 = f64::from(rgb[right + c]);
                 let p01 = f64::from(rgb[down + c]);
                 let p11 = f64::from(rgb[diag + c]);
-                let top = p00 + fx * (p10 - p00);
-                let bot = p01 + fx * (p11 - p01);
-                out[dst + c] = clamp_u8(top + fy * (bot - top));
+                out[dst + c] = clamp_u8(bilerp4(p00, p10, p01, p11, fx, fy));
             }
         }
     }
@@ -290,11 +278,169 @@ pub(super) fn resize_rgb_bilinear(
                 let p10 = f64::from(src[i10 + c]);
                 let p01 = f64::from(src[i01 + c]);
                 let p11 = f64::from(src[i11 + c]);
-                let top = p00 + fx * (p10 - p00);
-                let bot = p01 + fx * (p11 - p01);
-                out[dst + c] = clamp_u8(top + fy * (bot - top));
+                out[dst + c] = clamp_u8(bilerp4(p00, p10, p01, p11, fx, fy));
             }
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clean::deskew::rotate_gray_upright;
+
+    /// Deterministic pseudo-random pattern stored as r = g = b, so the output
+    /// RGB rotation path and the analysis-gray path sample identical f64
+    /// values from the shared kernel.
+    fn uniform_channel_pattern(w: usize, h: usize, seed: u64) -> Vec<u8> {
+        let mut state = seed | 1;
+        let mut rgb = Vec::with_capacity(w * h * 3);
+        for _ in 0..w * h {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let v = (state >> 33) as u8;
+            rgb.extend_from_slice(&[v, v, v]);
+        }
+        rgb
+    }
+
+    #[test]
+    fn gray_and_rgb_rotations_pin_shared_kernel_geometry_and_fill() {
+        let (w, h) = (53usize, 31usize);
+        let rgb = uniform_channel_pattern(w, h, 0x5EED_1234);
+        let gray: Vec<f64> = rgb
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|p| f64::from(p[0]))
+            .collect();
+
+        for skew_deg in [-4.7f64, -2.3, -0.9, 0.9, 1.75, 2.3, 4.7] {
+            let rotated_gray = rotate_gray_upright(&gray, w, h, skew_deg);
+            let rotated_rgb = rotate_rgb_upright(&rgb, w, h, skew_deg);
+            let rot = UprightRotation::new(w, h, skew_deg);
+            for dy_i in 0..h {
+                for dx_i in 0..w {
+                    let i = dy_i * w + dx_i;
+                    let pixel = format!("skew={skew_deg} pixel=({dx_i},{dy_i})");
+                    match rot.coords(dx_i, dy_i) {
+                        None => {
+                            assert_eq!(rotated_gray[i], 255.0, "gray fill: {pixel}");
+                            assert_eq!(
+                                rotated_rgb[i * 3..i * 3 + 3],
+                                [255, 255, 255],
+                                "rgb fill: {pixel}"
+                            );
+                        }
+                        Some((ix, iy, fx, fy)) => {
+                            let idx = iy * w + ix;
+                            let expected = bilerp4(
+                                gray[idx],
+                                gray[idx + 1],
+                                gray[idx + w],
+                                gray[idx + w + 1],
+                                fx,
+                                fy,
+                            );
+                            assert_eq!(
+                                rotated_gray[i].to_bits(),
+                                expected.to_bits(),
+                                "gray bits: {pixel}"
+                            );
+                            let expected_u8 = clamp_u8(expected);
+                            assert_eq!(
+                                rotated_rgb[i * 3..i * 3 + 3],
+                                [expected_u8, expected_u8, expected_u8],
+                                "rgb bytes: {pixel}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rgb_rotation_bytes_equal_clamped_gray_rotation_for_equal_channels() {
+        let (w, h) = (53usize, 31usize);
+        let rgb = uniform_channel_pattern(w, h, 0xA11CE);
+        let gray: Vec<f64> = rgb
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|p| f64::from(p[0]))
+            .collect();
+
+        for skew_deg in [-4.7f64, -2.3, 0.9, 1.75, 2.3, 4.7] {
+            let rotated_gray = rotate_gray_upright(&gray, w, h, skew_deg);
+            let rotated_rgb = rotate_rgb_upright(&rgb, w, h, skew_deg);
+            for (i, value) in rotated_gray.iter().enumerate() {
+                let expected = clamp_u8(*value);
+                assert_eq!(
+                    rotated_rgb[i * 3..i * 3 + 3],
+                    [expected, expected, expected],
+                    "skew={skew_deg} pixel={i}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn near_zero_skew_zero_dim_and_undersized_buffers_short_circuit_to_copy() {
+        let rgb = vec![7u8; 5 * 4 * 3];
+        assert_eq!(rotate_rgb_upright(&rgb, 5, 4, 0.0), rgb);
+        assert_eq!(rotate_rgb_upright(&rgb, 5, 4, 1e-7), rgb);
+        let gray = vec![7.0f64; 5 * 4];
+        assert_eq!(rotate_gray_upright(&gray, 5, 4, 0.0), gray);
+        // Zero dimensions keep the legacy empty-copy guard.
+        assert_eq!(rotate_gray_upright(&[], 0, 0, 1.0), Vec::<f64>::new());
+        assert_eq!(rotate_rgb_upright(&[], 0, 0, 1.0), Vec::<u8>::new());
+        // Undersized buffers keep the legacy truncated-copy guard.
+        let short_gray = vec![1.0f64; 3];
+        assert_eq!(rotate_gray_upright(&short_gray, 5, 4, 1.0), short_gray);
+        let short_rgb = vec![2u8; 10];
+        assert_eq!(rotate_rgb_upright(&short_rgb, 5, 4, 1.0), short_rgb);
+    }
+
+    #[test]
+    fn resize_rgb_bilinear_matches_legacy_inline_expression_byte_identically() {
+        let (sw, sh) = (11usize, 7usize);
+        let src = uniform_channel_pattern(sw, sh, 0xBEEF);
+        for (dw, dh) in [(23usize, 13usize), (8usize, 5usize), (1usize, 1usize)] {
+            let got = resize_rgb_bilinear(&src, sw, sh, dw, dh);
+            assert_eq!(got.len(), dw * dh * 3);
+            for dy in 0..dh {
+                let sy =
+                    ((dy as f64 + 0.5) / dh as f64 * sh as f64 - 0.5).clamp(0.0, (sh - 1) as f64);
+                let iy = sy.floor() as usize;
+                let iy1 = (iy + 1).min(sh - 1);
+                let fy = sy - iy as f64;
+                for dx in 0..dw {
+                    let sx = ((dx as f64 + 0.5) / dw as f64 * sw as f64 - 0.5)
+                        .clamp(0.0, (sw - 1) as f64);
+                    let ix = sx.floor() as usize;
+                    let ix1 = (ix + 1).min(sw - 1);
+                    let fx = sx - ix as f64;
+                    for c in 0..3 {
+                        let p00 = f64::from(src[(iy * sw + ix) * 3 + c]);
+                        let p10 = f64::from(src[(iy * sw + ix1) * 3 + c]);
+                        let p01 = f64::from(src[(iy1 * sw + ix) * 3 + c]);
+                        let p11 = f64::from(src[(iy1 * sw + ix1) * 3 + c]);
+                        let top = p00 + fx * (p10 - p00);
+                        let bot = p01 + fx * (p11 - p01);
+                        let expected = clamp_u8(top + fy * (bot - top));
+                        assert_eq!(
+                            got[(dy * dw + dx) * 3 + c],
+                            expected,
+                            "resize {sw}x{sh}->{dw}x{dh} pixel=({dx},{dy}) ch={c}"
+                        );
+                    }
+                }
+            }
+        }
+        // Same-size request keeps the legacy copy short-circuit.
+        assert_eq!(resize_rgb_bilinear(&src, sw, sh, sw, sh), src);
+    }
 }

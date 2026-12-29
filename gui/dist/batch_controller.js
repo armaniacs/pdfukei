@@ -131,6 +131,13 @@ export function createProgressController({
     ui.setLabel(`完了: 成功 ${result.succeeded} / 失敗 ${result.failed}`);
   }
 
+  function stopped(result) {
+    stopTicker();
+    ui.setBar(100);
+    ui.setPercent("100%");
+    ui.setLabel(`停止しました: 成功 ${result.succeeded} / 失敗 ${result.failed}`);
+  }
+
   function error() {
     stopTicker();
     ui.setLabel("エラーが発生しました");
@@ -140,6 +147,7 @@ export function createProgressController({
     begin,
     update,
     finish,
+    stopped,
     error,
     startTicker,
     stopTicker,
@@ -206,6 +214,7 @@ export function createBatchController({
   progress,
   sessionKey = () => "",
   beforeRun = () => {},
+  ui = {},
 }) {
   // Result logs of one batch run: either one bulk append (fragment on the
   // app.js side, single scrollTop update) or the legacy per-line fallback.
@@ -220,14 +229,41 @@ export function createBatchController({
     }
   }
 
+  // Set when the user pressed the stop button during the current run; the
+  // next terminal update labels the run as stopped instead of finished.
+  let stopRequested = false;
+
+  /**
+   * Ask the backend to stop the running batch (`cancel_batch` IPC). The
+   * in-progress file turns into the CleanCancelled per-file error and
+   * unstarted files are never processed; already-finished files keep their
+   * results.
+   */
+  async function stopBatch() {
+    if (!state.busy || !invoke) return;
+    try {
+      // cancel_batch returns false when the backend batch has already settled
+      // (e.g. the user just finished and the result is still in flight), so
+      // only an accepted request (true) marks the run as stopped.
+      const accepted = await invoke("cancel_batch");
+      if (!accepted) return;
+      stopRequested = true;
+      appendLog("停止を要求しました。進行中のファイルを中断します…", "keep");
+    } catch (err) {
+      appendLog(`停止に失敗しました: ${err}`, "error");
+    }
+  }
+
   async function runBatchSplit() {
     if (state.busy || state.queue.length === 0 || !invoke) return;
     beforeRun();
     state.busy = true;
+    stopRequested = false;
     progress.stopTicker();
     renderQueue();
 
     progress.begin();
+    ui.setStopVisible?.(true);
     appendLog(`=== 一括分割開始 (${state.queue.length} ファイル) ===`, "heading");
 
     try {
@@ -258,12 +294,18 @@ export function createBatchController({
       }
       appendBatchLogEntries(entries);
 
-      progress.finish(res);
+      if (stopRequested && typeof progress.stopped === "function") {
+        progress.stopped(res);
+      } else {
+        progress.finish(res);
+      }
     } catch (err) {
       progress.error();
       appendLog(`実行エラー: ${err}`, "error");
     } finally {
       progress.stopTicker();
+      stopRequested = false;
+      ui.setStopVisible?.(false);
       state.busy = false;
       renderQueue();
     }
@@ -271,6 +313,7 @@ export function createBatchController({
 
   return {
     runBatchSplit,
+    stopBatch,
     buildPayload: () => buildBatchPayload(state, { sessionKey: sessionKey() }),
   };
 }

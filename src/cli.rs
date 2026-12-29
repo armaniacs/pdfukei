@@ -12,7 +12,8 @@ use crate::clean::{
 use crate::detector::{DirectionMode, PageOverride, SplitAxisMode, VerticalOrder};
 use crate::ocr::{DEFAULT_ENGINE_ID, DEFAULT_OCR_DPI, DEFAULT_OCR_MIN_SCORE, OcrOptions};
 use crate::output_policy::{
-    build_split_options, ensure_writable_output, find_duplicate_input, resolve_batch_output_path,
+    SplitSettings, build_split_options, ensure_writable_output, find_duplicate_input,
+    resolve_batch_output_path,
 };
 use crate::splitter::SplitOptions;
 use crate::{PdfukeiError, Result};
@@ -80,15 +81,9 @@ impl From<CliVerticalOrder> for VerticalOrder {
     }
 }
 
-/// Machine-readable output format for inspection reports.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
-pub enum OutputFormat {
-    /// Human-readable per-page logs (default, backward compatible).
-    #[default]
-    Text,
-    /// Single JSON document for agents and scripts.
-    Json,
-}
+// `OutputFormat` lives in `report` (the report vocabulary's home); this
+// re-export keeps the historical `crate::cli::OutputFormat` path compiling.
+pub use crate::report::OutputFormat;
 
 /// Split two-page spreads in scanned PDFs into single pages without quality loss.
 #[derive(Debug, Clone, Parser)]
@@ -607,17 +602,17 @@ impl Cli {
     /// Delegates to the shared [`build_split_options`] constructor so the CLI
     /// and the GUI produce identical options from identical settings.
     pub fn to_split_options(&self) -> Result<SplitOptions> {
-        let mut opts = build_split_options(
-            self.resolved_direction_mode(),
-            self.ratio,
-            self.overlap,
-            self.no_visual,
-            self.gutter_threshold,
-            self.drop_blank,
-            self.prune_dropped_pages,
-            self.redact_hidden,
-            self.page_overrides()?,
-        )?;
+        let mut opts = build_split_options(SplitSettings {
+            direction_mode: self.resolved_direction_mode(),
+            ratio: self.ratio,
+            overlap: self.overlap,
+            no_visual: self.no_visual,
+            gutter_threshold: self.gutter_threshold,
+            drop_blank_pages: self.drop_blank,
+            prune_dropped_pages: self.prune_dropped_pages,
+            redact_hidden: self.redact_hidden,
+            page_overrides: self.page_overrides()?,
+        })?;
         opts.no_split = self.no_split;
         opts.vertical_order = self.vertical_order.into();
         opts.split_axis = self.split_axis.into();

@@ -6,6 +6,7 @@
 //! - [`geometry`]: Display-space bounding boxes and `/Rotate`-aware left/right crop math.
 //! - [`detector`]: Two-stage spread detection, writing-direction voting, and exam grid heuristics.
 //! - [`splitter`]: Inheritance resolution and lossless `CropBox` rewriting via `lopdf`.
+//!   Shared CLI/GUI options live in [`splitter::options::SplitOptions`].
 //! - [`clean`]: Input orientation normalization and scan-cleanup pipeline options.
 //! - [`metadata`]: PDF `/Producer` stamping and OS extended metadata preservation.
 //! - [`preview`]: Non-destructive inspection and PNG preview rendering for UIs.
@@ -49,6 +50,7 @@ pub mod pdf_text;
 pub mod pipeline;
 pub mod preview;
 mod redact;
+pub(crate) mod render_session;
 pub mod report;
 pub(crate) mod safe_fs;
 pub mod speculative;

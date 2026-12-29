@@ -6,6 +6,8 @@
 //! counter-clockwise in bottom-left-origin PDF space (or rotating pixels CCW by
 //! `skew_deg` in top-left display space) restores horizontal/vertical alignment.
 
+use crate::clean::resample::{UprightRotation, bilerp4};
+
 const MIN_DIM_PX: usize = 32;
 /// Fraction trimmed from each side before computing inner-region statistics.
 pub(crate) const INNER_STATS_MARGIN_FRAC: f64 = 0.05;
@@ -123,35 +125,21 @@ pub(crate) fn rotate_gray_upright(
         return gray[..width.saturating_mul(height).min(gray.len())].to_vec();
     }
 
-    let rad = skew_deg.to_radians();
-    let cos_a = rad.cos();
-    let sin_a = rad.sin();
-    let cx = (width as f64) * 0.5;
-    let cy = (height as f64) * 0.5;
+    let rot = UprightRotation::new(width, height, skew_deg);
     let mut out = vec![255.0; width * height];
 
     for dy_i in 0..height {
-        let dy = (dy_i as f64) - cy;
         for dx_i in 0..width {
-            let dx = (dx_i as f64) - cx;
             // Inverse map back into source coordinates (source content rotated CW by +skew_deg).
-            let sx = dx * cos_a - dy * sin_a + cx;
-            let sy = dx * sin_a + dy * cos_a + cy;
-            if sx < 0.0 || sy < 0.0 || sx >= (width - 1) as f64 || sy >= (height - 1) as f64 {
+            let Some((ix, iy, fx, fy)) = rot.coords(dx_i, dy_i) else {
                 continue;
-            }
-            let ix = sx.floor() as usize;
-            let iy = sy.floor() as usize;
-            let fx = sx - (ix as f64);
-            let fy = sy - (iy as f64);
+            };
             let idx = iy * width + ix;
             let p00 = gray[idx];
             let p10 = gray[idx + 1];
             let p01 = gray[idx + width];
             let p11 = gray[idx + width + 1];
-            let top = p00 + fx * (p10 - p00);
-            let bot = p01 + fx * (p11 - p01);
-            out[dy_i * width + dx_i] = top + fy * (bot - top);
+            out[dy_i * width + dx_i] = bilerp4(p00, p10, p01, p11, fx, fy);
         }
     }
 

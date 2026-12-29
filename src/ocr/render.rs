@@ -3,13 +3,12 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use hayro::hayro_interpret::InterpreterSettings;
-use hayro::hayro_syntax::Pdf;
-use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+use hayro::RenderCache;
 use image::{DynamicImage, RgbImage};
 use lopdf::Document;
 
 use crate::cancel::check_cancel;
+use crate::render_session::{page_at, parse_pdf_for_render, render_page_scaled, render_scale_for};
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
 
@@ -18,6 +17,17 @@ pub const DEFAULT_OCR_DPI: f32 = 250.0;
 
 /// Maximum pixel width or height of a rendered OCR page image to bound peak memory.
 const MAX_OCR_RENDER_DIM_PX: f32 = 4096.0;
+
+/// Render scale for one OCR page: the DPI-derived base scale capped so the
+/// rendered long side stays within `MAX_OCR_RENDER_DIM_PX` px. Identical to
+/// the previous inline formula for pages up to 16,384 pt long side; beyond
+/// it, the old `0.25` floor broke the cap and let the long side grow
+/// unbounded (saturating at 65,535 px ≈ 17 GB RGBA — a `vec!` allocation
+/// failure aborts past the panic guard), while the shared helper's 1 px floor
+/// keeps the cap intact.
+fn ocr_render_scale(max_side_pt: f32, base_scale: f32) -> f32 {
+    render_scale_for(max_side_pt, base_scale, MAX_OCR_RENDER_DIM_PX)
+}
 
 /// Rasterized upright RGB image for a single post-split output page.
 #[derive(Debug, Clone)]
@@ -72,11 +82,7 @@ pub fn render_split_pdf_bytes_with_cancel(
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<RenderedOcrPage>> {
     check_cancel(cancel)?;
-    let pdf = Pdf::new(Arc::new(split_pdf_bytes)).map_err(|e| {
-        PdfukeiError::VisualRender(format!(
-            "Failed to parse split PDF with hayro for OCR: {e:?}"
-        ))
-    })?;
+    let pdf = parse_pdf_for_render(Arc::new(split_pdf_bytes), "split PDF with hayro for OCR")?;
     let pages = pdf.pages();
     if pages.len() != output_layout.len() {
         return Err(PdfukeiError::PdfStructure(format!(
@@ -88,35 +94,16 @@ pub fn render_split_pdf_bytes_with_cancel(
 
     let base_scale = (dpi / 72.0).clamp(0.5, 4.0);
     let cache = RenderCache::new();
-    let interpreter = InterpreterSettings::default();
-    let render_settings = RenderSettings::default();
 
     let mut rendered = Vec::with_capacity(output_layout.len());
     for (idx, layout) in output_layout.iter().copied().enumerate() {
         check_cancel(cancel)?;
-        let page = pages.get(idx).ok_or(PdfukeiError::PageOutOfRange {
-            page: idx + 1,
-            total: pages.len(),
-        })?;
+        let page = page_at(pages, idx)?;
         let (disp_w, disp_h) = page.render_dimensions();
         let max_side = disp_w.max(disp_h);
-        let scale = if max_side > 0.0 && max_side * base_scale > MAX_OCR_RENDER_DIM_PX {
-            (MAX_OCR_RENDER_DIM_PX / max_side).max(0.25)
-        } else {
-            base_scale
-        };
+        let scale = ocr_render_scale(max_side, base_scale);
 
-        let pixmap = render(
-            page,
-            &cache,
-            &interpreter,
-            &render_settings,
-            &PixmapSettings {
-                x_scale: scale,
-                y_scale: scale,
-                ..Default::default()
-            },
-        );
+        let pixmap = render_page_scaled(page, &cache, scale)?;
         let width_px = u32::from(pixmap.width());
         let height_px = u32::from(pixmap.height());
         let rgb = rgba_premul_to_rgb_on_white(pixmap.data_as_u8_slice(), width_px, height_px);
@@ -152,6 +139,70 @@ mod tests {
     use crate::test_support::{PageSpec, single_page_document_bytes};
     use lopdf::Object;
     use lopdf::content::{Content, Operation};
+
+    /// The pre-helper inline formula, kept as the byte-identity oracle for
+    /// pages the old `0.25` floor did not break (long side ≤ 16,384 pt).
+    fn legacy_ocr_render_scale(max_side: f32, base_scale: f32) -> f32 {
+        if max_side > 0.0 && max_side * base_scale > MAX_OCR_RENDER_DIM_PX {
+            (MAX_OCR_RENDER_DIM_PX / max_side).max(0.25)
+        } else {
+            base_scale
+        }
+    }
+
+    #[test]
+    fn ocr_render_scale_matches_legacy_formula_below_the_old_floor_break() {
+        for max_side in [
+            1.0_f32, 100.0, 595.0, 842.0, 1024.0, 4096.0, 8000.0, 16_383.0, 16_384.0,
+        ] {
+            for base in [0.5_f32, 1.0, 2.5, 4.0] {
+                let scale = ocr_render_scale(max_side, base);
+                let legacy = legacy_ocr_render_scale(max_side, base);
+                assert!(
+                    (scale - legacy).abs() < 1e-6,
+                    "max_side={max_side}, base={base}: {scale} != legacy {legacy}"
+                );
+            }
+        }
+        // Exact bit-identical passthrough when the long side already fits
+        // the cap at the DPI ceiling.
+        assert_eq!(ocr_render_scale(842.0, 4.0), 4.0);
+        assert_eq!(ocr_render_scale(1024.0, 4.0), 4.0);
+    }
+
+    #[test]
+    fn ocr_render_scale_caps_long_side_for_huge_pages() {
+        for huge_pt in [16_384.0_f32, 65_536.0, 262_140.0] {
+            for base in [0.5_f32, 4.0] {
+                let scale = ocr_render_scale(huge_pt, base);
+                assert!(
+                    huge_pt * scale <= MAX_OCR_RENDER_DIM_PX + 1e-3,
+                    "{huge_pt} pt at base {base} renders {} px long side (cap {MAX_OCR_RENDER_DIM_PX})",
+                    huge_pt * scale
+                );
+                assert!(scale > 0.0, "{huge_pt} pt: scale must stay positive");
+            }
+        }
+        // The old floor broke the cap strictly above 16,384 pt; at the break
+        // point itself both formulas agree exactly.
+        assert_eq!(ocr_render_scale(16_384.0, 4.0), 0.25);
+    }
+
+    #[test]
+    fn ocr_render_scale_switches_at_4096_px_boundary() {
+        // PBI 2026-12-30-03 boundary: at base 1.0 the switch is at 4096 pt;
+        // at the DPI ceiling (base 4.0) it is at 1024 pt (4096 px). Exactly at
+        // the cap keeps base_scale; one point over shrinks to the cap.
+        assert_eq!(ocr_render_scale(4096.0, 1.0), 1.0);
+        let over = ocr_render_scale(4097.0, 1.0);
+        assert!(over < 1.0, "{over}");
+        assert!(4097.0 * over <= MAX_OCR_RENDER_DIM_PX + 1e-3);
+
+        assert_eq!(ocr_render_scale(1024.0, 4.0), 4.0);
+        let over4 = ocr_render_scale(1025.0, 4.0);
+        assert!(over4 < 4.0, "{over4}");
+        assert!(1025.0 * over4 <= MAX_OCR_RENDER_DIM_PX + 1e-3);
+    }
 
     /// Build a single spread PDF rotated by `rotate_deg` (`0`, `90`, `180`, `270`) where:
     /// - The visual TOP-LEFT corner of the LEFT page has a dark red marker;

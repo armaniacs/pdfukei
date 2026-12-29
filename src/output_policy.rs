@@ -16,6 +16,30 @@ use crate::detector::{DirectionMode, PageOverride, SplitAxisMode, VerticalOrder}
 use crate::splitter::SplitOptions;
 use crate::{PdfukeiError, Result};
 
+/// Resolved split-option inputs shared by the CLI and the GUI before
+/// validation and before each frontend's own extras (`no_split`,
+/// `split_axis`, `vertical_order`, `clean`) are layered on.
+///
+/// Constructed by the CLI
+/// ([`Cli::to_split_options`](crate::cli::Cli::to_split_options)) and the GUI
+/// (`GuiSplitOptions::to_core`). Adding a field here is what the exhaustive
+/// destructuring in [`build_split_options`] protects: a new `SplitSettings`
+/// field is a compile error until it participates in the shared construction
+/// rule. `SplitOptions` fields that are not in `SplitSettings` (`no_split`,
+/// `split_axis`, `vertical_order`, `clean`) are layered on afterwards by each
+/// frontend and are outside this compile-time guarantee.
+pub struct SplitSettings {
+    pub direction_mode: DirectionMode,
+    pub ratio: f64,
+    pub overlap: f64,
+    pub no_visual: bool,
+    pub gutter_threshold: f64,
+    pub drop_blank_pages: bool,
+    pub prune_dropped_pages: bool,
+    pub redact_hidden: bool,
+    pub page_overrides: BTreeMap<usize, PageOverride>,
+}
+
 /// Build validated core [`SplitOptions`] from resolved parameters.
 ///
 /// Single construction rule shared by the CLI
@@ -25,18 +49,27 @@ use crate::{PdfukeiError, Result};
 /// identical options from identical logical settings. The resolved direction
 /// is unchanged relative to the previous CLI behavior (`--rtl` forces `Rtl`),
 /// therefore existing outputs are byte-identical.
-#[allow(clippy::too_many_arguments)]
-pub fn build_split_options(
-    direction_mode: DirectionMode,
-    ratio: f64,
-    overlap: f64,
-    no_visual: bool,
-    gutter_threshold: f64,
-    drop_blank_pages: bool,
-    prune_dropped_pages: bool,
-    redact_hidden: bool,
-    page_overrides: BTreeMap<usize, PageOverride>,
-) -> Result<SplitOptions> {
+///
+/// The exhaustive destructuring below protects only the [`SplitSettings`]
+/// fields: a new option goes here first and the compile error finds every
+/// call site. The remaining [`SplitOptions`] fields (`no_split`, `split_axis`,
+/// `vertical_order`, `clean`) are not part of [`SplitSettings`] — each
+/// frontend layers its own values on the returned options afterwards.
+pub fn build_split_options(settings: SplitSettings) -> Result<SplitOptions> {
+    // Exhaustive destructuring (no `..`): a newly added `SplitSettings` field
+    // is a compile error here until it participates in the shared
+    // construction rule, so a new split option cannot be silently dropped.
+    let SplitSettings {
+        direction_mode,
+        ratio,
+        overlap,
+        no_visual,
+        gutter_threshold,
+        drop_blank_pages,
+        prune_dropped_pages,
+        redact_hidden,
+        page_overrides,
+    } = settings;
     let options = SplitOptions {
         rtl: direction_mode == DirectionMode::Rtl,
         direction_mode,
@@ -225,10 +258,12 @@ pub fn resolve_renamed_output(
 /// the insert normalization) and leaves every other reservation untouched.
 ///
 /// Responsibility split: this module owns the reservation lifecycle (insert
-/// at resolve time, release here); the CLI batch loop owns the write and
-/// commits/releases the reservation around `embed_and_save`. The GUI batch
-/// currently keeps resolve-time reservations as-is on failure; adopting the
-/// guard there is a possible follow-up.
+/// at resolve time, release here); each frontend owns the write and brackets
+/// it the same way — the CLI batch loop around `embed_and_save`, and the GUI
+/// batch inside its save stage (`SingleFileContext::commit`). Both commit the
+/// reservation after a successful save and release it on drop when the write
+/// never happens (any `Err`, or a panic unwinding through the panic
+/// containment).
 pub struct RenamedReservation<'a> {
     reserved: Option<String>,
     used_names: &'a mut std::collections::HashSet<String>,
@@ -296,6 +331,64 @@ mod tests {
             resolve_batch_output_path(input, Some(Path::new("/tmp/out"))),
             PathBuf::from("/tmp/out/vol01_single.pdf")
         );
+    }
+
+    #[test]
+    fn build_split_options_derives_rtl_and_frontend_agnostic_defaults() {
+        let options = build_split_options(SplitSettings {
+            direction_mode: DirectionMode::Rtl,
+            ratio: 1.2,
+            overlap: 0.02,
+            no_visual: false,
+            gutter_threshold: 18.0,
+            drop_blank_pages: true,
+            prune_dropped_pages: true,
+            redact_hidden: true,
+            page_overrides: BTreeMap::new(),
+        })
+        .expect("valid options");
+        // `rtl: true` is derived from the resolved direction mode.
+        assert!(options.rtl);
+        assert_eq!(options.direction_mode, DirectionMode::Rtl);
+        assert_eq!(options.resolved_direction_mode(), DirectionMode::Rtl);
+        // The non-shared fields stay at the construction defaults; the CLI and
+        // the GUI layer their own `no_split` / `split_axis` / `vertical_order` /
+        // `clean` on top.
+        assert!(!options.no_split);
+        assert_eq!(options.split_axis, SplitAxisMode::Auto);
+        assert_eq!(options.vertical_order, VerticalOrder::TopToBottom);
+        assert_eq!(options.clean, CleanOptions::default());
+    }
+
+    #[test]
+    fn build_split_options_validates_through_the_shared_rule() {
+        // Out-of-core overlap is rejected by the single shared validation.
+        let invalid_overlap = build_split_options(SplitSettings {
+            direction_mode: DirectionMode::Auto,
+            ratio: 1.2,
+            overlap: 0.5,
+            no_visual: false,
+            gutter_threshold: 18.0,
+            drop_blank_pages: false,
+            prune_dropped_pages: false,
+            redact_hidden: false,
+            page_overrides: BTreeMap::new(),
+        });
+        assert!(invalid_overlap.is_err());
+
+        // A 0 page number is rejected the same way.
+        let zero_page = build_split_options(SplitSettings {
+            direction_mode: DirectionMode::Auto,
+            ratio: 1.2,
+            overlap: 0.02,
+            no_visual: false,
+            gutter_threshold: 18.0,
+            drop_blank_pages: false,
+            prune_dropped_pages: false,
+            redact_hidden: false,
+            page_overrides: [(0, PageOverride::ForceKeep)].into_iter().collect(),
+        });
+        assert!(zero_page.is_err());
     }
 
     #[test]

@@ -4,6 +4,9 @@ import { isFiniteInRange } from "./queue.js";
 
 export const SETTINGS_STORAGE_KEY = "pdfukei.gui.settings.v1";
 
+// The three generic factories below build both option tables: the scan-clean
+// fields (CLEAN_OPTION_FIELDS) and the split fields (SPLIT_OPTION_FIELDS).
+
 function cleanBooleanField(key, defaultValue, domId, extra = {}) {
   return Object.freeze({ key, kind: "boolean", default: defaultValue, domId, ...extra });
 }
@@ -89,19 +92,74 @@ export const DEFAULT_CLEAN_OPTIONS = Object.freeze(
   Object.fromEntries(CLEAN_OPTION_FIELDS.map((field) => [field.key, field.default]))
 );
 
-export const DEFAULT_OPTIONS = Object.freeze({
-  directionMode: "auto",
-  ratio: 1.2,
-  overlap: 0.0,
-  noVisual: false,
-  gutterThreshold: 18.0,
-  dropBlankPages: true,
-  pruneDroppedPages: false,
-  redactHidden: false,
-  splitAxis: "auto",
-  verticalOrder: "ttb",
-  clean: DEFAULT_CLEAN_OPTIONS,
-});
+/**
+ * Single source of truth for the GUI split options (every DEFAULT_OPTIONS key
+ * except `clean`): defaults, validation bounds, DOM binding metadata, and CLI
+ * flag mapping. Same field shape as CLEAN_OPTION_FIELDS, built by the same
+ * generic factories.
+ *
+ * Numeric `min`/`max` are the GUI slider bounds, which sit *inside* the wider
+ * core bounds enforced by `SplitOptions::validate` (src/splitter/options.rs).
+ * The shared snapshot tests/fixtures/option_bounds.json pins these bounds for
+ * both languages (see tests/guards/option_bounds_parity.rs and
+ * gui/tests/option_boundary.test.mjs). The declaration order below is also
+ * the key order of DEFAULT_OPTIONS / sanitizeOptions output and therefore of
+ * the persisted settings JSON.
+ */
+export const SPLIT_OPTION_FIELDS = Object.freeze([
+  cleanEnumField("directionMode", "auto", ["auto", "rtl", "ltr"], null, {
+    cliFlag: "--direction",
+    // Bound to the `direction-mode` radio group rather than a single element.
+    radioName: "direction-mode",
+  }),
+  cleanNumberField("ratio", 1.2, 1.0, 2.0, "opt-ratio", {
+    cliFlag: "--ratio",
+    outputId: "val-ratio",
+    outputDecimals: 2,
+  }),
+  cleanNumberField("overlap", 0.0, 0.0, 0.15, "opt-overlap", {
+    cliFlag: "--overlap",
+    outputId: "val-overlap",
+    outputDecimals: 1,
+    outputPercent: true,
+  }),
+  cleanBooleanField("noVisual", false, "opt-visual", {
+    cliFlag: "--no-visual",
+    // The checkbox is labelled "画像認識を行う": the inverse of `noVisual`.
+    checkedUnlessTrue: true,
+  }),
+  cleanNumberField("gutterThreshold", 18.0, 5.0, 40.0, "opt-gutter", {
+    cliFlag: "--gutter-threshold",
+    outputId: "val-gutter",
+    outputDecimals: 1,
+    rowId: "gutter-row",
+    enabledWhen: (o) => o.noVisual !== true,
+  }),
+  cleanBooleanField("dropBlankPages", true, "opt-drop-blank", {
+    cliFlag: "--drop-blank",
+  }),
+  cleanBooleanField("pruneDroppedPages", false, "opt-prune-dropped-pages", {
+    cliFlag: "--prune-dropped-pages",
+  }),
+  cleanBooleanField("redactHidden", false, "opt-redact-hidden", {
+    cliFlag: "--redact-hidden",
+  }),
+  cleanEnumField("splitAxis", "auto", ["auto", "lr", "tb"], "opt-split-axis", {
+    cliFlag: "--split-axis",
+  }),
+  cleanEnumField("verticalOrder", "ttb", ["ttb", "btt"], "opt-vertical-order", {
+    cliFlag: "--vertical-order",
+  }),
+]);
+
+export const DEFAULT_OPTIONS = Object.freeze(
+  Object.fromEntries([
+    ...SPLIT_OPTION_FIELDS.map((field) => [field.key, field.default]),
+    // `clean` stays a nested table and must remain the same object reference
+    // as DEFAULT_CLEAN_OPTIONS (asserted in gui/tests/option_boundary.test.mjs).
+    ["clean", DEFAULT_CLEAN_OPTIONS],
+  ])
+);
 
 /**
  * GUI-only preferences kept outside the core clean-option schema so they are
@@ -131,10 +189,6 @@ export function isGuiPreferencesModified(preferences) {
   const p = preferences ?? DEFAULT_GUI_PREFERENCES;
   return p.speculativeBackground !== DEFAULT_GUI_PREFERENCES.speculativeBackground;
 }
-
-const VALID_DIRECTION_MODES = new Set(["auto", "rtl", "ltr"]);
-const VALID_SPLIT_AXES = new Set(["auto", "lr", "tb"]);
-const VALID_VERTICAL_ORDERS = new Set(["ttb", "btt"]);
 
 function clampFinite(value, min, max, fallback) {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
@@ -252,38 +306,112 @@ export function cleanOptionsToCliArgs(clean) {
   return args;
 }
 
+/**
+ * Sanitize one split field value. Booleans and enums fall back to the field
+ * default on a type/value mismatch; numbers must be finite and inside
+ * `[min, max]`, and out-of-range values fall back to the default — split
+ * numbers are deliberately *not* clamped, unlike the clean numeric fields
+ * (pinned by gui/tests/settings.test.mjs).
+ */
+function sanitizeSplitField(field, value) {
+  if (field.kind === "boolean") {
+    return typeof value === "boolean" ? value : field.default;
+  }
+  if (field.kind === "enum") {
+    return field.values.includes(value) ? value : field.default;
+  }
+  return isFiniteInRange(value, field.min, field.max) ? value : field.default;
+}
+
 export function sanitizeOptions(raw) {
   const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-  return {
-    directionMode: VALID_DIRECTION_MODES.has(src.directionMode)
-      ? src.directionMode
-      : DEFAULT_OPTIONS.directionMode,
-    ratio: isFiniteInRange(src.ratio, 1.0, 2.0) ? src.ratio : DEFAULT_OPTIONS.ratio,
-    overlap: isFiniteInRange(src.overlap, 0.0, 0.15) ? src.overlap : DEFAULT_OPTIONS.overlap,
-    noVisual: typeof src.noVisual === "boolean" ? src.noVisual : DEFAULT_OPTIONS.noVisual,
-    gutterThreshold: isFiniteInRange(src.gutterThreshold, 5.0, 40.0)
-      ? src.gutterThreshold
-      : DEFAULT_OPTIONS.gutterThreshold,
-    dropBlankPages:
-      typeof src.dropBlankPages === "boolean"
-        ? src.dropBlankPages
-        : DEFAULT_OPTIONS.dropBlankPages,
-    pruneDroppedPages:
-      typeof src.pruneDroppedPages === "boolean"
-        ? src.pruneDroppedPages
-        : DEFAULT_OPTIONS.pruneDroppedPages,
-    redactHidden:
-      typeof src.redactHidden === "boolean"
-        ? src.redactHidden
-        : DEFAULT_OPTIONS.redactHidden,
-    splitAxis: VALID_SPLIT_AXES.has(src.splitAxis)
-      ? src.splitAxis
-      : DEFAULT_OPTIONS.splitAxis,
-    verticalOrder: VALID_VERTICAL_ORDERS.has(src.verticalOrder)
-      ? src.verticalOrder
-      : DEFAULT_OPTIONS.verticalOrder,
-    clean: sanitizeCleanOptions(src.clean),
-  };
+  const options = Object.fromEntries(
+    SPLIT_OPTION_FIELDS.map((field) => [field.key, sanitizeSplitField(field, src[field.key])])
+  );
+  // `clean` keeps its own nested sanitizer; appending it last preserves the
+  // key order of the former hand-written literal.
+  return { ...options, clean: sanitizeCleanOptions(src.clean) };
+}
+
+function defaultSplitOptionsElementLookup() {
+  return (selector) => globalThis.document?.querySelector(selector) ?? null;
+}
+
+/**
+ * Apply split options to the DOM controls described by `SPLIT_OPTION_FIELDS`.
+ *
+ * `query` receives a CSS selector (schema element ids are prefixed with `#`,
+ * the `directionMode` radio group is addressed through its `radioName`), so
+ * the default lookup is `document.querySelector` based, unlike the id-based
+ * clean lookup. Mirrors app.js's current hand-written bindings (inverted
+ * `noVisual` checkbox, percent-formatted overlap output, gutter row disabled
+ * while `noVisual`) so rewiring app.js onto this table stays
+ * behavior-preserving. `options` must be a full options object (the
+ * `enabledWhen` predicates read sibling fields).
+ */
+export function applySplitOptionsToDom(options, query = defaultSplitOptionsElementLookup()) {
+  const o = options ?? DEFAULT_OPTIONS;
+  for (const field of SPLIT_OPTION_FIELDS) {
+    if (field.radioName) {
+      for (const value of field.values) {
+        const node = query(`input[name="${field.radioName}"][value="${value}"]`);
+        if (node) node.checked = value === o[field.key];
+      }
+      continue;
+    }
+    const node = field.domId ? query(`#${field.domId}`) : null;
+    if (!node) continue;
+    if (field.kind === "boolean") {
+      node.checked = field.checkedUnlessTrue ? o[field.key] !== true : o[field.key] === true;
+    } else {
+      node.value = String(o[field.key]);
+    }
+    if (field.enabledWhen) {
+      const enabled = Boolean(field.enabledWhen(o));
+      node.disabled = !enabled;
+      if (field.rowId) {
+        query(`#${field.rowId}`)?.classList.toggle("disabled", !enabled);
+      }
+    }
+    if (field.outputId) {
+      const output = query(`#${field.outputId}`);
+      if (output) {
+        const value = Number(o[field.key]);
+        output.textContent = field.outputPercent
+          ? `${(value * 100).toFixed(field.outputDecimals ?? 1)}%`
+          : value.toFixed(field.outputDecimals ?? 2);
+      }
+    }
+  }
+}
+
+/**
+ * Read and sanitize split options from the DOM controls described by
+ * `SPLIT_OPTION_FIELDS` (see `applySplitOptionsToDom` for the `query`
+ * contract). Missing controls fall back to the field default. The result goes
+ * through `sanitizeOptions`, so `clean` is always the default clean options —
+ * app.js manages `clean` separately through the clean schema.
+ */
+export function readSplitOptionsFromDom(query = defaultSplitOptionsElementLookup()) {
+  const raw = {};
+  for (const field of SPLIT_OPTION_FIELDS) {
+    if (field.radioName) {
+      const checked = query(`input[name="${field.radioName}"]:checked`);
+      raw[field.key] = checked ? checked.value : field.default;
+      continue;
+    }
+    const node = field.domId ? query(`#${field.domId}`) : null;
+    if (!node) {
+      raw[field.key] = field.default;
+    } else if (field.kind === "boolean") {
+      raw[field.key] = field.checkedUnlessTrue ? node.checked !== true : node.checked === true;
+    } else if (field.kind === "enum") {
+      raw[field.key] = node.value || field.default;
+    } else {
+      raw[field.key] = Number(node.value);
+    }
+  }
+  return sanitizeOptions(raw);
 }
 
 function defaultSettings() {

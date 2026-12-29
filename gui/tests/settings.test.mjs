@@ -11,11 +11,13 @@ import {
   DEFAULT_OPTIONS,
   SETTINGS_STORAGE_KEY,
   applyCleanOptionsToDom,
+  applySplitOptionsToDom,
   cleanOptionsToCliArgs,
   isCleanOptionsModified,
   isGuiPreferencesModified,
   loadSettings,
   readCleanOptionsFromDom,
+  readSplitOptionsFromDom,
   sanitizeCleanOptions,
   sanitizeGuiPreferences,
   sanitizeOptions,
@@ -408,6 +410,174 @@ test("sanitizeCleanOptions covers exactly the DEFAULT_CLEAN_OPTIONS schema keys"
     Object.keys(sanitizeOptions({})).sort(),
     Object.keys(DEFAULT_OPTIONS).sort()
   );
+});
+
+test("sanitizeOptions and DEFAULT_OPTIONS keep the documented split key order", () => {
+  // saveSettings serializes `options` via JSON.stringify, so this order is
+  // part of the persisted-settings contract. The schema-generated tables
+  // (SPLIT_OPTION_FIELDS feeding both objects) must preserve the declaration
+  // order that the former hand-written literals used.
+  const expectedOrder = [
+    "directionMode",
+    "ratio",
+    "overlap",
+    "noVisual",
+    "gutterThreshold",
+    "dropBlankPages",
+    "pruneDroppedPages",
+    "redactHidden",
+    "splitAxis",
+    "verticalOrder",
+    "clean",
+  ];
+  assert.deepEqual(Object.keys(DEFAULT_OPTIONS), expectedOrder);
+  assert.deepEqual(Object.keys(sanitizeOptions({})), expectedOrder);
+});
+
+test("sanitizeOptions keeps the split fallback semantics (never clamps)", () => {
+  // Unlike the clean numeric fields (clamped by clampFinite), split numbers
+  // fall back to the default when outside [min, max]. Pinned here so the
+  // schema-generated sanitizer cannot silently adopt the clamp semantics.
+  assert.equal(sanitizeOptions({ ratio: 2.5 }).ratio, DEFAULT_OPTIONS.ratio);
+  assert.notEqual(sanitizeOptions({ ratio: 2.5 }).ratio, 2.0);
+  assert.equal(sanitizeOptions({ overlap: 0.16 }).overlap, DEFAULT_OPTIONS.overlap);
+  assert.notEqual(sanitizeOptions({ overlap: 0.16 }).overlap, 0.15);
+  assert.equal(sanitizeOptions({ gutterThreshold: 99 }).gutterThreshold, DEFAULT_OPTIONS.gutterThreshold);
+  assert.notEqual(sanitizeOptions({ gutterThreshold: 99 }).gutterThreshold, 40);
+  assert.equal(sanitizeOptions({ ratio: "1.3" }).ratio, DEFAULT_OPTIONS.ratio);
+  assert.equal(sanitizeOptions({ overlap: Number.POSITIVE_INFINITY }).overlap, DEFAULT_OPTIONS.overlap);
+});
+
+function createFakeSplitDom() {
+  // Selector-keyed fake DOM mirroring the split controls that exist in
+  // index.html: radio group, checkboxes, selects, sliders, outputs, and the
+  // gutter row (see SPLIT_OPTION_FIELDS).
+  const nodes = new Map();
+  const makeNode = () => ({
+    checked: false,
+    value: "",
+    disabled: false,
+    textContent: "",
+    classes: new Set(),
+    classList: {
+      toggle(name, force) {
+        if (force) this.owner.classes.add(name);
+        else this.owner.classes.delete(name);
+      },
+      owner: null,
+    },
+  });
+  const selectors = [
+    'input[name="direction-mode"][value="auto"]',
+    'input[name="direction-mode"][value="rtl"]',
+    'input[name="direction-mode"][value="ltr"]',
+    "#opt-visual",
+    "#opt-drop-blank",
+    "#opt-prune-dropped-pages",
+    "#opt-redact-hidden",
+    "#opt-split-axis",
+    "#opt-vertical-order",
+    "#opt-ratio",
+    "#opt-overlap",
+    "#opt-gutter",
+    "#val-ratio",
+    "#val-overlap",
+    "#val-gutter",
+    "#gutter-row",
+  ];
+  for (const selector of selectors) {
+    const node = makeNode();
+    node.classList.owner = node;
+    // Radio inputs carry their value attribute (index.html `<input
+    // type="radio" name="direction-mode" value="rtl">`).
+    const radioValue = selector.match(/\[value="([^"]+)"\]/);
+    if (radioValue) node.value = radioValue[1];
+    nodes.set(selector, node);
+  }
+  const query = (selector) => {
+    // Model the derived `:checked` radio state the way a real DOM does.
+    if (selector === 'input[name="direction-mode"]:checked') {
+      for (const value of ["auto", "rtl", "ltr"]) {
+        const node = nodes.get(`input[name="direction-mode"][value="${value}"]`);
+        if (node.checked) return node;
+      }
+      return null;
+    }
+    return nodes.get(selector) ?? null;
+  };
+  return { nodes, query };
+}
+
+test("applySplitOptionsToDom derives every split binding from the schema", () => {
+  const dom = createFakeSplitDom();
+  applySplitOptionsToDom(DEFAULT_OPTIONS, dom.query);
+  assert.equal(dom.nodes.get('input[name="direction-mode"][value="auto"]').checked, true);
+  assert.equal(dom.nodes.get('input[name="direction-mode"][value="rtl"]').checked, false);
+  // noVisual is stored inverted: default false renders the checkbox checked.
+  assert.equal(dom.nodes.get("#opt-visual").checked, true);
+  assert.equal(dom.nodes.get("#opt-drop-blank").checked, true);
+  assert.equal(dom.nodes.get("#opt-prune-dropped-pages").checked, false);
+  assert.equal(dom.nodes.get("#opt-redact-hidden").checked, false);
+  assert.equal(dom.nodes.get("#opt-split-axis").value, "auto");
+  assert.equal(dom.nodes.get("#opt-vertical-order").value, "ttb");
+  assert.equal(dom.nodes.get("#opt-ratio").value, "1.2");
+  assert.equal(dom.nodes.get("#opt-overlap").value, "0");
+  assert.equal(dom.nodes.get("#opt-gutter").value, "18");
+  assert.equal(dom.nodes.get("#val-ratio").textContent, "1.20");
+  assert.equal(dom.nodes.get("#val-overlap").textContent, "0.0%");
+  assert.equal(dom.nodes.get("#val-gutter").textContent, "18.0");
+  assert.equal(dom.nodes.get("#opt-gutter").disabled, false);
+  assert.equal(dom.nodes.get("#gutter-row").classes.has("disabled"), false);
+
+  applySplitOptionsToDom(
+    {
+      ...DEFAULT_OPTIONS,
+      directionMode: "rtl",
+      ratio: 1.45,
+      overlap: 0.025,
+      noVisual: true,
+      gutterThreshold: 24,
+      splitAxis: "tb",
+      verticalOrder: "btt",
+    },
+    dom.query
+  );
+  assert.equal(dom.nodes.get('input[name="direction-mode"][value="rtl"]').checked, true);
+  assert.equal(dom.nodes.get('input[name="direction-mode"][value="auto"]').checked, false);
+  assert.equal(dom.nodes.get("#opt-visual").checked, false);
+  // The gutter row disables while visual gutter detection is off.
+  assert.equal(dom.nodes.get("#opt-gutter").disabled, true);
+  assert.equal(dom.nodes.get("#gutter-row").classes.has("disabled"), true);
+  assert.equal(dom.nodes.get("#val-ratio").textContent, "1.45");
+  assert.equal(dom.nodes.get("#val-overlap").textContent, "2.5%");
+  assert.equal(dom.nodes.get("#val-gutter").textContent, "24.0");
+  assert.equal(dom.nodes.get("#opt-split-axis").value, "tb");
+  assert.equal(dom.nodes.get("#opt-vertical-order").value, "btt");
+});
+
+test("readSplitOptionsFromDom reads through sanitizeOptions and defaults missing controls", () => {
+  const dom = createFakeSplitDom();
+  const custom = {
+    ...DEFAULT_OPTIONS,
+    directionMode: "rtl",
+    ratio: 1.45,
+    overlap: 0.025,
+    noVisual: false,
+    gutterThreshold: 24,
+    splitAxis: "tb",
+    verticalOrder: "btt",
+    dropBlankPages: false,
+    pruneDroppedPages: true,
+    redactHidden: true,
+  };
+  // Simulate the DOM state produced by applySplitOptionsToDom for `custom`,
+  // then read it back through the schema.
+  applySplitOptionsToDom(custom, dom.query);
+  assert.deepEqual(readSplitOptionsFromDom(dom.query), custom);
+
+  // A DOM without any of the split controls sanitizes to the defaults
+  // (including `clean`, which stays the default clean table here).
+  assert.deepEqual(readSplitOptionsFromDom(() => null), DEFAULT_OPTIONS);
 });
 
 test("migrates legacy clean JSON without protectFigures to true and rejects non-booleans", () => {

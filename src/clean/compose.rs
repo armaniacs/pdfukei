@@ -4,22 +4,20 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use hayro::hayro_interpret::InterpreterSettings;
-use hayro::hayro_syntax::Pdf;
-use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+use hayro::RenderCache;
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 
 use crate::cancel::check_cancel;
-use crate::detector::rgba_premul_to_grayscale_on_white;
+use crate::detector::{MAX_ANALYSIS_DIM_PX, rgba_premul_to_grayscale_on_white};
 use crate::geometry::{PdfRect, Rotation};
 use crate::pdf_obj::deref_object;
+use crate::render_session::{page_at, parse_pdf_for_render, render_page_scaled, render_scale_for};
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
 
 use super::border::detect_content_box;
 use super::deskew::{detect_skew_deg, rotate_gray_upright};
 use super::dewarp::ResolvedPageDewarp;
-use super::enhance::MAX_ANALYSIS_DIM_PX;
 use super::geometry_plan::{
     FULL_CONTENT_BOX, plan_layer1, should_apply_skew, unified_target_size_for_pages,
 };
@@ -434,24 +432,18 @@ fn analyze_pages_150dpi(
             "Failed to serialize split PDF for Layer 1 analysis: {e}"
         ))
     })?;
-    let pdf = Pdf::new(Arc::new(pdf_bytes)).map_err(|e| {
-        PdfukeiError::VisualRender(format!(
-            "Failed to parse split PDF with hayro for Layer 1 analysis: {e:?}"
-        ))
-    })?;
+    let pdf = parse_pdf_for_render(
+        Arc::new(pdf_bytes),
+        "split PDF with hayro for Layer 1 analysis",
+    )?;
     let pages = pdf.pages();
     let cache = RenderCache::new();
-    let interpreter = InterpreterSettings::default();
-    let render_settings = RenderSettings::default();
 
     for &idx in indices {
         check_cancel(cancel)?;
         let plan = &mut plans[idx];
-        let page = pages.get(idx).ok_or(PdfukeiError::PageOutOfRange {
-            page: idx + 1,
-            total: pages.len(),
-        })?;
-        analyze_rendered_page(page, plan, clean, &cache, &interpreter, &render_settings)?;
+        let page = page_at(pages, idx)?;
+        analyze_rendered_page(page, plan, clean, &cache)?;
     }
 
     Ok(())
@@ -462,8 +454,6 @@ fn analyze_rendered_page<'a>(
     plan: &mut PlannedPage,
     clean: &CleanOptions,
     cache: &RenderCache<'a>,
-    interpreter: &InterpreterSettings,
-    render_settings: &RenderSettings,
 ) -> Result<()> {
     let (disp_w, disp_h) = page.render_dimensions();
     let base_scale = ANALYSIS_DPI / 72.0;
@@ -471,17 +461,7 @@ fn analyze_rendered_page<'a>(
     let scale = analysis_render_scale(max_side, base_scale);
     let effective_dpi = f64::from(scale) * 72.0;
 
-    let pixmap = render(
-        page,
-        cache,
-        interpreter,
-        render_settings,
-        &PixmapSettings {
-            x_scale: scale,
-            y_scale: scale,
-            ..Default::default()
-        },
-    );
+    let pixmap = render_page_scaled(page, cache, scale)?;
     let w = pixmap.width() as usize;
     let h = pixmap.height() as usize;
     let gray = rgba_premul_to_grayscale_on_white(pixmap.data_as_u8_slice());
@@ -506,14 +486,10 @@ fn analyze_rendered_page<'a>(
     Ok(())
 }
 
+/// Clean-analysis long-side cap: the shared [`render_scale_for`] helper
+/// applied with the crate-wide analysis pixel budget.
 pub(crate) fn analysis_render_scale(max_side_pt: f32, base_scale: f32) -> f32 {
-    let max_side_pt = f64::from(max_side_pt);
-    if !max_side_pt.is_finite() || max_side_pt <= 0.0 {
-        return base_scale;
-    }
-    let cap = (MAX_ANALYSIS_DIM_PX / max_side_pt).min(f64::from(base_scale));
-    let at_least_one_px = (1.0 / max_side_pt).min(f64::from(base_scale));
-    cap.max(at_least_one_px) as f32
+    render_scale_for(max_side_pt, base_scale, MAX_ANALYSIS_DIM_PX as f32)
 }
 
 fn unified_target_size(plans: &[PlannedPage], mode: MarginMode) -> (f64, f64) {
@@ -840,6 +816,37 @@ mod tests {
         );
         // Normal pages keep the 150 DPI base scale.
         assert_eq!(analysis_render_scale(842.0, base), base);
+    }
+
+    /// The three render paths that had no long-side pixel cap before the
+    /// unification, with the (base_scale, cap px) shapes they feed the shared
+    /// `render_scale_for` helper:
+    /// - preview (`preview::render`): target-width scale clamped to
+    ///   `[0.4, 2.0]`, cap `MAX_PREVIEW_RENDER_DIM_PX` (2400 px);
+    /// - orientation direction vote (`clean::orientation`): fixed 1.0,
+    ///   cap `MAX_ANALYSIS_DIM_PX` (2048 px);
+    /// - OCR (`ocr::render`): DPI scale clamped to `[0.5, 4.0]`, cap
+    ///   `MAX_OCR_RENDER_DIM_PX` (4096 px).
+    #[test]
+    fn render_scale_for_caps_long_side_for_preview_orientation_and_ocr_paths() {
+        let paths = [
+            ("preview floor 0.4", 0.4_f32, 2400.0_f32),
+            ("preview ceiling 2.0", 2.0, 2400.0),
+            ("orientation fixed 1.0", 1.0, 2048.0),
+            ("ocr dpi floor 0.5", 0.5, 4096.0),
+            ("ocr dpi ceiling 4.0", 4.0, 4096.0),
+        ];
+        for huge_pt in [16_384.0f32, 65_536.0, 262_140.0] {
+            for (path, base, cap_px) in paths {
+                let scale = render_scale_for(huge_pt, base, cap_px);
+                assert!(
+                    huge_pt * scale <= cap_px + 1e-3,
+                    "{path}: long side at {huge_pt} pt renders {} px > cap {cap_px}",
+                    huge_pt * scale
+                );
+                assert!(scale > 0.0, "{path}: scale must stay positive");
+            }
+        }
     }
 
     fn fnv1a64(bytes: &[u8]) -> u64 {

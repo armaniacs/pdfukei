@@ -16,6 +16,10 @@
 //!   wrapped per file by `run_batch_files`
 //! - GUI batch file processing (`gui/src-tauri/src/batch.rs`): the analysis
 //!   only; GUI reports through ProgressEvent, not CLI streams
+//! - GUI single-file IPC commands (`gui/src-tauri/src/main.rs`): the whole
+//!   blocking closure executed by the shared `run_blocking` scaffold
+//!   (inspect, page previews, cleaned previews, dewarp estimate, metadata
+//!   suggestion), formatted for the frontend via `format_gui_error`
 //!
 //! Report rendering and printing are NOT part of the unit and stay outside
 //! every containment. A panic while printing (e.g. EPIPE because the stdout

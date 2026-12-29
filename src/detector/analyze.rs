@@ -61,6 +61,11 @@ const HALF_SIZE_TOLERANCE: f64 = 0.15;
 /// (keeps small memos and receipts single).
 const HALF_RULE_MIN_SHORT_SIDE_PT: f64 = 400.0;
 const HALF_RULE_MIN_LONG_SIDE_PT: f64 = 700.0;
+/// Maximum long side for the detector's visual render pass and the clean
+/// analysis path (post-dewarp Layer 1 grayscale downscaling, and the
+/// `ANALYSIS_DPI` / `analysis_render_scale` cap in `clean::compose`;
+/// single source of truth).
+pub(crate) const MAX_ANALYSIS_DIM_PX: f64 = 2048.0;
 
 fn within_tolerance(actual: f64, expected: f64) -> bool {
     expected > 0.0 && ((actual - expected).abs() / expected) <= HALF_SIZE_TOLERANCE
@@ -283,8 +288,13 @@ impl<'a> VisualRenderContext<'a> {
             .get(idx)
             .ok_or_else(|| format!("page index {idx} out of range"))?;
         let (w_pt, h_pt) = page.render_dimensions();
+        if !w_pt.is_finite() || !h_pt.is_finite() || w_pt <= 0.0 || h_pt <= 0.0 {
+            return Err(format!(
+                "page render dimensions are invalid: {w_pt}x{h_pt} pt"
+            ));
+        }
         let max_side = w_pt.max(h_pt);
-        let max_render_dim = crate::clean::enhance::MAX_ANALYSIS_DIM_PX as f32;
+        let max_render_dim = MAX_ANALYSIS_DIM_PX as f32;
         let pixmap_settings = if max_side.is_finite() && max_side > max_render_dim {
             let scale = (max_render_dim / max_side).max(1.0 / max_side);
             PixmapSettings {
