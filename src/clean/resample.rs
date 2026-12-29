@@ -45,8 +45,12 @@ impl UprightRotation {
     /// Build the inverse mapping for an image of `width` x `height` pixels.
     ///
     /// Callers keep guarding `width == 0 || height == 0` before construction,
-    /// exactly like the inline implementations this replaces.
+    /// exactly like the inline implementations this replaces. The contract is
+    /// enforced in debug builds: `coords` uses `saturating_sub` on the
+    /// boundary, so a zero dimension yields `None` for every pixel instead of
+    /// an underflow panic or wrapped `usize::MAX`.
     pub(crate) fn new(width: usize, height: usize, skew_deg: f64) -> Self {
+        debug_assert!(width > 0 && height > 0, "zero-sized UprightRotation");
         let rad = skew_deg.to_radians();
         Self {
             width,
@@ -63,15 +67,22 @@ impl UprightRotation {
     /// neighborhood and the fractional offsets `(fx, fy)`.
     ///
     /// Returns `None` when the neighborhood would leave the image
-    /// (`sx/sy < 0.0` or `sx >= width - 1` / `sy >= height - 1`); the caller
-    /// keeps its fill value (255) there.
+    /// (`sx/sy < 0.0` or `sx >= width - 1` / `sy >= height - 1`) or when the
+    /// mapped coordinates are not finite (`skew_deg` NaN/inf); the caller
+    /// keeps its fill value (255) there. Zero dimensions map to `None` via
+    /// `saturating_sub` (no underflow), never to a NaN pixel.
     pub(crate) fn coords(&self, dx_i: usize, dy_i: usize) -> Option<(usize, usize, f64, f64)> {
         let dx = (dx_i as f64) - self.cx;
         let dy = (dy_i as f64) - self.cy;
         // Inverse map back into source coordinates (source content rotated CW by +skew_deg).
         let sx = dx * self.cos_a - dy * self.sin_a + self.cx;
         let sy = dx * self.sin_a + dy * self.cos_a + self.cy;
-        if sx < 0.0 || sy < 0.0 || sx >= (self.width - 1) as f64 || sy >= (self.height - 1) as f64 {
+        if !sx.is_finite() || !sy.is_finite() {
+            return None;
+        }
+        let max_x = self.width.saturating_sub(1) as f64;
+        let max_y = self.height.saturating_sub(1) as f64;
+        if sx < 0.0 || sy < 0.0 || sx >= max_x || sy >= max_y {
             return None;
         }
         let ix = sx.floor() as usize;
@@ -194,5 +205,47 @@ mod tests {
         assert_eq!(bilerp4(10.0, 20.0, 30.0, 40.0, 1.0, 0.0), 20.0);
         assert_eq!(bilerp4(10.0, 20.0, 30.0, 40.0, 0.0, 1.0), 30.0);
         assert_eq!(bilerp4(10.0, 20.0, 30.0, 40.0, 1.0, 1.0), 40.0);
+    }
+
+    #[test]
+    fn degenerate_dimensions_and_non_finite_skew_map_to_none() {
+        // Zero dimensions must not panic (debug) or wrap `usize::MAX`
+        // (release): `saturating_sub` makes every pixel fall back to fill.
+        // `new` carries a debug_assert for the documented positive-size
+        // contract, so construct in release-like fashion only for checking
+        // the boundary function itself via `coords`' saturating math.
+        for (w, h) in [(0usize, 3usize), (3, 0), (0, 0)] {
+            let skew_rad = 0.5f64.to_radians();
+            let rot = UprightRotation {
+                width: w,
+                height: h,
+                cx: (w as f64) * 0.5,
+                cy: (h as f64) * 0.5,
+                cos_a: skew_rad.cos(),
+                sin_a: skew_rad.sin(),
+            };
+            for dy_i in 0..h.max(1) {
+                for dx_i in 0..w.max(1) {
+                    assert_eq!(rot.coords(dx_i, dy_i), None, "dims={w}x{h} ({dx_i},{dy_i})");
+                }
+            }
+        }
+        // NaN / infinite skew must yield None (fill 255), never NaN pixels
+        // or `Some((0, 0, NaN, NaN))` that clamp to black.
+        for skew_deg in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let rot = UprightRotation::new(7, 5, skew_deg);
+            for dy_i in 0..5 {
+                for dx_i in 0..7 {
+                    assert_eq!(
+                        rot.coords(dx_i, dy_i),
+                        None,
+                        "skew={skew_deg} pixel=({dx_i},{dy_i})"
+                    );
+                }
+            }
+        }
+        // One-pixel dimension keeps the old all-None behavior (width - 1 == 0).
+        let rot = UprightRotation::new(1, 4, 0.0);
+        assert_eq!(rot.coords(0, 0), None);
     }
 }
