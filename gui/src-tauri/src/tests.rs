@@ -134,9 +134,10 @@ fn resolve_batch_output_path_uses_shared_core_policy() {
     let mut cursor = 0;
     while let Some(offset) = source[cursor..].find("use pdfukei::output_policy::{") {
         let start = cursor + offset;
-        let end = start + source[start..]
-            .find("};")
-            .expect("multi-name use block must terminate");
+        let end = start
+            + source[start..]
+                .find("};")
+                .expect("multi-name use block must terminate");
         import_blocks.push_str(&source[start..end]);
         cursor = end;
     }
