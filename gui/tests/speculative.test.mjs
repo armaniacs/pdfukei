@@ -313,7 +313,9 @@ test("backend wires Tauri state, join on run, cache-backed After preview, and ca
   assert.match(backendRs, /fn get_speculative_status\(/);
   assert.match(backendRs, /fn cancel_speculative_job\(/);
   assert.match(backendRs, /fn cancel_speculative_job_all\(/);
-  assert.match(batchRs, /speculative\.take_or_join\(&key\)/);
+  // PBI 2026-12-29-10: the batch join escapes through the cancel flag via the
+  // cancellable helper (same manager, join-on-run contract unchanged).
+  assert.match(batchRs, /take_or_join_cancellable\(self\.speculative, &key, self\.cancel\)/);
   assert.match(previewRs, /manager\.render_cached_preview\(/);
   assert.match(backendRs, /preview::render_cleaned_pages_preview_impl\(/);
   for (const command of [
