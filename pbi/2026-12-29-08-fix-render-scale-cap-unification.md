@@ -1,6 +1,6 @@
 # PBI: レンダースケール上限の統一（巨大 MediaBox が abort で panic 包囲を貫通する不均一是正）
 
-> **ステータス**: `TODO`（未実装）
+> **ステータス**: **DONE**（2026-12-29 実装・検証完了）
 > **ラウンド**: 大局的コード改善ラウンド6（2026-12-29）― 台帳: [2026-12-29-00-backlog-holistic-improvement.md](2026-12-29-00-backlog-holistic-improvement.md)
 
 ## ユーザーストーリー
@@ -47,13 +47,13 @@ Scenario: 極端なページの新失敗モードは低解像度解析のみ
 ```
 
 ## 受け入れ基準
-- [ ] 3 経路（src/preview/render.rs:752-757・src/clean/orientation.rs:253-255・src/ocr/render.rs:103-107）が共有ヘルパ経由でスケール上限を適用する
-- [ ] 共有ヘルパ（例: `render_scale_for(max_side_pt, base_scale, max_px) -> f32`）は `cap = (max_px / max_side).min(base_scale)` で、floor は `1.0/max_side_pt` のように cap を壊さない式である（compose.rs:509-517 `analysis_render_scale` の一般化・中立位置に配置）
-- [ ] 正常ページ（A4〜数倍）では現行スケールがそのまま採用され出力バイトは byte-identical（orientation は 842 pt で cap=2.43 > 1.0 のため 1.0 維持・preview は cap を 2,400 px 以上に置けば影響ゼロ）
-- [ ] 新失敗モードは「極端なページが低解像度で解析される」のみで、エラー文言・CLI/JSON 契約・ログ文言は不変
-- [ ] 単体テストが compose.rs:832-843 の拡張として 3 経路共通の境界（16,384 / 65,536 / 262,140 pt 相当）で「長辺 px ≦ 上限」を assert する
-- [ ] PBI 07 のヘルパ基盤の上に実装し、rendering 系ファイルの重複を避ける
-- [ ] 既存テストの削減・緩和がない
+- [x] 3 経路（src/preview/render.rs:752-757・src/clean/orientation.rs:253-255・src/ocr/render.rs:103-107）が共有ヘルパ経由でスケール上限を適用する → 実装済み（コミット 0cf12aa）: preview（cap = 新設 MAX_PREVIEW_RENDER_DIM_PX = 2400px）・orientation（direction_vote_render_scale・cap = MAX_ANALYSIS_DIM_PX = 2048px・`render_page_scaled` 経由）・ocr（ocr_render_scale・cap = MAX_OCR_RENDER_DIM_PX = 4096px）
+- [x] 共有ヘルパ（例: `render_scale_for(max_side_pt, base_scale, max_px) -> f32`）は `cap = (max_px / max_side).min(base_scale)` で、floor は `1.0/max_side_pt` のように cap を壊さない式である（compose.rs:509-517 `analysis_render_scale` の一般化・中立位置に配置） → `src/render_session.rs` に `render_scale_for(max_side_pt, base_scale, max_px) -> f32` を新設（`analysis_render_scale` の一般化・rendering 系の中立位置・モジュール doc に「pixmap を描く経路は本ヘルパを通る」不変条件）
+- [x] 正常ページ（A4〜数倍）では現行スケールがそのまま採用され出力バイトは byte-identical（orientation は 842 pt で cap=2.43 > 1.0 のため 1.0 維持・preview は cap を 2,400 px 以上に置けば影響ゼロ） → byte-identical を確認: preview = `target_w = max_width.clamp(200.0, 2400.0)` の最大要求幅と一致・2400px 以下で描画されていたページは `min/max` が base_scale を演算なしでそのまま選択（842pt A4 で exact assert_eq!）／orientation = 842pt で cap = 2.43 > 1.0 → 1.0 維持・長辺 ≤ 2048pt でスケール厳密に 1.0／OCR = 旧式と長辺 ≤ 16,384pt の全域でスイープ等価（誤差 < 1e-6・境界 16,384pt は exact 0.25）。差異は 16,384pt 超（floor 0.25 が cap を壊していた領域）のみ
+- [x] 新失敗モードは「極端なページが低解像度で解析される」のみで、エラー文言・CLI/JSON 契約・ログ文言は不変 → 極端なページはエラーではなく低解像度で解析続行・文言/契約の変更なし
+- [x] 単体テストが compose.rs:832-843 の拡張として 3 経路共通の境界（16,384 / 65,536 / 262,140 pt 相当）で「長辺 px ≦ 上限」を assert する → テスト +7（render_session 1・compose 1・orientation 1・ocr 2・preview 2）。負の検証: 3 経路すべて bypass → preview「16384 pt page rendered 6553x6553 px (cap 2400)」・orientation「16384 pt page renders 16384 px long side」・OCR「65536 pt at base 0.5 renders 16384 px long side (cap 4096)」で FAIL → 復元後 PASS・ソースに残骸なし
+- [x] PBI 07 のヘルパ基盤の上に実装し、rendering 系ファイルの重複を避ける → PBI 07（`2199ed4`）で新設された `src/render_session.rs` に `render_scale_for` を追加し、preview/clean/ocr 3 経路から共用・rendering 系ファイルの重複なし
+- [x] 既存テストの削減・緩和がない → なし（+7 追加のみ・既存 `analysis_render_scale_enforces_long_side_cap_for_huge_pages` は無変更で通過）
 
 ## テスト戦略
 - 単体: src/clean/compose.rs:832-843（`analysis_render_scale_enforces_long_side_cap_for_huge_pages`）の拡張として、共有ヘルパの境界テストを 3 経路共通で追加する（16,384 / 65,536 / 262,140 pt 相当で「長辺 px ≦ 上限」）
@@ -65,10 +65,33 @@ Scenario: 極端なページの新失敗モードは低解像度解析のみ
 - 3 SP（根拠: 3 経路のスケール計算の差異（clamp(0.4, 2.0) / 1.0 固定 / cap＋floor 0.25）を 1 つの共有ヘルパに統一する設計判断・各経路の cap 値決定（出力バイト不変の検証込み）・PBI 07 基盤との整合・3 経路分の回帰テスト）
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑（GUI 変更を含むため）
-- [ ] ドキュメント更新済み（ユーザー向け変更は README.md・CHANGELOG.md を確認・fix の新失敗モードは CHANGELOG 記載を検討）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする → シナリオ 1（巨大 MediaBox が上限内で描画）= 共有ヘルパ `render_scale_for` の境界・cap テスト（+7 のうち render_session・compose・orientation・ocr・preview）＋負の検証（3 経路 bypass で FAIL → 復元後 PASS）。シナリオ 2（正常ページの出力は不変）= 842pt A4 の exact assert_eq!・OCR 旧式とのスイープ等価（誤差 < 1e-6）等の byte-identical 検証。シナリオ 3（低解像度で解析続行）= cap 適用によりエラーではなく縮小描画（文言・契約不変）
+- [x] 受け入れ基準をすべて満たす → 下記実装記録参照
+- [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録） → +7 追加のみ・削除/改変/緩和ゼロ（既存 `analysis_render_scale_enforces_long_side_cap_for_huge_pages` は無変更で通過）。ラウンド全体: make ci 969 → 1,001/1,001 passed
+- [x] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑（GUI 変更を含むため） → ci: 1,001/1,001 passed（EXIT=0）・e2e-app: GUI E2E passed（EXIT=0）
+- [x] ドキュメント更新済み（ユーザー向け変更は README.md・CHANGELOG.md を確認・fix の新失敗モードは CHANGELOG 記載を検討） → src/render_session.rs のモジュール doc に「pixmap を描く経路は本ヘルパを通る」不変条件を記載。新失敗モードは低解像度解析のみでエラー文言・CLI/JSON 契約・ログ文言不変（README/CHANGELOG に本 PBI 分の変更なしを確認）
 - [ ] コードレビュー完了（PR で実施）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）
+
+## 実装記録（2026-12-29）
+
+### 実装内容（コミット 0cf12aa）
+- `src/render_session.rs` に共有ヘルパ `render_scale_for(max_side_pt, base_scale, max_px) -> f32` を新設（`analysis_render_scale` の一般化・モジュール doc に「pixmap を描く経路は本ヘルパを通る」不変条件）
+- 3 経路に適用:
+  - `src/preview/render.rs`: MAX_PREVIEW_RENDER_DIM_PX = 2400px 新設
+  - `src/clean/orientation.rs`: direction_vote_render_scale（cap = MAX_ANALYSIS_DIM_PX = 2048px・`render_page_scaled` 経由・PixmapSettings::default() ≡ scale 1.0 は hayro-0.10.0 lib.rs:255-263 で確認）
+  - `src/ocr/render.rs`: ocr_render_scale（cap = MAX_OCR_RENDER_DIM_PX = 4096px）
+
+### byte-identical の根拠
+- preview: `target_w = max_width.clamp(200.0, 2400.0)` の最大要求幅と一致・2400px 以下で描画されていたページは `min/max` が base_scale を演算なしでそのまま選択（842pt A4 で exact assert_eq!）
+- orientation: 842pt で cap = 2.43 > 1.0 → 1.0 維持・長辺 ≤ 2048pt でスケール厳密に 1.0
+- OCR: 旧式と長辺 ≤ 16,384pt の全域でスイープ等価（誤差 < 1e-6・境界 16,384pt は exact 0.25）。差異は 16,384pt 超（floor 0.25 が cap を壊していた領域）のみ
+
+### テスト
+- +7（render_session 1・compose 1・orientation 1・ocr 2・preview 2）・既存 `analysis_render_scale_enforces_long_side_cap_for_huge_pages` 無変更で通過・削除/改変/緩和ゼロ
+
+### 負の検証
+- 3 経路すべて bypass: preview「16384 pt page rendered 6553x6553 px (cap 2400)」で FAIL・orientation「16384 pt page renders 16384 px long side」で FAIL・OCR「65536 pt at base 0.5 renders 16384 px long side (cap 4096)」で FAIL → 復元後 PASS・ソースに残骸なし
+
+### 検証
+- `RUSTC_WRAPPER="" make ci`: 1,001/1,001 passed（ラウンド開始時 969 → +32・EXIT=0）・`make e2e-app`: GUI E2E passed（EXIT=0）。作業ブランチ feat/holistic-improvement-2026-12-29・作業ツリー クリーン

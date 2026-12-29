@@ -1,6 +1,6 @@
 # PBI: GUI 単一ファイル系 IPC コマンドの panic 包囲漏れ是正（`run_blocking` 足場化）
 
-> **ステータス**: `TODO`（未実装）
+> **ステータス**: **DONE**（2026-12-29 実装・検証完了）
 > **ラウンド**: 大局的コード改善ラウンド6（2026-12-29）― 台帳: [2026-12-29-00-backlog-holistic-improvement.md](2026-12-29-00-backlog-holistic-improvement.md)
 
 ## ユーザーストーリー
@@ -44,13 +44,13 @@ Scenario: panic しない正常系は不変
 ```
 
 ## 受け入れ基準
-- [ ] `run_blocking` を「panic を `catch_panic` で吸収し `format_gui_error` で整形する」共通足場に変える（クロージャ戻り値を `Result<T, PdfukeiError>` に寄せ、Err を format_gui_error する 1 箇所の修正で対象コマンド全体が覆盖される）
-- [ ] 包囲されていないコマンド（`inspect_pdf_file`・`render_page_preview`・`render_cleaned_page_preview` / `render_cleaned_pages_preview` / `render_cleaned_comparison_preview`・`estimate_dewarp_mesh`・`suggest_metadata`）がすべて run_blocking の包囲を通る
-- [ ] 新失敗モードは panic 時のエラー文言のみ: `Task join error: …` → Panic バリアントの既存日本語文言＋位置（panic 整形改善は 2026-12-28 ラウンドの制約と同型に許容範囲・panic しない join エラー文言は現行維持）
-- [ ] src/panic_guard.rs:9-18 の包囲単位 doc に「GUI 単一ファイル系 IPC」を追記する
-- [ ] panic しない正常系の応答・CLI/JSON 契約・ログ文言・IPC 名は不変
-- [ ] gui/src-tauri/src/tests.rs:2817-2824 の「呼び出し点と同一構成」方式のテストを run_blocking レベルに 1 本追加する
-- [ ] 既存テストの削減・緩和がない
+- [x] `run_blocking` を「panic を `catch_panic` で吸収し `format_gui_error` で整形する」共通足場に変える（クロージャ戻り値を `Result<T, PdfukeiError>` に寄せ、Err を format_gui_error する 1 箇所の修正で対象コマンド全体が覆盖される） → 実装済み（コミット 2de72b7）: blocking タスク内 `catch_panic` → `Ok(inner) => inner, Err(err) => Err(format_gui_error(err))`・join エラーは `.map_err(...).flatten()` で統合。乖離: 戻り値は PBI 記載の `Result<T, PdfukeiError>` ではなく `Result<T, String>` に寄せた（下記実装記録）
+- [x] 包囲されていないコマンド（`inspect_pdf_file`・`render_page_preview`・`render_cleaned_page_preview` / `render_cleaned_pages_preview` / `render_cleaned_comparison_preview`・`estimate_dewarp_mesh`・`suggest_metadata`）がすべて run_blocking の包囲を通る → 覆盖済み: この 1 箇所の修正で inspect_pdf_file・render_page_preview・render_cleaned_* 3 種（run_preview_blocking / run_speculative_preview_blocking 経由）・estimate_dewarp_mesh・suggest_metadata を覆盖（provision_super_res_model・process_batch も付随的に包囲）
+- [x] 新失敗モードは panic 時のエラー文言のみ: `Task join error: …` → Panic バリアントの既存日本語文言＋位置（panic 整形改善は 2026-12-28 ラウンドの制約と同型に許容範囲・panic しない join エラー文言は現行維持） → panic 時は `Task join error: …`（英語生メッセージ）→ Panic バリアントの既存日本語文言＋`発生位置`へ。panic しない join エラーの `Task join error:` は現行維持
+- [x] src/panic_guard.rs:9-18 の包囲単位 doc に「GUI 単一ファイル系 IPC」を追記する → 追記済み（英語・既存リストに整合）
+- [x] panic しない正常系の応答・CLI/JSON 契約・ログ文言・IPC 名は不変 → 不変（IPC 名不変・正常系不変は新テストで検証・provision_super_res_model・process_batch の正常系エラー文言も不変）
+- [x] gui/src-tauri/src/tests.rs:2817-2824 の「呼び出し点と同一構成」方式のテストを run_blocking レベルに 1 本追加する → `run_blocking_panic_is_formatted_as_japanese_panic_error_with_position` 新規（block_on で実物の足場を直接駆動・日本語文言・payload・発生位置取り出し・Task join error 非出現・正常系不変を検証）
+- [x] 既存テストの削減・緩和がない → なし（76→77 の +1 のみ。既存 `run_blocking_returns_value_and_formats_join_errors` は旧動作を固定していたため新契約に更新したがアサーションは維持・強化のみ）
 
 ## テスト戦略
 - 単体（gui/src-tauri/src/tests.rs）: 「呼び出し点と同一構成」方式（tests.rs:2817-2824 と同型）の panic 注入テストを run_blocking レベルに 1 本追加し、Panic バリアントの日本語文言と発生位置が取り出せることを検証する
@@ -62,10 +62,33 @@ Scenario: panic しない正常系は不変
 - 1 SP（根拠: 共通足場 1 箇所の修正のみ。`catch_panic`・`format_gui_error`・Panic バリアントは既存で、error_format.rs の変更は不要。新規構造・新規依存なし）
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑（GUI 変更を含むため）
-- [ ] ドキュメント更新済み（ユーザー向け変更は README.md・CHANGELOG.md を確認・fix の新失敗モードは CHANGELOG 記載を検討）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする → シナリオ 1（panic が既存日本語エラーに整形）＝シナリオ 2（機械可読契約に乗る）= `run_blocking_panic_is_formatted_as_japanese_panic_error_with_position`（Panic バリアントの日本語文言・payload・発生位置取り出し・`Task join error` 非出現）。シナリオ 3（panic しない正常系は不変）= 同テストの正常系不変検証＋既存の単一ファイル系テスト群
+- [x] 受け入れ基準をすべて満たす → 下記実装記録参照（クロージャ戻り値は `Result<T, String>` に寄せた乖離記録あり）
+- [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録） → gui テスト 76→77（+1）。既存 1 件は旧動作 pin のため新契約に更新（アサーション維持・強化のみ・削除/緩和ゼロ）。ラウンド全体: make ci 969 → 1,001/1,001 passed
+- [x] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑（GUI 変更を含むため） → ci: 1,001/1,001 passed（EXIT=0）・e2e-app: GUI E2E passed（EXIT=0）
+- [x] ドキュメント更新済み（ユーザー向け変更は README.md・CHANGELOG.md を確認・fix の新失敗モードは CHANGELOG 記載を検討） → src/panic_guard.rs の包囲単位 doc に「GUI 単一ファイル系 IPC」追記（英語・既存リストに整合）。CLI/JSON 契約・IPC 名・ログ文言は不変・新失敗モードは panic 時文言のみ（README/CHANGELOG に本 PBI 分の記載なしを確認・記載要否は PR レビューで判断）
 - [ ] コードレビュー完了（PR で実施）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）
+
+## 実装記録（2026-12-29）
+
+### 実装内容（コミット 2de72b7）
+- `run_blocking`（main.rs:85-110）を blocking タスク内 `catch_panic` → `Ok(inner) => inner, Err(err) => Err(format_gui_error(err))` の共通足場に変更（batch.rs:432-457 のバッチ構成と同一）。join エラーは `.map_err(...).flatten()` で統合
+- この 1 箇所の修正で inspect_pdf_file・render_page_preview・render_cleaned_* 3 種（run_preview_blocking / run_speculative_preview_blocking 経由）・estimate_dewarp_mesh・suggest_metadata を覆盖（provision_super_res_model・process_batch も付随的に包囲・正常系エラー文言不変）
+- `src/panic_guard.rs` の包囲単位 doc に「GUI 単一ファイル系 IPC」追記（英語・既存リストに整合）
+
+### 乖離記録（クロージャ戻り値の型）
+- PBI 文書の「`Result<T, PdfukeiError>` に寄せ」ではなく **`Result<T, String>`** に寄せた。根拠: run_blocking に流れる実装（preview.rs/ai.rs/batch.rs/dto.rs）がすべて `Result<T, String>` で担当外ファイルであり、PdfukeiError 変換は非 panic エラーの文言を変えて制約違反になるため。ユーザーから見た結果は同等（panic 経路は catch_panic が `PdfukeiError::Panic` を生成し format_gui_error が 1 箇所で整形）
+
+### 新失敗モード
+- panic 時の文言のみ: `Task join error: …`（英語生メッセージ）→ Panic バリアントの既存日本語文言＋`発生位置`。panic しない join エラーの `Task join error:` は現行維持
+
+### テスト
+- `run_blocking_panic_is_formatted_as_japanese_panic_error_with_position` 新規（block_on で実物の足場を直接駆動・日本語文言・payload・発生位置取り出し・Task join error 非出現・正常系不変を検証）
+- 既存 `run_blocking_returns_value_and_formats_join_errors` は旧動作を固定していたため新契約に更新（アサーション維持・強化のみ・76→77）
+
+### 負の検証
+- catch_panic を一時無効化 → 注入テスト 2 件が `Task join error: task N panicked with message "boom"` で FAIL → 復元後 PASS
+
+### 検証
+- `RUSTC_WRAPPER="" make ci`: 1,001/1,001 passed（ラウンド開始時 969 → +32・EXIT=0）・`make e2e-app`: GUI E2E passed（EXIT=0）。作業ブランチ feat/holistic-improvement-2026-12-29・作業ツリー クリーン

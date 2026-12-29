@@ -1,6 +1,6 @@
 # PBI: preview 公開レンダリング API のバリアント増殖とデッド露出の棚卸し
 
-> **ステータス**: `TODO`（未実装）
+> **ステータス**: **DONE**（2026-12-29 実装・検証完了）
 > **ラウンド**: 大局的コード改善ラウンド6（2026-12-29）— 台帳: [2026-12-29-00-backlog-holistic-improvement.md](2026-12-29-00-backlog-holistic-improvement.md)
 
 ## ユーザーストーリー
@@ -49,14 +49,14 @@ Scenario: 本番経路の呼び出しは無変更である
 ```
 
 ## 受け入れ基準
-- [ ] 完全デッド（preview 3 種 :485/:533/:604・ocr の :232/:254 チェーン）が `pub(crate)` に降格されている（委譲層としての実装共有は維持）
-- [ ] ocr 内部完結 2 種（`extract_ocr_on_rendered_pages` :346・`_with_cancel` :357）が `pub(crate)` に降格されている
-- [ ] 統合テスト専用（`split_pdf_bytes_with_cancel`、`read_page_effective_box` / `read_page_rotation`、speculative ヘルパー 3 種、preview tests 専用 7 種）が `pub` 維持で、doc コメントに一貫形式「本番経路: XXX ／ 統合テスト用」の注記を持つ
-- [ ] `render_cleaned_page_preview_png_with_progress`（:284）の分類（降格 or 統合テスト専用 doc）を grep 再確認の上で決定し、判断を記録している
-- [ ] 本番 3 種（gui preview.rs:89/:149/:248）の呼び出し・出力 PNG バイトが不変
-- [ ] gui/tests/*.test.mjs・tests/guards/*・golden 全件が無変更で green
-- [ ] 既存テストの削減・緩和がない（実施前後のテスト件数を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑
+- [x] 完全デッド（preview 3 種 :485/:533/:604・ocr の :232/:254 チェーン）が `pub(crate)` に降格されている（委譲層としての実装共有は維持） → コミット `82f27c9`。preview 3 種（render_cleaned_page_preview_png_bytes_with_progress・render_cleaned_pages_preview_png_bytes_with_progress・render_cleaned_comparison_page_preview_png_bytes_with_progress）+ ocr 4 種を降格（ocr は `extract_ocr_on_split_document` に加え root `extract_ocr_from_pdf_file` も `pub(crate)` + `#[allow(dead_code)]` に降格・本番・テストとも呼び出し 0 のため・削除候補として doc 記録）。降格対象ごとに rg 全リポジトリで再確認し「定義・doc・実装内委譲点・re-export・inline テスト」のみで外部呼び出し 0 を確認
+- [x] ocr 内部完結 2 種（`extract_ocr_on_rendered_pages` :346・`_with_cancel` :357）が `pub(crate)` に降格されている → `extract_ocr_on_rendered_pages` は `#[cfg_attr(not(test), allow(dead_code))]` 付きで降格（inline 単体テストからのみ使用のため非テストビルドの dead_code を抑止）・`extract_ocr_on_rendered_pages_with_cancel` も降格
+- [x] 統合テスト専用（`split_pdf_bytes_with_cancel`、`read_page_effective_box` / `read_page_rotation`、speculative ヘルパー 3 種、preview tests 専用 7 種）が `pub` 維持で、doc コメントに一貫形式「本番経路: XXX ／ 統合テスト用」の注記を持つ → 13 種に追記（preview 7 種・splitter 3 種〔split_pdf_bytes_with_cancel＝本番経路 split_pdf_bytes・read_page_effective_box / read_page_rotation＝本番経路 resolve_page_info〕・speculative 3 種〔speculative_thread_count＝SpeculativeManager::new・ocr_model_ready_locally＝run_local_speculative_stage_with_backend・empty_split_report＝本番経路なし〕）
+- [x] `render_cleaned_page_preview_png_with_progress`（:284）の分類（降格 or 統合テスト専用 doc）を grep 再確認の上で決定し、判断を記録している → 降格と判断。直接呼び出し 0（:274 の非 progress 版実装内委譲のみ・その非 progress 版自体が統合テスト専用）につき bytes 系 3 種と同型の「pub 統合テスト専用 ← pub(crate) 実装共有」構造に統一（判断記録は下記実装記録・行番号は実装時点 :285）
+- [x] 本番 3 種（gui preview.rs:89/:149/:248）の呼び出し・出力 PNG バイトが不変 → gui が参照する本番 3 種は無変更で `cargo check -p pdfukei-gui` 通過。シグネチャ・実装・エラー文言・IPC 名不変（byte-identical）
+- [x] gui/tests/*.test.mjs・tests/guards/*・golden 全件が無変更で green → 全体 `RUSTC_WRAPPER="" make ci` 1,001/1,001 passed（JS 335・shell・JSON 検査込み・EXIT=0）+ `make e2e-app` GUI E2E passed（EXIT=0）
+- [x] 既存テストの削減・緩和がない（実施前後のテスト件数を記録） → `cargo test -p pdfukei --lib preview::` 26 passed・ocr:: 102 passed（削減・緩和なし）。ラウンド全体は 969 → 1,001 passed（+32）
+- [x] `RUSTC_WRAPPER="" make ci` 全緑 → 1,001/1,001 passed（fmt / clippy `-D warnings` / JS 335・shell・JSON 検査込み・EXIT=0）。`make e2e-app` も GUI E2E passed（EXIT=0）
 
 ## テスト戦略
 - **parity/golden を先に pin してからリファクタする**: 変更前に現行全テストの green をベースライン記録する。降格は可視性のみの変更で出力に触れないため、新規 functional テストは原則不要
@@ -73,10 +73,27 @@ Scenario: 本番経路の呼び出しは無変更である
 - 1 SP（降格 + doc 追記のみ。設計判断は「どれを降格するか」の分類だけで、既存 grep 実測が対象をほぼ確定させている）
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑
-- [ ] ドキュメント更新済み（ユーザー向け変更は README.md・CHANGELOG.md を確認・内部 refactor でユーザー向け変更がなければ判断を記録）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする → シナリオ 1（完全デッドがクレート外から呼べない）= 降格合計 8 種（preview 4 + ocr 4）・クレート内の既存委譲とテストは無変更で green（preview:: 26 passed・ocr:: 102 passed）・シナリオ 2（doc 可視化）= 統合テスト専用 13 種に一貫形式「本番経路: XXX ／ 統合テスト用」を追記・シナリオ 3（本番経路無変更）= gui 本番 3 種無変更で `cargo check -p pdfukei-gui` 通過（IPC 名不変）
+- [x] 受け入れ基準をすべて満たす（上記 evidence・下記実装記録参照）
+- [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録） → preview:: 26 passed・ocr:: 102 passed（削減・緩和なし）。ラウンド全体は 969 → 1,001 passed（+32）
+- [x] `RUSTC_WRAPPER="" make ci` 全緑 → 1,001/1,001 passed・EXIT=0。`make e2e-app` GUI E2E passed・EXIT=0（いずれも 2026-12-29 実施）
+- [x] ドキュメント更新済み（ユーザー向け変更は README.md・CHANGELOG.md を確認・内部 refactor でユーザー向け変更がなければ判断を記録） → 統合テスト専用 13 種に本番経路の doc 注記・デッド API には削除候補を doc 記録。ユーザー向け挙動は不変（byte-identical・IPC 名不変）→ README.md・CHANGELOG.md は更新なしと判断（下記実装記録）
 - [ ] コードレビュー完了（PR で実施）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）
+
+## 実装記録（2026-12-29）
+
+- コミット: `82f27c9`（ブランチ feat/holistic-improvement-2026-12-29・作業ツリー クリーン）
+- 変更の性質: 可視性キーワード・doc 追記・re-export 縮小 + lint 属性 1 行のみ（byte-identical）
+- 降格（pub → pub(crate)）合計 8 種:
+  - preview 4 種: render_cleaned_page_preview_png_bytes_with_progress・render_cleaned_pages_preview_png_bytes_with_progress・render_cleaned_comparison_page_preview_png_bytes_with_progress・render_cleaned_page_preview_png_with_progress（:285・判断案件・下記判断記録）
+  - ocr 4 種: extract_ocr_on_split_document・extract_ocr_on_rendered_pages（`#[cfg_attr(not(test), allow(dead_code))]` 付き・inline 単体テストからのみ使用のため非テストビルドの dead_code を抑止）・extract_ocr_on_rendered_pages_with_cancel・デッドチェーン root `extract_ocr_from_pdf_file`（:232・本番・テストとも呼び出し 0 のため受け入れ基準どおり `pub(crate)` + `#[allow(dead_code)]` に降格・削除候補として doc 記録）
+- re-export 縮小: `src/preview/mod.rs` の re-export から降格 4 名を削除（15 名 → 縮小）
+- 判断記録（受け入れ基準の判断案件）: `render_cleaned_page_preview_png_with_progress`（:285）は直接呼び出し 0（:274 の非 progress 版実装内委譲のみ・その非 progress 版自体が統合テスト専用）のため降格と判断。bytes 系 3 種と同型の「pub 統合テスト専用 ← pub(crate) 実装共有」構造に統一
+- doc 注記（一貫形式「本番経路: XXX ／ 統合テスト用」）13 種:
+  - preview 7 種: render_page_preview_png_bytes・render_cleaned_page_preview_png・render_cleaned_pages_preview_png・render_cleaned_comparison_page_preview_png・render_cleaned_comparison_page_preview_png_bytes・render_cleaned_page_preview_png_bytes・render_cleaned_pages_preview_png_bytes
+  - splitter 3 種: split_pdf_bytes_with_cancel（本番経路: split_pdf_bytes）・read_page_effective_box / read_page_rotation（本番経路: resolve_page_info）
+  - speculative 3 種: speculative_thread_count（SpeculativeManager::new）・ocr_model_ready_locally（run_local_speculative_stage_with_backend）・empty_split_report（本番経路: なし）
+- grep 再確認: rg 全リポジトリで降格対象ごとに実施し、全員「定義・doc・実装内委譲点・re-export・inline テスト」のみで外部呼び出し 0 を確認
+- byte-identical: シグネチャ・実装・エラー文言・IPC 名不変。検証: cargo check 0/0・`cargo test -p pdfukei --lib preview::` 26 passed・ocr:: 102 passed（削減緩和なし）・gui が参照する本番 3 種は無変更で `cargo check -p pdfukei-gui` 通過
+- ドキュメント判断: ユーザー向け挙動は不変（byte-identical・IPC 名不変）→ README.md・CHANGELOG.md は更新なし

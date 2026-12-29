@@ -1,6 +1,6 @@
 # PBI: `OutputFormat` を report.rs へ移動し `report → cli` 依存逆転を解消
 
-> **ステータス**: `TODO`（未実装）
+> **ステータス**: **DONE**（2026-12-29 実装・検証完了）
 > **ラウンド**: 大局的コード改善ラウンド6（2026-12-29）— 台帳: [2026-12-29-00-backlog-holistic-improvement.md](2026-12-29-00-backlog-holistic-improvement.md)
 
 ## ユーザーストーリー
@@ -45,14 +45,14 @@ Scenario: report → cli の依存が 0 になる
 ```
 
 ## 受け入れ基準
-- [ ] `OutputFormat`（enum + `ValueEnum` derive + doc コメント）が `src/report.rs` へ純移動されている
-- [ ] `src/cli.rs` に `pub use report::OutputFormat;` の互換 re-export が残り、`crate::cli::OutputFormat` パスを参照する既存コード・テストが無変更でコンパイルされる
-- [ ] `src/report.rs` から `use crate::cli::` が 0 件になる（grep で確認して記録）
-- [ ] CLI 解析・`--help` 出力・JSON 契約が byte-identical（`tests/guards/cli_help_parity.rs` と e2e golden が無変更で green）
-- [ ] report golden 11 テストが無変更で green（golden 定数の変更なし）
-- [ ] 出力 PDF/PNG バイト・エラー文言・ログ文言が不変
-- [ ] 既存テストの削減・緩和がない（実施前後のテスト件数を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑
+- [x] `OutputFormat`（enum + `ValueEnum` derive + doc コメント）が `src/report.rs` へ純移動されている → コミット `bb7a62b`。enum + derive + doc コメントを 1 バイトも変えずに移植し、report.rs は `use crate::cli::OutputFormat;` を削除して derive 用 `use clap::ValueEnum;` を追加
+- [x] `src/cli.rs` に `pub use report::OutputFormat;` の互換 re-export が残り、`crate::cli::OutputFormat` パスを参照する既存コード・テストが無変更でコンパイルされる → 元の定義位置に `pub use crate::report::OutputFormat;` を配置。OutputFormat 利用箇所は cli.rs（re-export 経由・既存 parse テスト含む）と report.rs 内のみで main.rs/tests/gui への波及ゼロ
+- [x] `src/report.rs` から `use crate::cli::` が 0 件になる（grep で確認して記録） → grep で `crate::cli` 参照 report.rs 0 件を確認
+- [x] CLI 解析・`--help` 出力・JSON 契約が byte-identical（`tests/guards/cli_help_parity.rs` と e2e golden が無変更で green） → `Cli.format` の `#[arg(long, value_enum, default_value_t = OutputFormat::Text)]`・derive 属性・variant・doc コメント全て無変更 → CLI 解析・`--help`・JSON 契約 byte-identical
+- [x] report golden 11 テストが無変更で green（golden 定数の変更なし） → `cargo test -p pdfukei --lib report::` 13 passed（report golden 11 を含む）
+- [x] 出力 PDF/PNG バイト・エラー文言・ログ文言が不変 → 純移動（byte-identical）で出力・文言に触れず・全体 `RUSTC_WRAPPER="" make ci` 1,001/1,001 passed（EXIT=0）で回帰保護
+- [x] 既存テストの削減・緩和がない（実施前後のテスト件数を記録） → 本 PBI でのテスト変更なし。ラウンド全体は 969 → 1,001 passed（+32）
+- [x] `RUSTC_WRAPPER="" make ci` 全緑 → 1,001/1,001 passed（fmt / clippy `-D warnings` / JS 335・shell・JSON 検査込み・EXIT=0）。`make e2e-app` も GUI E2E passed（EXIT=0）
 
 ## テスト戦略
 - **parity/golden を先に pin してからリファクタする**: 変更前に `tests/guards/cli_help_parity.rs`・report golden 11 テスト・e2e golden の全 green をベースラインとして記録する。refactor 前後で golden ファイル・定数を 1 バイトも変更しない
@@ -64,10 +64,19 @@ Scenario: report → cli の依存が 0 になる
 - 1 SP（約 10 行の純移動 + re-export 1 行のみ。契約は既存 parity/golden が pin 済みで新規設計判断がない）
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑
-- [ ] ドキュメント更新済み（ユーザー向け変更は README.md・CHANGELOG.md を確認・内部 refactor でユーザー向け変更がなければ判断を記録）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする → シナリオ 1（CLI 解析・ヘルプ不変）= `cli_help_parity` と cli.rs の parse 単体テストが無変更で green・シナリオ 2（レポート出力 byte-identical）= report golden 11 を含む `report::` 13 passed + e2e golden（全体 make ci 全緑）・シナリオ 3（report → cli 依存 0）= grep 0 件確認 + re-export により既存 `crate::cli::OutputFormat` パスがコンパイルされ続ける
+- [x] 受け入れ基準をすべて満たす（上記 evidence・下記実装記録参照）
+- [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録） → 本 PBI でのテスト変更なし。ラウンド全体は 969 → 1,001 passed（+32）
+- [x] `RUSTC_WRAPPER="" make ci` 全緑 → 1,001/1,001 passed・EXIT=0。`make e2e-app` GUI E2E passed・EXIT=0（いずれも 2026-12-29 実施）
+- [x] ドキュメント更新済み（ユーザー向け変更は README.md・CHANGELOG.md を確認・内部 refactor でユーザー向け変更がなければ判断を記録） → byte-identical の内部 refactor（純移動 + re-export）でユーザー向け変更なし → README.md・CHANGELOG.md は更新なしと判断（下記実装記録）
 - [ ] コードレビュー完了（PR で実施）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）
+
+## 実装記録（2026-12-29）
+
+- コミット: `bb7a62b`（ブランチ feat/holistic-improvement-2026-12-29・作業ツリー クリーン）
+- 移動内容: `OutputFormat`（enum + `ValueEnum` derive + doc コメント）を `src/report.rs` へ純移動（1 バイトも変えずに移植）。`src/report.rs` は `use crate::cli::OutputFormat;` を削除し derive 用 `use clap::ValueEnum;` を追加。`src/cli.rs` は enum 定義を削除し、元の位置に `pub use crate::report::OutputFormat;` の互換 re-export を配置（`crate::cli::OutputFormat` パス不変）
+- byte-identical: `Cli.format` の `#[arg(long, value_enum, default_value_t = OutputFormat::Text)]`・derive 属性・variant・doc コメント全て無変更 → CLI 解析・`--help`・JSON 契約は byte-identical
+- 検証: `cargo check -p pdfukei` 0 エラー 0 警告。`cargo test -p pdfukei --lib report::` 13 passed（report golden 11 を含む）。grep で `crate::cli` 参照 report.rs 0 件（BDD シナリオ 3 の受入条件達成）。OutputFormat 利用箇所は cli.rs（re-export 経由・既存 parse テスト含む）と report.rs 内のみで main.rs/tests/gui への波及ゼロ
+- テスト: 本 PBI での削減・緩和なし。ラウンド全体は 969 → 1,001 passed（+32・fmt / clippy `-D warnings` / JS 335・shell・JSON 検査込み・EXIT=0）
+- ドキュメント判断: 内部 refactor でユーザー向け変更なし → README.md・CHANGELOG.md は更新なし

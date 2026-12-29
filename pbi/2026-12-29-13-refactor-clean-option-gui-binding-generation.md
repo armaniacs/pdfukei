@@ -1,6 +1,6 @@
 # PBI: クリーンオプションの GUI 結線（el 束縛・イベント配線）を `CLEAN_OPTION_FIELDS` から生成する
 
-> **ステータス**: `TODO`（未実装）
+> **ステータス**: **DONE**（2026-12-29 実装・検証完了）
 > **ラウンド**: 大局的コード改善ラウンド6（2026-12-29）— 台帳: [2026-12-29-00-backlog-holistic-improvement.md](2026-12-29-00-backlog-holistic-improvement.md)
 
 ## ユーザーストーリー
@@ -46,14 +46,14 @@ Scenario: GUI 独自設定の speculativeBackground は手束縛のまま残る
 ```
 
 ## 受け入れ基準
-- [ ] `el` の clean 系束縛（`gui/dist/app.js:199-221` の `optClean*` 20 個）を `CLEAN_OPTION_FIELDS` の `domId` から生成する（`getElementById(field.domId)` → ハンドラ登録）
-- [ ] change イベント登録（`app.js:863-877` の手書き配列 12 個）を schema 生成に置き換える
-- [ ] `bindCleanRangeSlider` ループ（`app.js:889-893`・outputId 駆動）と `cleanDpi` の個別登録（`app.js:895`）を同一の生成経路へ統合する
-- [ ] `optCleanSpeculativeBackground`（GUI 独自設定・スキーマ外）は手束縛のまま残す
-- [ ] 対象要素・イベント種別・ハンドラが現状と同一であることを pin テストで検証する
-- [ ] clean オプション追加の変更箇所が「schema 1 行＋index.html」の 2 箇所になることを、新規オプション追加の手順実施で確認する
-- [ ] byte-identical を維持する: DOM ID/class・設定 JSON キー・IPC 名を変えない
-- [ ] `gui/dist/app.js` のワークフロー別モジュール分割（保留テーマ）には触れず、app.js 1 ファイル内の変更に留める
+- [x] `el` の clean 系束縛（`gui/dist/app.js:199-221` の `optClean*` 20 個）を `CLEAN_OPTION_FIELDS` の `domId` から生成する（`getElementById(field.domId)` → ハンドラ登録） → el 束縛 24 エントリを廃止（schema domId 17 + outputId 4 + rowId 3・全エントリが page_controls.js/app.js の他箇所から未参照であることを実測確認）→ `registerCleanOptionEvents` の schema ループで結線時生成（gui/dist/app.js +15/−47・コミット `f2a0f87`）
+- [x] change イベント登録（`app.js:863-877` の手書き配列 12 個）を schema 生成に置き換える → change イベント登録 13 件（手書き配列 12 + cleanDpi 個別 1）を schema ループの else 分岐（`getElementById(field.domId)?.addEventListener("change", onCleanOptionChange)`・共有クロージャ）に統合
+- [x] `bindCleanRangeSlider` ループ（`app.js:889-893`・outputId 駆動）と `cleanDpi` の個別登録（`app.js:895`）を同一の生成経路へ統合する → スライダ 4 フィールド（whitenStrength/inkStrength/enhanceStrength/dewarpDepth）を同一ループに統合（`bindCleanRangeSlider` 関数本体は 1 文字も変更せず・sidebar_ux の正規表現 pin も満たす）。change 配線の実装経路を schema ループ 1 つに集約
+- [x] `optCleanSpeculativeBackground`（GUI 独自設定・スキーマ外）は手束縛のまま残す → 手束縛維持（独自ハンドラ・pin テストで確認）。併せて手束縛維持: btnProvisionSuperRes/btnResetClean（click・スキーマ外）・optCleanPageDisable/optCleanPageMode（page_controls.js 管轄）
+- [x] 対象要素・イベント種別・ハンドラが現状と同一であることを pin テストで検証する → `gui/tests/clean_binding.test.mjs` 新規 8 件（app.js から registerCleanOptionEvents + bindCleanRangeSlider を brace カウントで抽出し mock DOM で実行する行動 pin）。pin 先行: リファクタ前に現行手書き結線へ parity 7 件が Green であることを確認してから着手
+- [x] clean オプション追加の変更箇所が「schema 1 行＋index.html」の 2 箇所になることを、新規オプション追加の手順実施で確認する → pin テスト「schema 1 行追加のみで結線成立」（拡張 schema で新規 boolean フィールドが自動配線される受入テスト）で確認（app.js 内の追加箇所 0）
+- [x] byte-identical を維持する: DOM ID/class・設定 JSON キー・IPC 名を変えない → byte-identical: DOM ID/class・イベント名・設定 JSON キー・IPC 名不変（pin テスト + make ci 全緑で確認）
+- [x] `gui/dist/app.js` のワークフロー別モジュール分割（保留テーマ）には触れず、app.js 1 ファイル内の変更に留める → app.js 1 ファイル内の変更のみ（モジュール分割は保留テーマとして未接触）
 
 ## テスト戦略
 - **先に pin**: 現行の束縛・イベント配線一覧（対象 ID・イベント種別・ハンドラ）を検査する JS unit テストを `gui/tests/` に配置して Green の状態から始める（app.js の ESM エクスポートが限られる場合は DOM 生成を伴うテストの既存方式に倣う・`gui/tests/sidebar_ux.test.mjs` が CLEAN_OPTION_FIELDS 駆動を pin しているので方針を踏襲）。schema 生成化後に同一テストが無変更で通ることで byte-identical を検証する
@@ -65,10 +65,19 @@ Scenario: GUI 独自設定の speculativeBackground は手束縛のまま残る
 - 3 SP（3 機構の統合・pin テストの新設・挙動不変の等価確認。RICE の C 0.8 は生成化時の細部挙動（スライダ output 表示の統合範囲）に設計判断が残るため）
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑（gui/dist を変更するため）
-- [ ] ドキュメント更新済み（ユーザー向け変更があれば README.md・CHANGELOG.md を確認。byte-identical のため原則不要だが、確認した上で判断を記録する）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする → シナリオ 1（schema 登録のみで結線成立）= clean_binding.test.mjs の schema 1 行追加受入テスト。シナリオ 2（既存束縛・change 登録の挙動不変）= parity pin（binding セット ≡ schema domId の 1:1・イベント種別 pin・共有 change ハンドラの効果順序 pin・スライダ input 駆動・schema↔index.html 存在）。シナリオ 3（speculativeBackground 手束縛維持）= 独自ハンドラ pin
+- [x] 受け入れ基準をすべて満たす（上記受け入れ基準の evidence 参照）
+- [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録） → 新規 clean_binding.test.mjs 8 件を追加・既存テストの削除・緩和なし。sidebar_ux.test.mjs の旧手束縛 pin 4 箇所は schema 駆動 pin へ更新（アサーション維持・強化・同コミットに含む）。ラウンド全体では 969 → 1,001（+32）
+- [x] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑（gui/dist を変更するため） → ci 1,001/1,001 passed・EXIT=0（fmt / clippy `-D warnings` / JS 335・shell・JSON 検査込み）・e2e-app GUI E2E passed・EXIT=0（2026-12-29 実施）
+- [x] ドキュメント更新済み（ユーザー向け変更があれば README.md・CHANGELOG.md を確認。byte-identical のため原則不要だが、確認した上で判断を記録する） → ユーザー向け変更なし（byte-identical: DOM ID/class・設定 JSON キー・IPC 名不変）のため README.md・CHANGELOG.md への記載不要と判断
 - [ ] コードレビュー完了（PR で実施）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）
+
+## 実装記録（2026-12-29）
+
+- **コミット**: `f2a0f87`（ブランチ feat/holistic-improvement-2026-12-29・作業ツリー クリーン）
+- **実装（gui/dist/app.js +15/−47）**: el 束縛 24 エントリ廃止（schema domId 17 + outputId 4 + rowId 3・全エントリが page_controls.js/app.js の他箇所から未参照であることを実測確認）→ `registerCleanOptionEvents` の schema ループで結線時生成。change イベント登録 13 件（手書き配列 12 + cleanDpi 個別 1）→ schema ループの else 分岐（`getElementById(field.domId)?.addEventListener("change", onCleanOptionChange)`・共有クロージャ）に統合。スライダ 4 フィールド（whitenStrength/inkStrength/enhanceStrength/dewarpDepth）を同一ループに統合（`bindCleanRangeSlider` 関数本体は 1 文字も変更せず・sidebar_ux の正規表現 pin も満たす）。手束縛維持: `optCleanSpeculativeBackground`（GUI 独自）・btnProvisionSuperRes/btnResetClean（click・スキーマ外）・optCleanPageDisable/optCleanPageMode（page_controls.js 管轄）。byte-identical: DOM ID/class・イベント名・設定 JSON キー・IPC 名不変
+- **pin テスト**: `gui/tests/clean_binding.test.mjs` 新規 8 件（app.js から registerCleanOptionEvents + bindCleanRangeSlider を brace カウントで抽出し mock DOM で実行する行動 pin: binding セット ≡ schema domId の 1:1 + イベント種別 pin + 共有 change ハンドラの効果順序 pin + スライダ input 駆動 + speculativeBackground 独自ハンドラ + reset/provision click + schema↔index.html 存在 + **schema 1 行追加のみで結線成立**（拡張 schema で新規 boolean フィールドが自動配線される受入テスト））。**pin 先行**: リファクタ前に現行手書き結線へ parity 7 件が Green であることを確認してから着手
+- **統合側で実施（同コミットに含む）**: `gui/tests/sidebar_ux.test.mjs` の旧手束縛 pin 4 箇所（optCleanEnhanceText/optCleanEnhanceStrength の el リテラル・optCleanSuperRes の el リテラルと配列要素）を schema 駆動 pin へ更新（アサーション維持・強化）
+- **保留テーマ非介入**: app.js のワークフロー別モジュール分割（保留テーマ）は対象外・未接触
+- **検証（ラウンド全体）**: `RUSTC_WRAPPER="" make ci` 1,001/1,001 passed（EXIT=0・fmt / clippy `-D warnings` / JS 335・shell・JSON 検査込み。ラウンド開始時 969 → +32）・`make e2e-app` GUI E2E passed（EXIT=0）

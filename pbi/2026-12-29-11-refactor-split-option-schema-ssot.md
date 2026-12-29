@@ -1,6 +1,6 @@
 # PBI: split 系オプションの JS schema SSOT 化と `build_split_options` の引数構造体化
 
-> **ステータス**: `TODO`（未実装）
+> **ステータス**: **DONE**（2026-12-29 実装・検証完了）
 > **ラウンド**: 大局的コード改善ラウンド6（2026-12-29）— 台帳: [2026-12-29-00-backlog-holistic-improvement.md](2026-12-29-00-backlog-holistic-improvement.md)
 
 ## ユーザーストーリー
@@ -54,14 +54,14 @@ Scenario: build_split_options の引数取り違えがコンパイルで防止�
 ```
 
 ## 受け入れ基準
-- [ ] `tests/fixtures/option_bounds.json` に `ratio` / `overlap` / `gutterThreshold` の default/min/max を追記する（additive のみ・既存 clean 5 フィールドの値を変えない）
-- [ ] `tests/guards/option_bounds_parity.rs` の probe（key mapping・core 側既定値/境界の取り出し）と `gui/tests/option_boundary.test.mjs` の数値 assert を拡張する（additive のみ）
-- [ ] split 系も clean の `CLEAN_OPTION_FIELDS` 同型のフィールドスキーマ（key/kind/default/min/max/domId/cliFlag）へ移行し、`DEFAULT_OPTIONS`・`sanitizeOptions`・DOM 反映/読み取りを 1 表から生成する
-- [ ] `sanitizeOptions` の fallback・クランプ挙動（`isFiniteInRange` の範囲外 fallback）と `DEFAULT_OPTIONS` のキー順が現状と同一であることを既存テスト（`gui/tests/settings.test.mjs:118-126,408-409`）で確認する
-- [ ] `build_split_options`（`src/output_policy.rs:29-39`）の 9 位置引数を引数構造体（例: `SplitSettings`）へ変更し、内部で網羅的分解する。呼び出しは workspace 内 2 箇所（`src/cli.rs:610`・`gui/src-tauri/src/dto.rs:464`）のみの更新で済む
-- [ ] 構造体化により `#[allow(clippy::too_many_arguments)]` が不要になることを確認し、削除する
-- [ ] byte-identical を維持する: CLI/JSON 契約・出力 PDF バイト・プレビュー PNG バイト・エラー文言・ログ文言・設定 JSON キー・DOM ID/class・IPC 名を変えない（README オプション表の値も不変）
-- [ ] PBI 05（`SplitOptions` の options.rs 純移動）完了後の土台でのみ実施し、05 の対象ファイル（splitter.rs・options.rs 新設）と同時改変しない
+- [x] `tests/fixtures/option_bounds.json` に `ratio` / `overlap` / `gutterThreshold` の default/min/max を追記する（additive のみ・既存 clean 5 フィールドの値を変えない） → ratio/overlap/gutterThreshold の default/min/max を追記（既存 clean 5 フィールドは無変更・コミット `6806f21`）
+- [x] `tests/guards/option_bounds_parity.rs` の probe（key mapping・core 側既定値/境界の取り出し）と `gui/tests/option_boundary.test.mjs` の数値 assert を拡張する（additive のみ） → `SPLIT_NUMERIC_FIELDS` を追加: acceptance は snapshot min/max で core 境界を内側から pin、rejection は `out_of_core`（ratio 0.0/-1.0・overlap 0.5/-0.25・gutter -0.1）+ NaN で外側から pin。GUI 値域が core より狭いため clean と同一 rejection は不可能 → その設計を guard ヘッダ doc に記録（GUI 側の狭い境界は JS guard（option_boundary）が同一 snapshot で pin する役務分担）。guard 9 passed（旧 6 + 新 split 3）
+- [x] split 系も clean の `CLEAN_OPTION_FIELDS` 同型のフィールドスキーマ（key/kind/default/min/max/domId/cliFlag）へ移行し、`DEFAULT_OPTIONS`・`sanitizeOptions`・DOM 反映/読み取りを 1 表から生成する → gui/dist/settings.js に `SPLIT_OPTION_FIELDS`（key/kind/default/min/max/domId/cliFlag + radioName/outputId/outputPercent/checkedUnlessTrue/rowId/enabledWhen）を新設し、DEFAULT_OPTIONS・sanitizeOptions・`applySplitOptionsToDom`/`readSplitOptionsFromDom` を 1 表から生成（VALID_* 削除）
+- [x] `sanitizeOptions` の fallback・クランプ挙動（`isFiniteInRange` の範囲外 fallback）と `DEFAULT_OPTIONS` のキー順が現状と同一であることを既存テスト（`gui/tests/settings.test.mjs:118-126,408-409`）で確認する → pin 先行で等価確認（変更前 baseline → pin 追加で Green 化 → schema 生成化 → 同一テスト無変更で通過）。split 数値はクランプではなく範囲外 fallback・「クランプしていないこと」の明示 pin 追加・sort なし deepEqual のキー順 pin・DEFAULT_OPTIONS.clean の参照同一性は既存 assert が継続保証。`node --test settings.test.mjs option_boundary.test.mjs` 31 passed
+- [x] `build_split_options`（`src/output_policy.rs:29-39`）の 9 位置引数を引数構造体（例: `SplitSettings`）へ変更し、内部で網羅的分解する。呼び出しは workspace 内 2 箇所（`src/cli.rs:610`・`gui/src-tauri/src/dto.rs:464`）のみの更新で済む → `SplitSettings`（9 フィールド・旧位置引数順）+ 網羅的分解（`..` なし）化。本番呼び出し点は src/cli.rs（to_split_options）と gui/src-tauri/src/dto.rs（to_core）の 2 箇所。実測で guard/テスト経由の呼び出し 4 箇所（tests/guards/output_policy_unification.rs 3・gui/src-tauri/src/tests.rs 1）を追加確認 → 同コミットで構造体リテラル化
+- [x] 構造体化により `#[allow(clippy::too_many_arguments)]` が不要になることを確認し、削除する → 削除（clippy `-D warnings` 通過で確認）
+- [x] byte-identical を維持する: CLI/JSON 契約・出力 PDF バイト・プレビュー PNG バイト・エラー文言・ログ文言・設定 JSON キー・DOM ID/class・IPC 名を変えない（README オプション表の値も不変） → pin 先行の同一テスト無変更通過で sanitize 挙動・DEFAULT_OPTIONS キー順等の等価を確認（schema の domId/cliFlag 等は現行値を保持）。`prune.test.mjs`/`redact_hidden.test.mjs` の settings.js ソース文字列 pin は生成後形式へ更新（pin する挙動は不変・表記のみ追従）。README は本コミットで未変更（オプション表の値は不変）
+- [x] PBI 05（`SplitOptions` の options.rs 純移動）完了後の土台でのみ実施し、05 の対象ファイル（splitter.rs・options.rs 新設）と同時改変しない → PBI 05 完了後の土台で実施。本コミットの変更は上記ファイル群に留まり、05 の対象（src/splitter.rs・options.rs）への改変なし
 
 ## テスト戦略
 - **先に pin**: リファクタ前に (a) `gui/tests/settings.test.mjs:118-126` の sanitize 値域テスト・:408-409 のキー集合 assert、(b) `option_boundary.test.mjs` のキー順／sanitize 全体挙動、(c) `build_split_options` の既存単体テスト（output_policy.rs 内・cli.rs 経由）を確認・不足分を追加して Green の状態にする。schema 化・構造体化の後に同一テストが無変更で通ることで byte-identical を検証する
@@ -74,10 +74,23 @@ Scenario: build_split_options の引数取り違えがコンパイルで防止�
 - 4 SP（9 箇所の同時変更の構造化・2 言語 3 層の schema 化・sanitize 等価確認・Confidence 0.8 の設計判断を含む）
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑（gui/dist と gui/src-tauri を変更するため）
-- [ ] ドキュメント更新済み（ユーザー向け変更があれば README.md・CHANGELOG.md を確認。byte-identical のため原則不要だが、確認した上で判断を記録する）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする → シナリオ 1（GUI 値域 ≡ fixture・clean 5 フィールド継続）= option_bounds guard の `SPLIT_NUMERIC_FIELDS`（acceptance は snapshot min/max で core 境界を内側から pin・rejection は out_of_core + NaN で外側から pin・guard 9 passed）。シナリオ 2（sanitizeOptions 挙動・キー順不変）= pin 先行（変更前 baseline → pin 追加 → schema 生成化 → 同一テスト無変更で通過・`node --test` 31 passed）。シナリオ 3（引数取り違えのコンパイル防止）= SplitSettings 網羅的分解（`..` なし）+ 負の検証（ダミーフィールド追加 → E0027 + E0063 で欠落箇所特定）
+- [x] 受け入れ基準をすべて満たす（上記受け入れ基準の evidence 参照）
+- [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録） → 既存 pin テストは無変更で通過（sanitize 値域・キー順・split predicate 系 pin を維持）。pin の表記更新は 2 種のみ（prune/redact の settings.js ソース文字列 pin → 生成後形式・gui/src-tauri/src/tests.rs の import ブロック走査 pin → 複数ブロック対応・アサーション自体は維持）。追加: option_bounds guard split 3 件（旧 6 → 9）・build_split_options 単体 2 件。ラウンド全体では 969 → 1,001（+32）
+- [x] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑（gui/dist と gui/src-tauri を変更するため） → ci 1,001/1,001 passed・EXIT=0（fmt / clippy `-D warnings` / JS 335・shell・JSON 検査込み）・e2e-app GUI E2E passed・EXIT=0（2026-12-29 実施）
+- [x] ドキュメント更新済み（ユーザー向け変更があれば README.md・CHANGELOG.md を確認。byte-identical のため原則不要だが、確認した上で判断を記録する） → ユーザー向け変更なし（byte-identical: CLI/JSON 契約・設定 JSON キー・DOM ID/class・IPC 名不変を pin で確認）のため README.md・CHANGELOG.md への記載不要と判断（本コミットで README・CHANGELOG 未変更）
 - [ ] コードレビュー完了（PR で実施）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）
+
+## 実装記録（2026-12-29）
+
+- **コミット**: `6806f21`（ブランチ feat/holistic-improvement-2026-12-29・作業ツリー クリーン）
+- **実装 3 部構成**:
+  1. `tests/fixtures/option_bounds.json` に ratio/overlap/gutterThreshold の default/min/max を追記（既存 clean 5 フィールド無変更）+ `tests/guards/option_bounds_parity.rs` に `SPLIT_NUMERIC_FIELDS`（acceptance は snapshot min/max で core 境界を内側から pin・rejection は `out_of_core`（ratio 0.0/-1.0・overlap 0.5/-0.25・gutter -0.1）+ NaN で外側から pin）。GUI 値域が core より狭いため clean と同一 rejection は不可能 → その設計を guard ヘッダ doc に記録・GUI 側の狭い境界は JS guard（option_boundary）が同一 snapshot で pin する役務分担
+  2. `gui/dist/settings.js` に `SPLIT_OPTION_FIELDS`（key/kind/default/min/max/domId/cliFlag + radioName/outputId/outputPercent/checkedUnlessTrue/rowId/enabledWhen）新設、DEFAULT_OPTIONS・sanitizeOptions・`applySplitOptionsToDom`/`readSplitOptionsFromDom` を 1 表から生成（VALID_* 削除）。**キー順・sanitize fallback 挙動は pin 先行（変更前 baseline → pin 追加で Green 化 → schema 生成化 → 同一テスト無変更で通過）で等価確認**（split 数値はクランプではなく範囲外 fallback・「クランプしていないこと」の明示 pin 追加・sort なし deepEqual のキー順 pin・DEFAULT_OPTIONS.clean の参照同一性は既存 assert が継続保証）
+  3. `build_split_options`（src/output_policy.rs）を引数構造体 `SplitSettings`（9 フィールド・旧位置引数順）+ 網羅的分解（`..` なし）化・`#[allow(clippy::too_many_arguments)]` 削除・単体テスト 2 件追加。呼び出し点: src/cli.rs（to_split_options）と gui/src-tauri/src/dto.rs（to_core）
+- **検証**: guard `cargo test -p pdfukei --test guards option_bounds` 9 passed（旧 6 + 新 split 3）・`node --test settings.test.mjs option_boundary.test.mjs` 31 passed
+- **負の検証**: SplitSettings にダミーフィールド追加 → E0027（output_policy.rs 分解箇所）+ E0063（cli.rs 初期化子）で欠落箇所特定 → revert
+- **統合側で実施した機械的修正（同コミットに含む）**: `tests/guards/output_policy_unification.rs` 3 呼び出し点・`gui/src-tauri/src/tests.rs` 1 呼び出し点を SplitSettings 構造体リテラル化（実測で guard/テスト経由の呼び出しが 4 箇所追加存在）・`prune.test.mjs`/`redact_hidden.test.mjs` の settings.js ソース文字列 pin を生成後形式へ更新・`gui/src-tauri/src/tests.rs` の import ブロック走査 pin を複数ブロック対応（dto.rs に SplitSettings import が増えたため・policy 関数の union 必須は維持）
+- **後続タスク（台帳に記録済み）**: app.js の split 系 DOM 反映/読み取りを生成関数（applySplitOptionsToDom/readSplitOptionsFromDom）へ結線替え（生成関数は提供・テスト済み・app.js 現行手書き挙動と完全一致するよう実装）
+- **検証（ラウンド全体）**: `RUSTC_WRAPPER="" make ci` 1,001/1,001 passed（EXIT=0・fmt / clippy `-D warnings` / JS 335・shell・JSON 検査込み。ラウンド開始時 969 → +32）・`make e2e-app` GUI E2E passed（EXIT=0）

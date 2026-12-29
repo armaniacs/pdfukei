@@ -1,6 +1,6 @@
 # PBI: `luma_rgb` / `MAX_ANALYSIS_DIM_PX` の detector へ純移動（detector ↔ clean 相互参照の解消）
 
-> **ステータス**: `TODO`（実装済み・統合検証待ち）
+> **ステータス**: **DONE**（2026-12-29 実装・検証完了）
 > **ラウンド**: 大局的コード改善ラウンド6（2026-12-29）— 台帳: [2026-12-29-00-backlog-holistic-improvement.md](2026-12-29-00-backlog-holistic-improvement.md)
 
 ## ユーザーストーリー
@@ -43,14 +43,14 @@ Scenario: 定数と輝度式は単一定義のまま回帰しない
 ```
 
 ## 受け入れ基準
-- [ ] `luma_rgb` が `src/detector/image.rs`（`rgba_premul_to_grayscale_on_white` の隣）へ純移動される（同一 doc・同一本体・`#[inline]` 維持）
-- [ ] `MAX_ANALYSIS_DIM_PX` が `src/detector/analyze.rs` の const ブロックへ純移動され、`ANALYSIS_DPI`（compose.rs）との解析レンダ契約が doc に記録される
-- [ ] `src/clean/enhance/raster.rs` が `pub(crate) use crate::detector::luma_rgb;` の互換 re-export を持ち、filters.rs・post_dewarp.rs・enhance/tests.rs は無変更で動く
-- [ ] `src/clean/compose.rs` の use が `crate::detector::{MAX_ANALYSIS_DIM_PX, rgba_premul_to_grayscale_on_white}` に張り替えられ、`src/clean/enhance/mod.rs` が const 定義から re-export に差し替えられる
-- [ ] `src/detector/` 内の `crate::clean` 本番参照が 0 件になる（grep で確認）
-- [ ] `src/clean/dewarp/*` が両シンボルを未使用であることを確認済みで無変更
-- [ ] byte-identical: 定義本体・数値式・可視性（pub(crate)）を完全維持（出力 PDF/PNG バイト・契約は不変）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑（統合ゲート）
+- [x] `luma_rgb` が `src/detector/image.rs`（`rgba_premul_to_grayscale_on_white` の隣）へ純移動される（同一 doc・同一本体・`#[inline]` 維持）→ src/detector/image.rs:6 に定義（コミット bbfe7f3 で逐語移動）
+- [x] `MAX_ANALYSIS_DIM_PX` が `src/detector/analyze.rs` の const ブロックへ純移動され、`ANALYSIS_DPI`（compose.rs）との解析レンダ契約が doc に記録される → src/detector/analyze.rs:68 定義・:270 に契約 doc
+- [x] `src/clean/enhance/raster.rs` が `pub(crate) use crate::detector::luma_rgb;` の互換 re-export を持ち、filters.rs・post_dewarp.rs・enhance/tests.rs は無変更で動く → raster.rs:12・enhance/mod.rs:38 に re-export、利用者コード無変更
+- [x] `src/clean/compose.rs` の use が `crate::detector::{MAX_ANALYSIS_DIM_PX, rgba_premul_to_grayscale_on_white}` に張り替えられ、`src/clean/enhance/mod.rs` が const 定義から re-export に差し替えられる
+- [x] `src/detector/` 内の `crate::clean` 本番参照が 0 件になる（grep で確認）→ 2026-12-29 統合時点で再実測 0 件
+- [x] `src/clean/dewarp/*` が両シンボルを未使用であることを確認済みで無変更
+- [x] byte-identical: 定義本体・数値式・可視性（pub(crate)）を完全維持（出力 PDF/PNG バイト・契約は不変）
+- [x] `RUSTC_WRAPPER="" make ci` 全緑（統合ゲート）→ 2026-12-29 統合ゲート 1,001/1,001 passed
 
 ## テスト戦略
 - byte-identical は既存の detector/clean parity・guard テストが pin（アーキテクチャ guard は両シンボルの所在を pin していないことを実装時に確認済み）
@@ -67,10 +67,10 @@ Scenario: 定数と輝度式は単一定義のまま回帰しない
 - `src/detector/` 内 `crate::clean` 参照: 0 件（grep 確認）
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] 既存テストの削減・緩和がないことを確認
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑
-- [ ] ドキュメント更新判断済み（内部 refactor でユーザー向け変更なし → CHANGELOG/README 更新不要と判断）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする → シナリオ 1（逆参照消失）= `src/detector/` 内 `crate::clean` grep 0 件（tests/guards/architecture_guard.rs の依存方向 pin が既存のまま回帰保護）。シナリオ 2（利用者無変更）= filters.rs・post_dewarp.rs・enhance/tests.rs 未変更のまま `make ci` 全テスト green（re-export 解決）。シナリオ 3（単一定義）= 定義は detector 側 1 箇所のみ・clean 側は re-export（rg で二重定義なしを確認）
+- [x] 受け入れ基準をすべて満たす（上記 8 項目・2026-12-29 統合時点で再実測）
+- [x] 既存テストの削減・緩和がないことを確認（純移動のためテスト無変更・ラウンド全体で 969 → 1,001 件に増加）
+- [x] `RUSTC_WRAPPER="" make ci` 全緑 → 1,001/1,001 passed（fmt/clippy `-D warnings`/JS 335 込み・EXIT=0）
+- [x] ドキュメント更新判断済み（内部 refactor でユーザー向け変更なし → CHANGELOG/README 更新不要と判断）
 - [ ] コードレビュー完了（PR で実施）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）
