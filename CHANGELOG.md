@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- ライブラリ公開 API の一部を非公開化した（`pub` → `pub(crate)` または削除）: preview の `render_cleaned_page_preview_png_with_progress`・`render_cleaned_page_preview_png_bytes_with_progress`・`render_cleaned_pages_preview_png_bytes_with_progress`・`render_cleaned_comparison_page_preview_png_bytes_with_progress` の 4 種、ocr の `extract_ocr_from_pdf_file`・`extract_ocr_on_split_document`（削除）・`extract_ocr_on_rendered_pages`・`extract_ocr_on_rendered_pages_with_cancel`（非公開化）。外部クレートから直接呼んでいた場合は公開済みの通常経路（例: `render_cleaned_page_preview_png_bytes`・`extract_ocr_on_split_document_with_progress_and_cancel`）または CLI/GUI 経由へ移行する必要がある。0.x 系のため互換ラッパーは残さない（同 PR の `cli::OutputFormat` 互換 re-export とは別判断）
+
 ## [0.10.3] - 2026-12-29
 
 ### Added
