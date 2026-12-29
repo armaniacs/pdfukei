@@ -10,7 +10,7 @@ use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 
 use crate::cancel::check_cancel;
-use crate::detector::rgba_premul_to_grayscale_on_white;
+use crate::detector::{MAX_ANALYSIS_DIM_PX, rgba_premul_to_grayscale_on_white};
 use crate::geometry::{PdfRect, Rotation};
 use crate::pdf_obj::deref_object;
 use crate::splitter::OutputPageLayout;
@@ -19,7 +19,6 @@ use crate::{PdfukeiError, Result};
 use super::border::detect_content_box;
 use super::deskew::{detect_skew_deg, rotate_gray_upright};
 use super::dewarp::ResolvedPageDewarp;
-use super::enhance::MAX_ANALYSIS_DIM_PX;
 use super::geometry_plan::{
     FULL_CONTENT_BOX, plan_layer1, should_apply_skew, unified_target_size_for_pages,
 };

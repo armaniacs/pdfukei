@@ -23,3 +23,5 @@ pub use options::{
     BLANK_PAGE_STDDEV_THRESHOLD, DetectedDirection, DetectorConfig, DirectionMode, PageOverride,
     SplitAxisMode, VerticalOrder,
 };
+pub(crate) use analyze::MAX_ANALYSIS_DIM_PX;
+pub(crate) use image::luma_rgb;

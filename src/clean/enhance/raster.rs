@@ -7,11 +7,9 @@ pub(super) fn clamp_u8(v: f64) -> u8 {
     v.round().clamp(0.0, 255.0) as u8
 }
 
-/// Rec.601 luminance `0.299 R + 0.587 G + 0.114 B` in `f64`.
-#[inline]
-pub(crate) fn luma_rgb(r: f64, g: f64, b: f64) -> f64 {
-    0.299 * r + 0.587 * g + 0.114 * b
-}
+/// Rec.601 luminance re-exported from `detector::image` (single definition,
+/// shared without a detector → clean back-reference).
+pub(crate) use crate::detector::luma_rgb;
 
 /// Solve `a x = b` by partial-pivoted Gauss-Jordan elimination.
 ///
