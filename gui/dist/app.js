@@ -5,10 +5,13 @@ import {
   DEFAULT_CLEAN_OPTIONS,
   DEFAULT_GUI_PREFERENCES,
   DEFAULT_OPTIONS,
+  SPLIT_OPTION_FIELDS,
   applyCleanOptionsToDom as applyCleanOptionsToDomFromSchema,
+  applySplitOptionsToDom,
   isCleanOptionsModified,
   loadSettings,
   readCleanOptionsFromDom,
+  readSplitOptionsFromDom,
   saveSettings,
 } from "./settings.js";
 import {
@@ -182,18 +185,11 @@ const el = {
 
   directionGroup: document.getElementById("direction-group"),
   directionStatus: document.getElementById("direction-status"),
-  optVisual: document.getElementById("opt-visual"),
-  optDropBlank: document.getElementById("opt-drop-blank"),
-  optPruneDroppedPages: document.getElementById("opt-prune-dropped-pages"),
-  optRedactHidden: document.getElementById("opt-redact-hidden"),
-  optRatio: document.getElementById("opt-ratio"),
-  optOverlap: document.getElementById("opt-overlap"),
-  optGutter: document.getElementById("opt-gutter"),
-  gutterRow: document.getElementById("gutter-row"),
+  // Schema-driven split options (SPLIT_OPTION_FIELDS domId/radioName/outputId/
+  // rowId) bind themselves in registerSplitOptionEvents, apply in
+  // applyOptionsToDom and read in the change handlers; a new split option
+  // needs only its schema entry and index.html element.
   advancedOptionsBadge: document.getElementById("advanced-options-badge"),
-  valRatio: document.getElementById("val-ratio"),
-  valOverlap: document.getElementById("val-overlap"),
-  valGutter: document.getElementById("val-gutter"),
 
   btnResetClean: document.getElementById("btn-reset-clean"),
   // Schema-driven clean options (CLEAN_OPTION_FIELDS domId/outputId/rowId) bind
@@ -252,8 +248,6 @@ const el = {
   verdictMeta: document.getElementById("verdict-meta"),
   pageOverrideGroup: document.getElementById("page-override-group"),
   pageAxisGroup: document.getElementById("page-axis-group"),
-  optSplitAxis: document.getElementById("opt-split-axis"),
-  optVerticalOrder: document.getElementById("opt-vertical-order"),
 
   previewStage: document.getElementById("preview-stage"),
   previewScroll: document.getElementById("preview-scroll"),
@@ -656,11 +650,7 @@ function setActiveTab(tabName) {
 }
 
 function syncOptionLabels() {
-  el.valRatio.textContent = state.options.ratio.toFixed(2);
-  el.valOverlap.textContent = `${(state.options.overlap * 100).toFixed(1)}%`;
-  el.valGutter.textContent = state.options.gutterThreshold.toFixed(1);
-  el.gutterRow.classList.toggle("disabled", state.options.noVisual);
-  el.optGutter.disabled = state.options.noVisual;
+  applySplitOptionsToDom(state.options);
   if (el.advancedOptionsBadge) {
     const modified =
       Math.abs(state.options.ratio - DEFAULT_OPTIONS.ratio) > 1e-6 ||
@@ -707,19 +697,10 @@ function applyCleanOptionsToDom() {
 }
 
 function applyOptionsToDom() {
-  const dirRadio = el.directionGroup.querySelector(
-    `input[name="direction-mode"][value="${state.options.directionMode}"]`
-  );
-  if (dirRadio) dirRadio.checked = true;
-  el.optVisual.checked = !state.options.noVisual;
-  el.optDropBlank.checked = Boolean(state.options.dropBlankPages);
-  el.optPruneDroppedPages.checked = Boolean(state.options.pruneDroppedPages);
-  el.optRedactHidden.checked = Boolean(state.options.redactHidden);
-  el.optSplitAxis.value = state.options.splitAxis;
-  el.optVerticalOrder.value = state.options.verticalOrder;
-  el.optRatio.value = String(state.options.ratio);
-  el.optOverlap.value = String(state.options.overlap);
-  el.optGutter.value = String(state.options.gutterThreshold);
+  // Split controls (including the direction radio group, inverted noVisual
+  // checkbox, percent output and gutter disabled row) are reflected from
+  // SPLIT_OPTION_FIELDS in one generated pass.
+  applySplitOptionsToDom(state.options);
   applyCleanOptionsToDom();
   syncOptionLabels();
 }
@@ -968,6 +949,22 @@ function registerAiEvents() {
   }
 }
 
+// Per-field follow-up actions of split option changes (passed to
+// commitSplitOptionChange when the field's control fires). Keys must match the
+// non-radio SPLIT_OPTION_FIELDS (pinned by gui/tests/split_schema_binding.test.mjs);
+// values keep the previous per-element semantics byte-identically.
+const SPLIT_FIELD_COMMIT = Object.freeze({
+  ratio: Object.freeze({ syncLabels: true }),
+  overlap: Object.freeze({ syncLabels: true, reschedule: true, refreshOverlay: true }),
+  noVisual: Object.freeze({ syncLabels: true }),
+  gutterThreshold: Object.freeze({ syncLabels: true }),
+  dropBlankPages: Object.freeze({}),
+  pruneDroppedPages: Object.freeze({ reschedule: true }),
+  redactHidden: Object.freeze({ reschedule: true }),
+  splitAxis: Object.freeze({ syncLabels: true, cancelForPath: true }),
+  verticalOrder: Object.freeze({ syncLabels: true, reschedule: true, refreshOverlay: true }),
+});
+
 function registerSplitOptionEvents() {
   el.btnResetOptions.addEventListener("click", () => {
     state.options = { ...DEFAULT_OPTIONS, clean: { ...DEFAULT_CLEAN_OPTIONS } };
@@ -979,29 +976,22 @@ function registerSplitOptionEvents() {
     scheduleReinspect();
   });
 
-  el.optDropBlank.addEventListener("change", () => {
-    state.options.dropBlankPages = el.optDropBlank.checked;
-    commitSplitOptionChange();
-  });
-
-  el.optPruneDroppedPages.addEventListener("change", () => {
-    state.options.pruneDroppedPages = el.optPruneDroppedPages.checked;
-    commitSplitOptionChange({ reschedule: true });
-  });
-
-  el.optRedactHidden.addEventListener("change", () => {
-    state.options.redactHidden = el.optRedactHidden.checked;
-    commitSplitOptionChange({ reschedule: true });
-  });
-
   // Session-only: never persisted (see `state.allowOverwrite`).
   el.optOverwrite.addEventListener("change", () => {
     state.allowOverwrite = el.optOverwrite.checked === true;
   });
 
+  // The radio group field is the one schema entry carrying a radioName; its
+  // name is read from the schema instead of being repeated as a literal.
+  const directionRadioField = SPLIT_OPTION_FIELDS.find((field) => field.radioName);
   el.directionGroup.addEventListener("change", (e) => {
-    if (!(e.target instanceof HTMLInputElement) || e.target.name !== "direction-mode") return;
-    state.options.directionMode = e.target.value;
+    if (
+      !(e.target instanceof HTMLInputElement) ||
+      e.target.name !== directionRadioField?.radioName
+    ) {
+      return;
+    }
+    state.options.directionMode = readSplitOptionsFromDom().directionMode;
     persistSettings();
     speculativeScheduler.reschedule();
     updateDirectionStatus();
@@ -1014,35 +1004,21 @@ function registerSplitOptionEvents() {
     }
   });
 
-  el.optSplitAxis.addEventListener("change", () => {
-    state.options.splitAxis = el.optSplitAxis.value;
-    commitSplitOptionChange({ syncLabels: true, cancelForPath: true });
-  });
-
-  el.optVerticalOrder.addEventListener("change", () => {
-    state.options.verticalOrder = el.optVerticalOrder.value;
-    commitSplitOptionChange({ syncLabels: true, reschedule: true, refreshOverlay: true });
-  });
-
-  el.optOverlap.addEventListener("input", () => {
-    state.options.overlap = Number(el.optOverlap.value);
-    commitSplitOptionChange({ syncLabels: true, reschedule: true, refreshOverlay: true });
-  });
-
-  el.optVisual.addEventListener("change", () => {
-    state.options.noVisual = !el.optVisual.checked;
-    commitSplitOptionChange({ syncLabels: true });
-  });
-
-  el.optRatio.addEventListener("input", () => {
-    state.options.ratio = Number(el.optRatio.value);
-    commitSplitOptionChange({ syncLabels: true });
-  });
-
-  el.optGutter.addEventListener("input", () => {
-    state.options.gutterThreshold = Number(el.optGutter.value);
-    commitSplitOptionChange({ syncLabels: true });
-  });
+  // Schema-driven split wiring: every non-radio control is looked up via its
+  // SPLIT_OPTION_FIELDS domId and gets the event type its kind keeps (number
+  // sliders: "input"; checkboxes/selects: "change"). The per-option follow-up
+  // flags stay per-element in SPLIT_FIELD_COMMIT (a shared read-all would mix
+  // them and snap unrelated range values).
+  for (const field of SPLIT_OPTION_FIELDS) {
+    if (field.radioName) continue;
+    const node = document.getElementById(field.domId);
+    if (!node) continue;
+    node.addEventListener(field.kind === "number" ? "input" : "change", () => {
+      const next = readSplitOptionsFromDom();
+      state.options[field.key] = next[field.key];
+      commitSplitOptionChange(SPLIT_FIELD_COMMIT[field.key]);
+    });
+  }
 
   el.btnChooseOutput.addEventListener("click", () => chooseOutputDir());
   el.btnResetOutput.addEventListener("click", () => {

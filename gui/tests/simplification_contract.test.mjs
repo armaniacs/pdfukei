@@ -190,33 +190,21 @@ test("app.js split option handlers share the commit helper", () => {
   );
   assert.equal(
     (appJs.match(/commitSplitOptionChange\(/g) || []).length,
-    10,
-    "helper definition plus all 9 split-option handlers must use commitSplitOptionChange"
+    2,
+    "helper definition plus the schema-driven split loop must use commitSplitOptionChange"
   );
-  assert.match(appJs, /el\.optDropBlank\.addEventListener\("change", \(\) => \{[\s\S]*?commitSplitOptionChange\(\);/);
+  // PBI 2026-12-30-02: the nine hand-written split handlers moved into one
+  // SPLIT_OPTION_FIELDS loop with per-field flags in SPLIT_FIELD_COMMIT; the
+  // per-field wiring and effect sequences are pinned behaviorally by
+  // gui/tests/split_schema_binding.test.mjs.
+  assert.match(appJs, /for \(const field of SPLIT_OPTION_FIELDS\) \{/);
+  assert.match(appJs, /document\.getElementById\(field\.domId\)/);
+  assert.match(appJs, /field\.kind === "number" \? "input" : "change"/);
+  assert.match(appJs, /commitSplitOptionChange\(SPLIT_FIELD_COMMIT\[field\.key\]\)/);
   assert.match(
     appJs,
-    /el\.optPruneDroppedPages\.addEventListener\("change", \(\) => \{[\s\S]*?commitSplitOptionChange\(\{ reschedule: true \}\);/
+    /el\.directionGroup\.addEventListener\("change",[\s\S]*?state\.options\.directionMode = readSplitOptionsFromDom\(\)\.directionMode;/
   );
-  assert.match(
-    appJs,
-    /el\.optRedactHidden\.addEventListener\("change", \(\) => \{[\s\S]*?commitSplitOptionChange\(\{ reschedule: true \}\);/
-  );
-  assert.match(
-    appJs,
-    /el\.optSplitAxis\.addEventListener\("change", \(\) => \{[\s\S]*?commitSplitOptionChange\(\{ syncLabels: true, cancelForPath: true \}\);/
-  );
-  assert.match(
-    appJs,
-    /el\.optVerticalOrder\.addEventListener\("change", \(\) => \{[\s\S]*?commitSplitOptionChange\(\{ syncLabels: true, reschedule: true, refreshOverlay: true \}\);/
-  );
-  assert.match(
-    appJs,
-    /el\.optOverlap\.addEventListener\("input", \(\) => \{[\s\S]*?commitSplitOptionChange\(\{ syncLabels: true, reschedule: true, refreshOverlay: true \}\);/
-  );
-  assert.match(appJs, /el\.optVisual\.addEventListener\("change", \(\) => \{[\s\S]*?commitSplitOptionChange\(\{ syncLabels: true \}\);/);
-  assert.match(appJs, /el\.optRatio\.addEventListener\("input", \(\) => \{[\s\S]*?commitSplitOptionChange\(\{ syncLabels: true \}\);/);
-  assert.match(appJs, /el\.optGutter\.addEventListener\("input", \(\) => \{[\s\S]*?commitSplitOptionChange\(\{ syncLabels: true \}\);/);
 });
 
 test("AI helper behavior preserves read/persist/sync order and call counts", () => {

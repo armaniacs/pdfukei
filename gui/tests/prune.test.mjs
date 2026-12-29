@@ -25,19 +25,14 @@ test("prune checkbox exists with Japanese label and is off by default", () => {
   );
 });
 
-test("app.js binds the prune checkbox and persists it with split options", () => {
-  assert.match(
-    appJs,
-    /optPruneDroppedPages: document\.getElementById\("opt-prune-dropped-pages"\)/
-  );
-  assert.match(
-    appJs,
-    /el\.optPruneDroppedPages\.checked = Boolean\(state\.options\.pruneDroppedPages\)/
-  );
-  assert.match(
-    appJs,
-    /el\.optPruneDroppedPages\.addEventListener\("change", \(\) => \{[\s\S]*?state\.options\.pruneDroppedPages = el\.optPruneDroppedPages\.checked;[\s\S]*?persistSettings\(\);/
-  );
+test("app.js wires the prune checkbox from SPLIT_OPTION_FIELDS and persists it with split options", () => {
+  // PBI 2026-12-30-02: the per-element binding moved into the schema-driven
+  // split loop; the field's domId lives only in SPLIT_OPTION_FIELDS.
+  assert.match(appJs, /for \(const field of SPLIT_OPTION_FIELDS\) \{/);
+  assert.match(appJs, /document\.getElementById\(field\.domId\)/);
+  assert.match(appJs, /readSplitOptionsFromDom\(\)/);
+  assert.match(appJs, /pruneDroppedPages: Object\.freeze\(\{ reschedule: true \}\)/);
+  assert.doesNotMatch(appJs, /["']opt-prune-dropped-pages["']/);
   assert.match(batchJs, /options: state\.options,/);
   assert.match(batchJs, /invoke\("process_batch", payload\)/);
 });
