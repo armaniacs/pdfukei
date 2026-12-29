@@ -833,6 +833,32 @@ fn batch_stop_wiring_pins_split_ocr_and_join_propagation() {
 }
 
 #[test]
+fn ocr_measurement_window_starts_after_backend_build() {
+    // PBI 2026-12-30-04: the elapsed window must match
+    // pipeline::extract_ocr_after_split (timer starts after the backend is
+    // built, so model download / initialization is not OCR time).
+    let ocr_source = include_str!("ocr.rs");
+    let fn_start = ocr_source
+        .find("pub(crate) fn extract_with_progress_and_cancel")
+        .expect("extract_with_progress_and_cancel present");
+    let body = &ocr_source[fn_start..];
+    let backend_at = body
+        .find("build_backend_with_progress(")
+        .expect("backend build present");
+    let started_at = body
+        .find("let started = Instant::now();")
+        .expect("timer start present");
+    let accumulate_at = body
+        .find("OcrMeasurement::accumulate(")
+        .expect("accumulate present");
+    assert!(
+        backend_at < started_at && started_at < accumulate_at,
+        "OCR elapsed must start after the backend build and before accumulate \
+         (backend={backend_at}, started={started_at}, accumulate={accumulate_at})"
+    );
+}
+
+#[test]
 fn suggest_metadata_preview_does_not_touch_latest_batch_measurement() {
     let _slot_guard = MEASUREMENT_SLOT_TEST_LOCK
         .lock()

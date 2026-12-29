@@ -114,9 +114,13 @@ pub(crate) fn extract_with_progress_and_cancel(
     ocr_measurement: &mut Option<OcrMeasurement>,
     cancel: Option<&AtomicBool>,
 ) -> Result<OcrDocumentResult, String> {
-    let started = Instant::now();
     let mut backend =
         build_backend_with_progress(ocr_options, Some(on_model)).map_err(format_gui_error)?;
+    // The elapsed window starts after the backend is built so model download
+    // and initialization are not counted as OCR time (matching
+    // pipeline::extract_ocr_after_split, which starts its timer after the
+    // caller has constructed the backend).
+    let started = Instant::now();
     let result = extract_ocr_on_split_document_with_progress_and_cancel(
         doc,
         output_layout,
