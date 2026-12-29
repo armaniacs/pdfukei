@@ -231,6 +231,44 @@ fn render_previews_keep_exact_scale_for_normal_pages() {
 }
 
 #[test]
+fn render_previews_cap_boundary_switches_at_2400_px() {
+    // PBI 2026-12-30-03 boundary: at max_width 2400 the base scale is 2.0 for
+    // pages up to 1200 pt wide, so the switch happens exactly at a 1200 pt
+    // long side (old rendered long side 2400 px). Exactly at the cap keeps
+    // base_scale; one pixel-pt over shrinks to the cap.
+    let at_cap = single_page_document_bytes("1.5", PageSpec::new(1200, 1200));
+    let preview = render_pdf_bytes_to_previews(at_cap, &[1], 2400.0)
+        .unwrap()
+        .remove(0);
+    assert_eq!((preview.width, preview.height), (2400, 2400));
+
+    let over = single_page_document_bytes("1.5", PageSpec::new(1202, 1202));
+    let preview = render_pdf_bytes_to_previews(over, &[1], 2400.0)
+        .unwrap()
+        .remove(0);
+    assert!(
+        preview.width <= 2400 && preview.height <= 2400,
+        "1202 pt page rendered {}x{} px (cap 2400)",
+        preview.width,
+        preview.height
+    );
+
+    // A tall A3-like page (1190x1684 pt) at max_width 2400 used to render at
+    // scale 2.0 (2380x3368 px); the cap now holds the long side at 2400 px.
+    let a3 = single_page_document_bytes("1.5", PageSpec::new(1190, 1684));
+    let preview = render_pdf_bytes_to_previews(a3, &[1], 2400.0)
+        .unwrap()
+        .remove(0);
+    assert!(
+        preview.width <= 2400 && preview.height <= 2400,
+        "A3 page rendered {}x{} px (cap 2400)",
+        preview.width,
+        preview.height
+    );
+    assert_eq!(preview.height, 2400);
+}
+
+#[test]
 fn render_previews_cap_long_side_px_for_huge_mediabox_pages() {
     // Huge MediaBoxes used to render unbounded (0.4-floored scale), hitting
     // the u16 saturation at 65,535 px (a ~17 GB pixmap whose `vec!` failure

@@ -188,6 +188,22 @@ mod tests {
         assert_eq!(ocr_render_scale(16_384.0, 4.0), 0.25);
     }
 
+    #[test]
+    fn ocr_render_scale_switches_at_4096_px_boundary() {
+        // PBI 2026-12-30-03 boundary: at base 1.0 the switch is at 4096 pt;
+        // at the DPI ceiling (base 4.0) it is at 1024 pt (4096 px). Exactly at
+        // the cap keeps base_scale; one point over shrinks to the cap.
+        assert_eq!(ocr_render_scale(4096.0, 1.0), 1.0);
+        let over = ocr_render_scale(4097.0, 1.0);
+        assert!(over < 1.0, "{over}");
+        assert!(4097.0 * over <= MAX_OCR_RENDER_DIM_PX + 1e-3);
+
+        assert_eq!(ocr_render_scale(1024.0, 4.0), 4.0);
+        let over4 = ocr_render_scale(1025.0, 4.0);
+        assert!(over4 < 4.0, "{over4}");
+        assert!(1025.0 * over4 <= MAX_OCR_RENDER_DIM_PX + 1e-3);
+    }
+
     /// Build a single spread PDF rotated by `rotate_deg` (`0`, `90`, `180`, `270`) where:
     /// - The visual TOP-LEFT corner of the LEFT page has a dark red marker;
     /// - The visual BOTTOM-RIGHT corner of the RIGHT page has a dark blue marker;

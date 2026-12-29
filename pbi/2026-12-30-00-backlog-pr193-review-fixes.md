@@ -52,6 +52,16 @@
 - バッチ内境界: 型検査（cargo check）→ lint（clippy `-D warnings` 新規 error 0）→ 担当範囲の軽量テスト。サブエージェントは全体テストを実行しない（同ツリー並走の誤検知防止）。
 - 最終ゲート: `RUSTC_WRAPPER="" make ci`（フルスイート）＋ `make e2e-app`（GUI 変更を含むため）。
 
+## PBI 03 補正記録（PBI 2026-12-29-08 の byte-identical 主張の限定）
+
+PBI 2026-12-29-08 の BDD シナリオ（`pbi/archive/2026-12-29-08-fix-render-scale-cap-unification.md:26,38`）の「正常ページ（A4〜数倍）は byte-identical」という文言は実際の不変条件より広い。実際の不変条件は「旧描画長辺（base-scaled）≤ 各経路の cap px」であり、上限を超えるページは fix PBI 08 の既知影響として cap へ縮小する（新失敗モードではない）:
+
+- 方向判定（cap = `MAX_ANALYSIS_DIM_PX` = 2048 px・base 1.0）: 長辺 > 2048 pt のページは 1.0 ではなく `2048 / long_side` になる（例: A4×2 = 2380 pt → 0.8605）。842〜1190 pt 程度は従来どおり 1.0
+- preview（cap = `MAX_PREVIEW_RENDER_DIM_PX` = 2400 px）: 旧描画長辺 > 2400 px のページで PNG が変わる（例: A3 1190×1684 pt を max_width 2400 で描画 → 旧 2.0 スケール 3368 px → 2400 px）
+- OCR（cap = 4096 px）: 長辺 ≤ 16,384 pt は旧式と等価、超過分のみ縮小（PBI 08 のとおり）
+
+同 PBI の受け入れ基準 evidence（`:52`）は「長辺 ≤ 2048 pt」「2400 px 以下」と正確に限定済みで整合。アーカイブ済み PBI 08 文書は履歴として編集せず、code doc（`src/clean/orientation.rs`・`src/preview/render.rs`・`src/render_session.rs`）を正確な文言へ統一し、各 cap の切替境界テストを追加した。
+
 ## 積み残しセクション
 
 本ラウンドは PR #193 レビュー指摘への対処ラウンドであり、新規の積み残しテーマは追加しない。前ラウンドからの積み残しは [2026-12-29-00-backlog-holistic-improvement.md](2026-12-29-00-backlog-holistic-improvement.md) を参照（本ラウンドの PBI 02 が「split 系 DOM 反映/読み取りの app.js 結線替え」を PBI 化して消化する）。

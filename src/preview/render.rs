@@ -729,16 +729,16 @@ pub(crate) fn render_pdf_bytes_to_preview(
     Ok(rendered.remove(0))
 }
 
-/// Long-side pixel cap for preview pixmaps.
+/// Long-side pixel cap for preview pixmaps (2400 px).
 ///
-/// Equal to the largest target width a preview can request
-/// (`max_width.clamp(200.0, 2400.0)`), so every page whose long side
-/// previously rendered at or below the requested target keeps its exact
-/// scale — and therefore byte-identical PNG output. Only pages whose long
-/// side previously blew past it (the `0.4`-floored scale on very wide pages,
-/// and tall/narrow pages whose height scaled without bound) shrink to the
-/// cap, avoiding the multi-GB `Pixmap` allocation — a `vec!` failure aborts,
-/// past the panic guard — that a huge MediaBox used to trigger.
+/// A page whose previous rendered long side (base-scaled `long_side_pt ×
+/// base_scale`) was at or below 2400 px keeps its exact base scale and
+/// therefore byte-identical PNG output; only pages whose old rendered long
+/// side exceeded 2400 px shrink to the cap (e.g. an A3 1684 pt long side at
+/// `max_width` 2400 previously rendered at 2.0 → 3368 px; tall/narrow pages
+/// whose height scaled without bound likewise). This avoids the multi-GB
+/// `Pixmap` allocation — a `vec!` failure aborts, past the panic guard —
+/// that a huge MediaBox used to trigger.
 const MAX_PREVIEW_RENDER_DIM_PX: f32 = 2400.0;
 
 pub(crate) fn render_pdf_bytes_to_previews(

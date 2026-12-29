@@ -242,10 +242,11 @@ fn modal_rotation(page_infos: &[ResolvedPageInfo], indices: &[usize]) -> Rotatio
 }
 
 /// Long-side pixel cap for direction-vote pixmaps: the crate-wide analysis
-/// budget (`MAX_ANALYSIS_DIM_PX`). Normal spreads keep the fixed 1.0 scale —
-/// an 842 pt A4 long side gives cap `2048/842 = 2.43 > 1.0`, so votes stay
-/// byte-identical — while huge MediaBoxes render capped instead of saturating
-/// at 65,535 px (a `vec!` allocation failure aborts past the panic guard).
+/// budget (`MAX_ANALYSIS_DIM_PX`, 2048 px). Only pages whose long side is at
+/// most 2048 pt keep the fixed 1.0 scale (byte-identical votes); pages above
+/// it shrink to `2048 / long_side` — e.g. an A4×2 spread (2380 pt) goes from
+/// 1.0 to 0.8605 — and huge MediaBoxes render capped instead of saturating at
+/// 65,535 px (a `vec!` allocation failure aborts past the panic guard).
 fn direction_vote_render_scale(max_side_pt: f32) -> f32 {
     render_scale_for(max_side_pt, 1.0, MAX_ANALYSIS_DIM_PX as f32)
 }
@@ -409,6 +410,26 @@ mod tests {
             );
             assert!(scale > 0.0, "{huge_pt} pt: scale must stay positive");
         }
+    }
+
+    #[test]
+    fn direction_vote_scale_switches_to_cap_above_2048_pt() {
+        // PBI 2026-12-30-03 boundary: the switch happens exactly at
+        // MAX_ANALYSIS_DIM_PX pt (base scale 1.0). Pages above it — e.g. an
+        // A4×2 spread at 2380 pt — shrink to the cap instead of keeping 1.0.
+        assert_eq!(direction_vote_render_scale(2048.0), 1.0);
+        let over = direction_vote_render_scale(2048.5);
+        assert!(over < 1.0, "2048.5 pt must shrink below 1.0: {over}");
+        assert!(
+            2048.5 * over <= MAX_ANALYSIS_DIM_PX as f32 + 1e-3,
+            "long side {} px",
+            2048.5 * over
+        );
+        let a4_double = direction_vote_render_scale(2380.0);
+        assert!(
+            (f64::from(a4_double) - 2048.0 / 2380.0).abs() < 1e-6,
+            "A4x2 (2380 pt) scale {a4_double}"
+        );
     }
 
     #[test]
