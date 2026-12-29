@@ -731,6 +731,49 @@ fn batch_stop_during_first_file_records_cancelled_and_skips_the_rest() {
 }
 
 #[test]
+fn cancellable_join_channel_distinguishes_stop_result_and_disconnect() {
+    // PBI 2026-12-30-12: HelperDisconnected is not a stop request; stop wins
+    // before reading the channel; a delivered result is Joined.
+    let (tx, rx) = std::sync::mpsc::channel::<
+        Option<Result<pdfukei::speculative::SpeculativeResult, PdfukeiError>>,
+    >();
+    drop(tx);
+    let cancel = AtomicBool::new(false);
+    assert!(
+        matches!(
+            batch::wait_join_channel(&rx, &cancel),
+            batch::WaitJoinOutcome::HelperDisconnected
+        ),
+        "dropped sender without a stop must report HelperDisconnected"
+    );
+
+    let (tx_stop, rx_stop) = std::sync::mpsc::channel::<
+        Option<Result<pdfukei::speculative::SpeculativeResult, PdfukeiError>>,
+    >();
+    let stopped = AtomicBool::new(true);
+    assert!(
+        matches!(
+            batch::wait_join_channel(&rx_stop, &stopped),
+            batch::WaitJoinOutcome::Stopped
+        ),
+        "a set stop flag must win before reading the channel"
+    );
+    drop(tx_stop);
+
+    let (tx_ok, rx_ok) = std::sync::mpsc::channel::<
+        Option<Result<pdfukei::speculative::SpeculativeResult, PdfukeiError>>,
+    >();
+    tx_ok.send(None).unwrap();
+    assert!(
+        matches!(
+            batch::wait_join_channel(&rx_ok, &AtomicBool::new(false)),
+            batch::WaitJoinOutcome::Joined(None)
+        ),
+        "a delivered result must surface as Joined"
+    );
+}
+
+#[test]
 fn batch_join_wait_escapes_through_cancel_flag() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};

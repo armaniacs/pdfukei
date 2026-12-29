@@ -958,12 +958,17 @@ impl SingleFileContext<'_> {
 /// The core `take_or_join` waits without a timeout for an in-progress job
 /// (`wait_outcome`, src/speculative.rs), so a batch joining a heavy job could
 /// only be stopped by killing the app. The join therefore runs on a detached
-/// helper thread while this thread polls the batch cancel flag with
+/// helper thread (one thread per call; its JoinHandle is intentionally not
+/// kept — the helper exits as soon as the job finishes and never blocks the
+/// batch loop) while this thread polls the batch cancel flag with
 /// `recv_timeout`. On cancel the joined job is cancelled through the manager
 /// so it winds down at its next page boundary instead of running to
-/// completion; the helper thread exits as soon as the job finishes and never
-/// blocks the batch loop. Returns `None` when stopped, which routes the file
-/// into the direct-split path that fails fast on the same flag.
+/// completion. Returns `None` when stopped (routes the file into the
+/// direct-split path that fails fast on the same flag) or when the helper
+/// dropped its sender without delivering a result (`Disconnected`, e.g. a
+/// panicking helper) — the latter is NOT a stop request: with the flag clear
+/// the caller simply falls back to the direct split path, same as the
+/// no-cache case.
 pub(crate) fn take_or_join_cancellable(
     speculative: &Arc<SpeculativeManager>,
     key: &SpeculativeKey,
@@ -985,32 +990,68 @@ pub(crate) fn take_or_join_cancellable(
         // this PBI; the batch flag is then only observed after the join.
         return speculative.take_or_join(key);
     };
-    loop {
-        if cancel.load(Ordering::Relaxed) {
+    match wait_join_channel(&rx, cancel) {
+        WaitJoinOutcome::Joined(joined) => joined,
+        WaitJoinOutcome::Stopped => {
             // Stop the joined job too: the user asked the batch to stop, so
             // the background job must not keep burning CPU. (If the job had
             // already finished, this also drops its fresh cache entry —
             // acceptable on an explicit stop.)
             speculative.cancel(key);
-            return None;
+            None
+        }
+        WaitJoinOutcome::StoppedWith(joined) => {
+            // Stop landed while the joined result arrived: put the result back
+            // so a retry can reuse it, then honour the stop. (The job has
+            // finished here, so there is nothing left to cancel — and
+            // `cancel` would drop the entry we just restored.)
+            if let Some(Ok(result)) = joined {
+                speculative.restore_cached(key.clone(), result);
+            }
+            None
+        }
+        WaitJoinOutcome::HelperDisconnected => {
+            // The helper thread unwound without sending (e.g. a panic in the
+            // speculative join). No stop was requested; fall back to the
+            // direct split path silently, matching the no-cache behavior.
+            None
+        }
+    }
+}
+
+/// Outcome of [`wait_join_channel`]: a delivered join result, a stop
+/// observation (before a result or racing with its arrival), or a helper
+/// whose sender was dropped without delivering (`Disconnected`).
+pub(crate) enum WaitJoinOutcome {
+    Joined(Option<Result<SpeculativeResult, PdfukeiError>>),
+    Stopped,
+    StoppedWith(Option<Result<SpeculativeResult, PdfukeiError>>),
+    HelperDisconnected,
+}
+
+/// Poll one cancellable speculative-join channel every [`CANCEL_POLL_MS`]
+/// while checking the batch stop flag. Kept separate from
+/// [`take_or_join_cancellable`] so the stop/result/disconnect outcomes are
+/// directly unit-testable.
+pub(crate) fn wait_join_channel(
+    rx: &std::sync::mpsc::Receiver<Option<Result<SpeculativeResult, PdfukeiError>>>,
+    cancel: &AtomicBool,
+) -> WaitJoinOutcome {
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return WaitJoinOutcome::Stopped;
         }
         match rx.recv_timeout(Duration::from_millis(CANCEL_POLL_MS)) {
             Ok(joined) => {
                 if cancel.load(Ordering::Relaxed) {
-                    // Stop landed while the joined result arrived: put the
-                    // result back so a retry can reuse it, then honour the
-                    // stop. (The job has finished here, so there is nothing
-                    // left to cancel — and `cancel` would drop the entry we
-                    // just restored.)
-                    if let Some(Ok(result)) = joined {
-                        speculative.restore_cached(key.clone(), result);
-                    }
-                    return None;
+                    return WaitJoinOutcome::StoppedWith(joined);
                 }
-                return joined;
+                return WaitJoinOutcome::Joined(joined);
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return WaitJoinOutcome::HelperDisconnected;
+            }
         }
     }
 }
