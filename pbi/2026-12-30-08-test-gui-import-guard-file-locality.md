@@ -1,6 +1,6 @@
 # PBI: GUI `output_policy` import guard のファイル局所性復元
 
-> **ステータス**: `TODO`（未実装）
+> **ステータス**: **DONE**（2026-12-30 実装・検証完了）
 > **ラウンド**: PR #193 レビュー修正ラウンド（2026-12-30）― 台帳: [2026-12-30-00-backlog-pr193-review-fixes.md](2026-12-30-00-backlog-pr193-review-fixes.md)
 
 ## ユーザーストーリー
@@ -37,10 +37,10 @@ Scenario: dto.rs 経由の迂回 import が検知される
 ```
 
 ## 受け入れ基準
-- [ ] 4 関数の import 検査対象を `batch.rs` 単体（`include_str!("batch.rs")` の import ブロック）に限定する。`dto.rs` の `SplitSettings` / `build_split_options` import は現状どおり許容する
-- [ ] import ブロック抽出のヘルパをファイル指定で再利用できる形にし、`batch.rs` の import ブロックに 4 関数がすべて含まれることを assert する（部分マッチ・空文字の誤パスなし）
-- [ ] 負の検証: `batch.rs` の import を `dto.rs` 経由に差し替えて guard が FAIL（修正前は PASS だった穴を実証）→ 復元後 PASS（コミットには含めない）
-- [ ] 既存テストの削減・緩和なし・`RUSTC_WRAPPER="" make ci` 全緑（+ 最終ゲートで `make e2e-app`）
+- [x] 4 関数の import 検査対象を `batch.rs` 単体（`include_str!("batch.rs")` の import ブロック）に限定する。`dto.rs` の `SplitSettings` / `build_split_options` import は現状どおり許容する → 実装済み（コミット ffd307c・`gui/src-tauri/src/tests.rs` のみ）: `resolve_batch_output_path_uses_shared_core_policy` の 4 関数 import 検査を `production_source()` 和集合から `include_str!("batch.rs")`（`#[cfg(test)]` 以降を除去）の import ブロック単体へ限定。`source` 全体の `pdfukei::cli` 迂回禁止・呼び出し形・local duplicate 禁止 assert は維持
+- [x] import ブロック抽出のヘルパをファイル指定で再利用できる形にし、`batch.rs` の import ブロックに 4 関数がすべて含まれることを assert する（部分マッチ・空文字の誤パスなし） → `output_policy_import_block(source)` ヘルパを追加し、4 関数 import 検査を `include_str!("batch.rs")` の import ブロック単体へ限定
+- [x] 負の検証: `batch.rs` の import を `dto.rs` 経由に差し替えて guard が FAIL（修正前は PASS だった穴を実証）→ 復元後 PASS（コミットには含めない） → `dto.rs` に `pub(crate) use pdfukei::output_policy::ensure_writable_output;` を追加し `batch.rs` から `ensure_writable_output` を外して `use crate::dto::ensure_writable_output;` に差し替え → ガードが `GUI batch must import ensure_writable_output directly from pdfukei::output_policy` で FAIL（`tests.rs:168`）→ 復元後 PASS
+- [x] 既存テストの削減・緩和なし・`RUSTC_WRAPPER="" make ci` 全緑（+ 最終ゲートで `make e2e-app`） → 削減なし（既存テストの強化・gui 86 passed・テスト件数不変）。`make ci` 1,011/1,011 passed（EXIT=0）・`make e2e-app` GUI E2E passed（EXIT=0）
 
 ## テスト戦略
 - 単体（`gui/src-tauri/src/tests.rs`）: `include_str!("batch.rs")` から import ブロックを抽出して 4 関数を検査する。`production_source()` 全体の `pdfukei::cli` 迂回禁止・local duplicate 禁止の既存 assert は無変更で維持する
@@ -72,10 +72,23 @@ grep -n "use pdfukei::output_policy" gui/src-tauri/src/main.rs gui/src-tauri/src
 - 負の検証はファイルを実際に書き換えるため、復元後に `git diff` 0 を確認する
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑（+ 最終ゲートで `make e2e-app`）
-- [ ] ドキュメント更新判断済み（テストのみ・ユーザー向け変更なしを確認）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする → シナリオ 1（batch.rs 単体 import ブロックの 4 関数 assert）・シナリオ 2（dto.rs 経由迂回で FAIL）を `resolve_batch_output_path_uses_shared_core_policy` で検証
+- [x] 受け入れ基準をすべて満たす → 上記受け入れ基準の各 evidence を参照
+- [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録） → gui 86 passed（PBI 04/05/12 の +3 のみ・本 PBI は既存テストの強化）。削減・緩和なし
+- [x] `RUSTC_WRAPPER="" make ci` 全緑（+ 最終ゲートで `make e2e-app`） → ci: 1,011/1,011 passed（EXIT=0）・e2e-app: GUI E2E passed（EXIT=0）
+- [x] ドキュメント更新判断済み（テストのみ・ユーザー向け変更なしを確認） → テストのみ・実行時コード変更なし・ユーザー向け変更なし（README/CHANGELOG 更新不要）
 - [ ] コードレビュー完了（PR で実施）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）
+
+## 実装記録（2026-12-30）
+
+### 実装内容（コミット ffd307c・`gui/src-tauri/src/tests.rs` のみ・実行時コード変更なし）
+- `output_policy_import_block(source)` ヘルパを追加
+- `resolve_batch_output_path_uses_shared_core_policy` の 4 関数 import 検査を `production_source()` 和集合から `include_str!("batch.rs")`（`#[cfg(test)]` 以降を除去）の import ブロック単体へ限定
+- `source` 全体の `pdfukei::cli` 迂回禁止・呼び出し形・local duplicate 禁止 assert は維持
+
+### 負の検証
+- `dto.rs` に `pub(crate) use pdfukei::output_policy::ensure_writable_output;` を追加し、`batch.rs` の `use pdfukei::output_policy::{...}` から `ensure_writable_output` を外して `use crate::dto::ensure_writable_output;` に差し替え → ガードが `GUI batch must import ensure_writable_output directly from pdfukei::output_policy` で FAIL（`tests.rs:168`）→ 復元後 PASS（旧 union 検査では通っていた迂回の実証）
+
+### 検証
+- gui テスト 86 passed（PBI 04/05/12 の +3 のみ・本 PBI は既存テストの強化）・`RUSTC_WRAPPER="" make ci` 1,011/1,011 passed（EXIT=0）・`make e2e-app` GUI E2E passed（EXIT=0）

@@ -1,6 +1,6 @@
 # PBI: `render_scale_for` の非有限・縮退入力硬化（巨大 `/MediaBox` overflow の abort 貫通閉鎖）
 
-> **ステータス**: `TODO`（未実装）
+> **ステータス**: **DONE**（2026-12-30 実装・検証完了）
 > **ラウンド**: PR #193 レビュー修正ラウンド（2026-12-30）― 台帳: [2026-12-30-00-backlog-pr193-review-fixes.md](2026-12-30-00-backlog-pr193-review-fixes.md)
 
 ## ユーザーストーリー
@@ -46,12 +46,12 @@ Scenario: 正常ページのスケールは不変
 ```
 
 ## 受け入れ基準
-- [ ] 非有限・非正のページ寸法（`render_dimensions()` が inf / NaN / 0 / 負）を描画前に検出し、abort を起こさず `PdfukeiError::VisualRender` 系エラー（または上限内寸法）で返す。検証は共有ヘルパ 1 箇所に置き、4 経路すべてが通る
-- [ ] `render_scale_for` の doc 契約と縮退入力の挙動を一致させ、単体テストで固定（max_side_pt inf/NaN/0/負・base_scale 0/負/NaN・max_px < 1）
-- [ ] 40 桁整数 `/MediaBox` の回帰テストを追加（合成 PDF を preview の公開経路へ通し、abort せずエラーまたは上限内で完了することを assert）
-- [ ] 正常ページ（長辺が各 cap 内）のスケール・出力バイトは現行と同一（既存 parity pin 無変更で通過）
-- [ ] 新失敗モードは非有限・不正ジオメトリのページのみ（エラー文言は既存 `VisualRender` 形式を踏襲）。CLI/JSON 契約・正常系出力・IPC 名は不変
-- [ ] 既存テストの削減・緩和なし・`RUSTC_WRAPPER="" make ci` 全緑
+- [x] 非有限・非正のページ寸法（`render_dimensions()` が inf / NaN / 0 / 負）を描画前に検出し、abort を起こさず `PdfukeiError::VisualRender` 系エラー（または上限内寸法）で返す。検証は共有ヘルパ 1 箇所に置き、4 経路すべてが通る → 共有入口 `render_page_scaled` を `Result<Pixmap>` 化し、入口で `page.render_dimensions()` の有限性・正値、`scale` の有限性・正値、scaled dims の有限性と `MAX_PIXMAP_SIDE_PX`（8192.0）上限を検証して `PdfukeiError::VisualRender` で拒否。preview・orientation・OCR・compose の 4 経路が `?` で伝播（orientation は `.ok()?` で投票スキップ）。独自描画の `src/detector/analyze.rs:292-297`（VisualRenderContext）にも非有限・非正の寸法検査を追加
+- [x] `render_scale_for` の doc 契約と縮退入力の挙動を一致させ、単体テストで固定（max_side_pt inf/NaN/0/負・base_scale 0/負/NaN・max_px < 1） → 非有限・非正の `max_side_pt`/`base_scale`/`max_px` で `0.0` を返し、`max_px < 1.0` では 1px floor を適用しない実装へ変更（旧: 非有限 `max_side_pt` で `base_scale` 返却）。doc も新契約に更新。`render_scale_for_degenerate_inputs_never_leak_an_uncapped_scale`（13 ケースの縮退入力）で固定
+- [x] 40 桁整数 `/MediaBox` の回帰テストを追加（合成 PDF を preview の公開経路へ通し、abort せずエラーまたは上限内で完了することを assert） → `render_page_scaled_rejects_non_finite_media_box_geometry` を追加: `Object::Real(1e40)` で合成した PDF で `render_dimensions()` が `(inf, inf)` になることと `render_page_scaled` が `VisualRender` エラーを返すことを assert（公開 preview 経路ではなく全 4 経路が通る共有入口 `render_page_scaled` レベルで検証）
+- [x] 正常ページ（長辺が各 cap 内）のスケール・出力バイトは現行と同一（既存 parity pin 無変更で通過） → 既存 `render_scale_for_caps_long_side_and_keeps_normal_pages_bit_identical` の正常ページ parity assert は無変更で通過。同テストの旧縮退 2 assert（0→base・NaN→base）のみ新契約へ更新
+- [x] 新失敗モードは非有限・不正ジオメトリのページのみ（エラー文言は既存 `VisualRender` 形式を踏襲）。CLI/JSON 契約・正常系出力・IPC 名は不変 → 新失敗モードは非有限・非正ジオメトリ／縮退 scale のページのみで `PdfukeiError::VisualRender` を返す。正常ページの scale・出力は既存 parity pin 無変更で不変。CLI/JSON 契約・IPC 名は未変更
+- [x] 既存テストの削減・緩和なし・`RUSTC_WRAPPER="" make ci` 全緑 → テスト +3（`src/render_session.rs`）。既存テストの削減・緩和なし（旧縮退 2 assert は新契約へ更新、正常 parity assert は無変更）。`RUSTC_WRAPPER="" make ci`: 1,011/1,011 passed（EXIT=0）
 
 ## テスト戦略
 - 単体: `render_scale_for` の縮退入力テーブルテスト（`src/render_session.rs`）・入口検証（checked ヘルパ）の単体テスト
@@ -88,10 +88,33 @@ grep -n "single_page_document_bytes\|struct PageSpec" src/test_support.rs
 - テスト fixture の PDF 合成は `src/test_support.rs` の `PageSpec` / `single_page_document_bytes` を参考にする（MediaBox を任意値にできるか確認）
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑（+ 最終ゲートで `make e2e-app`）
-- [ ] ドキュメント更新判断済み（ユーザー向け変更の有無を確認・CHANGELOG/README の要否を記録）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする → シナリオ 1（非有限 MediaBox で abort せず拒否）= `render_page_scaled_rejects_non_finite_media_box_geometry`（fixture が `(inf, inf)`・`VisualRender` エラー、4 経路が通る共有入口）＋ `render_page_scaled_rejects_degenerate_scales`、シナリオ 2（縮退入力の契約）= `render_scale_for_degenerate_inputs_never_leak_an_uncapped_scale`、シナリオ 3（正常ページのスケール不変）= 既存 `render_scale_for_caps_long_side_and_keeps_normal_pages_bit_identical` の parity assert 無変更通過
+- [x] 受け入れ基準をすべて満たす → 下記実装記録参照（40 桁 MediaBox 回帰テストは公開 preview 経路ではなく共有入口 `render_page_scaled` レベルで検証）
+- [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録） → テスト +3（`src/render_session.rs`）。既存 parity pin は正常ページ assert 無変更・旧縮退 2 assert のみ新契約へ更新（削除・緩和なし）。`cargo test -p pdfukei --lib` は PBI 01 単独時点で 597 passed、ラウンド最終 `make ci` は PR #193 レビュー時 1,001 → 1,011/1,011 passed（+10・EXIT=0）
+- [x] `RUSTC_WRAPPER="" make ci` 全緑（+ 最終ゲートで `make e2e-app`） → `RUSTC_WRAPPER="" make ci`: 1,011/1,011 passed（EXIT=0・fmt/clippy `-D warnings`/JS 347/shell/JSON 込み）・`make e2e-app`: GUI E2E passed（EXIT=0）
+- [x] ドキュメント更新判断済み（ユーザー向け変更の有無を確認・CHANGELOG/README の要否を記録） → `render_scale_for` の doc を新契約へ更新済み。ユーザー向け変更は非有限・不正ジオメトリのページの新失敗モード（`VisualRender` エラー）と `MAX_PIXMAP_SIDE_PX`（8192.0）上限の導入。README/CHANGELOG への記載要否は PR レビューで確認
 - [ ] コードレビュー完了（PR で実施）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）
+
+## 実装記録（2026-12-30）
+
+### 実装内容（コミット `62de1fc`）
+- `src/render_session.rs` に `const MAX_PIXMAP_SIDE_PX: f32 = 8192.0;` を新設し `render_page_scaled` を `Result<Pixmap>` 化。入口で `page.render_dimensions()` の有限性・正値、`scale` の有限性・正値、scaled dims の有限性と `MAX_PIXMAP_SIDE_PX` 上限を検証し `PdfukeiError::VisualRender` で拒否
+- `render_scale_for` は非有限・非正の `max_side_pt` / `base_scale` / `max_px` で `0.0` を返し（旧: 非有限 `max_side_pt` で `base_scale` 返却）、`max_px < 1.0` では 1px floor を適用しない。doc も新契約に更新
+- 4 経路への伝播: `src/preview/render.rs:768`、`src/clean/orientation.rs:263`（`render_direction_vote` は `.ok()?` で投票スキップ）、`src/ocr/render.rs:106`、`src/clean/compose.rs:464` が `?` で伝播。`src/clean/dewarp/mod.rs:266`・`src/clean/enhance/apply.rs:127` も `render_page_scaled` 経由のため `?` 化
+- 追加で判明した独自描画経路: `src/detector/analyze.rs:292-297` の VisualRenderContext（独自 render）にも非有限・非正の寸法検査を追加（`return Err(format!("page render dimensions are invalid: ..."))`）
+
+### テスト
+- `render_page_scaled_rejects_non_finite_media_box_geometry`（新規・`src/render_session.rs`）: 40 桁整数 MediaBox を `Object::Real(1e40)` で合成した PDF で `render_dimensions()` が `(inf, inf)` になることと `VisualRender` エラー返却を assert
+- `render_page_scaled_rejects_degenerate_scales`（新規・`src/render_session.rs`）: 0 / -1 / NaN / inf の scale と scale 2000 の上限超過を assert
+- `render_scale_for_degenerate_inputs_never_leak_an_uncapped_scale`（新規・`src/render_session.rs`）: 13 ケースの縮退入力で `0.0`、`max_px < 1` の cap 優先を assert
+- 既存 `render_scale_for_caps_long_side_and_keeps_normal_pages_bit_identical`: 旧縮退 2 assert（0→base・NaN→base）を新契約へ更新。正常ページの parity assert は無変更
+
+### 負の検証
+- `render_scale_for` の非有限分支を一時的に `return base_scale` へ戻す → 新縮退テスト FAIL → 復元後 PASS（検証時 lib 597 passed）
+- 検証全部を外す完全バイパスは abort を誘発するため未実行（fixture が inf であることと scale 単体テストで安全側を立証）
+
+### 検証
+- `cargo test -p pdfukei --lib`: 597 passed（PBI 01 単独時点）
+- `RUSTC_WRAPPER="" make ci`: 1,011/1,011 passed（EXIT=0・fmt/clippy `-D warnings`/JS 347/shell/JSON 込み）
+- `make e2e-app`: GUI E2E passed（EXIT=0）

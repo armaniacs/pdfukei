@@ -1,6 +1,6 @@
 # PBI: OCR デッドチェーンの整理と `#[allow(dead_code)]` 恒久ブラインドスポットの解消
 
-> **ステータス**: `TODO`（未実装）
+> **ステータス**: **DONE**（2026-12-30 実装・検証完了）
 > **ラウンド**: PR #193 レビュー修正ラウンド（2026-12-30）― 台帳: [2026-12-30-00-backlog-pr193-review-fixes.md](2026-12-30-00-backlog-pr193-review-fixes.md)
 
 ## ユーザーストーリー
@@ -37,12 +37,12 @@ Scenario: テスト専用 OCR 関数が非テストビルドに残らない
 ```
 
 ## 受け入れ基準
-- [ ] 再 grep で本番・テストとも呼び出し 0 を確認したうえで `extract_ocr_from_pdf_file`・`extract_ocr_on_split_document` を削除する
-- [ ] このチェーン由来の `#[allow(dead_code)]` を削除する
-- [ ] `extract_ocr_on_rendered_pages` の `#[cfg_attr(not(test), allow(dead_code))]` を `#[cfg(test)]`（または同等の限定）へ切り替え、inline 単体テストが green を維持する
-- [ ] 生存関数（`extract_ocr_on_split_document_with_progress` / `_with_cancel`・`extract_ocr_on_rendered_pages_with_cancel`）の挙動・可視性・契約は不変
-- [ ] 負の検証: ダミーの未使用ヘルパを置いて clippy `-D warnings` が dead_code を検知することを確認（allow ブラインドスポット解消の立証）→ 復元
-- [ ] 既存テストの削減・緩和なし（テスト件数は不変）・`RUSTC_WRAPPER="" make ci` 全緑
+- [x] 再 grep で本番・テストとも呼び出し 0 を確認したうえで `extract_ocr_from_pdf_file`・`extract_ocr_on_split_document` を削除する → 削除済み（コミット 7f18395・`src/ocr/mod.rs`）: 完全デッドチェーンの両関数（各 `#[allow(dead_code)]` 付き）を削除し不要 import（`Path`・`SplitOptions`・`split_pdf_bytes`）を除去
+- [x] このチェーン由来の `#[allow(dead_code)]` を削除する → 削除済み（`src/ocr/mod.rs` 内の `allow(dead_code)` は 0 件へ）
+- [x] `extract_ocr_on_rendered_pages` の `#[cfg_attr(not(test), allow(dead_code))]` を `#[cfg(test)]`（または同等の限定）へ切り替え、inline 単体テストが green を維持する → `#[cfg(test)]` へ変更済み。`cargo test -p pdfukei --lib ocr::` 102 passed（テスト件数不変）
+- [x] 生存関数（`extract_ocr_on_split_document_with_progress` / `_with_cancel`・`extract_ocr_on_rendered_pages_with_cancel`）の挙動・可視性・契約は不変 → 無変更（`cargo test -p pdfukei --lib ocr::` 102 passed・テスト件数不変）
+- [x] 負の検証: ダミーの未使用ヘルパを置いて clippy `-D warnings` が dead_code を検知することを確認（allow ブラインドスポット解消の立証）→ 復元 → 未使用ダミー `fn pbi07_dummy_dead_helper() {}` を一時配置 → `cargo clippy -p pdfukei --lib -- -D warnings` が `dead_code` エラーで FAIL → 削除後 PASS
+- [x] 既存テストの削減・緩和なし（テスト件数は不変）・`RUSTC_WRAPPER="" make ci` 全緑 → テスト件数不変（`ocr::` 102 passed）・`RUSTC_WRAPPER="" make ci` 1,011/1,011 passed（EXIT=0・clippy `-D warnings` 込み）
 
 ## テスト戦略
 - 型検査 / clippy: `cargo clippy -p pdfukei --all-targets -- -D warnings`（削除後に警告 0）と `cargo check -p pdfukei --lib --profile test`
@@ -77,10 +77,26 @@ grep -rn "extract_ocr_on_rendered_pages\b" src/ tests/
 - PBI 2026-12-29-09 のアーカイブ済み文書の「削除候補」記述は履歴として残す
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑（+ 最終ゲートで `make e2e-app`）
-- [ ] ドキュメント更新判断済み（ユーザー向け変更の有無を確認・CHANGELOG/README の要否を記録）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする → `cargo test -p pdfukei --lib ocr::` 102 passed（inline 単体テスト含む）・`make ci` 1,011/1,011 passed・デッドチェーン削除後も `allow(dead_code)` 0 件
+- [x] 受け入れ基準をすべて満たす → 上記受け入れ基準の各 evidence を参照
+- [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録） → テスト件数不変（`ocr::` 102 passed・`make ci` 1,011/1,011）。既存テストの削減・緩和なし
+- [x] `RUSTC_WRAPPER="" make ci` 全緑（+ 最終ゲートで `make e2e-app`） → ci: 1,011/1,011 passed（EXIT=0・clippy `-D warnings` 込み）・e2e-app: GUI E2E passed（EXIT=0）
+- [x] ドキュメント更新判断済み（ユーザー向け変更の有無を確認・CHANGELOG/README の要否を記録） → デッドコード削除と test ゲート化のみでユーザー向け挙動・契約は不変（README/CHANGELOG 更新不要）。`src/ocr/mod.rs` 内 doc/allow を整理
 - [ ] コードレビュー完了（PR で実施）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）
+
+## 実装記録（2026-12-30）
+
+### 実装内容（コミット 7f18395・`src/ocr/mod.rs`）
+- 完全デッドチェーン `extract_ocr_from_pdf_file`・`extract_ocr_on_split_document`（各 `#[allow(dead_code)]` 付き）を削除
+- `extract_ocr_on_rendered_pages` の `#[cfg_attr(not(test), allow(dead_code))]` を `#[cfg(test)]` へ変更
+- 不要 import（`Path`・`SplitOptions`・`split_pdf_bytes`）を除去。`src/ocr/mod.rs` 内の `allow(dead_code)` は 0 件へ
+
+### 回帰
+- `cargo test -p pdfukei --lib ocr::` 102 passed（テスト件数不変・生存関数 `extract_ocr_on_split_document_with_progress` / `_with_cancel` / `extract_ocr_on_rendered_pages_with_cancel` は無変更）
+
+### 負の検証
+- 未使用のダミー関数 `fn pbi07_dummy_dead_helper() {}` を一時配置 → `cargo clippy -p pdfukei --lib -- -D warnings` が `dead_code` エラーで FAIL → 削除後 PASS（旧 allow 配下なら隠れていたブラインドスポット解消の立証）
+
+### 検証
+- `RUSTC_WRAPPER="" make ci` 1,011/1,011 passed（EXIT=0・clippy `-D warnings` 込み）・`make e2e-app` GUI E2E passed（EXIT=0）

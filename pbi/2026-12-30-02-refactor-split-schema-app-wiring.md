@@ -1,6 +1,6 @@
 # PBI: split オプション schema の app.js 結線替えと source guard 追加（PBI 2026-12-29-11 後続）
 
-> **ステータス**: `TODO`（未実装）
+> **ステータス**: **DONE**（2026-12-30 実装・検証完了）
 > **ラウンド**: PR #193 レビュー修正ラウンド（2026-12-30）― 台帳: [2026-12-30-00-backlog-pr193-review-fixes.md](2026-12-30-00-backlog-pr193-review-fixes.md)
 
 ## ユーザーストーリー
@@ -43,13 +43,13 @@ Scenario: schema だけ更新して app.js が追従しない場合に guard が
 ```
 
 ## 受け入れ基準
-- [ ] 現行挙動の pin を先行追加する（app.js から split 結線関数を抽出して mock DOM で駆動する行動 pin または同等の source pin。リファクタ前に Green を確認）
-- [ ] app.js の split DOM 反映／読み取り／change ハンドラが `SPLIT_OPTION_FIELDS` 駆動（生成関数 `applySplitOptionsToDom` / `readSplitOptionsFromDom` または schema ループ）へ結線される。per-element の `commitSplitOptionChange` フラグ意味論・投機プレビュー即時適用・`noVisual` 逆転チェックボックス・overlap パーセント表示・gutter 行 disabled を保持する
-- [ ] source guard テストを追加する: app.js の split DOM ID・radio name の参照集合と `SPLIT_OPTION_FIELDS` の domId/outputId/rowId/radioName の 1:1 一致（fail-closed）
-- [ ] 負の検証: schema にダミー domId を追加（または app.js の 1 参照を削除）→ guard FAIL → 復元後 PASS（コミットには含めない）
-- [ ] byte-identical: DOM ID/class・イベント種別・設定 JSON キー・IPC 名・保存値・sanitize 結果は不変
-- [ ] 既存 JS テスト（settings / option_boundary / sidebar_ux / batch_cancel 等）の削減・緩和なし
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑（gui/dist 変更のため）
+- [x] 現行挙動の pin を先行追加する（app.js から split 結線関数を抽出して mock DOM で駆動する行動 pin または同等の source pin。リファクタ前に Green を確認） → 新規 `gui/tests/split_schema_binding.test.mjs` の行動 pin 4 件（wiring 集合・per-field commit 効果列・方向ラジオ列・reset click）をリファクタ前の手書き app.js に対して Green を確認してから置換
+- [x] app.js の split DOM 反映／読み取り／change ハンドラが `SPLIT_OPTION_FIELDS` 駆動（生成関数 `applySplitOptionsToDom` / `readSplitOptionsFromDom` または schema ループ）へ結線される。per-element の `commitSplitOptionChange` フラグ意味論・投機プレビュー即時適用・`noVisual` 逆転チェックボックス・overlap パーセント表示・gutter 行 disabled を保持する → `SPLIT_OPTION_FIELDS` / `applySplitOptionsToDom` / `readSplitOptionsFromDom` を settings.js から import。`SPLIT_FIELD_COMMIT` 表（非ラジオ 9 フィールド→`commitSplitOptionChange` 引数）で旧ハンドラの per-element 意味論を保持（ratio/noVisual/gutterThreshold={syncLabels:true}、overlap/verticalOrder={syncLabels:true,reschedule:true,refreshOverlay:true}、dropBlankPages={}、pruneDroppedPages/redactHidden={reschedule:true}、splitAxis={syncLabels:true,cancelForPath:true}）。`registerSplitOptionEvents` は schema ループで `field.kind === "number" ? "input" : "change"` に登録、方向ラジオは `SPLIT_OPTION_FIELDS.find((field) => field.radioName)?.radioName` と `readSplitOptionsFromDom().directionMode` を使用。`el` から split 13 エントリを削除、`applyOptionsToDom` は `applySplitOptionsToDom` 経由、`syncOptionLabels` は `applySplitOptionsToDom(state.options)`＋badge 判定＋`updateDirectionStatus()`
+- [x] source guard テストを追加する: app.js の split DOM ID・radio name の参照集合と `SPLIT_OPTION_FIELDS` の domId/outputId/rowId/radioName の 1:1 一致（fail-closed） → 置換後に guard/behavior 6 件を追加（無リテラル ID＋生成関数使用・SPLIT_FIELD_COMMIT keys ≡ 非ラジオ schema keys・全 schema id の index.html 存在・applyOptionsToDom の schema 経由 DOM 反映・syncOptionLabels のラベル/gutter/badge・schema 1 行追加の自動配線）
+- [x] 負の検証: schema にダミー domId を追加（または app.js の 1 参照を削除）→ guard FAIL → 復元後 PASS（コミットには含めない） → `SPLIT_OPTION_FIELDS` にダミー boolean フィールド `pbi02Dummy` を一時追加 → `SPLIT_FIELD_COMMIT covers exactly...` と `every split schema id exists in index.html` の 2 テスト FAIL（pass 8/fail 2）→ 復元後 PASS
+- [x] byte-identical: DOM ID/class・イベント種別・設定 JSON キー・IPC 名・保存値・sanitize 結果は不変 → 旧ハンドラの per-element 意味論・イベント種別・生成関数の DOM 反映をそのまま保持し、`RUSTC_WRAPPER="" make ci` 1,011/1,011 passed・`make e2e-app` GUI E2E passed で回帰なし
+- [x] 既存 JS テスト（settings / option_boundary / sidebar_ux / batch_cancel 等）の削減・緩和なし → JS `node --test gui/tests/*.test.mjs` 335→347 passed（split_schema_binding 10 件 + batch_cancel 2 件は PBI 06 分）。既存 pin は新契約へ更新（`simplification_contract.test.mjs` の split ハンドラテストは commitSplitOptionChange 呼び出し 10→2 = helper 定義 + schema loop の正規表現 assert へ、`prune.test.mjs` / `redact_hidden.test.mjs` の結線 assert は schema loop / SPLIT_FIELD_COMMIT 形式へ。アサーション意図は維持・強化）
+- [x] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑（gui/dist 変更のため） → ci: 1,011/1,011 passed（EXIT=0、fmt/clippy `-D warnings`/JS/shell/JSON 込み）・e2e-app: GUI E2E passed（EXIT=0）
 
 ## テスト戦略
 - pin 先行: PBI 2026-12-29-13（`gui/tests/clean_binding.test.mjs` 8 件）の前例に倣い、app.js から split 結線コードを抽出して mock DOM で実行する行動テストを作る。リファクタ前の手書き実装に対して Green を確認してから置換する
@@ -86,10 +86,30 @@ grep -n "commitSplitOptionChange\|updateSplitOptionDisplays\|scheduleReinspect" 
 - `make e2e-app` はバンドル実機検証を含むため必須
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑
-- [ ] ドキュメント更新判断済み（ユーザー向け変更の有無を確認・CHANGELOG/README の要否を記録）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする → シナリオ 1（schema と結線の一致）＝ `split_schema_binding.test.mjs` の guard/behavior 6 件。シナリオ 2（split 操作挙動が不変）＝ リファクタ前 Green の行動 pin 4 件＋置換後の guard/behavior 6 件。シナリオ 3（schema だけ更新して追従しないと落ちる）＝ ダミー `pbi02Dummy` 追加で 2 テスト FAIL を確認
+- [x] 受け入れ基準をすべて満たす → 上記受け入れ基準の各 evidence 参照（コミット `d37a664`）
+- [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録） → JS 335→347 passed（+12: split_schema_binding 10 件、batch_cancel 2 件は PBI 06 分）。既存 pin 3 ファイルは新契約へ更新しアサーション意図を維持・強化、削除・緩和なし。最終 make ci 1,011/1,011 passed（PR #193 レビュー時 1,001 から +10）
+- [x] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑 → ci: 1,011/1,011 passed（EXIT=0）・e2e-app: GUI E2E passed（EXIT=0）
+- [x] ドキュメント更新判断済み（ユーザー向け変更の有無を確認・CHANGELOG/README の要否を記録） → 判断: 分類 refactor+test・byte-identical（DOM ID/class・イベント種別・設定 JSON キー・IPC 名・保存値・sanitize 結果不変）でユーザー向け変更なし。README/CHANGELOG 更新不要
 - [ ] コードレビュー完了（PR で実施）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）
+
+## 実装記録（2026-12-30）
+
+### 実装内容（コミット d37a664）
+- `gui/dist/app.js`（+113 行）: `SPLIT_OPTION_FIELDS` / `applySplitOptionsToDom` / `readSplitOptionsFromDom` を settings.js から import。`el` から split 13 エントリ（optVisual/optDropBlank/optPruneDroppedPages/optRedactHidden/optRatio/optOverlap/optGutter/gutterRow/valRatio/valOverlap/valGutter/optSplitAxis/optVerticalOrder）を削除
+- `SPLIT_FIELD_COMMIT` 表（非ラジオ 9 フィールド→`commitSplitOptionChange` 引数。旧ハンドラの per-element 意味論を保持）: ratio/noVisual/gutterThreshold={syncLabels:true}、overlap/verticalOrder={syncLabels:true,reschedule:true,refreshOverlay:true}、dropBlankPages={}、pruneDroppedPages/redactHidden={reschedule:true}、splitAxis={syncLabels:true,cancelForPath:true}
+- `registerSplitOptionEvents`: 非ラジオは `for (const field of SPLIT_OPTION_FIELDS)` ループで `document.getElementById(field.domId)` し `field.kind === "number" ? "input" : "change"` に登録。change 時は `readSplitOptionsFromDom()` を読み対象 `field.key` のみ state へ反映し `commitSplitOptionChange(SPLIT_FIELD_COMMIT[field.key])`。方向ラジオは group の change ハンドラで `SPLIT_OPTION_FIELDS.find((field) => field.radioName)?.radioName` と `readSplitOptionsFromDom().directionMode` を使用（リテラル `"direction-mode"` を app.js から除去）
+- `applyOptionsToDom()` は `applySplitOptionsToDom(state.options); applyCleanOptionsToDom(); syncOptionLabels();`、`syncOptionLabels()` は `applySplitOptionsToDom(state.options)` でラベル・gutter disabled → badge 判定 → `updateDirectionStatus()`
+
+### テスト
+- pin 先行: 新規 `gui/tests/split_schema_binding.test.mjs` の行動 pin 4 件（wiring 集合・per-field commit 効果列・方向ラジオ列・reset click）をリファクタ前の手書き app.js に対して Green を確認してから置換
+- 置換後に guard/behavior 6 件を追加: 無リテラル ID＋生成関数使用・SPLIT_FIELD_COMMIT keys ≡ 非ラジオ schema keys・全 schema id の index.html 存在・applyOptionsToDom の schema 経由 DOM 反映・syncOptionLabels のラベル/gutter/badge・schema 1 行追加の自動配線
+- 既存 pin 更新: `gui/tests/simplification_contract.test.mjs` の split ハンドラテスト（commitSplitOptionChange 呼び出し 10→2 = helper 定義 + schema loop へ置換し schema loop の正規表現 assert へ）、`gui/tests/prune.test.mjs` と `gui/tests/redact_hidden.test.mjs` の app.js 結線 assert を schema loop / SPLIT_FIELD_COMMIT 形式へ更新（アサーション意図は維持・強化）
+
+### 負の検証
+- `SPLIT_OPTION_FIELDS` にダミー boolean フィールド `pbi02Dummy` を一時追加 → `SPLIT_FIELD_COMMIT covers exactly...` と `every split schema id exists in index.html` の 2 テスト FAIL（pass 8/fail 2）→ 復元後 PASS
+
+### 検証
+- JS `node --test gui/tests/*.test.mjs`: 335→347 passed（split_schema_binding 10 件 + batch_cancel 2 件は PBI 06 分）
+- `RUSTC_WRAPPER="" make ci`: 1,011/1,011 passed（EXIT=0）・`make e2e-app`: GUI E2E passed（EXIT=0）

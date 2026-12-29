@@ -1,6 +1,6 @@
 # PBI: `resample::UprightRotation` の縮退入力ガード（0 次元・非有限 skew）
 
-> **ステータス**: `TODO`（未実装）
+> **ステータス**: **DONE**（2026-12-30 実装・検証完了）
 > **ラウンド**: PR #193 レビュー修正ラウンド（2026-12-30）― 台帳: [2026-12-30-00-backlog-pr193-review-fixes.md](2026-12-30-00-backlog-pr193-review-fixes.md)
 
 ## ユーザーストーリー
@@ -44,11 +44,11 @@ Scenario: 正常入力の回転結果は bitwise で不変
 ```
 
 ## 受け入れ基準
-- [ ] `new` で `debug_assert!(width > 0 && height > 0)`（＋doc 契約明記）または 0 寸法を明示的に扱う設計へ
-- [ ] `coords` の境界計算を `saturating_sub(1)` にし、`!sx.is_finite() || !sy.is_finite()` を `None` 扱いにする
-- [ ] 単体テスト追加（width 0 / height 0・skew NaN / inf・`Some` を返さないこと・fill 255 で終わること）
-- [ ] 既存の bitwise parity pin・正常入力テストは無変更で green（byte-identical）
-- [ ] 既存テストの削減・緩和なし・`RUSTC_WRAPPER="" make ci` 全緑（+ 最終ゲートで `make e2e-app`）
+- [x] `new` で `debug_assert!(width > 0 && height > 0)`（＋doc 契約明記）または 0 寸法を明示的に扱う設計へ → `UprightRotation::new` に `debug_assert!(width > 0 && height > 0, "zero-sized UprightRotation")` と doc を追記
+- [x] `coords` の境界計算を `saturating_sub(1)` にし、`!sx.is_finite() || !sy.is_finite()` を `None` 扱いにする → `max_x = width.saturating_sub(1)` / `max_y = height.saturating_sub(1)` と `!sx.is_finite() || !sy.is_finite() => None` を追加（0 次元でも underflow panic/ラップせず全 None、NaN/inf skew は fill 255 経路へ）
+- [x] 単体テスト追加（width 0 / height 0・skew NaN / inf・`Some` を返さないこと・fill 255 で終わること） → `degenerate_dimensions_and_non_finite_skew_map_to_none`（`src/clean/resample.rs`）: 0 次元 3 組合せ・skew NaN/+inf/-inf・1px 寸法の全 None 挙動を assert
+- [x] 既存の bitwise parity pin・正常入力テストは無変更で green（byte-identical） → 既存 bitwise parity テストは無変更で通過
+- [x] 既存テストの削減・緩和なし・`RUSTC_WRAPPER="" make ci` 全緑（+ 最終ゲートで `make e2e-app`） → 既存テスト削減・緩和なし、テスト +1。`RUSTC_WRAPPER="" make ci`: 1,011/1,011 passed（EXIT=0）・`make e2e-app`: GUI E2E passed（EXIT=0）
 
 ## テスト戦略
 - 単体（`src/clean/resample.rs`）: 縮退入力テーブルテスト（width/height 0、skew NaN/inf、寸法 1 の境界）
@@ -82,10 +82,26 @@ grep -n "UprightRotation::new\|\.coords(" src/clean/deskew.rs src/clean/enhance/
 - テストは debug ビルドだけでなく、release 相当のラップ挙動にも注意（`saturating_sub` で両方安全）
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑（+ 最終ゲートで `make e2e-app`）
-- [ ] ドキュメント更新判断済み（ユーザー向け変更の有無を確認・CHANGELOG/README の要否を記録）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする → シナリオ 1（0 次元でパニック・ラップなし）= `degenerate_dimensions_and_non_finite_skew_map_to_none` の 0 次元 3 組合せ（全 None）、シナリオ 2（非有限 skew で NaN 画素・黒画素を作らない）= 同テストの skew NaN/+inf/-inf（全 None・fill 255 経路）、シナリオ 3（正常入力の bitwise 不変）= 既存 bitwise parity テスト無変更通過
+- [x] 受け入れ基準をすべて満たす → 下記実装記録参照
+- [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録） → 既存 bitwise parity テストは無変更・削減なし、テスト +1。ラウンド最終 `make ci` は PR #193 レビュー時 1,001 → 1,011/1,011 passed（+10・EXIT=0）
+- [x] `RUSTC_WRAPPER="" make ci` 全緑（+ 最終ゲートで `make e2e-app`） → `RUSTC_WRAPPER="" make ci`: 1,011/1,011 passed（EXIT=0・fmt/clippy `-D warnings`/JS 347/shell/JSON 込み）・`make e2e-app`: GUI E2E passed（EXIT=0）
+- [x] ドキュメント更新判断済み（ユーザー向け変更の有無を確認・CHANGELOG/README の要否を記録） → `UprightRotation::new` の doc を追記済み。変更は縮退入力への防御的ガードのみで正常入力の bitwise 出力不変。README/CHANGELOG への記載要否は PR レビューで確認
 - [ ] コードレビュー完了（PR で実施）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）
+
+## 実装記録（2026-12-30）
+
+### 実装内容（コミット `29f567b`）
+- `src/clean/resample.rs` の `UprightRotation::new` に `debug_assert!(width > 0 && height > 0, "zero-sized UprightRotation")` と doc 追記
+- `coords` は `max_x = width.saturating_sub(1)` / `max_y = height.saturating_sub(1)` と `!sx.is_finite() || !sy.is_finite() => None` を追加（0 次元でも underflow panic/ラップせず全 None、NaN/inf skew は fill 255 経路へ）
+
+### テスト
+- `degenerate_dimensions_and_non_finite_skew_map_to_none`（新規・`src/clean/resample.rs`）: 0 次元 3 組合せ・skew NaN/+inf/-inf・1px 寸法の全 None 挙動を assert。既存 bitwise parity テストは無変更で通過
+
+### 負の検証
+- `coords` の境界計算を旧 `(self.width - 1) as f64` unchecked 形式へ一時的に戻す → 新テストが width=0 で panic して FAIL（`src/clean/resample.rs:83`）→ 復元後 PASS
+
+### 検証
+- `RUSTC_WRAPPER="" make ci`: 1,011/1,011 passed（EXIT=0・fmt/clippy `-D warnings`/JS 347/shell/JSON 込み）
+- `make e2e-app`: GUI E2E passed（EXIT=0）

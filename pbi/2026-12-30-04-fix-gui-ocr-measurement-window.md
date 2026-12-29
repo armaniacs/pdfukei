@@ -1,6 +1,6 @@
 # PBI: GUI OCR 計測の elapsed 窓を backend 構築後へ戻す
 
-> **ステータス**: `TODO`（未実装）
+> **ステータス**: **DONE**（2026-12-30 実装・検証完了）
 > **ラウンド**: PR #193 レビュー修正ラウンド（2026-12-30）― 台帳: [2026-12-30-00-backlog-pr193-review-fixes.md](2026-12-30-00-backlog-pr193-review-fixes.md)
 
 ## ユーザーストーリー
@@ -38,11 +38,11 @@ Scenario: 正常系の返却結果と計測成功条件は不変
 ```
 
 ## 受け入れ基準
-- [ ] `Instant::now()` を `build_backend_with_progress` の後へ移動し、elapsed 計測開始点を旧 `extract_ocr_after_split` と同一にする
-- [ ] 計測窓をテストで pin する（例: 構築に遅延を注入できるテストダブル、または構造 pin。行動テストで「構築時間が elapsed に入らない」ことを検証できる範囲で）
-- [ ] doc コメントの「same elapsed window」が実態と一致する
-- [ ] 成功時のみ accumulate・失敗時は計測を触らない既存契約は不変
-- [ ] 既存テストの削減・緩和なし・`RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑（gui/src-tauri 変更のため）
+- [x] `Instant::now()` を `build_backend_with_progress` の後へ移動し、elapsed 計測開始点を旧 `extract_ocr_after_split` と同一にする → `gui/src-tauri/src/ocr.rs` の `extract_with_progress_and_cancel` で `let started = Instant::now();` を `build_backend_with_progress(...)` の後へ移動し「elapsed は backend 構築後から（pipeline::extract_ocr_after_split と同じ）」のコメントを追加（コミット `1efd52a`）
+- [x] 計測窓をテストで pin する（例: 構築に遅延を注入できるテストダブル、または構造 pin。行動テストで「構築時間が elapsed に入らない」ことを検証できる範囲で） → `gui/src-tauri/src/tests.rs` に `ocr_measurement_window_starts_after_backend_build` を +1（ocr.rs の関数本体を include_str! で切り出し `build_backend_with_progress(` < `let started = Instant::now();` < `OcrMeasurement::accumulate(` の順序を assert する source pin）
+- [x] doc コメントの「same elapsed window」が実態と一致する → 開始点を backend 構築後へ戻したことで `extract_ocr_after_split` と同一窓になり、コメント記載と一致（ocr.rs に「elapsed は backend 構築後から（pipeline::extract_ocr_after_split と同じ）」を追記）
+- [x] 成功時のみ accumulate・失敗時は計測を触らない既存契約は不変 → source pin が `let started = Instant::now();` < `OcrMeasurement::accumulate(` の順序を固定（accumulate は `?` の後・成功時のみ呼ばれる既存順序を維持）
+- [x] 既存テストの削減・緩和なし・`RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑（gui/src-tauri 変更のため） → テスト +1 のみ（gui テスト 83→86 は PBI 04/05/12 合計で +3、削減・緩和なし）。ci: 1,011/1,011 passed（EXIT=0）・e2e-app: GUI E2E passed（EXIT=0）
 
 ## テスト戦略
 - 単体（`gui/src-tauri/src/tests.rs`）: 計測窓の開始点 pin。`build_backend_with_progress` の構築に時間がかかるスタブ/注入が難しければ、抽出した計測ヘルパの開始点を行動テストで固定する（例: 構築区間と計測区間を分離した `extract_with_progress_and_cancel` の構造 pin ＋ 成功時 accumulate の既存テスト）
@@ -75,10 +75,25 @@ grep -n "extract_ocr_after_split\|OcrMeasurement::accumulate" src/pipeline.rs sr
 - グローバル計測スロットのテスト直列化（`MEASUREMENT_SLOT_TEST_LOCK`）は既存のまま使う
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑
-- [ ] ドキュメント更新判断済み（ユーザー向け変更の有無を確認・CHANGELOG/README の要否を記録）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする → シナリオ 1（backend 構築時間が OCR elapsed に算入されない）＝ `ocr_measurement_window_starts_after_backend_build`（`build_backend_with_progress(` < `let started = Instant::now();` < `OcrMeasurement::accumulate(` の順序 pin）。シナリオ 2（正常系の返却結果と計測成功条件は不変）＝ 既存テスト群の通過＋順序 pin で accumulate が `let started` の後にあることを固定
+- [x] 受け入れ基準をすべて満たす → 上記受け入れ基準の各 evidence 参照（コミット `1efd52a`）
+- [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録） → テスト +1 のみ（gui 83→86 は PBI 04/05/12 合計 +3）。既存テスト削減・緩和なし。最終 make ci 1,011/1,011 passed
+- [x] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑 → ci: 1,011/1,011 passed（EXIT=0）・e2e-app: GUI E2E passed（EXIT=0）
+- [x] ドキュメント更新判断済み（ユーザー向け変更の有無を確認・CHANGELOG/README の要否を記録） → 判断: 計測窓を旧契約へ戻す fix で返却結果不変・新失敗モードなし。ocr.rs 内の doc コメントは更新済み。README/CHANGELOG 更新不要
 - [ ] コードレビュー完了（PR で実施）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）
+
+## 実装記録（2026-12-30）
+
+### 実装内容（コミット 1efd52a）
+- `gui/src-tauri/src/ocr.rs` の `extract_with_progress_and_cancel` で `let started = Instant::now();` を `build_backend_with_progress(...)` の後へ移動し「elapsed は backend 構築後から（pipeline::extract_ocr_after_split と同じ）」のコメントを追加
+
+### テスト
+- `gui/src-tauri/src/tests.rs` に `ocr_measurement_window_starts_after_backend_build` を +1: ocr.rs の関数本体を include_str! で切り出し `build_backend_with_progress(` < `let started = Instant::now();` < `OcrMeasurement::accumulate(` の順序を assert する source pin
+
+### 負の検証
+- `started` を backend 構築前へ一時的に戻す → テスト FAIL → 復元後 PASS
+
+### 検証
+- gui テスト 83→86（PBI 04/05/12 で +3）
+- `RUSTC_WRAPPER="" make ci`: 1,011/1,011 passed（EXIT=0）・`make e2e-app`: GUI E2E passed（EXIT=0）

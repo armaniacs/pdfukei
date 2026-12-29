@@ -1,6 +1,6 @@
 # PBI: `SplitSettings` 保証スコープと `SplitOptions` 情報源 doc の整理
 
-> **ステータス**: `TODO`（未実装）
+> **ステータス**: **DONE**（2026-12-30 実装・検証完了）
 > **ラウンド**: PR #193 レビュー修正ラウンド（2026-12-30）― 台帳: [2026-12-30-00-backlog-pr193-review-fixes.md](2026-12-30-00-backlog-pr193-review-fixes.md)
 
 ## ユーザーストーリー
@@ -37,10 +37,10 @@ Scenario: doc 変更のみで挙動・契約は不変
 ```
 
 ## 受け入れ基準
-- [ ] `src/output_policy.rs` の `SplitSettings` / `build_split_options` doc に、網羅的分解の保証対象が `SplitSettings` のフィールドに限られること（`SplitOptions` のフロントエンド固有フィールドは対象外）を明記する
-- [ ] `src/splitter/options.rs`（または `src/splitter.rs` の re-export doc）の「single source of truth」表現を、`SplitSettings`（共有入力）と `SplitOptions`（core 表現）の役割分担が読める表現に整理する
-- [ ] doc 変更のみ（コード・テスト変更なし）
-- [ ] 既存テストの削減・緩和なし・`RUSTC_WRAPPER="" make ci` 全緑（+ 最終ゲートで `make e2e-app`）
+- [x] `src/output_policy.rs` の `SplitSettings` / `build_split_options` doc に、網羅的分解の保証対象が `SplitSettings` のフィールドに限られること（`SplitOptions` のフロントエンド固有フィールドは対象外）を明記する → `SplitSettings` doc に「網羅的分解の保証は `SplitSettings` フィールドに限られ、`SplitOptions` の `no_split`/`split_axis`/`vertical_order`/`clean` は各フロントエンドが後付けで対象外」を明記、`build_split_options` doc に「網羅的分解が保護するのは `SplitSettings` フィールドのみ、残り 4 フィールドは対象外」を追記（コミット d466760）
+- [x] `src/splitter/options.rs`（または `src/splitter.rs` の re-export doc）の「single source of truth」表現を、`SplitSettings`（共有入力）と `SplitOptions`（core 表現）の役割分担が読める表現に整理する → `src/splitter/options.rs` のモジュール doc を「core split-option representation。`SplitOptions` は共有入力 `crate::output_policy::SplitSettings` と各 frontend の extras から生成される検証済み core 表現」という役割分担表現へ変更（「single source of truth」の二重宣言を整理）
+- [x] doc 変更のみ（コード・テスト変更なし） → doc のみのため新規テストなし・コード/シグネチャ変更なし・既存テスト無変更
+- [x] 既存テストの削減・緩和なし・`RUSTC_WRAPPER="" make ci` 全緑（+ 最終ゲートで `make e2e-app`） → 既存テスト無変更。`RUSTC_WRAPPER="" make ci` 1,011/1,011 passed（EXIT=0）・`make e2e-app` GUI E2E passed（EXIT=0）
 
 ## テスト戦略
 - doc のみのため新規テスト不要。`cargo doc` 相当の型検査（`cargo check`）・既存 doc テスト・`make ci` 全件が無変更で green であることを確認する
@@ -72,10 +72,23 @@ sed -n '455,485p' gui/src-tauri/src/dto.rs
 - 前ラウンド PBI 2026-12-29-11 の受け入れ基準（`SplitSettings` 構造体化）は変えない。あくまで doc の保証範囲表現の整理
 
 ## Definition of Done
-- [ ] BDD シナリオが doc 文言の確認として満たされ、テスト不要の理由を記録する
-- [ ] 受け入れ基準をすべて満たす
-- [ ] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑（+ 最終ゲートで `make e2e-app`）
-- [ ] ドキュメント更新済み（doc コメントの修正）
+- [x] BDD シナリオが doc 文言の確認として満たされ、テスト不要の理由を記録する → シナリオ 1（保証範囲が doc で正確に示される）は `output_policy.rs` と `splitter/options.rs` の doc 文言で満たし、シナリオ 2（doc 変更のみで挙動・契約は不変）は `make ci` 全件 green で確認。doc コメントのみの変更で実行時挙動・型・シグネチャに変更がないため自動テストは不要
+- [x] 受け入れ基準をすべて満たす → 上記受け入れ基準 4 件すべて `[x]`（output_policy.rs の保証範囲明記・splitter/options.rs の役割分担表現整理・doc 変更のみ・全緑）
+- [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録） → 既存テスト無変更（doc のみ）。`RUSTC_WRAPPER="" make ci` 1,011/1,011 passed（PR #193 レビュー時 1,001 → +10）
+- [x] `RUSTC_WRAPPER="" make ci` 全緑（+ 最終ゲートで `make e2e-app`） → ci: 1,011/1,011 passed（EXIT=0）・e2e-app: GUI E2E passed（EXIT=0）
+- [x] ドキュメント更新済み（doc コメントの修正） → `src/output_policy.rs` の `SplitSettings` / `build_split_options` doc と `src/splitter/options.rs` のモジュール doc を修正
 - [ ] コードレビュー完了（PR で実施）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）
+
+## 実装記録（2026-12-30）
+
+### 実装内容（コミット d466760・doc のみ）
+- `src/output_policy.rs` の `SplitSettings` doc に「網羅的分解の保証は `SplitSettings` フィールドに限られ、`SplitOptions` の `no_split`/`split_axis`/`vertical_order`/`clean` は各フロントエンドが後付けで対象外」を明記
+- `build_split_options` doc にも「網羅的分解が保護するのは `SplitSettings` フィールドのみ、残り 4 フィールドは対象外」を追記
+- `src/splitter/options.rs` のモジュール doc を「core split-option representation。`SplitOptions` は共有入力 `crate::output_policy::SplitSettings` と各 frontend の extras から生成される検証済み core 表現」という役割分担表現へ変更（「single source of truth」の二重宣言を整理）
+
+### テスト・検証
+- doc only のため新規テストなし・コード/シグネチャ変更なし・既存テスト無変更
+- `RUSTC_WRAPPER="" make ci`: 1,011/1,011 passed（PR #193 レビュー時 1,001 → +10・fmt/clippy `-D warnings`/JS 347/shell/JSON 込み・EXIT=0）
+- `make e2e-app`: GUI E2E passed（EXIT=0）
+- ラウンド台帳: `pbi/2026-12-30-00-backlog-pr193-review-fixes.md`

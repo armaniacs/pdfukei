@@ -1,6 +1,6 @@
 # PBI: `take_or_join_cancellable` の `Disconnected` 診断と意図明示
 
-> **ステータス**: `TODO`（未実装）
+> **ステータス**: **DONE**（2026-12-30 実装・検証完了）
 > **ラウンド**: PR #193 レビュー修正ラウンド（2026-12-30）― 台帳: [2026-12-30-00-backlog-pr193-review-fixes.md](2026-12-30-00-backlog-pr193-review-fixes.md)
 
 ## ユーザーストーリー
@@ -39,11 +39,11 @@ Scenario: キャンセルと正常な join は現行どおり動作する
 ```
 
 ## 受け入れ基準
-- [ ] `Disconnected` 分支の意味（停止要求ではない内部異常）を doc コメントに明記する。実装は最低ライン「意図の明示＋挙動 pin」とし、追加の診断（ログ出力等）は既存の stderr／ログ契約を変えない範囲で可能なものを採用する
-- [ ] テスト追加: `Disconnected` 経路の挙動を模擬（ヘルパー panic 相当）して pin する
-- [ ] detached ヘルパー・キャッシュヒット時を含む spawn 方針の設計意図を doc に明記する（必要ならキャッシュヒットの fast path は挙動を変えず検討するに留める）
-- [ ] 成功・停止・エラー・`restore_cached` の既存挙動は不変
-- [ ] 既存テストの削減・緩和なし・`RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑（gui/src-tauri 変更のため）
+- [x] `Disconnected` 分支の意味（停止要求ではない内部異常）を doc コメントに明記する。実装は最低ライン「意図の明示＋挙動 pin」とし、追加の診断（ログ出力等）は既存の stderr／ログ契約を変えない範囲で可能なものを採用する → 実装済み（コミット 69e1b8c・`gui/src-tauri/src/batch.rs`）: doc に `Disconnected` の意味（停止ではなく no-cache と同じ直接分割フォールバック）を明記し、`HelperDisconnected` 分岐は停止ではない旨のコメント付きで None → 直接分割フォールバック
+- [x] テスト追加: `Disconnected` 経路の挙動を模擬（ヘルパー panic 相当）して pin する → `cancellable_join_channel_distinguishes_stop_result_and_disconnect` を追加（sender drop → HelperDisconnected・停止フラグ設定済み → 先読みで Stopped・`send(None)` → Joined(None)）
+- [x] detached ヘルパー・キャッシュヒット時を含む spawn 方針の設計意図を doc に明記する（必要ならキャッシュヒットの fast path は挙動を変えず検討するに留める） → doc に detached ヘルパー（1 呼び出し 1 スレッド・JoinHandle を保持しない）の設計意図を明記
+- [x] 成功・停止・エラー・`restore_cached` の既存挙動は不変 → 不変（`take_or_join_cancellable` は `match wait_join_channel(...)` で分岐: Stopped は `speculative.cancel(key)` → None、StoppedWith は `restore_cached` → None、HelperDisconnected は None → 直接分割フォールバック。既存 `batch_join_wait_escapes_through_cancel_flag` ほか cancel テストは無変更で green）
+- [x] 既存テストの削減・緩和なし・`RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑（gui/src-tauri 変更のため） → 削減なし（gui 86 passed・本 PBI は +1）。`make ci` 1,011/1,011 passed（EXIT=0）・`make e2e-app` GUI E2E passed（EXIT=0）
 
 ## テスト戦略
 - 単体（`gui/src-tauri/src/tests.rs`）: ヘルパー panic（`Disconnected`）を模擬したケースと、通常成功・cancel・結果到着と cancel の競合（既存テスト）を無変更で通過させる
@@ -74,10 +74,28 @@ grep -n "take_or_join_cancellable\|batch_join_wait_escapes_through_cancel_flag" 
 - 既存の `restore_cached` 競合処理（cancel と結果到着）のテストを壊さない
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑
-- [ ] ドキュメント更新判断済み（ユーザー向け変更の有無を確認・CHANGELOG/README の要否を記録）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする → シナリオ 1（`HelperDisconnected` と停止の区別）＝ `cancellable_join_channel_distinguishes_stop_result_and_disconnect`（sender drop・停止フラグ・Joined(None)）。シナリオ 2（既存 join/cancel 不変）＝既存 `batch_join_wait_escapes_through_cancel_flag` ほか無変更で green
+- [x] 受け入れ基準をすべて満たす → 上記受け入れ基準の各 evidence を参照
+- [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録） → gui 86 passed（本 PBI は +1）。既存テストの削減・緩和なし
+- [x] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑 → ci: 1,011/1,011 passed（EXIT=0）・e2e-app: GUI E2E passed（EXIT=0）
+- [x] ドキュメント更新判断済み（ユーザー向け変更の有無を確認・CHANGELOG/README の要否を記録） → 内部診断・doc 整備のみでユーザー向け挙動・契約は不変（README/CHANGELOG 更新不要）。`batch.rs` の doc/分岐コメントを更新
 - [ ] コードレビュー完了（PR で実施）
 - [ ] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）
+
+## 実装記録（2026-12-30）
+
+### 実装内容（コミット 69e1b8c・`gui/src-tauri/src/batch.rs`）
+- 待機ループを `pub(crate) fn wait_join_channel(rx, cancel) -> WaitJoinOutcome` に抽出
+- `pub(crate) enum WaitJoinOutcome { Joined(Option<Result<SpeculativeResult, PdfukeiError>>), Stopped, StoppedWith(...), HelperDisconnected }` で join 結果・停止（前/競合）・sender drop を区別
+- `take_or_join_cancellable` は `match wait_join_channel(...)` で分岐（Stopped は `speculative.cancel(key)` → None、StoppedWith は `restore_cached` → None、HelperDisconnected は停止ではない旨のコメント付きで None → 直接分割フォールバック）
+- doc に detached ヘルパー（1 呼び出し 1 スレッド・JoinHandle を保持しない）の設計意図と `Disconnected` の意味（停止では無く no-cache と同じ直接分割フォールバック）を明記
+
+### テスト（`gui/src-tauri/src/tests.rs`・+1）
+- `cancellable_join_channel_distinguishes_stop_result_and_disconnect`（sender drop → HelperDisconnected、停止フラグ設定済み → 先読みで Stopped、`send(None)` → Joined(None)）
+
+### 負の検証
+- `Disconnected` 分岐を一時的に `WaitJoinOutcome::Stopped` へ変更 → テスト FAIL → 復元後 PASS
+- 既存 `batch_join_wait_escapes_through_cancel_flag` ほか cancel テストは無変更で green
+
+### 検証
+- gui テスト 86 passed・`RUSTC_WRAPPER="" make ci` 1,011/1,011 passed（EXIT=0）・`make e2e-app` GUI E2E passed（EXIT=0）
