@@ -765,7 +765,7 @@ pub(crate) fn render_pdf_bytes_to_previews(
             1.0
         };
         let scale = render_scale_for(base_w.max(base_h), base_scale, MAX_PREVIEW_RENDER_DIM_PX);
-        let pixmap = render_page_scaled(page, &cache, scale);
+        let pixmap = render_page_scaled(page, &cache, scale)?;
         let width = pixmap.width() as u32;
         let height = pixmap.height() as u32;
         let png_bytes = pixmap.into_png().map_err(|e| {

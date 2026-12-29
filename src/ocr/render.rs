@@ -103,7 +103,7 @@ pub fn render_split_pdf_bytes_with_cancel(
         let max_side = disp_w.max(disp_h);
         let scale = ocr_render_scale(max_side, base_scale);
 
-        let pixmap = render_page_scaled(page, &cache, scale);
+        let pixmap = render_page_scaled(page, &cache, scale)?;
         let width_px = u32::from(pixmap.width());
         let height_px = u32::from(pixmap.height());
         let rgb = rgba_premul_to_rgb_on_white(pixmap.data_as_u8_slice(), width_px, height_px);

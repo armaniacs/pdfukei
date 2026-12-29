@@ -260,7 +260,7 @@ fn render_direction_vote<'a>(
     let page = pdf.pages().get(idx)?;
     let (w_pt, h_pt) = page.render_dimensions();
     let scale = direction_vote_render_scale(w_pt.max(h_pt));
-    let pixmap = render_page_scaled(page, cache, scale);
+    let pixmap = render_page_scaled(page, cache, scale).ok()?;
     let gray = rgba_premul_to_grayscale_on_white(pixmap.data_as_u8_slice());
     let is_spread = display_height > 0.0 && (display_width / display_height) >= 1.2;
     Some(analyze_writing_direction_vote(

@@ -124,7 +124,7 @@ impl<'a> Layer2PageSession<'a> {
     ) -> Result<Layer2ProcessedPage> {
         debug_assert_eq!(self.pdf.pages().len(), self.pages.len());
         let page = page_at(self.pages, request.idx)?;
-        let pixmap = render_page_scaled(page, &self.cache, request.render_plan.render_scale);
+        let pixmap = render_page_scaled(page, &self.cache, request.render_plan.render_scale)?;
         let width = u32::from(pixmap.width());
         let height = u32::from(pixmap.height());
         if width == 0 || height == 0 {

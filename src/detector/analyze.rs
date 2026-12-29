@@ -288,6 +288,11 @@ impl<'a> VisualRenderContext<'a> {
             .get(idx)
             .ok_or_else(|| format!("page index {idx} out of range"))?;
         let (w_pt, h_pt) = page.render_dimensions();
+        if !w_pt.is_finite() || !h_pt.is_finite() || w_pt <= 0.0 || h_pt <= 0.0 {
+            return Err(format!(
+                "page render dimensions are invalid: {w_pt}x{h_pt} pt"
+            ));
+        }
         let max_side = w_pt.max(h_pt);
         let max_render_dim = MAX_ANALYSIS_DIM_PX as f32;
         let pixmap_settings = if max_side.is_finite() && max_side > max_render_dim {

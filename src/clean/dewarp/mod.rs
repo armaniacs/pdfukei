@@ -263,7 +263,7 @@ pub(crate) fn resolve_dewarp_for_pages(
         let page = page_at(pages, idx)?;
         let (disp_w, disp_h) = page.render_dimensions();
         let scale = analysis_render_scale(disp_w.max(disp_h), base_scale);
-        let pixmap = render_page_scaled(page, &cache, scale);
+        let pixmap = render_page_scaled(page, &cache, scale)?;
         let w = pixmap.width() as usize;
         let h = pixmap.height() as usize;
         let gray_u8: Vec<u8> = rgba_premul_to_grayscale_on_white(pixmap.data_as_u8_slice())
