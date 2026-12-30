@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- `--super-res` の複数ページ処理に有界 2 並列パイプライン（単一 `hayro` プロデューサ → `sync_channel(1)` → 2 ワーカー、`RestorerConfig { threads: 0, use_plan_cache: true }` 維持、`BTreeMap` でページ順厳密反映・単調進捗・キャンセル/エラー時安全停止）と所有バッファ受け渡し（`SuperResBackend::upscale_2x_rgb_owned`）を導入した（Stage 1 実測: 16p `53.0s / 990 MiB` → `32.8s / 1544 MiB`、1.62× 高速化・出力 PDF SHA-256 ビット完全一致）。投機実行・単一ページ・4 コア未満では 1 ワーカーに制限する（`restore_batch` 直接利用は 16p で 3.4 GiB RSS・キャンセル不能のため不採用、`threads: 1` は全並列度で低速のため不採用）
 - `orono-tiny` の OCR 経路を全ページ画像の先行一括保持から `mpsc::sync_channel(0)` 経由の遅延ストリーミング供給（`recognize_pages_with`）へ切り替え、ピーク RSS と処理時間を大幅に削減した（Stage 1 実測: 16p で RSS -26.4%・時間 -5.1%、32p で RSS -39.3%・時間 -6.5%、全テキスト SHA-256 一致）。あわせて前景実行を `OcrExecutionProfile::Foreground`（6 コア以上で `concurrency = 3`、`page_memory_budget_bytes = concurrency × 352 MiB`、`detector_threads = None`）、投機実行を `Background`（`concurrency = 1`、`detector_threads = min(avail, 2)`、`page_memory_budget_bytes = None`）で最適化し、`RebuildingOcrBackend` のストリーミング転送と panic 時再構築、`pp-ocrv6` 等の非対応バックエンド向け逐次遅延供給を追加した（`plan_cache_capacity` は Mutex 直列化のため不採用）
 - `Cargo.toml` の `[profile.release]` に `lto = "thin"` と `codegen-units = 1` を設定した（Stage 1 実測で CLI バイナリ `53.4 → 42.5 MiB` -20.5%、GUI バイナリ `67.4 → 53.2 MiB` -21.0%、OCR 1p -8.5%・16p -7.0%、split 1p -14.7%、SR 1p -4.2%。`lto = "thin"` 単体・`codegen-units = 16` は効果ゼロのため不採用）
 

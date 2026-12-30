@@ -107,6 +107,7 @@ pub(crate) struct InkContrastOutcome {
 /// accepting a pre-resolved super-resolution backend and page progress callback.
 // The 8-arg `pub(crate)` signature is the external caller contract (splitter/preview);
 // the body immediately bundles it into [`Layer2Job`] so internal helpers stay small.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_layer2_whiten_with_super_res(
     doc: &mut Document,
@@ -118,6 +119,34 @@ pub(crate) fn apply_layer2_whiten_with_super_res(
     super_res_backend: Option<&dyn super::super_res::SuperResBackend>,
     on_page: Option<&dyn Fn(usize, usize)>,
 ) -> Result<CleanReport> {
+    apply_layer2_whiten_with_super_res_mode(
+        doc,
+        output_layout,
+        clean,
+        single_kept,
+        resolved_dewarp,
+        cancel,
+        super_res_backend,
+        on_page,
+        false,
+    )
+}
+
+/// Same as [`apply_layer2_whiten_with_super_res`], restricting super-resolution
+/// to a single worker when `speculative` is `true` so background work avoids
+/// competing with foreground tasks.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_layer2_whiten_with_super_res_mode(
+    doc: &mut Document,
+    output_layout: &mut [OutputPageLayout],
+    clean: &CleanOptions,
+    single_kept: &[bool],
+    resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
+    cancel: Option<&AtomicBool>,
+    super_res_backend: Option<&dyn super::super_res::SuperResBackend>,
+    on_page: Option<&dyn Fn(usize, usize)>,
+    speculative: bool,
+) -> Result<CleanReport> {
     let indices: Vec<usize> = (0..output_layout.len()).collect();
     let job = Layer2Job {
         indices: &indices,
@@ -128,6 +157,7 @@ pub(crate) fn apply_layer2_whiten_with_super_res(
         super_res_backend,
         use_super_res_render_budget: clean.super_res,
         on_page,
+        speculative,
     };
     run_layer2_pages(doc, output_layout, &job, None)
 }
@@ -198,6 +228,7 @@ pub(crate) fn apply_layer2_preview_pages_with_budget_and_progress(
         super_res_backend,
         use_super_res_render_budget,
         on_page: None,
+        speculative: false,
     };
     run_layer2_pages(doc, output_layout, &job, model_progress)?;
     Ok(())
@@ -321,6 +352,7 @@ fn run_layer2_pages(
                 super_res_backend: active_super_res,
                 use_super_res_render_budget: job.use_super_res_render_budget,
                 on_page: job.on_page,
+                speculative: job.speculative,
             };
             apply_layer2_pages(doc, output_layout, plan, &active_job)
         }

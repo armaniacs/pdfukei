@@ -415,6 +415,7 @@ struct PostPlanContext<'a> {
     cancel: Option<&'a AtomicBool>,
     super_res_backend: Option<&'a dyn crate::clean::super_res::SuperResBackend>,
     super_res_progress: Option<&'a dyn Fn(usize, usize)>,
+    speculative: bool,
 }
 
 fn materialize_planned_pages(
@@ -573,16 +574,19 @@ fn apply_post_plan_stages(
     };
     check_cancel(ctx.cancel)?;
     let layer2 = if ctx.options.clean.is_layer2_enabled() {
-        Some(crate::clean::enhance::apply_layer2_whiten_with_super_res(
-            doc,
-            output_layout,
-            &ctx.options.clean,
-            &single_kept_flags,
-            &resolved_dewarp,
-            ctx.cancel,
-            ctx.super_res_backend,
-            ctx.super_res_progress,
-        )?)
+        Some(
+            crate::clean::enhance::apply_layer2_whiten_with_super_res_mode(
+                doc,
+                output_layout,
+                &ctx.options.clean,
+                &single_kept_flags,
+                &resolved_dewarp,
+                ctx.cancel,
+                ctx.super_res_backend,
+                ctx.super_res_progress,
+                ctx.speculative,
+            )?,
+        )
     } else {
         None
     };
@@ -639,6 +643,34 @@ pub fn split_pdf_bytes_with_cancel_and_super_res(
     super_res_backend: Option<&dyn crate::clean::super_res::SuperResBackend>,
     super_res_progress: Option<&dyn Fn(usize, usize)>,
 ) -> Result<(Document, SplitReport)> {
+    split_pdf_bytes_internal(
+        raw_bytes,
+        options,
+        cancel,
+        super_res_backend,
+        super_res_progress,
+        false,
+    )
+}
+
+/// Internal variant for speculative background execution (restricts super-res to 1 worker).
+pub(crate) fn split_pdf_bytes_for_speculative(
+    raw_bytes: Vec<u8>,
+    options: &SplitOptions,
+    cancel: Option<&AtomicBool>,
+    super_res_backend: Option<&dyn crate::clean::super_res::SuperResBackend>,
+) -> Result<(Document, SplitReport)> {
+    split_pdf_bytes_internal(raw_bytes, options, cancel, super_res_backend, None, true)
+}
+
+fn split_pdf_bytes_internal(
+    raw_bytes: Vec<u8>,
+    options: &SplitOptions,
+    cancel: Option<&AtomicBool>,
+    super_res_backend: Option<&dyn crate::clean::super_res::SuperResBackend>,
+    super_res_progress: Option<&dyn Fn(usize, usize)>,
+    speculative: bool,
+) -> Result<(Document, SplitReport)> {
     check_cancel(cancel)?;
     let LoadedAnalysis {
         mut doc,
@@ -670,6 +702,7 @@ pub fn split_pdf_bytes_with_cancel_and_super_res(
         cancel,
         super_res_backend,
         super_res_progress,
+        speculative,
     };
     let clean = apply_post_plan_stages(
         &mut doc,
@@ -1374,6 +1407,7 @@ mod tests {
             cancel: Some(&cancel),
             super_res_backend: None,
             super_res_progress: None,
+            speculative: false,
         };
 
         let err =
@@ -1385,6 +1419,7 @@ mod tests {
             cancel: None,
             super_res_backend: None,
             super_res_progress: None,
+            speculative: false,
         };
         let clean =
             apply_post_plan_stages(&mut doc, &mut layout, &detections, &[], &ctx_ok).unwrap();

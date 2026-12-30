@@ -1,6 +1,6 @@
 # PBI: `--super-res` 複数ページ有界並列パイプラインと所有バッファ受け渡しを導入する
 
-> **ステータス**: `READY`
+> **ステータス**: `DONE`（PR にて検証・マージ）
 > **作成日**: 2026-12-30
 > **依存**: PBI 18
 
@@ -33,13 +33,13 @@ Scenario: 並列超解像中のキャンセルやエラーでデッドロック�
 ```
 
 ## 受け入れ基準
-- [ ] `src/clean/super_res.rs` の `SuperResBackend` に既定実装付き `upscale_2x_rgb_owned` が追加され、`DocRestorationBackend::restore_rgb_owned` が `rgb.to_vec()` を介さず `RgbImage::from_raw` へ直接 move する（`RestorerConfig { threads: 0, use_plan_cache: true, .. }` 維持）
-- [ ] `src/clean/enhance/apply.rs` の `apply_super_res_to_page` が `std::mem::take(&mut page.rgb)` と `upscale_2x_rgb_owned` を使用する
-- [ ] `super_res_page_workers(available, total_raster_pages, speculative)` が `speculative || total_raster_pages <= 1` で `1`、それ以外は `available >= 4` で `2` / 未満で `1` を返す
-- [ ] `Layer2Job` に `speculative: bool` が追加され、`clean.super_res && job.super_res_backend.is_some() && workers > 1` のとき有界並列パイプライン（単一 `hayro` プロデューサ → `sync_channel(1)` → `Arc<Mutex<work_rx>>` → `workers` ワーカー → `BTreeMap` で厳密順反映 + 単調 `job.on_page` 進捗 + `reachable_before.difference(&reachable_after)` GC）が実行される
-- [ ] `src/splitter.rs` と `src/speculative.rs` が内部 `SplitRunContext` 経由で `speculative: bool` を伝播し、`run_local_speculative_stage_with_backend` は `true`（`workers = 1`）を渡す（既存 `pub` シグネチャは不変）
-- [ ] `CHANGELOG.md` の `[Unreleased]` が更新されている
-- [ ] `make ci` および `PDFUKEI_REAL_SUPER_RES_MODEL_DIR=... cargo test -p pdfukei --test e2e e2e_super_res`（4 ページ実モデル決定性テストを含む）が全件パスする
+- [x] `src/clean/super_res.rs` の `SuperResBackend` に既定実装付き `upscale_2x_rgb_owned` が追加され、`DocRestorationBackend::restore_rgb_owned` が `rgb.to_vec()` を介さず `RgbImage::from_raw` へ直接 move する（`RestorerConfig { threads: 0, use_plan_cache: true, .. }` 維持）
+- [x] `src/clean/enhance/apply.rs` の `apply_super_res_to_page` が `std::mem::take(&mut page.rgb)` と `upscale_2x_rgb_owned` を使用する
+- [x] `super_res_page_workers(available, total_raster_pages, speculative)` が `speculative || total_raster_pages <= 1` で `1`、それ以外は `available >= 4` で `2` / 未満で `1` を返す
+- [x] `Layer2Job` に `speculative: bool` が追加され、`clean.super_res && job.super_res_backend.is_some() && workers > 1` のとき有界並列パイプライン（単一 `hayro` プロデューサ → `sync_channel(1)` → `Arc<Mutex<work_rx>>` → `workers` ワーカー → `BTreeMap` で厳密順反映 + 単調 `job.on_page` 進捗 + `reachable_before.difference(&reachable_after)` GC）が実行される
+- [x] `src/splitter.rs` と `src/speculative.rs` が内部 `PostPlanContext` / `split_pdf_bytes_for_speculative` 経由で `speculative: bool` を伝播し、`run_local_speculative_stage_with_backend` は `true`（`workers = 1`）を渡す（既存 `pub` シグネチャは不変）
+- [x] `CHANGELOG.md` の `[Unreleased]` が更新されている
+- [x] `make ci` および `PDFUKEI_REAL_SUPER_RES_MODEL_DIR=... cargo test -p pdfukei --test e2e e2e_super_res`（4 ページ実モデル決定性テストを含む）が全件パスする
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -96,8 +96,8 @@ grep -n "fn upscale_2x_rgb\|struct DocRestorationBackend\|struct Layer2Job\|fn a
 - `BTreeMap` で `slot_pos` 昇順にドレインして `replace_page_with_image` / `update_layout_after_replace` / `dto_pages` を適用することで、1 ワーカー時とバイト完全一致を保つ
 
 ## Definition of Done
-- [ ] 全BDDシナリオが自動テスト（実モデル E2E + 6p 統合 + 単体テスト）として実装されパスする
-- [ ] `make ci` および `e2e_super_res` が全件パスする（スキップなし）
-- [ ] `CHANGELOG.md` 更新済み
-- [ ] PBI ファイルを `pbi/archive/` へ移動し、台帳を更新済み
-- [ ] PR 経由で 3-OS CI グリーン確認後に `main` へマージ済み
+- [x] 全BDDシナリオが自動テスト（実モデル E2E + 6p 統合 + 単体テスト）として実装されパスする
+- [x] `make ci` および `e2e_super_res` が全件パスする（スキップなし）
+- [x] `CHANGELOG.md` 更新済み
+- [x] PBI ファイルを `pbi/archive/` へ移動し、台帳を更新済み
+- [ ] PR 経由で 3-OS CI グリーン確認後に `main` へマージ済み（本 PR マージで完了）

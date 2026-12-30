@@ -3,8 +3,8 @@
 //! page replacement/GC orchestration.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 
 use hayro::RenderCache;
 use hayro::hayro_syntax::Pdf;
@@ -42,9 +42,28 @@ use crate::clean::protect::{
     FigureProtectionEstimator, FigureProtectionMap, SignalFigureProtectionEstimator,
 };
 use crate::clean::{
-    CleanMode, CleanOptions, CleanPageDto, CleanReport, CleanSummaryDto, ColorClass,
-    PageCleanModeOverride,
+    CleanMode, CleanOptions, CleanPageDto, CleanReport, CleanSkipReason, CleanSummaryDto,
+    ColorClass, PageCleanModeOverride,
 };
+
+/// Bound page-level super-resolution workers to avoid memory spikes and contention.
+///
+/// Stage 1 benchmarks (16 pages, `doc-restoration 0.4.1`) measured 1.62x speedup at
+/// 2 workers (`threads: 0`, 1544 MiB RSS) vs diminishing efficiency and 2.15-2.30 GiB
+/// RSS at 3-4 workers. Speculative runs stay at 1 worker so they never starve foreground work.
+pub(crate) fn super_res_page_workers(
+    available_parallelism: usize,
+    total_raster_pages: usize,
+    speculative: bool,
+) -> usize {
+    if speculative || total_raster_pages <= 1 {
+        1
+    } else if available_parallelism >= 4 {
+        2
+    } else {
+        1
+    }
+}
 
 /// Shared argument context for one Layer 2 run (production or preview).
 pub(super) struct Layer2Job<'a> {
@@ -56,6 +75,29 @@ pub(super) struct Layer2Job<'a> {
     pub(super) super_res_backend: Option<&'a dyn SuperResBackend>,
     pub(super) use_super_res_render_budget: bool,
     pub(super) on_page: Option<&'a dyn Fn(usize, usize)>,
+    pub(super) speculative: bool,
+}
+
+/// `Copy + Sync` slice of [`Layer2Job`] passed to page workers without `on_page`.
+#[derive(Clone, Copy)]
+struct Layer2WorkerContext<'a> {
+    clean: &'a CleanOptions,
+    single_kept: &'a [bool],
+    resolved_dewarp: &'a BTreeMap<usize, ResolvedPageDewarp>,
+    cancel: Option<&'a AtomicBool>,
+    super_res_backend: Option<&'a dyn SuperResBackend>,
+}
+
+impl<'a> Layer2Job<'a> {
+    fn worker_context(&self) -> Layer2WorkerContext<'a> {
+        Layer2WorkerContext {
+            clean: self.clean,
+            single_kept: self.single_kept,
+            resolved_dewarp: self.resolved_dewarp,
+            cancel: self.cancel,
+            super_res_backend: self.super_res_backend,
+        }
+    }
 }
 
 /// Per-page inputs for [`Layer2PageSession::process_page`].
@@ -115,13 +157,8 @@ impl<'a> Layer2PageSession<'a> {
         }
     }
 
-    /// Render and process one output page through
-    /// render → RGB → dewarp → post-dewarp Layer 1 → super-res → encode.
-    fn process_page(
-        &self,
-        job: &Layer2Job<'_>,
-        request: Layer2PageRequest,
-    ) -> Result<Layer2ProcessedPage> {
+    /// Render one output page through `hayro` into an upright RGB buffer.
+    fn render_page(&self, request: &Layer2PageRequest) -> Result<PageRaster> {
         debug_assert_eq!(self.pdf.pages().len(), self.pages.len());
         let page = page_at(self.pages, request.idx)?;
         let pixmap = render_page_scaled(page, &self.cache, request.render_plan.render_scale)?;
@@ -135,66 +172,98 @@ impl<'a> Layer2PageSession<'a> {
         }
         let rgb = rgba_premul_to_rgb_on_white(pixmap.data_as_u8_slice(), width, height).into_raw();
         drop(pixmap);
-        let mut raster = PageRaster {
+        Ok(PageRaster {
             rgb,
             width,
             height,
             disp_w: request.disp_w,
             disp_h: request.disp_h,
-        };
-
-        let resolved = job.resolved_dewarp.get(&request.out_num);
-        let dewarp_applied = resolved.is_some_and(ResolvedPageDewarp::has_applied_mesh);
-        let dewarp_status = apply_dewarp_to_rgb(
-            &mut raster,
-            resolved,
-            dewarp_applied,
-            request.render_plan.max_in_long_side,
-            job.cancel,
-        )?;
-
-        let (skew_deg, content_box) =
-            if dewarp_status == Some(DewarpStatus::Applied) && job.clean.is_layer1_enabled() {
-                apply_post_dewarp_layer1_rgb(
-                    &mut raster.rgb,
-                    &mut raster.width,
-                    &mut raster.height,
-                    &mut raster.disp_w,
-                    &mut raster.disp_h,
-                    request.render_plan.target_dpi,
-                    job.clean,
-                    request.out_num,
-                    job.single_kept[request.idx],
-                    request.unified_canvas,
-                )
-            } else {
-                (0.0, None)
-            };
-
-        if job.clean.super_res
-            && let Some(backend) = job.super_res_backend
-        {
-            apply_super_res_to_page(&mut raster, job.clean, backend, job.cancel)?;
-        }
-        let encoded = encode_layer2_page(
-            &mut raster,
-            job.clean,
-            request.out_num,
-            request.render_plan.target_dpi,
-        )?;
-
-        Ok(Layer2ProcessedPage {
-            disp_w: raster.disp_w,
-            disp_h: raster.disp_h,
-            dewarp_status,
-            skew_deg,
-            content_box,
-            encoded,
         })
+    }
+
+    /// Render and process one output page through
+    /// render → RGB → dewarp → post-dewarp Layer 1 → super-res → encode.
+    fn process_page(
+        &self,
+        job: &Layer2Job<'_>,
+        request: Layer2PageRequest,
+    ) -> Result<Layer2ProcessedPage> {
+        let raster = self.render_page(&request)?;
+        process_rendered_page(raster, job.worker_context(), &request)
     }
 }
 
+/// Pure CPU/inference half of one Layer 2 page (shared by serial and parallel paths).
+fn process_rendered_page(
+    mut raster: PageRaster,
+    ctx: Layer2WorkerContext<'_>,
+    request: &Layer2PageRequest,
+) -> Result<Layer2ProcessedPage> {
+    let resolved = ctx.resolved_dewarp.get(&request.out_num);
+    let dewarp_applied = resolved.is_some_and(ResolvedPageDewarp::has_applied_mesh);
+    let dewarp_status = apply_dewarp_to_rgb(
+        &mut raster,
+        resolved,
+        dewarp_applied,
+        request.render_plan.max_in_long_side,
+        ctx.cancel,
+    )?;
+
+    let (skew_deg, content_box) =
+        if dewarp_status == Some(DewarpStatus::Applied) && ctx.clean.is_layer1_enabled() {
+            apply_post_dewarp_layer1_rgb(
+                &mut raster.rgb,
+                &mut raster.width,
+                &mut raster.height,
+                &mut raster.disp_w,
+                &mut raster.disp_h,
+                request.render_plan.target_dpi,
+                ctx.clean,
+                request.out_num,
+                ctx.single_kept[request.idx],
+                request.unified_canvas,
+            )
+        } else {
+            (0.0, None)
+        };
+
+    if ctx.clean.super_res
+        && let Some(backend) = ctx.super_res_backend
+    {
+        apply_super_res_to_page(&mut raster, ctx.clean, backend, ctx.cancel)?;
+    }
+    let encoded = encode_layer2_page(
+        &mut raster,
+        ctx.clean,
+        request.out_num,
+        request.render_plan.target_dpi,
+    )?;
+
+    Ok(Layer2ProcessedPage {
+        disp_w: raster.disp_w,
+        disp_h: raster.disp_h,
+        dewarp_status,
+        skew_deg,
+        content_box,
+        encoded,
+    })
+}
+
 pub(super) fn apply_layer2_pages(
+    doc: &mut Document,
+    output_layout: &mut [OutputPageLayout],
+    plan: Layer2RasterPlan,
+    job: &Layer2Job<'_>,
+) -> Result<CleanReport> {
+    let avail = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    let workers = super_res_page_workers(avail, plan.total_raster_pages, job.speculative);
+    if job.clean.super_res && job.super_res_backend.is_some() && workers > 1 {
+        return apply_layer2_pages_parallel(doc, output_layout, plan, job, workers);
+    }
+    apply_layer2_pages_serial(doc, output_layout, plan, job)
+}
+
+fn apply_layer2_pages_serial(
     doc: &mut Document,
     output_layout: &mut [OutputPageLayout],
     plan: Layer2RasterPlan,
@@ -315,6 +384,297 @@ pub(super) fn apply_layer2_pages(
     })
 }
 
+enum ParallelSlot {
+    Skipped { idx: usize, reason: CleanSkipReason },
+    PassThrough { idx: usize },
+    Raster { idx: usize },
+}
+
+/// Bounded producer/worker pipeline for multi-page `--super-res`.
+///
+/// One scoped `hayro` producer renders pages into `sync_channel(1)`, `workers`
+/// threads execute `process_rendered_page` concurrently while keeping `threads: 0`
+/// row-parallelism inside `doc-restoration`, and the main thread commits replaced
+/// pages and DTOs in strict `0..slots.len()` order via a `BTreeMap` reorder buffer.
+fn apply_layer2_pages_parallel(
+    doc: &mut Document,
+    output_layout: &mut [OutputPageLayout],
+    plan: Layer2RasterPlan,
+    job: &Layer2Job<'_>,
+    workers: usize,
+) -> Result<CleanReport> {
+    let Layer2RasterPlan {
+        ordered_page_ids,
+        skip_reasons,
+        total_raster_pages,
+    } = plan;
+    let indices = job.indices;
+    let clean = job.clean;
+    let single_kept = job.single_kept;
+    let resolved_dewarp = job.resolved_dewarp;
+    let unified_canvas = if clean.is_layer1_enabled() && clean.unify_margins {
+        Some(unified_target_size_for_layout(
+            doc,
+            output_layout,
+            &ordered_page_ids,
+            single_kept,
+            clean,
+        )?)
+    } else {
+        None
+    };
+
+    let mut slots = Vec::with_capacity(indices.len());
+    let mut raster_queue = Vec::with_capacity(total_raster_pages);
+    for (slot_pos, (&idx, &skip)) in indices.iter().zip(skip_reasons.iter()).enumerate() {
+        check_cancel(job.cancel)?;
+        let layout = &output_layout[idx];
+        let out_num = layout.output_page_number;
+        let page_id = ordered_page_ids[idx];
+        let resolved = resolved_dewarp.get(&out_num);
+        let dewarp_applied = resolved.is_some_and(ResolvedPageDewarp::has_applied_mesh);
+
+        if let Some(reason) = skip {
+            slots.push(ParallelSlot::Skipped { idx, reason });
+            continue;
+        }
+        if !dewarp_applied && !clean.page_needs_layer2_without_dewarp(out_num) {
+            slots.push(ParallelSlot::PassThrough { idx });
+            continue;
+        }
+
+        let (disp_w, disp_h) = layout.crop_box.display_size(layout.rotation);
+        let max_side_pt = disp_w.max(disp_h);
+        let native_dpi = estimate_native_dpi(doc, page_id, max_side_pt);
+        let render_plan = Layer2RenderPlan::compute(
+            f64::from(clean.dpi),
+            native_dpi,
+            max_side_pt,
+            job.use_super_res_render_budget,
+        );
+        let request = Layer2PageRequest {
+            idx,
+            out_num,
+            disp_w,
+            disp_h,
+            render_plan,
+            unified_canvas,
+        };
+        raster_queue.push((slot_pos, request));
+        slots.push(ParallelSlot::Raster { idx });
+    }
+
+    check_cancel(job.cancel)?;
+    let reachable_before = crate::redact::reachable_objects(doc);
+
+    let mut pdf_bytes = Vec::new();
+    doc.save_to(&mut pdf_bytes).map_err(|e| {
+        PdfukeiError::VisualRender(format!(
+            "Failed to serialize split PDF for Layer 2 whitening: {e}"
+        ))
+    })?;
+    let pdf_bytes = Arc::new(pdf_bytes);
+
+    let mut dto_pages = Vec::with_capacity(indices.len());
+    let mut warnings = Vec::new();
+    let mut any_replaced = false;
+    let mut next_slot = 0usize;
+    let mut pending: BTreeMap<usize, Layer2ProcessedPage> = BTreeMap::new();
+    let worker_ctx = job.worker_context();
+
+    let flush_ready = |doc: &mut Document,
+                       output_layout: &mut [OutputPageLayout],
+                       dto_pages: &mut Vec<CleanPageDto>,
+                       warnings: &mut Vec<String>,
+                       any_replaced: &mut bool,
+                       next_slot: &mut usize,
+                       pending: &mut BTreeMap<usize, Layer2ProcessedPage>|
+     -> Result<()> {
+        while *next_slot < slots.len() {
+            match &slots[*next_slot] {
+                ParallelSlot::Skipped { idx, reason } => {
+                    let layout = &output_layout[*idx];
+                    let resolved = resolved_dewarp.get(&layout.output_page_number);
+                    push_skipped_layer2_dto(dto_pages, warnings, layout, *reason, resolved);
+                    *next_slot += 1;
+                }
+                ParallelSlot::PassThrough { idx } => {
+                    let layout = &output_layout[*idx];
+                    let resolved = resolved_dewarp.get(&layout.output_page_number);
+                    push_pass_through_layer2_dto(dto_pages, layout, resolved);
+                    *next_slot += 1;
+                }
+                ParallelSlot::Raster { idx, .. } => {
+                    let Some(processed) = pending.remove(next_slot) else {
+                        break;
+                    };
+                    check_cancel(job.cancel)?;
+                    let page_id = ordered_page_ids[*idx];
+                    replace_page_with_image(
+                        doc,
+                        page_id,
+                        processed.disp_w,
+                        processed.disp_h,
+                        &processed.encoded.encoded,
+                    )?;
+                    let layout = &mut output_layout[*idx];
+                    update_layout_after_replace(layout, processed.disp_w, processed.disp_h);
+                    *any_replaced = true;
+                    let resolved = resolved_dewarp.get(&layout.output_page_number);
+                    dto_pages.push(processed_page_dto(layout, resolved, &processed));
+                    *next_slot += 1;
+                }
+            }
+        }
+        Ok(())
+    };
+
+    let aborted = AtomicBool::new(false);
+    let outcome: Result<()> = std::thread::scope(|scope| {
+        let (work_tx, work_rx) = mpsc::sync_channel::<(usize, Layer2PageRequest, PageRaster)>(1);
+        let shared_rx = Arc::new(Mutex::new(work_rx));
+        let (res_tx, res_rx) = mpsc::channel::<(usize, Result<Layer2ProcessedPage>)>();
+
+        let prod_res_tx = res_tx.clone();
+        let prod_aborted = &aborted;
+        scope.spawn(move || {
+            let pdf =
+                match parse_pdf_for_render(pdf_bytes, "split PDF with hayro for Layer 2 whitening")
+                {
+                    Ok(pdf) => pdf,
+                    Err(err) => {
+                        if let Some((slot_pos, _)) = raster_queue.first() {
+                            prod_aborted.store(true, Ordering::Relaxed);
+                            let _ = prod_res_tx.send((*slot_pos, Err(err)));
+                        }
+                        return;
+                    }
+                };
+            let session = Layer2PageSession::new(&pdf);
+            for (slot_pos, req) in raster_queue {
+                if prod_aborted.load(Ordering::Relaxed) || check_cancel(worker_ctx.cancel).is_err()
+                {
+                    break;
+                }
+                match session.render_page(&req) {
+                    Ok(raster) => {
+                        if work_tx.send((slot_pos, req, raster)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(err) => {
+                        prod_aborted.store(true, Ordering::Relaxed);
+                        let _ = prod_res_tx.send((slot_pos, Err(err)));
+                        break;
+                    }
+                }
+            }
+        });
+
+        for _ in 0..workers {
+            let rx = Arc::clone(&shared_rx);
+            let tx = res_tx.clone();
+            let worker_aborted = &aborted;
+            scope.spawn(move || {
+                loop {
+                    // Release the mutex immediately after receiving so inference runs in parallel.
+                    let next = {
+                        let guard = rx.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.recv()
+                    };
+                    let Ok((slot_pos, req, raster)) = next else {
+                        break;
+                    };
+                    if worker_aborted.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if let Err(err) = check_cancel(worker_ctx.cancel) {
+                        worker_aborted.store(true, Ordering::Relaxed);
+                        let _ = tx.send((slot_pos, Err(err)));
+                        break;
+                    }
+                    let res = process_rendered_page(raster, worker_ctx, &req);
+                    if res.is_err() {
+                        worker_aborted.store(true, Ordering::Relaxed);
+                    }
+                    if tx.send((slot_pos, res)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+
+        // Drop main's copies so channels close promptly once producer and workers exit.
+        drop(shared_rx);
+        drop(res_tx);
+
+        let mut completed_raster_pages = 0usize;
+        while let Ok((slot_pos, res)) = res_rx.recv() {
+            if let Err(err) = check_cancel(job.cancel) {
+                aborted.store(true, Ordering::Relaxed);
+                return Err(err);
+            }
+            let processed = match res {
+                Ok(processed) => processed,
+                Err(err) => {
+                    aborted.store(true, Ordering::Relaxed);
+                    return Err(err);
+                }
+            };
+            completed_raster_pages += 1;
+            if let Some(cb) = job.on_page {
+                cb(completed_raster_pages, total_raster_pages);
+            }
+            pending.insert(slot_pos, processed);
+            if let Err(err) = flush_ready(
+                doc,
+                output_layout,
+                &mut dto_pages,
+                &mut warnings,
+                &mut any_replaced,
+                &mut next_slot,
+                &mut pending,
+            ) {
+                aborted.store(true, Ordering::Relaxed);
+                return Err(err);
+            }
+        }
+
+        check_cancel(job.cancel)?;
+        if completed_raster_pages != total_raster_pages {
+            return Err(PdfukeiError::SuperResInference(format!(
+                "Parallel super-resolution completed {completed_raster_pages} of {total_raster_pages} pages"
+            )));
+        }
+        flush_ready(
+            doc,
+            output_layout,
+            &mut dto_pages,
+            &mut warnings,
+            &mut any_replaced,
+            &mut next_slot,
+            &mut pending,
+        )
+    });
+    outcome?;
+
+    if any_replaced {
+        let reachable_after = crate::redact::reachable_objects(doc);
+        for id in reachable_before.difference(&reachable_after) {
+            doc.objects.remove(id);
+        }
+    }
+
+    Ok(CleanReport {
+        summary: CleanSummaryDto {
+            layer1_enabled: false,
+            layer2_enabled: true,
+            pages: dto_pages,
+        },
+        warnings,
+    })
+}
+
 fn update_layout_after_replace(layout: &mut OutputPageLayout, disp_w: f64, disp_h: f64) {
     layout.crop_box = PdfRect::new(0.0, 0.0, disp_w, disp_h);
     layout.rotation = Rotation::Deg0;
@@ -383,8 +743,9 @@ fn apply_super_res_to_page(
     check_cancel(cancel)?;
     let in_w = page.width as usize;
     let in_h = page.height as usize;
+    let input_rgb = std::mem::take(&mut page.rgb);
     let (out_rgb, out_w, out_h) =
-        backend.upscale_2x_rgb(&page.rgb, in_w, in_h, clean.protect_figures)?;
+        backend.upscale_2x_rgb_owned(input_rgb, in_w, in_h, clean.protect_figures)?;
     crate::clean::super_res::validate_upscaled_dimensions(in_w, in_h, out_w, out_h)?;
     let expected_bytes = out_w
         .checked_mul(out_h)
@@ -762,6 +1123,7 @@ mod tests {
             super_res_backend: None,
             use_super_res_render_budget: clean.super_res,
             on_page: None,
+            speculative: false,
         };
         let plan = Layer2RenderPlan::compute(72.0, None, 72.0, false);
         let processed = session
@@ -821,6 +1183,7 @@ mod tests {
             super_res_backend: Some(&RecordingSuperRes::new()),
             use_super_res_render_budget: clean.super_res,
             on_page: None,
+            speculative: false,
         };
         let plan = Layer2RenderPlan::compute(72.0, None, 72.0, true);
         let err = session
@@ -842,6 +1205,7 @@ mod tests {
             super_res_backend: Some(&PanicSuperRes),
             use_super_res_render_budget: clean.super_res,
             on_page: None,
+            speculative: false,
         };
         let err = session
             .process_page(&job, session_test_request(0, plan))
@@ -859,6 +1223,7 @@ mod tests {
             super_res_backend: Some(&backend),
             use_super_res_render_budget: clean.super_res,
             on_page: None,
+            speculative: false,
         };
         let processed = session
             .process_page(&job, session_test_request(0, plan))
@@ -916,5 +1281,86 @@ mod tests {
         update_layout_after_replace(&mut layout, 10.0, 20.0);
         assert_eq!(layout.crop_box, PdfRect::new(0.0, 0.0, 10.0, 20.0));
         assert_eq!(layout.rotation, Rotation::Deg0);
+    }
+
+    struct OwnedOnlySuperRes {
+        owned_calls: Mutex<usize>,
+    }
+
+    impl SuperResBackend for OwnedOnlySuperRes {
+        fn upscale_2x_rgb(
+            &self,
+            _rgb: &[u8],
+            _width: usize,
+            _height: usize,
+            _protect_figures: bool,
+        ) -> Result<(Vec<u8>, usize, usize)> {
+            panic!("apply_super_res_to_page must call upscale_2x_rgb_owned");
+        }
+
+        fn upscale_2x_rgb_owned(
+            &self,
+            rgb: Vec<u8>,
+            width: usize,
+            height: usize,
+            _protect_figures: bool,
+        ) -> Result<(Vec<u8>, usize, usize)> {
+            *self.owned_calls.lock().unwrap() += 1;
+            let out_w = width * 2;
+            let out_h = height * 2;
+            let mut out = vec![0u8; out_w * out_h * 3];
+            for y in 0..height {
+                for x in 0..width {
+                    let src = (y * width + x) * 3;
+                    for dy in 0..2 {
+                        for dx in 0..2 {
+                            let dst = ((y * 2 + dy) * out_w + (x * 2 + dx)) * 3;
+                            out[dst..dst + 3].copy_from_slice(&rgb[src..src + 3]);
+                        }
+                    }
+                }
+            }
+            Ok((out, out_w, out_h))
+        }
+    }
+
+    #[test]
+    fn super_res_page_workers_matrix_respects_speculative_pages_and_cores() {
+        for avail in [0usize, 1, 2, 3, 4, 8] {
+            for pages in [0usize, 1, 2, 6] {
+                assert_eq!(
+                    super_res_page_workers(avail, pages, true),
+                    1,
+                    "speculative must stay 1 worker (avail={avail}, pages={pages})"
+                );
+                let expected = if pages <= 1 || avail < 4 { 1 } else { 2 };
+                assert_eq!(
+                    super_res_page_workers(avail, pages, false),
+                    expected,
+                    "foreground avail={avail}, pages={pages}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn apply_super_res_to_page_moves_owned_buffer_without_borrowed_fallback() {
+        let mut raster = PageRaster {
+            rgb: vec![128u8; 4 * 4 * 3],
+            width: 4,
+            height: 4,
+            disp_w: 4.0,
+            disp_h: 4.0,
+        };
+        let clean = CleanOptions {
+            super_res: true,
+            ..Default::default()
+        };
+        let backend = OwnedOnlySuperRes {
+            owned_calls: Mutex::new(0),
+        };
+        apply_super_res_to_page(&mut raster, &clean, &backend, None).unwrap();
+        assert_eq!(*backend.owned_calls.lock().unwrap(), 1);
+        assert_eq!((raster.width, raster.height, raster.rgb.len()), (8, 8, 192));
     }
 }
