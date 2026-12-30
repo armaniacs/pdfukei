@@ -48,6 +48,39 @@ pub fn render_split_document_pages(
     render_split_document_pages_with_cancel(split_doc, output_layout, dpi, None)
 }
 
+/// Serialize an already-split document once into a shared byte buffer for `hayro`.
+pub(crate) fn serialize_split_document_for_ocr(split_doc: &mut Document) -> Result<Arc<Vec<u8>>> {
+    let mut pdf_bytes = Vec::new();
+    split_doc.save_to(&mut pdf_bytes).map_err(|e| {
+        PdfukeiError::VisualRender(format!(
+            "Failed to serialize split PDF for OCR rendering: {e}"
+        ))
+    })?;
+    Ok(Arc::new(pdf_bytes))
+}
+
+/// Base render scale derived from requested OCR DPI, clamped to safe bounds.
+pub(crate) fn ocr_base_scale(dpi: f32) -> f32 {
+    (dpi / 72.0).clamp(0.5, 4.0)
+}
+
+/// Render one `hayro` page upright as RGB8 composited over opaque white.
+pub(crate) fn render_hayro_ocr_page<'a>(
+    page: &'a hayro::hayro_syntax::page::Page<'a>,
+    cache: &RenderCache<'a>,
+    base_scale: f32,
+) -> Result<(DynamicImage, u32, u32)> {
+    let (disp_w, disp_h) = page.render_dimensions();
+    let max_side = disp_w.max(disp_h);
+    let scale = ocr_render_scale(max_side, base_scale);
+
+    let pixmap = render_page_scaled(page, cache, scale)?;
+    let width_px = u32::from(pixmap.width());
+    let height_px = u32::from(pixmap.height());
+    let rgb = rgba_premul_to_rgb_on_white(pixmap.data_as_u8_slice(), width_px, height_px);
+    Ok((DynamicImage::ImageRgb8(rgb), width_px, height_px))
+}
+
 /// [`render_split_document_pages`] with page-boundary cooperative cancellation.
 pub fn render_split_document_pages_with_cancel(
     split_doc: &mut Document,
@@ -56,13 +89,8 @@ pub fn render_split_document_pages_with_cancel(
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<RenderedOcrPage>> {
     check_cancel(cancel)?;
-    let mut pdf_bytes = Vec::new();
-    split_doc.save_to(&mut pdf_bytes).map_err(|e| {
-        PdfukeiError::VisualRender(format!(
-            "Failed to serialize split PDF for OCR rendering: {e}"
-        ))
-    })?;
-    render_split_pdf_bytes_with_cancel(pdf_bytes, output_layout, dpi, cancel)
+    let pdf_bytes = serialize_split_document_for_ocr(split_doc)?;
+    render_split_pdf_bytes_arc_with_cancel(pdf_bytes, output_layout, dpi, cancel)
 }
 
 /// Rasterize every page of serialized post-split PDF bytes using `hayro`.
@@ -81,8 +109,17 @@ pub fn render_split_pdf_bytes_with_cancel(
     dpi: f32,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<RenderedOcrPage>> {
+    render_split_pdf_bytes_arc_with_cancel(Arc::new(split_pdf_bytes), output_layout, dpi, cancel)
+}
+
+fn render_split_pdf_bytes_arc_with_cancel(
+    split_pdf_bytes: Arc<Vec<u8>>,
+    output_layout: &[OutputPageLayout],
+    dpi: f32,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<RenderedOcrPage>> {
     check_cancel(cancel)?;
-    let pdf = parse_pdf_for_render(Arc::new(split_pdf_bytes), "split PDF with hayro for OCR")?;
+    let pdf = parse_pdf_for_render(split_pdf_bytes, "split PDF with hayro for OCR")?;
     let pages = pdf.pages();
     if pages.len() != output_layout.len() {
         return Err(PdfukeiError::PdfStructure(format!(
@@ -92,24 +129,17 @@ pub fn render_split_pdf_bytes_with_cancel(
         )));
     }
 
-    let base_scale = (dpi / 72.0).clamp(0.5, 4.0);
+    let base_scale = ocr_base_scale(dpi);
     let cache = RenderCache::new();
 
     let mut rendered = Vec::with_capacity(output_layout.len());
     for (idx, layout) in output_layout.iter().copied().enumerate() {
         check_cancel(cancel)?;
         let page = page_at(pages, idx)?;
-        let (disp_w, disp_h) = page.render_dimensions();
-        let max_side = disp_w.max(disp_h);
-        let scale = ocr_render_scale(max_side, base_scale);
-
-        let pixmap = render_page_scaled(page, &cache, scale)?;
-        let width_px = u32::from(pixmap.width());
-        let height_px = u32::from(pixmap.height());
-        let rgb = rgba_premul_to_rgb_on_white(pixmap.data_as_u8_slice(), width_px, height_px);
+        let (image, width_px, height_px) = render_hayro_ocr_page(page, &cache, base_scale)?;
         rendered.push(RenderedOcrPage {
             layout,
-            image: DynamicImage::ImageRgb8(rgb),
+            image,
             width_px,
             height_px,
         });

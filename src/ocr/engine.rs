@@ -16,6 +16,16 @@ pub const ENV_OCR_ENGINE: &str = "PDFUKEI_OCR_ENGINE";
 pub type BackendFactory =
     fn(&OcrOptions, &str, Option<ModelProgressFn<'_>>) -> Result<Box<dyn OcrBackend>>;
 
+/// Execution profile controlling OCR concurrency and memory budget tuning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OcrExecutionProfile {
+    /// Interactive CLI/GUI foreground OCR (balances speed and peak RSS).
+    #[default]
+    Foreground,
+    /// Speculative background OCR (throttled to avoid starving foreground work).
+    Background,
+}
+
 /// Static description of one OCR engine compiled into this build.
 #[derive(Clone, Copy)]
 pub struct EngineDescriptor {
@@ -106,6 +116,18 @@ pub fn build_local_backend(options: &OcrOptions) -> Result<Box<dyn OcrBackend>> 
     let registry = registry();
     let (desc, variant) = resolve_engine(&registry, &options.engine, options.model.as_deref())?;
     (desc.build_local)(options, variant, None)
+}
+
+/// Build the selected backend for speculative background execution without network download.
+pub fn build_local_speculative_backend(options: &OcrOptions) -> Result<Box<dyn OcrBackend>> {
+    options.validate_bounds()?;
+    let registry = registry();
+    let (desc, variant) = resolve_engine(&registry, &options.engine, options.model.as_deref())?;
+    if desc.id == super::engines::orono_tiny::ENGINE_ID {
+        super::engines::orono_tiny::build_speculative_local_backend(options)
+    } else {
+        (desc.build_local)(options, variant, None)
+    }
 }
 
 /// Human-readable engine list printed by `--list-ocr-engines`.

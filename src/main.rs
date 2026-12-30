@@ -54,6 +54,7 @@ struct RebuildingOcrBackend<R> {
     /// labels its result). A rebuild passes the same [`OcrOptions`], so the
     /// labels describe the replacement backend too.
     engine: (String, String, OcrModelSource),
+    supports_page_stream: bool,
     rebuild: R,
 }
 
@@ -65,9 +66,11 @@ impl<R: FnMut() -> Result<Box<dyn OcrBackend>>> RebuildingOcrBackend<R> {
             backend.model_variant().to_string(),
             backend.model_source(),
         );
+        let supports_page_stream = backend.supports_page_stream();
         Self {
             backend: Some(backend),
             engine,
+            supports_page_stream,
             rebuild,
         }
     }
@@ -142,6 +145,31 @@ impl<R: FnMut() -> Result<Box<dyn OcrBackend>>> OcrBackend for RebuildingOcrBack
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.ensure_backend()
                 .map(|backend| backend.recognize_images(images, on_page_done))
+        })) {
+            Ok(Ok(batch)) => batch,
+            Ok(Err(err)) => Some(Err(err)),
+            Err(payload) => {
+                self.backend = None;
+                std::panic::resume_unwind(payload);
+            }
+        }
+    }
+
+    fn supports_page_stream(&self) -> bool {
+        self.supports_page_stream
+    }
+
+    fn recognize_page_stream(
+        &mut self,
+        total_pages: usize,
+        pages: &mut (dyn Iterator<Item = pdfukei::Result<DynamicImage>> + Send),
+        on_page_done: &mut dyn FnMut(usize),
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Option<pdfukei::Result<Vec<Vec<OcrRawLine>>>> {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.ensure_backend().map(|backend| {
+                backend.recognize_page_stream(total_pages, pages, on_page_done, cancel)
+            })
         })) {
             Ok(Ok(batch)) => batch,
             Ok(Err(err)) => Some(Err(err)),
@@ -1336,5 +1364,87 @@ mod tests {
             1,
             "the old instance is never touched again"
         );
+    }
+
+    struct FakeStreamingOcrBackend {
+        panic_on_stream: bool,
+        stream_calls: std::rc::Rc<std::cell::Cell<usize>>,
+    }
+
+    impl OcrBackend for FakeStreamingOcrBackend {
+        fn supports_page_stream(&self) -> bool {
+            true
+        }
+
+        fn recognize_image(&mut self, _image: &DynamicImage) -> pdfukei::Result<Vec<OcrRawLine>> {
+            panic!("streaming wrapper must forward to recognize_page_stream");
+        }
+
+        fn recognize_page_stream(
+            &mut self,
+            _total_pages: usize,
+            pages: &mut (dyn Iterator<Item = pdfukei::Result<DynamicImage>> + Send),
+            on_page_done: &mut dyn FnMut(usize),
+            _cancel: Option<&std::sync::atomic::AtomicBool>,
+        ) -> Option<pdfukei::Result<Vec<Vec<OcrRawLine>>>> {
+            self.stream_calls.set(self.stream_calls.get() + 1);
+            if self.panic_on_stream {
+                panic!("boom: stream panic");
+            }
+            let mut out = Vec::new();
+            for (idx, img) in pages.enumerate() {
+                if let Err(err) = img {
+                    return Some(Err(err));
+                }
+                out.push(Vec::new());
+                on_page_done(idx + 1);
+            }
+            Some(Ok(out))
+        }
+    }
+
+    #[test]
+    fn rebuilding_ocr_backend_forwards_page_stream_and_drops_on_panic() {
+        let calls1 = std::rc::Rc::new(std::cell::Cell::new(0usize));
+        let calls2 = std::rc::Rc::new(std::cell::Cell::new(0usize));
+        let rebuilds = std::rc::Rc::new(std::cell::Cell::new(0usize));
+        let mut backend = RebuildingOcrBackend::new(
+            Box::new(FakeStreamingOcrBackend {
+                panic_on_stream: true,
+                stream_calls: calls1.clone(),
+            }),
+            {
+                let rebuilds = rebuilds.clone();
+                let calls2 = calls2.clone();
+                move || {
+                    rebuilds.set(rebuilds.get() + 1);
+                    Ok(Box::new(FakeStreamingOcrBackend {
+                        panic_on_stream: false,
+                        stream_calls: calls2.clone(),
+                    }) as Box<dyn OcrBackend>)
+                }
+            },
+        );
+        assert!(backend.supports_page_stream());
+        let mut iter1 = std::iter::once(Ok(DynamicImage::ImageRgb8(image::RgbImage::new(4, 4))));
+        let err = pdfukei::panic_guard::catch_panic(|| {
+            backend.recognize_page_stream(1, &mut iter1, &mut |_| {}, None)
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("boom: stream panic"));
+        assert_eq!(calls1.get(), 1);
+        assert_eq!(rebuilds.get(), 0);
+        // Frozen supports_page_stream stays true while backend is dropped.
+        assert!(backend.supports_page_stream());
+
+        let mut iter2 = std::iter::once(Ok(DynamicImage::ImageRgb8(image::RgbImage::new(4, 4))));
+        let res = backend
+            .recognize_page_stream(1, &mut iter2, &mut |_| {}, None)
+            .expect("stream result")
+            .unwrap();
+        assert_eq!(res.len(), 1);
+        assert_eq!(rebuilds.get(), 1);
+        assert_eq!(calls2.get(), 1);
+        assert_eq!(calls1.get(), 1);
     }
 }

@@ -1,11 +1,14 @@
 //! Orono Tiny engine backed by the `orono-tiny` crate (`tract` runtime, pure Rust).
 
 use std::ops::ControlFlow;
+use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 
 use image::DynamicImage;
 use orono_tiny::{OronoConfig, OronoOcr, PagesOptions, TextLine};
 
-use crate::ocr::engine::EngineDescriptor;
+use crate::cancel::check_cancel;
+use crate::ocr::engine::{EngineDescriptor, OcrExecutionProfile};
 use crate::ocr::model_store::{ModelProgressFn, OcrModelSource};
 use crate::ocr::orono_model_store::{
     OronoStoreContext, is_orono_model_available_locally, resolve_orono_model_dir_with_progress,
@@ -66,6 +69,58 @@ fn build_backend_with_download(
     )?))
 }
 
+/// Per-slot memory budget (352 MiB) allowing normal A4 pages (~338 MiB) in parallel
+/// while serializing oversized ~4096 px pages (~368 MiB).
+const PAGE_BUDGET_PER_SLOT_BYTES: usize = 352 * 1024 * 1024;
+
+/// Computed runtime concurrency, detector thread cap, and page memory budget for `orono-tiny`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OronoRuntimeTuning {
+    pub(crate) page_concurrency: usize,
+    pub(crate) detector_threads: Option<usize>,
+    pub(crate) page_memory_budget_bytes: Option<usize>,
+}
+
+/// Choose empirically tuned `orono-tiny` parameters for foreground or background execution.
+///
+/// `plan_cache_capacity` is intentionally left unset because Stage 1 benchmarks showed its
+/// internal mutex serializes multi-page inference and increases peak RSS.
+pub(crate) fn compute_orono_tuning(
+    available_parallelism: usize,
+    profile: OcrExecutionProfile,
+) -> OronoRuntimeTuning {
+    let avail = available_parallelism.max(1);
+    match profile {
+        OcrExecutionProfile::Foreground => {
+            let page_concurrency = if avail >= 6 { 3 } else { avail.min(2) };
+            let page_memory_budget_bytes = (page_concurrency > 1)
+                .then(|| page_concurrency.checked_mul(PAGE_BUDGET_PER_SLOT_BYTES))
+                .flatten();
+            OronoRuntimeTuning {
+                page_concurrency,
+                detector_threads: None,
+                page_memory_budget_bytes,
+            }
+        }
+        OcrExecutionProfile::Background => OronoRuntimeTuning {
+            page_concurrency: 1,
+            detector_threads: Some(avail.min(2)),
+            page_memory_budget_bytes: None,
+        },
+    }
+}
+
+/// Build a local-only backend throttled for speculative background execution.
+pub(crate) fn build_speculative_local_backend(options: &OcrOptions) -> Result<Box<dyn OcrBackend>> {
+    let ctx = context_with_download_policy(options, false);
+    let resolved = resolve_orono_model_dir_with_progress(&ctx, None)?;
+    Ok(Box::new(OronoBackend::from_dir_with_profile(
+        &resolved.dir,
+        resolved.source,
+        OcrExecutionProfile::Background,
+    )?))
+}
+
 fn context_with_download_policy(options: &OcrOptions, allow_download: bool) -> OronoStoreContext {
     let mut ctx = OronoStoreContext::from_process_env(options.model_dir.clone());
     ctx.allow_download &= allow_download;
@@ -77,17 +132,33 @@ pub struct OronoBackend {
     ocr: OronoOcr,
     source: OcrModelSource,
     warmed_up: bool,
+    page_concurrency: usize,
 }
 
 impl OronoBackend {
-    /// Load the four model files from `dir` (digests are verified by `orono-tiny`).
+    /// Load the four model files from `dir` with the foreground execution profile.
     pub fn from_dir(dir: &std::path::Path, source: OcrModelSource) -> Result<Self> {
-        let ocr = OronoOcr::from_dir(dir, OronoConfig::default())
+        Self::from_dir_with_profile(dir, source, OcrExecutionProfile::Foreground)
+    }
+
+    /// Load the four model files from `dir` tuned for `profile`.
+    pub fn from_dir_with_profile(
+        dir: &std::path::Path,
+        source: OcrModelSource,
+        profile: OcrExecutionProfile,
+    ) -> Result<Self> {
+        let avail = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+        let tuning = compute_orono_tuning(avail, profile);
+        let config = OronoConfig::default()
+            .with_detector_threads(tuning.detector_threads)
+            .with_page_memory_budget_bytes(tuning.page_memory_budget_bytes);
+        let ocr = OronoOcr::from_dir(dir, config)
             .map_err(|e| PdfukeiError::OcrModel(format!("Failed to initialize orono-tiny: {e}")))?;
         Ok(Self {
             ocr,
             source,
             warmed_up: false,
+            page_concurrency: tuning.page_concurrency,
         })
     }
 }
@@ -152,10 +223,9 @@ impl OcrBackend for OronoBackend {
         let total = images.len();
         let mut slots: Vec<Option<Result<Vec<OcrRawLine>>>> = (0..total).map(|_| None).collect();
         let mut done = 0usize;
-        self.ocr.recognize_pages_with(
-            images.iter().copied(),
-            &PagesOptions::default(),
-            |index, result| {
+        let pages_opts = PagesOptions::new().with_concurrency(self.page_concurrency);
+        self.ocr
+            .recognize_pages_with(images.iter().copied(), &pages_opts, |index, result| {
                 slots[index] = Some(
                     result
                         .map(|lines| lines.into_iter().map(to_raw_line).collect())
@@ -164,22 +234,125 @@ impl OcrBackend for OronoBackend {
                 done += 1;
                 on_page_done(done);
                 ControlFlow::Continue(())
-            },
-        );
-        let mut pages = Vec::with_capacity(total);
-        for slot in slots {
-            match slot {
-                Some(Ok(lines)) => pages.push(lines),
-                Some(Err(err)) => return Some(Err(err)),
-                None => {
-                    return Some(Err(PdfukeiError::OcrInference(
-                        "orono-tiny did not return a result for every page".to_string(),
-                    )));
+            });
+        Some(drain_page_slots(slots))
+    }
+
+    fn supports_page_stream(&self) -> bool {
+        true
+    }
+
+    fn recognize_page_stream(
+        &mut self,
+        total_pages: usize,
+        pages: &mut (dyn Iterator<Item = Result<DynamicImage>> + Send),
+        on_page_done: &mut dyn FnMut(usize),
+        cancel: Option<&AtomicBool>,
+    ) -> Option<Result<Vec<Vec<OcrRawLine>>>> {
+        struct PageStreamAdapter<'a> {
+            iter: &'a mut (dyn Iterator<Item = Result<DynamicImage>> + Send),
+            cancel: Option<&'a AtomicBool>,
+            first_err: &'a Mutex<Option<PdfukeiError>>,
+        }
+
+        impl Iterator for PageStreamAdapter<'_> {
+            type Item = DynamicImage;
+
+            fn next(&mut self) -> Option<Self::Item> {
+                if let Err(err) = check_cancel(self.cancel) {
+                    record_first_err(self.first_err, err);
+                    return None;
+                }
+                if self
+                    .first_err
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_some()
+                {
+                    return None;
+                }
+                match self.iter.next() {
+                    Some(Ok(img)) => Some(img),
+                    Some(Err(err)) => {
+                        record_first_err(self.first_err, err);
+                        None
+                    }
+                    None => None,
                 }
             }
         }
-        Some(Ok(pages))
+
+        let first_err = Mutex::new(None);
+        let adapter = PageStreamAdapter {
+            iter: pages,
+            cancel,
+            first_err: &first_err,
+        };
+        let mut slots: Vec<Option<Result<Vec<OcrRawLine>>>> =
+            (0..total_pages).map(|_| None).collect();
+        let mut done = 0usize;
+        let pages_opts = PagesOptions::new().with_concurrency(self.page_concurrency);
+        self.ocr
+            .recognize_pages_with(adapter, &pages_opts, |index, result| {
+                if index >= total_pages {
+                    record_first_err(
+                        &first_err,
+                        PdfukeiError::OcrInference(
+                            "orono-tiny returned an out-of-range page index".to_string(),
+                        ),
+                    );
+                    return ControlFlow::Break(());
+                }
+                let mapped = result
+                    .map(|lines| lines.into_iter().map(to_raw_line).collect())
+                    .map_err(|e| PdfukeiError::OcrInference(e.to_string()));
+                let is_err = mapped.is_err();
+                slots[index] = Some(mapped);
+                if is_err
+                    || check_cancel(cancel).is_err()
+                    || first_err
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .is_some()
+                {
+                    return ControlFlow::Break(());
+                }
+                done += 1;
+                on_page_done(done);
+                ControlFlow::Continue(())
+            });
+
+        if let Some(err) = first_err.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            return Some(Err(err));
+        }
+        if let Err(err) = check_cancel(cancel) {
+            return Some(Err(err));
+        }
+        Some(drain_page_slots(slots))
     }
+}
+
+fn record_first_err(slot: &Mutex<Option<PdfukeiError>>, err: PdfukeiError) {
+    let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.is_none() {
+        *guard = Some(err);
+    }
+}
+
+fn drain_page_slots(slots: Vec<Option<Result<Vec<OcrRawLine>>>>) -> Result<Vec<Vec<OcrRawLine>>> {
+    let mut pages = Vec::with_capacity(slots.len());
+    for slot in slots {
+        match slot {
+            Some(Ok(lines)) => pages.push(lines),
+            Some(Err(err)) => return Err(err),
+            None => {
+                return Err(PdfukeiError::OcrInference(
+                    "orono-tiny did not return a result for every page".to_string(),
+                ));
+            }
+        }
+    }
+    Ok(pages)
 }
 
 #[cfg(test)]
@@ -249,5 +422,41 @@ mod tests {
         let raw = to_raw_line(sample_line(vec![[1.0, 2.0], [3.0, 4.0]]));
         assert_eq!(raw.polygon.len(), 4);
         assert_eq!(raw.polygon, raw.quad.to_vec());
+    }
+
+    #[test]
+    fn compute_orono_tuning_matches_foreground_and_background_profiles() {
+        use crate::ocr::engine::OcrExecutionProfile;
+
+        for (avail, expected_conc, expected_budget) in [
+            (0usize, 1usize, None),
+            (1, 1, None),
+            (2, 2, Some(2 * PAGE_BUDGET_PER_SLOT_BYTES)),
+            (4, 2, Some(2 * PAGE_BUDGET_PER_SLOT_BYTES)),
+            (6, 3, Some(3 * PAGE_BUDGET_PER_SLOT_BYTES)),
+            (8, 3, Some(3 * PAGE_BUDGET_PER_SLOT_BYTES)),
+        ] {
+            let fg = compute_orono_tuning(avail, OcrExecutionProfile::Foreground);
+            assert_eq!(
+                fg,
+                OronoRuntimeTuning {
+                    page_concurrency: expected_conc,
+                    detector_threads: None,
+                    page_memory_budget_bytes: expected_budget,
+                },
+                "foreground avail={avail}"
+            );
+
+            let bg = compute_orono_tuning(avail, OcrExecutionProfile::Background);
+            assert_eq!(
+                bg,
+                OronoRuntimeTuning {
+                    page_concurrency: 1,
+                    detector_threads: Some(avail.clamp(1, 2)),
+                    page_memory_budget_bytes: None,
+                },
+                "background avail={avail}"
+            );
+        }
     }
 }

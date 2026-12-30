@@ -776,7 +776,7 @@ pub fn run_local_speculative_stage_with_backend(
         }
         // Never download models from a speculative job.
         if ocr_model_ready_locally(ocr_opts) {
-            let mut backend = crate::ocr::engine::build_local_backend(ocr_opts)?;
+            let mut backend = crate::ocr::engine::build_local_speculative_backend(ocr_opts)?;
             let extracted = crate::ocr::extract_ocr_on_split_document_with_progress_and_cancel(
                 &mut document,
                 &report.output_layout,
