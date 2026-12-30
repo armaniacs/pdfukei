@@ -1259,9 +1259,9 @@ dependencies = [
 
 [[package]]
 name = "doc-restoration"
-version = "0.3.0"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e89954840677d23b85fd5972db0093458073d891ee8fb4e9060d21bc5ea25ee0"
+checksum = "2b56d30f1269cbbe1b2714c008a8c3cd137da97be4a57467eeb09d12813dede8"
 dependencies = [
  "image",
  "rayon",

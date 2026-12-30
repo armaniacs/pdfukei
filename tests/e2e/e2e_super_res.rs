@@ -230,6 +230,23 @@ fn cli_without_super_res_preserves_overwrite_and_same_input_guards() {
     assert_eq!(std::fs::read(&output).unwrap(), b"existing");
 }
 
+fn first_page_image_stream(doc: &Document) -> &Stream {
+    let page_id = *doc.get_pages().values().next().unwrap();
+    let page_dict = doc.get_dictionary(page_id).unwrap();
+    let res_obj = page_dict.get(b"Resources").unwrap();
+    let res_dict = match res_obj {
+        Object::Reference(id) => doc.get_dictionary(*id).unwrap(),
+        Object::Dictionary(d) => d,
+        other => panic!("unexpected Resources: {other:?}"),
+    };
+    let xobjs = res_dict.get(b"XObject").unwrap().as_dict().unwrap();
+    let (_, first_ref) = xobjs.iter().next().unwrap();
+    doc.get_object(first_ref.as_reference().unwrap())
+        .unwrap()
+        .as_stream()
+        .unwrap()
+}
+
 #[test]
 fn cli_super_res_real_model_opt_in() {
     let Some(model_dir) = std::env::var_os("PDFUKEI_REAL_SUPER_RES_MODEL_DIR").map(PathBuf::from)
@@ -241,31 +258,55 @@ fn cli_super_res_real_model_opt_in() {
     };
     let tmp = tempfile::tempdir().unwrap();
     let input = tmp.path().join("in.pdf");
-    let output = tmp.path().join("out.pdf");
     std::fs::write(&input, build_single_scan_pdf()).unwrap();
 
-    let out = Command::new(pdfukei_bin())
-        .args([
+    let run = |name: &str, extra: &[&str]| -> (Vec<u8>, i64, i64) {
+        let output = tmp.path().join(name);
+        let mut args = vec![
             "--no-split",
             "--super-res",
             "--super-res-model-dir",
             model_dir.to_str().unwrap(),
             "--clean-dpi",
             "144",
-            input.to_str().unwrap(),
-            "-o",
-            output.to_str().unwrap(),
-        ])
-        .output()
-        .expect("run pdfukei");
-    assert!(
-        out.status.success(),
-        "stderr={}",
-        String::from_utf8_lossy(&out.stderr)
+        ];
+        args.extend_from_slice(extra);
+        args.extend_from_slice(&[input.to_str().unwrap(), "-o", output.to_str().unwrap()]);
+        let out = Command::new(pdfukei_bin())
+            .args(&args)
+            .output()
+            .expect("run pdfukei");
+        assert!(
+            out.status.success(),
+            "{name} stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let doc = Document::load(&output).unwrap();
+        let page_id = *doc.get_pages().values().next().unwrap();
+        let box_pt = read_page_effective_box(&doc, page_id).unwrap();
+        assert!((box_pt.width() - 240.0).abs() < 1e-6);
+        assert!((box_pt.height() - 320.0).abs() < 1e-6);
+        let stream = first_page_image_stream(&doc);
+        let w = stream.dict.get(b"Width").unwrap().as_i64().unwrap();
+        let h = stream.dict.get(b"Height").unwrap().as_i64().unwrap();
+        assert_eq!((w, h), (480, 640), "{name}: expected exact 2x dimensions");
+        (stream.content.clone(), w, h)
+    };
+
+    // Two consecutive default runs (threads: 0 -> row-parallel enabled in doc-restoration 0.4.x)
+    // must produce byte-identical embedded image streams.
+    let (run1, _, _) = run("out-default-1.pdf", &[]);
+    let (run2, _, _) = run("out-default-2.pdf", &[]);
+    assert_eq!(
+        run1, run2,
+        "default 2x super-res output must be deterministic"
     );
-    let doc = Document::load(&output).unwrap();
-    let page_id = *doc.get_pages().values().next().unwrap();
-    let box_pt = read_page_effective_box(&doc, page_id).unwrap();
-    assert!((box_pt.width() - 240.0).abs() < 1e-6);
-    assert!((box_pt.height() - 320.0).abs() < 1e-6);
+
+    // FullPage mode (--no-protect-figures) must also succeed and stay deterministic.
+    let (fp1, _, _) = run("out-fullpage-1.pdf", &["--no-protect-figures"]);
+    let (fp2, _, _) = run("out-fullpage-2.pdf", &["--no-protect-figures"]);
+    assert_eq!(
+        fp1, fp2,
+        "--no-protect-figures 2x super-res output must be deterministic"
+    );
 }

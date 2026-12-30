@@ -25,7 +25,7 @@
 | 実行順 | PBI | タイトル | 依存 | R | I | C | E (SP) | RICE | 種別 | 状態 |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 1 | [14](archive/2026-12-30-14-feat-upgrade-orono-tiny-0-2-9.md) | `orono-tiny` を `0.2.6` から `0.2.9` へ更新する | なし | 8 | 2 | 1.0 | 2 | 8.0 | feat | `DONE` |
-| 2 | [15](2026-12-30-15-feat-upgrade-doc-restoration-0-4-1.md) | `doc-restoration` を `0.3.0` から `0.4.1` へ更新・追随する | PBI 14 | 5 | 2 | 1.0 | 3 | 3.3 | feat | `READY` |
+| 2 | [15](archive/2026-12-30-15-feat-upgrade-doc-restoration-0-4-1.md) | `doc-restoration` を `0.3.0` から `0.4.1` へ更新・追随する | PBI 14 | 5 | 2 | 1.0 | 3 | 3.3 | feat | `DONE` |
 | 3 | [16](2026-12-30-16-chore-update-rust-workspace-deps.md) | ワークスペースの残り Rust 依存クレートを互換最新安定版へ更新する | PBI 15 | 8 | 1 | 1.0 | 2 | 4.0 | chore | `READY` |
 
 ## 依存マップ

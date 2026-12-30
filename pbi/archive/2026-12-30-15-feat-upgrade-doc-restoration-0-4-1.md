@@ -1,6 +1,6 @@
 # PBI: `doc-restoration` を `0.3.0` から `0.4.1` へ更新・追随する
 
-> **ステータス**: `READY`
+> **ステータス**: `DONE`（PR にて検証・マージ）
 > **作成日**: 2026-12-30
 > **依存**: PBI 14（`pbi/2026-12-30-14-feat-upgrade-orono-tiny-0-2-9.md`）
 
@@ -29,13 +29,13 @@ Scenario: モデル不備・オフライン未取得・禁止依存を確実に�
 ```
 
 ## 受け入れ基準
-- [ ] `Cargo.toml` が `doc-restoration = "=0.4.1"` に exact pin されている
-- [ ] `tests/guards/architecture_guard.rs` の `doc_restoration_is_exact_pinned_without_download_or_native_features` が `=0.4.1` を検証している
-- [ ] 0.4.1 の公開 API / 挙動互換性が確認され、必要ならアダプタ層（`src/clean/super_res.rs`）が追随済みである
-- [ ] 実モデル E2E（`tests/e2e/e2e_super_res.rs`）で `threads: 0`（0.4.x `RowParallelGuard` 有効）の 2x 出力寸法・物理 `MediaBox` 維持・同一入力の決定性が検証されパスしている
-- [ ] `Cargo.lock` の `doc-restoration` が `0.4.1`、`tract-onnx` が `0.23.11` 単一、`serde_json` に `preserve_order` が無効、`ureq` / `ort` 系非依存である
-- [ ] バージョン参照箇所（`src/clean/super_res.rs`、`src/clean/super_res_model_store.rs`、`src/clean/enhance/apply.rs`、`README.md`、`docs/guide.html`、`docs/en/guide.html`）および `CHANGELOG.md` の `[Unreleased]` が更新されている
-- [ ] `make ci` および `PDFUKEI_REAL_SUPER_RES_MODEL_DIR=... cargo test -p pdfukei --test e2e e2e_super_res` が全件パスする（スキップなし）
+- [x] `Cargo.toml` が `doc-restoration = "=0.4.1"` に exact pin されている
+- [x] `tests/guards/architecture_guard.rs` の `doc_restoration_is_exact_pinned_without_download_or_native_features` が `=0.4.1` を検証している
+- [x] 0.4.1 の公開 API / 挙動互換性が確認され、必要ならアダプタ層（`src/clean/super_res.rs`）が追随済みである
+- [x] 実モデル E2E（`tests/e2e/e2e_super_res.rs`）で `threads: 0`（0.4.x `RowParallelGuard` 有効）の 2x 出力寸法・物理 `MediaBox` 維持・同一入力の決定性が検証されパスしている
+- [x] `Cargo.lock` の `doc-restoration` が `0.4.1`、`tract-onnx` が `0.23.11` 単一、`serde_json` に `preserve_order` が無効、`ureq` / `ort` 系非依存である
+- [x] バージョン参照箇所（`src/clean/super_res.rs`、`src/clean/super_res_model_store.rs`、`src/clean/enhance/apply.rs`、`README.md`、`docs/guide.html`、`docs/en/guide.html`）および `CHANGELOG.md` の `[Unreleased]` が更新されている
+- [x] `make ci` および `PDFUKEI_REAL_SUPER_RES_MODEL_DIR=... cargo test -p pdfukei --test e2e e2e_super_res` が全件パスする（スキップなし）
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -93,9 +93,9 @@ grep -rn "doc-restoration\|doc_restoration\|0\.3\.0" Cargo.toml src/ tests/ READ
 - `0.4.1` は `0.4.0` に e2e smoke 負荷時タイムアウト修正を加えた最新安定版であり、クレート本体の最適化内容は `0.4.0` 相当
 
 ## Definition of Done
-- [ ] 全BDDシナリオが自動テスト（実モデル E2E + 統合 + ガード + ユニットテスト）として実装・実行されパスする
-- [ ] `make ci` が全件パスする
-- [ ] 依存不変条件（`tract-onnx 0.23.11` 単一、`serde_json/preserve_order` 無効、`ureq`/`ort` 非依存、モデルマニフェスト三者一致）を確認済み
-- [ ] ソースコメント・`README.md`・`docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` 更新済み
-- [ ] PBI ファイルを `pbi/archive/` へ移動し、台帳を更新済み
-- [ ] PR 経由で CI グリーン確認後に `main` へマージ済み
+- [x] 全BDDシナリオが自動テスト（実モデル E2E + 統合 + ガード + ユニットテスト）として実装・実行されパスする
+- [x] `make ci` が全件パスする
+- [x] 依存不変条件（`tract-onnx 0.23.11` 単一、`serde_json/preserve_order` 無効、`ureq`/`ort` 非依存、モデルマニフェスト三者一致）を確認済み
+- [x] ソースコメント・`README.md`・`docs/guide.html`・`docs/en/guide.html`・`CHANGELOG.md` 更新済み
+- [x] PBI ファイルを `pbi/archive/` へ移動し、台帳を更新済み
+- [ ] PR 経由で CI グリーン確認後に `main` へマージ済み（本 PR マージで完了）
