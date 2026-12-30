@@ -29,7 +29,7 @@
 |---|---|---|---|---|---|---|---|---|---|---|
 | 1 | [17](archive/2026-12-30-17-perf-release-profile-thin-lto.md) | `[profile.release]` に thin LTO と `codegen-units = 1` を設定する | なし | 10 | 1 | 1.0 | 1 | 10.0 | perf | `DONE` |
 | 2 | [18](archive/2026-12-30-18-feat-orono-tiny-streaming-tuning.md) | `orono-tiny` 遅延ストリーミング供給・並列度最適化と投機実行スロットリングを導入する | PBI 17 | 9 | 2 | 1.0 | 3 | 6.0 | feat | `DONE` |
-| 3 | [19](2026-12-30-19-feat-super-res-bounded-parallel.md) | `--super-res` 複数ページ有界並列パイプラインと所有バッファ受け渡しを導入する | PBI 18 | 6 | 3 | 1.0 | 3 | 6.0 | feat | `READY` |
+| 3 | [19](archive/2026-12-30-19-feat-super-res-bounded-parallel.md) | `--super-res` 複数ページ有界並列パイプラインと所有バッファ受け渡しを導入する | PBI 18 | 6 | 3 | 1.0 | 3 | 6.0 | feat | `DONE` |
 | 4 | [20](2026-12-30-20-docs-v0-10-6-release-metrics.md) | `v0.10.4`〜`v0.10.6` 定量ベンチマーク記録と性能ページを更新する | PBI 19 | 7 | 1 | 1.0 | 2 | 3.5 | docs | `READY` |
 
 ## 依存マップ

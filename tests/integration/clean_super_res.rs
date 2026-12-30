@@ -405,3 +405,158 @@ fn super_res_disabled_keeps_existing_outputs_byte_identical() {
         assert_eq!(a, b);
     }
 }
+
+#[test]
+fn super_res_parallel_six_page_mixed_pdf_matches_serial_and_reports_monotonic_progress() {
+    let input = build_scan_pdf(6, 144.0, 216.0, 288, 432);
+    let mut page_overrides = BTreeMap::new();
+    // Page 2 is pass-through (off); page 5 is no_clean (skipped).
+    page_overrides.insert(
+        2,
+        PageCleanOverride {
+            mode: Some(PageCleanModeOverride::Off),
+            ..Default::default()
+        },
+    );
+    page_overrides.insert(
+        5,
+        PageCleanOverride {
+            no_clean: true,
+            ..Default::default()
+        },
+    );
+    let opts = SplitOptions {
+        no_split: true,
+        clean: CleanOptions {
+            super_res: true,
+            dpi: 144.0,
+            page_overrides,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let mock_par = MockSuperRes::default();
+    let progress = Mutex::new(Vec::new());
+    let cb = |done: usize, total: usize| progress.lock().unwrap().push((done, total));
+    let (mut par_doc, par_report) = split_pdf_bytes_with_cancel_and_super_res(
+        input.clone(),
+        &opts,
+        None,
+        Some(&mock_par),
+        Some(&cb),
+    )
+    .unwrap();
+
+    // Speculative stage forces 1 worker, giving a byte-identity oracle for the parallel path.
+    let mock_seq = MockSuperRes::default();
+    let cancel = AtomicBool::new(false);
+    let mut seq = pdfukei::speculative::run_local_speculative_stage_with_backend(
+        input,
+        &opts,
+        None,
+        Some(&mock_seq),
+        &cancel,
+    )
+    .unwrap();
+
+    assert_eq!(mock_par.calls().len(), 4);
+    assert_eq!(mock_seq.calls().len(), 4);
+    assert_eq!(
+        *progress.lock().unwrap(),
+        vec![(1, 4), (2, 4), (3, 4), (4, 4)]
+    );
+    assert_eq!(par_report.output_pages, seq.report.output_pages);
+    let mut par_bytes = Vec::new();
+    let mut seq_bytes = Vec::new();
+    par_doc.save_to(&mut par_bytes).unwrap();
+    seq.document.save_to(&mut seq_bytes).unwrap();
+    assert_eq!(par_bytes, seq_bytes);
+}
+
+struct FailingOrCancellingSuperRes {
+    calls: std::sync::atomic::AtomicUsize,
+    fail_on_call: Option<usize>,
+    cancel_on_call: Option<(usize, std::sync::Arc<AtomicBool>)>,
+}
+
+impl SuperResBackend for FailingOrCancellingSuperRes {
+    fn upscale_2x_rgb(
+        &self,
+        rgb: &[u8],
+        width: usize,
+        height: usize,
+        _protect_figures: bool,
+    ) -> pdfukei::Result<(Vec<u8>, usize, usize)> {
+        let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        if let Some((target, flag)) = &self.cancel_on_call
+            && call == *target
+        {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        if self.fail_on_call == Some(call) {
+            return Err(PdfukeiError::SuperResInference(
+                "injected page failure".to_string(),
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        let out_w = width * 2;
+        let out_h = height * 2;
+        let mut out = vec![0u8; out_w * out_h * 3];
+        for y in 0..height {
+            for x in 0..width {
+                let src = (y * width + x) * 3;
+                let px = &rgb[src..src + 3];
+                for dy in 0..2 {
+                    for dx in 0..2 {
+                        let dst = ((y * 2 + dy) * out_w + (x * 2 + dx)) * 3;
+                        out[dst..dst + 3].copy_from_slice(px);
+                    }
+                }
+            }
+        }
+        Ok((out, out_w, out_h))
+    }
+}
+
+#[test]
+fn super_res_parallel_cancel_and_error_finish_without_deadlock() {
+    let input = build_scan_pdf(6, 144.0, 216.0, 288, 432);
+    let opts = SplitOptions {
+        no_split: true,
+        clean: CleanOptions {
+            super_res: true,
+            dpi: 144.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let cancel = std::sync::Arc::new(AtomicBool::new(false));
+    let cancel_mock = FailingOrCancellingSuperRes {
+        calls: std::sync::atomic::AtomicUsize::new(0),
+        fail_on_call: None,
+        cancel_on_call: Some((1, cancel.clone())),
+    };
+    let err = split_pdf_bytes_with_cancel_and_super_res(
+        input.clone(),
+        &opts,
+        Some(&cancel),
+        Some(&cancel_mock),
+        None,
+    )
+    .unwrap_err();
+    assert!(matches!(err, PdfukeiError::CleanCancelled), "{err:?}");
+
+    let fail_mock = FailingOrCancellingSuperRes {
+        calls: std::sync::atomic::AtomicUsize::new(0),
+        fail_on_call: Some(2),
+        cancel_on_call: None,
+    };
+    let err = split_pdf_bytes_with_cancel_and_super_res(input, &opts, None, Some(&fail_mock), None)
+        .unwrap_err();
+    assert!(
+        matches!(err, PdfukeiError::SuperResInference(ref msg) if msg.contains("injected page failure")),
+        "{err:?}"
+    );
+}

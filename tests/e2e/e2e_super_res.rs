@@ -310,3 +310,103 @@ fn cli_super_res_real_model_opt_in() {
         "--no-protect-figures 2x super-res output must be deterministic"
     );
 }
+
+fn build_multi_page_scan_pdf(page_count: usize) -> Vec<u8> {
+    let mut doc = Document::load_mem(&build_single_scan_pdf()).expect("load scan fixture");
+    let first_page_id = *doc.get_pages().values().next().expect("fixture page");
+    let base_dict = doc.get_dictionary(first_page_id).unwrap().clone();
+    let pages_id = doc
+        .get_dictionary(first_page_id)
+        .unwrap()
+        .get(b"Parent")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let mut kids = vec![Object::Reference(first_page_id)];
+    for _ in 1..page_count {
+        let id = doc.add_object(Object::Dictionary(base_dict.clone()));
+        kids.push(Object::Reference(id));
+    }
+    let pages_dict = doc.get_dictionary_mut(pages_id).unwrap();
+    pages_dict.set("Kids", Object::Array(kids));
+    pages_dict.set("Count", Object::Integer(page_count as i64));
+    let mut buf = Vec::new();
+    doc.save_to(&mut buf).unwrap();
+    buf
+}
+
+fn all_page_image_streams(doc: &Document) -> Vec<(Vec<u8>, i64, i64)> {
+    doc.get_pages()
+        .values()
+        .map(|page_id| {
+            let page_dict = doc.get_dictionary(*page_id).unwrap();
+            let res_obj = page_dict.get(b"Resources").unwrap();
+            let res_dict = match res_obj {
+                Object::Reference(id) => doc.get_dictionary(*id).unwrap(),
+                Object::Dictionary(d) => d,
+                other => panic!("unexpected Resources: {other:?}"),
+            };
+            let xobjs = res_dict.get(b"XObject").unwrap().as_dict().unwrap();
+            let (_, first_ref) = xobjs.iter().next().unwrap();
+            let stream = doc
+                .get_object(first_ref.as_reference().unwrap())
+                .unwrap()
+                .as_stream()
+                .unwrap();
+            let w = stream.dict.get(b"Width").unwrap().as_i64().unwrap();
+            let h = stream.dict.get(b"Height").unwrap().as_i64().unwrap();
+            (stream.content.clone(), w, h)
+        })
+        .collect()
+}
+
+#[test]
+fn cli_super_res_multi_page_real_model_is_deterministic() {
+    let Some(model_dir) = std::env::var_os("PDFUKEI_REAL_SUPER_RES_MODEL_DIR").map(PathBuf::from)
+    else {
+        eprintln!(
+            "skipped: set PDFUKEI_REAL_SUPER_RES_MODEL_DIR to run real doc-restoration 4p e2e"
+        );
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let input = tmp.path().join("in4.pdf");
+    std::fs::write(&input, build_multi_page_scan_pdf(4)).unwrap();
+
+    let run = |name: &str| -> Vec<(Vec<u8>, i64, i64)> {
+        let output = tmp.path().join(name);
+        let out = Command::new(pdfukei_bin())
+            .args([
+                "--no-split",
+                "--super-res",
+                "--super-res-model-dir",
+                model_dir.to_str().unwrap(),
+                "--clean-dpi",
+                "144",
+                input.to_str().unwrap(),
+                "-o",
+                output.to_str().unwrap(),
+            ])
+            .output()
+            .expect("run pdfukei");
+        assert!(
+            out.status.success(),
+            "{name} stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let doc = Document::load(&output).unwrap();
+        let streams = all_page_image_streams(&doc);
+        assert_eq!(streams.len(), 4);
+        for (idx, (_, w, h)) in streams.iter().enumerate() {
+            assert_eq!((*w, *h), (480, 640), "{name} page {}: expected 2x", idx + 1);
+        }
+        streams
+    };
+
+    let run1 = run("out-4p-1.pdf");
+    let run2 = run("out-4p-2.pdf");
+    assert_eq!(
+        run1, run2,
+        "4-page parallel super-res must be deterministic"
+    );
+}

@@ -762,12 +762,11 @@ pub fn run_local_speculative_stage_with_backend(
             .map(|b| b as &dyn crate::clean::super_res::SuperResBackend)
     });
     let input_bytes = raw_bytes.len();
-    let (mut document, report) = crate::splitter::split_pdf_bytes_with_cancel_and_super_res(
+    let (mut document, report) = crate::splitter::split_pdf_bytes_for_speculative(
         raw_bytes,
         options,
         Some(cancel),
         active_super_res,
-        None,
     )?;
     let mut ocr = None;
     if let Some(ocr_opts) = ocr_options {
