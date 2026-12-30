@@ -334,6 +334,20 @@
 </div>
 <p><strong>Super-resolution, comparison slider, zero regression on the default OCR path, and refined speculative execution.</strong> The OCR engine stays on <code>orono-tiny</code> 0.2.6 while pinned model stores were consolidated, local availability checks were aligned with resolver rules, and GUI speculative execution gained an ON/OFF toggle, a ~10-second debounce, and speculative support for super-resolution when its model is locally available—refining perceived GUI wait time alongside raw inference speed. In the 2026-12-26 <code>--repeat 5</code> single-session benchmark, <code>kokugo.pdf</code> (9 → 16 pages) ran in <strong>9.205 s at 1066.4 MiB</strong> (1.02× vs v0.9.7, 1.03× vs v0.9.8) and <code>shakai_p9.pdf</code> (1 → 1 page) ran in <strong>1.230 s at 518.4 MiB</strong> (matching v0.9.8's 1.255 s), with identical line counts and mean confidence to v0.9.8 (kokugo: 288 lines / 0.980; shakai: 40 lines / 0.989). The new 2x super-resolution feature (<code>--super-res</code>) is an opt-in Layer 2 pass and does not affect the default <code>--ocr</code> path.</p>
 </li>
+<li class="perf-version">
+<div class="perf-version-head">
+<h3 class="perf-version-tag">v0.10.5</h3>
+<span class="perf-version-date">2026-12-30</span>
+</div>
+<p><strong>Inference crate upgrades (<code>orono-tiny</code> 0.2.9 / <code>doc-restoration</code> 0.4.1).</strong> <code>orono-tiny</code> moved from 0.2.6 to 0.2.9, bringing parallel recognition batching on dense pages, faster CTC softmax, and borrowed RGB buffers. <code>doc-restoration</code> moved from 0.3.0 to 0.4.1, enabling <code>RowParallelGuard</code> row-parallel plane operations. On synthetic multi-page Japanese PDFs in the same session, 1-page OCR peak RSS dropped from 436.0 to 375.0 MiB (−14.0%) and 32-page OCR dropped from 1657.8 to 1597.6 MiB with identical line counts, mean confidence, and CER, while 16-page <code>--super-res</code> sped up from 73.833 s to 55.157 s (1.34×).</p>
+</li>
+<li class="perf-version">
+<div class="perf-version-head">
+<h3 class="perf-version-tag">v0.10.6</h3>
+<span class="perf-version-date">2026-12-31</span>
+</div>
+<p><strong>Lazy streaming page supply, concurrency tuning, thin LTO, and bounded 2-worker super-resolution.</strong> Three empirically validated optimizations shipped: (1) root <code>[profile.release]</code> enables <code>lto = "thin"</code> and <code>codegen-units = 1</code>, shrinking the CLI binary from 53.4 to 42.6 MiB (−20.3%) and the GUI binary from 67.4 to 53.4 MiB (−20.8%); (2) <code>orono-tiny</code> switches from eager full-document buffering to lazy <code>sync_channel(0)</code> streaming with foreground <code>concurrency = 3</code> (<code>3 × 352 MiB</code> budget) and background speculative throttling (<code>concurrency = 1, detector_threads = min(avail, 2)</code>); (3) multi-page <code>--super-res</code> adopts a bounded 2-worker pipeline (<code>threads: 0</code>, owned-buffer handoff). On the synthetic multi-page dataset (5 interleaved rounds, <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.6.md">v0.10.6 record</a>), 1-page OCR ran in <strong>1.742 s</strong> (1.03× vs v0.10.5), 16-page OCR in <strong>7.481 s at 851.9 MiB</strong> (1.21×, RSS −21.2%), 32-page OCR in <strong>15.773 s at 1009.3 MiB</strong> (1.33×, RSS −36.8%), and 16-page <code>--super-res</code> in <strong>35.490 s at 1555.2 MiB</strong> (1.55× vs v0.10.5, 2.08× vs v0.10.4), with exact parity on OCR line counts, confidence, CER, and embedded super-resolution image SHA-256 hashes.</p>
+</li>
 </ol>
 </section>
 
@@ -387,6 +401,21 @@
 <td>When recognition becomes the bottleneck, overall gains get smaller</td>
 </tr>
 <tr>
+<th scope="row">Lazy page streaming and memory budget (v0.10.6)</th>
+<td>Streams pages via <code>sync_channel(0)</code> instead of buffering the whole document up front, improving both throughput and peak RSS with foreground <code>concurrency = 3</code> (32p: −25.0% time, −36.8% RSS)</td>
+<td>Spawns one dedicated producer thread for <code>hayro</code> rendering; oversized pages (~4096 px) are serialized by the <code>352 MiB × conc</code> budget</td>
+</tr>
+<tr>
+<th scope="row">Speculative throttling and bounded 2-worker super-resolution (v0.10.6)</th>
+<td>Limits speculative OCR to <code>conc = 1, det = min(avail, 2)</code> to reduce foreground contention, and runs multi-page <code>--super-res</code> on 2 workers (1.55× faster on 16p)</td>
+<td>Background speculative jobs run more slowly; 16p super-resolution peak RSS rises from 998 to 1555 MiB, still far below eager <code>restore_batch</code> (~3.4 GiB)</td>
+</tr>
+<tr>
+<th scope="row">Thin LTO + <code>codegen-units = 1</code> in release builds (v0.10.6)</th>
+<td>Shrinks release binaries by ~20% (CLI 53.4 → 42.6 MiB, GUI 67.4 → 53.4 MiB) and speeds up OCR and splitting paths</td>
+<td>Adds ~49–54% local release wall build time (while reducing total user CPU time)</td>
+</tr>
+<tr>
 <th scope="row">GUI speculative execution (background pre-compute)</th>
 <td>Pre-computes split, cleanup, and local OCR during preview review to cut perceived wait after clicking Run (instant save when ready, join-in-progress when running)</td>
 <td>Uses up to 2 cached files / ~256 MiB LRU and background CPU capped at half of logical cores (can be turned off in settings)</td>
@@ -399,9 +428,9 @@
 
 <section id="tracking" class="guide-section">
 <h2>6. How we track it</h2>
-<p>The numbers on this page are a snapshot as of 2026-12-26. For future releases, we measure the previous and new release binaries on the same fixed PDFs on the same machine and store the results as Markdown and JSON under <code>docs/release-metrics/</code>. The benchmark script measures both split-only and OCR-enabled runs and records the engine, model, line count, and mean confidence. When a dataset has ground-truth text, it also records CER so accuracy regressions can be tracked alongside speed.</p>
+<p>The real-scan numbers on this page are a snapshot as of 2026-12-26, and the synthetic multi-page v0.10.4–v0.10.6 comparison is a snapshot as of 2026-12-31. For future releases, we measure the previous and new release binaries on the same fixed PDFs on the same machine and store the results as Markdown and JSON under <code>docs/release-metrics/</code>. The benchmark script measures both split-only and OCR-enabled runs and records the engine, model, line count, and mean confidence. When a dataset has ground-truth text, it also records CER so accuracy regressions can be tracked alongside speed.</p>
 <p>To separate the effect of changing the default engine from optimizations within one engine, pin <code>--ocr-engine</code> and <code>--ocr-model</code> in the comparison. Because numbers vary with host load and thermal state, we value the same-procedure old-versus-new difference and output parity over absolute values.</p>
-<p><a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/README.md">Procedure and records (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.0.md">v0.10.0 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/scripts/benchmark-ocr-release.py">Benchmark script (GitHub)</a></p>
+<p><a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/README.md">Procedure and records (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.6.md">v0.10.6 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.1.md">v0.10.1 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.0.md">v0.10.0 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/scripts/benchmark-ocr-release.py">Benchmark script (GitHub)</a></p>
 </section>
 </article></div>
 <footer class="site-footer">

@@ -1,0 +1,455 @@
+{
+  "environment": {
+    "generated_at": "2026-12-30T21:33:34+00:00",
+    "git_commit": "c7ad42bdacd2a1f85c2c4ed0669bdb757baeb2d3",
+    "git_dirty": false,
+    "platform": "Darwin",
+    "machine": "arm64",
+    "platform_release": "27.2.0",
+    "cpu": "Apple M1",
+    "memory_gib": 16.0
+  },
+  "repeat": 3,
+  "ocr_args": [
+    "--direction",
+    "ltr"
+  ],
+  "binaries": {
+    "v0.10.4": {
+      "version": "pdfukei 0.10.4",
+      "sha256": "643743df4fd8200ba08d3d8ace56a63d3d221bb6d50be5d8f5c6ec9de1660ef2"
+    },
+    "v0.10.5": {
+      "version": "pdfukei 0.10.5",
+      "sha256": "ee6de90a33759f7159d565a7c0eb890e54ce762770ad40c1c7491ccecf6d430a"
+    },
+    "v0.10.6": {
+      "version": "pdfukei 0.10.5",
+      "sha256": "c12f80a98f55eba367f57607e246ad0f6fddbd008bacedf15d64a9666dac89b4"
+    }
+  },
+  "samples": {
+    "synth_single_dense.pdf": {
+      "sha256": "f0b50322f8a993a5cf1e85630f7738fa9fd4f54f84b6167a0f2fe00b30ee3d89"
+    },
+    "synth_spread_16p.pdf": {
+      "sha256": "28bdc8427066c4183df5aff7c0d3f4b19148c4cff7f2ade3df6003b2b7ca8df4"
+    },
+    "synth_large_32p.pdf": {
+      "sha256": "e704bd4dedec3343df90c74f5caf35ec76cbc19fd91961b1cb6968bbf4eaa3cf"
+    }
+  },
+  "results": {
+    "v0.10.4": {
+      "synth_single_dense.pdf": {
+        "split": {
+          "runs_seconds": [
+            0.02503387490287423,
+            0.024400459020398557,
+            0.02461029205005616
+          ],
+          "median_seconds": 0.02461029205005616,
+          "min_seconds": 0.024400459020398557,
+          "max_seconds": 0.02503387490287423,
+          "runs_peak_rss_bytes": [
+            34029568,
+            34078720,
+            34095104
+          ],
+          "peak_rss_mib_median": 32.5
+        },
+        "ocr": {
+          "runs_seconds": [
+            1.8288367909844965,
+            1.8220031659584492,
+            1.8350371250417084
+          ],
+          "median_seconds": 1.8288367909844965,
+          "min_seconds": 1.8220031659584492,
+          "max_seconds": 1.8350371250417084,
+          "runs_peak_rss_bytes": [
+            457048064,
+            457408512,
+            456327168
+          ],
+          "peak_rss_mib_median": 435.875,
+          "ocr": {
+            "engine": "orono-tiny",
+            "model": "tiny",
+            "model_source": "cache",
+            "input_pages": 1,
+            "output_pages": 1,
+            "lines": 35,
+            "recognized_chars": 1089,
+            "mean_confidence": 0.99728410584586,
+            "cer": 0.13590449954086317
+          }
+        }
+      },
+      "synth_spread_16p.pdf": {
+        "split": {
+          "runs_seconds": [
+            0.12464795901905745,
+            0.1252893341006711,
+            0.12643416691571474
+          ],
+          "median_seconds": 0.1252893341006711,
+          "min_seconds": 0.12464795901905745,
+          "max_seconds": 0.12643416691571474,
+          "runs_peak_rss_bytes": [
+            425803776,
+            453689344,
+            446267392
+          ],
+          "peak_rss_mib_median": 425.59375
+        },
+        "ocr": {
+          "runs_seconds": [
+            8.935175957973115,
+            9.075255959061906,
+            9.254480167059228
+          ],
+          "median_seconds": 9.075255959061906,
+          "min_seconds": 8.935175957973115,
+          "max_seconds": 9.254480167059228,
+          "runs_peak_rss_bytes": [
+            1160626176,
+            1201192960,
+            1194328064
+          ],
+          "peak_rss_mib_median": 1139.0,
+          "ocr": {
+            "engine": "orono-tiny",
+            "model": "tiny",
+            "model_source": "cache",
+            "input_pages": 8,
+            "output_pages": 16,
+            "lines": 352,
+            "recognized_chars": 10750,
+            "mean_confidence": 0.9978208540176804,
+            "cer": 0.0017674418604651163
+          }
+        }
+      },
+      "synth_large_32p.pdf": {
+        "split": {
+          "runs_seconds": [
+            0.28323112498037517,
+            0.2889587079407647,
+            0.32681462494656444
+          ],
+          "median_seconds": 0.2889587079407647,
+          "min_seconds": 0.28323112498037517,
+          "max_seconds": 0.32681462494656444,
+          "runs_peak_rss_bytes": [
+            517537792,
+            523894784,
+            500400128
+          ],
+          "peak_rss_mib_median": 493.5625
+        },
+        "ocr": {
+          "runs_seconds": [
+            17.849636500002816,
+            18.61134837497957,
+            18.593487125006504
+          ],
+          "median_seconds": 18.593487125006504,
+          "min_seconds": 17.849636500002816,
+          "max_seconds": 18.61134837497957,
+          "runs_peak_rss_bytes": [
+            1770504192,
+            1776041984,
+            1729511424
+          ],
+          "peak_rss_mib_median": 1688.484375,
+          "ocr": {
+            "engine": "orono-tiny",
+            "model": "tiny",
+            "model_source": "cache",
+            "input_pages": 16,
+            "output_pages": 32,
+            "lines": 700,
+            "recognized_chars": 21331,
+            "mean_confidence": 0.997549495782171,
+            "cer": 0.0018282392649540597
+          }
+        }
+      }
+    },
+    "v0.10.5": {
+      "synth_single_dense.pdf": {
+        "split": {
+          "runs_seconds": [
+            0.025534415966831148,
+            0.024168833042494953,
+            0.024087416008114815
+          ],
+          "median_seconds": 0.024168833042494953,
+          "min_seconds": 0.024087416008114815,
+          "max_seconds": 0.025534415966831148,
+          "runs_peak_rss_bytes": [
+            33783808,
+            33832960,
+            33882112
+          ],
+          "peak_rss_mib_median": 32.265625
+        },
+        "ocr": {
+          "runs_seconds": [
+            1.8790609169518575,
+            1.8327647090191022,
+            1.8341095419600606
+          ],
+          "median_seconds": 1.8341095419600606,
+          "min_seconds": 1.8327647090191022,
+          "max_seconds": 1.8790609169518575,
+          "runs_peak_rss_bytes": [
+            396738560,
+            393707520,
+            394248192
+          ],
+          "peak_rss_mib_median": 375.984375,
+          "ocr": {
+            "engine": "orono-tiny",
+            "model": "tiny",
+            "model_source": "cache",
+            "input_pages": 1,
+            "output_pages": 1,
+            "lines": 35,
+            "recognized_chars": 1089,
+            "mean_confidence": 0.99728410584586,
+            "cer": 0.13590449954086317
+          }
+        }
+      },
+      "synth_spread_16p.pdf": {
+        "split": {
+          "runs_seconds": [
+            0.12840679206419736,
+            0.12586495897267014,
+            0.13596954103559256
+          ],
+          "median_seconds": 0.12840679206419736,
+          "min_seconds": 0.12586495897267014,
+          "max_seconds": 0.13596954103559256,
+          "runs_peak_rss_bytes": [
+            435421184,
+            429244416,
+            442368000
+          ],
+          "peak_rss_mib_median": 415.25
+        },
+        "ocr": {
+          "runs_seconds": [
+            9.445476334076375,
+            9.600160834030248,
+            9.602343250066042
+          ],
+          "median_seconds": 9.600160834030248,
+          "min_seconds": 9.445476334076375,
+          "max_seconds": 9.602343250066042,
+          "runs_peak_rss_bytes": [
+            1123041280,
+            1173766144,
+            1139130368
+          ],
+          "peak_rss_mib_median": 1086.359375,
+          "ocr": {
+            "engine": "orono-tiny",
+            "model": "tiny",
+            "model_source": "cache",
+            "input_pages": 8,
+            "output_pages": 16,
+            "lines": 352,
+            "recognized_chars": 10750,
+            "mean_confidence": 0.997820854356343,
+            "cer": 0.0017674418604651163
+          }
+        }
+      },
+      "synth_large_32p.pdf": {
+        "split": {
+          "runs_seconds": [
+            0.2712578329956159,
+            0.30120808305218816,
+            0.29295308399014175
+          ],
+          "median_seconds": 0.29295308399014175,
+          "min_seconds": 0.2712578329956159,
+          "max_seconds": 0.30120808305218816,
+          "runs_peak_rss_bytes": [
+            482607104,
+            513900544,
+            489439232
+          ],
+          "peak_rss_mib_median": 466.765625
+        },
+        "ocr": {
+          "runs_seconds": [
+            18.12540345801972,
+            17.87844216695521,
+            17.815630875062197
+          ],
+          "median_seconds": 17.87844216695521,
+          "min_seconds": 17.815630875062197,
+          "max_seconds": 18.12540345801972,
+          "runs_peak_rss_bytes": [
+            1660305408,
+            1678704640,
+            1691926528
+          ],
+          "peak_rss_mib_median": 1600.9375,
+          "ocr": {
+            "engine": "orono-tiny",
+            "model": "tiny",
+            "model_source": "cache",
+            "input_pages": 16,
+            "output_pages": 32,
+            "lines": 700,
+            "recognized_chars": 21331,
+            "mean_confidence": 0.9975494962079184,
+            "cer": 0.0018282392649540597
+          }
+        }
+      }
+    },
+    "v0.10.6": {
+      "synth_single_dense.pdf": {
+        "split": {
+          "runs_seconds": [
+            0.02580508403480053,
+            0.023983499966561794,
+            0.02458104200195521
+          ],
+          "median_seconds": 0.02458104200195521,
+          "min_seconds": 0.023983499966561794,
+          "max_seconds": 0.02580508403480053,
+          "runs_peak_rss_bytes": [
+            33062912,
+            33013760,
+            33062912
+          ],
+          "peak_rss_mib_median": 31.53125
+        },
+        "ocr": {
+          "runs_seconds": [
+            1.9229095419868827,
+            2.074645750108175,
+            3.3394217499298975
+          ],
+          "median_seconds": 2.074645750108175,
+          "min_seconds": 1.9229095419868827,
+          "max_seconds": 3.3394217499298975,
+          "runs_peak_rss_bytes": [
+            394248192,
+            395296768,
+            369557504
+          ],
+          "peak_rss_mib_median": 375.984375,
+          "ocr": {
+            "engine": "orono-tiny",
+            "model": "tiny",
+            "model_source": "cache",
+            "input_pages": 1,
+            "output_pages": 1,
+            "lines": 35,
+            "recognized_chars": 1089,
+            "mean_confidence": 0.99728410584586,
+            "cer": 0.13590449954086317
+          }
+        }
+      },
+      "synth_spread_16p.pdf": {
+        "split": {
+          "runs_seconds": [
+            0.2670606659958139,
+            0.14423229196108878,
+            0.17635724996216595
+          ],
+          "median_seconds": 0.17635724996216595,
+          "min_seconds": 0.14423229196108878,
+          "max_seconds": 0.2670606659958139,
+          "runs_peak_rss_bytes": [
+            449986560,
+            436961280,
+            422199296
+          ],
+          "peak_rss_mib_median": 416.71875
+        },
+        "ocr": {
+          "runs_seconds": [
+            11.847831666003913,
+            8.634606500039808,
+            9.629282291978598
+          ],
+          "median_seconds": 9.629282291978598,
+          "min_seconds": 8.634606500039808,
+          "max_seconds": 11.847831666003913,
+          "runs_peak_rss_bytes": [
+            890912768,
+            901955584,
+            906461184
+          ],
+          "peak_rss_mib_median": 860.171875,
+          "ocr": {
+            "engine": "orono-tiny",
+            "model": "tiny",
+            "model_source": "cache",
+            "input_pages": 8,
+            "output_pages": 16,
+            "lines": 352,
+            "recognized_chars": 10750,
+            "mean_confidence": 0.997820854356343,
+            "cer": 0.0017674418604651163
+          }
+        }
+      },
+      "synth_large_32p.pdf": {
+        "split": {
+          "runs_seconds": [
+            0.32356950000394136,
+            0.3437065000180155,
+            0.30000583396758884
+          ],
+          "median_seconds": 0.32356950000394136,
+          "min_seconds": 0.30000583396758884,
+          "max_seconds": 0.3437065000180155,
+          "runs_peak_rss_bytes": [
+            515293184,
+            500350976,
+            503840768
+          ],
+          "peak_rss_mib_median": 480.5
+        },
+        "ocr": {
+          "runs_seconds": [
+            15.394213124993257,
+            17.961019707960077,
+            16.79530145903118
+          ],
+          "median_seconds": 16.79530145903118,
+          "min_seconds": 15.394213124993257,
+          "max_seconds": 17.961019707960077,
+          "runs_peak_rss_bytes": [
+            1038417920,
+            1003847680,
+            1049722880
+          ],
+          "peak_rss_mib_median": 990.3125,
+          "ocr": {
+            "engine": "orono-tiny",
+            "model": "tiny",
+            "model_source": "cache",
+            "input_pages": 16,
+            "output_pages": 32,
+            "lines": 700,
+            "recognized_chars": 21331,
+            "mean_confidence": 0.9975494962079184,
+            "cer": 0.0018282392649540597
+          }
+        }
+      }
+    }
+  }
+}

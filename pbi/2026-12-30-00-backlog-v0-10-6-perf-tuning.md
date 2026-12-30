@@ -30,7 +30,7 @@
 | 1 | [17](archive/2026-12-30-17-perf-release-profile-thin-lto.md) | `[profile.release]` に thin LTO と `codegen-units = 1` を設定する | なし | 10 | 1 | 1.0 | 1 | 10.0 | perf | `DONE` |
 | 2 | [18](archive/2026-12-30-18-feat-orono-tiny-streaming-tuning.md) | `orono-tiny` 遅延ストリーミング供給・並列度最適化と投機実行スロットリングを導入する | PBI 17 | 9 | 2 | 1.0 | 3 | 6.0 | feat | `DONE` |
 | 3 | [19](archive/2026-12-30-19-feat-super-res-bounded-parallel.md) | `--super-res` 複数ページ有界並列パイプラインと所有バッファ受け渡しを導入する | PBI 18 | 6 | 3 | 1.0 | 3 | 6.0 | feat | `DONE` |
-| 4 | [20](2026-12-30-20-docs-v0-10-6-release-metrics.md) | `v0.10.4`〜`v0.10.6` 定量ベンチマーク記録と性能ページを更新する | PBI 19 | 7 | 1 | 1.0 | 2 | 3.5 | docs | `READY` |
+| 4 | [20](archive/2026-12-30-20-docs-v0-10-6-release-metrics.md) | `v0.10.4`〜`v0.10.6` 定量ベンチマーク記録と性能ページを更新する | PBI 19 | 7 | 1 | 1.0 | 2 | 3.5 | docs | `DONE` |
 
 ## 依存マップ
 
@@ -78,3 +78,27 @@
 | 7 | `rgb.to_vec()` 除去の単独 PBI 化 | 16p 合計 `copy_to_vec_ms = 1.75ms`（総時間 `53.2s` の **0.003%**） | 単独 PBI として切り出す価値が極小のため、PBI 19 内の `upscale_2x_rgb_owned` として統合 |
 | 8 | Layer 2 と `doc-restoration` の保護・白化重複排除 | `sr-only`（`3501.2ms, other=101.5ms`）と `sr+whiten`（`3377.6ms, other=98.5ms`）が同一 SHA-256 `4035dd8ee537` で既に両方スキップ済み。1× 保護推定への変更は ratio が 2〜6% 変化する割に短縮は約 0.4% | 既定経路に重複処理が存在せず、`sr+darken` / `sr+enhance` で 1× へ移すと出力意味が変わるため |
 | 9 | `lto = "thin"` 単体（`cgu = 16`）および `lto = "fat"` | `lto-thin (cgu=16)`: CLI バイナリ `53.4 → 54.3 MiB`（増加）、OCR 1p `1.887 → 1.881s`、16p `9.128 → 9.207s` | `< 3%` のため `lto = "fat"` は規則に従い計測スキップ、`lto = "thin"` 単体は効果なしのため不採用 |
+
+## ラウンド完了記録（2026-12-31）
+
+全 4 PBI（17 → 18 → 19 → 20）を実装・定量検証し、`pbi/archive/` へ移動済み。
+
+- PBI 台帳・BDD PBI 作成: PR #200（`438e317`）
+- PBI 17（`[profile.release]` `lto = "thin"`, `codegen-units = 1`）: PR #201（`01ed113`）
+- PBI 18（`orono-tiny` 遅延ストリーミング供給・並列度最適化・投機実行スロットリング）: PR #202（`1378194`）
+- PBI 19（`--super-res` 有界 2 並列パイプライン・所有バッファ受け渡し）: PR #203（`c7ad42b`）
+- PBI 20（定量ベンチマーク記録・日英性能ページ更新）: 本 PR（`docs/v0-10-6-release-metrics`）
+
+### 最終実測サマリー（`v0.10.4` → `v0.10.5` → `v0.10.6` 候補）
+- バイナリサイズ: CLI `56,040,832 B` → `44,690,816 B`（-20.3%）、GUI `70,640,640 B` → `55,967,776 B`（-20.8%）
+- OCR（交互 5 ラウンド中央値、行数 `35/352/700`・信頼度・CER 完全一致）:
+  - 1p: `1.785s / 436.0 MiB` → `1.788s / 375.0 MiB` → `1.742s / 376.1 MiB`（1.03x vs v0.10.5）
+  - 16p: `9.085s / 1115.4 MiB` → `9.082s / 1081.3 MiB` → `7.481s / 851.9 MiB`（1.21x・RSS -21.2%）
+  - 32p: `20.412s / 1657.8 MiB` → `21.018s / 1597.6 MiB` → `15.773s / 1009.3 MiB`（1.33x・RSS -36.8%）
+- `--super-res`（`v0.10.5` と全 4 ケースで埋め込み画像ストリーム・PDF 全体とも SHA-256 ビット完全一致）:
+  - 1p default: `4.391s` → `3.448s` → `3.426s`（663.3 MiB）
+  - 1p `--no-protect-figures`: `4.186s` → `3.805s` → `3.389s`（636.5 MiB、1.12x）
+  - 1p `--darken-ink --enhance-text`: `4.961s` → `3.933s` → `3.906s`（730.5 MiB）
+  - 16p default: `73.833s / 1014.7 MiB` → `55.157s / 997.9 MiB` → `35.490s / 1555.2 MiB`（1.55x vs v0.10.5、2.08x vs v0.10.4）
+
+次はリリース前レビューを経て、`chore/release-0-10-6` PR でバージョン更新・`golden` `/Producer` 再ピン・`make e2e-app`・`cargo publish --dry-run --locked` を実施し、`v0.10.6` をタグ付け・リリースする。

@@ -1,6 +1,6 @@
 # PBI: `v0.10.4`〜`v0.10.6` 定量ベンチマーク記録と性能ページを更新する
 
-> **ステータス**: `READY`
+> **ステータス**: `DONE`（PR にて検証・マージ）
 > **作成日**: 2026-12-30
 > **依存**: PBI 19
 
@@ -28,12 +28,12 @@ Scenario: 日英の性能ページとリリース指標目次が対称に更新�
 ```
 
 ## 受け入れ基準
-- [ ] `docs/release-metrics/v0.10.6.json` および `docs/release-metrics/v0.10.6.md` が作成され、`v0.10.4` / `v0.10.5` / `v0.10.6` の split / OCR / `--super-res` / バイナリサイズ / 出力一致結果が記録されている
-- [ ] `v0.10.5` と `v0.10.6` の `--super-res` 出力埋め込み画像ストリーム SHA-256 完全一致が確認・記録されている
-- [ ] `docs/release-metrics/README.md` に `v0.10.6` のエントリが追加されている
-- [ ] `docs/ocr-performance.html` と `docs/en/ocr-performance.html` が対称に更新されている（`v0.10.5` + `v0.10.6` タイムライン、`#tradeoffs`、`#tracking` リンク）
-- [ ] `CHANGELOG.md` の `[Unreleased]` および台帳の `ラウンド完了記録` が更新されている
-- [ ] `make ci`（`docs_site.rs` を含む）が全件パスする
+- [x] `docs/release-metrics/v0.10.6.json` および `docs/release-metrics/v0.10.6.md` が作成され、`v0.10.4` / `v0.10.5` / `v0.10.6` の split / OCR / `--super-res` / バイナリサイズ / 出力一致結果が記録されている
+- [x] `v0.10.5` と `v0.10.6` の `--super-res` 出力埋め込み画像ストリーム SHA-256 完全一致が確認・記録されている
+- [x] `docs/release-metrics/README.md` に `v0.10.6` のエントリが追加されている
+- [x] `docs/ocr-performance.html` と `docs/en/ocr-performance.html` が対称に更新されている（`v0.10.5` + `v0.10.6` タイムライン、`#tradeoffs`、`#tracking` リンク）
+- [x] `CHANGELOG.md` の `[Unreleased]` および台帳の `ラウンド完了記録` が更新されている
+- [x] `make ci`（`docs_site.rs` を含む）が全件パスする
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -84,8 +84,8 @@ ls -la docs/release-metrics/ docs/ocr-performance.html docs/en/ocr-performance.h
 - 過去の `docs/release-metrics/v0.9.*`・`v0.10.0`・`v0.10.1` は変更しない
 
 ## Definition of Done
-- [ ] 全BDDシナリオが検証済み（実バイナリ比較計測・SHA-256 一致・`docs_site.rs` 通過）
-- [ ] `make ci` が全件パスする
-- [ ] `CHANGELOG.md`・`README.md`（`docs/release-metrics/`）・日英性能ページ更新済み
-- [ ] PBI ファイルを `pbi/archive/` へ移動し、台帳を更新済み
-- [ ] PR 経由で 3-OS CI グリーン確認後に `main` へマージ済み
+- [x] 全BDDシナリオが検証済み（実バイナリ比較計測・SHA-256 一致・`docs_site.rs` 通過）
+- [x] `make ci` が全件パスする
+- [x] `CHANGELOG.md`・`README.md`（`docs/release-metrics/`）・日英性能ページ更新済み
+- [x] PBI ファイルを `pbi/archive/` へ移動し、台帳を更新済み
+- [ ] PR 経由で 3-OS CI グリーン確認後に `main` へマージ済み（本 PR マージで完了）
