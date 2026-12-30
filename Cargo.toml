@@ -63,6 +63,13 @@ tempfile = "3"
 [profile.dev]
 debug = "line-tables-only"
 
+# Thin LTO across a single codegen unit shrinks CLI/GUI binaries by ~20% and speeds up
+# OCR/split inference paths (verified in 0.10.6 benchmarks; thin LTO alone with
+# default codegen-units = 16 yielded no measurable gain).
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
 # Optimize only compute-heavy PDF rendering, image codecs, OCR inference, and
 # crypto crates in dev/test builds. Workspace crates stay at -O0 for fast
 # incremental rebuilds, and GUI/build-macro crates stay at -O0 to avoid
