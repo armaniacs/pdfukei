@@ -1182,3 +1182,42 @@ fn orono_tiny_is_exact_pinned_without_download_or_native_features() {
         }
     }
 }
+
+/// Guard: root `[profile.release]` must keep `lto = "thin"` and `codegen-units = 1`
+/// (verified in Stage 1 to shrink CLI/GUI binaries by ~20% and speed up OCR/split;
+/// `lto = "thin"` alone with default `codegen-units = 16` yielded no gain).
+#[test]
+fn release_profile_keeps_thin_lto_and_single_codegen_unit() {
+    let cargo_toml =
+        std::fs::read_to_string(manifest_dir().join("Cargo.toml")).expect("read Cargo.toml");
+    let mut in_release_profile = false;
+    let mut lto = None;
+    let mut codegen_units = None;
+    for raw_line in cargo_toml.lines() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_release_profile = line == "[profile.release]";
+            continue;
+        }
+        if in_release_profile && let Some((key, val)) = line.split_once('=') {
+            match key.trim() {
+                "lto" => lto = Some(val.trim().to_string()),
+                "codegen-units" => codegen_units = Some(val.trim().to_string()),
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(
+        lto.as_deref(),
+        Some("\"thin\""),
+        "Cargo.toml [profile.release] must set lto = \"thin\""
+    );
+    assert_eq!(
+        codegen_units.as_deref(),
+        Some("1"),
+        "Cargo.toml [profile.release] must set codegen-units = 1"
+    );
+}

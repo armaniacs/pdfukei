@@ -1,6 +1,6 @@
 # PBI: `[profile.release]` に thin LTO と `codegen-units = 1` を設定する
 
-> **ステータス**: `READY`
+> **ステータス**: `DONE`（PR にて検証・マージ）
 > **作成日**: 2026-12-30
 > **依存**: なし
 
@@ -28,12 +28,12 @@ Scenario: ビルドプロファイル変更後もパッケージ公開検証と�
 ```
 
 ## 受け入れ基準
-- [ ] `Cargo.toml` の `[profile.dev]` 直後に `[profile.release]`（`lto = "thin"`, `codegen-units = 1`）と簡潔なコメントが追加されている
-- [ ] `tests/guards/architecture_guard.rs` に `release_profile_keeps_thin_lto_and_single_codegen_unit` ガードテストが追加され、設定削除時に失敗することを確認済み
-- [ ] `cargo tree -i tract-onnx` が `0.23.11` 単一、`cargo tree -e features -i serde_json` に `preserve_order` が含まれない
-- [ ] `cargo publish -p pdfukei --dry-run --locked` が成功する
-- [ ] `CHANGELOG.md` の `[Unreleased]` -> `### Changed` が更新されている
-- [ ] `make ci` が全件パスする
+- [x] `Cargo.toml` の `[profile.dev]` 直後に `[profile.release]`（`lto = "thin"`, `codegen-units = 1`）と簡潔なコメントが追加されている
+- [x] `tests/guards/architecture_guard.rs` に `release_profile_keeps_thin_lto_and_single_codegen_unit` ガードテストが追加され、設定削除時に失敗することを確認済み
+- [x] `cargo tree -i tract-onnx` が `0.23.11` 単一、`cargo tree -e features -i serde_json` に `preserve_order` が含まれない
+- [x] `cargo publish -p pdfukei --dry-run --locked` が成功する
+- [x] `CHANGELOG.md` の `[Unreleased]` -> `### Changed` が更新されている
+- [x] `make ci` が全件パスする
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -83,8 +83,8 @@ grep -n "profile\." Cargo.toml
 - `strip = true` など未計測の設定は混ぜない
 
 ## Definition of Done
-- [ ] 全BDDシナリオが自動テストとして実装されパスする
-- [ ] `make ci`・依存不変条件・`cargo publish --dry-run --locked` が全件パスする
-- [ ] `CHANGELOG.md` 更新済み
-- [ ] PBI ファイルを `pbi/archive/` へ移動し、台帳を更新済み
-- [ ] PR 経由で 3-OS CI グリーン確認後に `main` へマージ済み
+- [x] 全BDDシナリオが自動テストとして実装されパスする
+- [x] `make ci`・依存不変条件・`cargo publish --dry-run --locked` が全件パスする
+- [x] `CHANGELOG.md` 更新済み
+- [x] PBI ファイルを `pbi/archive/` へ移動し、台帳を更新済み
+- [ ] PR 経由で 3-OS CI グリーン確認後に `main` へマージ済み（本 PR マージで完了）

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `Cargo.toml` の `[profile.release]` に `lto = "thin"` と `codegen-units = 1` を設定した（Stage 1 実測で CLI バイナリ `53.4 → 42.5 MiB` -20.5%、GUI バイナリ `67.4 → 53.2 MiB` -21.0%、OCR 1p -8.5%・16p -7.0%、split 1p -14.7%、SR 1p -4.2%。`lto = "thin"` 単体・`codegen-units = 16` は効果ゼロのため不採用）
+
 ## [0.10.5] - 2026-12-30
 
 ### Changed
