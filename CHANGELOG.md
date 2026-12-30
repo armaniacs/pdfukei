@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.6] - 2026-12-31
+
 ### Changed
 - `v0.10.4` / `v0.10.5` / `v0.10.6` の定量ベンチマーク結果を `docs/release-metrics/v0.10.6.{md,json}`・`docs/release-metrics/README.md`・`docs/ocr-performance.html`・`docs/en/ocr-performance.html` に記録した（合成多ページ PDF 交互 5 ラウンド比較で OCR 16p `9.082s / 1081.3 MiB → 7.481s / 851.9 MiB` 1.21x・32p `21.018s / 1597.6 MiB → 15.773s / 1009.3 MiB` 1.33x、`--super-res` 16p `55.157s → 35.490s` 1.55x・対 v0.10.4 2.08x・全出力 SHA-256 ビット完全一致、CLI/GUI バイナリ -20.3%/-20.8%）
 - `--super-res` の複数ページ処理に有界 2 並列パイプライン（単一 `hayro` プロデューサ → `sync_channel(1)` → 2 ワーカー、`RestorerConfig { threads: 0, use_plan_cache: true }` 維持、`BTreeMap` でページ順厳密反映・単調進捗・キャンセル/エラー時安全停止）と所有バッファ受け渡し（`SuperResBackend::upscale_2x_rgb_owned`）を導入した（Stage 1 実測: 16p `53.0s / 990 MiB` → `32.8s / 1544 MiB`、1.62× 高速化・出力 PDF SHA-256 ビット完全一致）。投機実行・単一ページ・4 コア未満では 1 ワーカーに制限する（`restore_batch` 直接利用は 16p で 3.4 GiB RSS・キャンセル不能のため不採用、`threads: 1` は全並列度で低速のため不採用）
