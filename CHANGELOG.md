@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- `doc-restoration` を `0.3.0` から `0.4.1` に更新した（`RowParallelGuard` による行並列平面演算・van Herk / Gil-Werman dilate・run ベース union-find 成分ラベリング・256 行バンド縦 box blur・内製 Catmull-Rom 2x・共有 `bg8` 計算・タイル並列化を取り込み、ONNX 経路が -3.4%〜-8.1%・max RSS -4.2〜-16.0 MB 高速化。`0.4.0` の semver マイナー更新は古典経路・マスク・アップサンプルの丸め差および `mask_stats.mean_weight` 最終 ULP 差による挙動変更で、Rust 公開 API・公式 `v0.1.0` 2x モデルのファイル名・SHA-256・CLI/GUI 契約は互換。`restore_batch` 活用や並列度チューニングは 0.10.6 で検討）
 - `orono-tiny` を `0.2.6` から `0.2.9` に更新した（密なページの認識バッチ並列分割・CTC softmax 高速化・行 crop RGB 双一次サンプリング高速経路・`CropGeometry` 共有・RGB8 バッファ借用化・PSE `seeded` 配列廃止・極端な入力寸法での panic 防止を取り込み。固定モデルのリビジョン・4 ファイル SHA-256・CLI/GUI 契約は不変。`page_memory_budget_bytes` 採用・チューニングは 0.10.6 で検討）
 
 ## [0.10.4] - 2026-12-30
