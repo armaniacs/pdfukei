@@ -138,3 +138,75 @@ fn unsupported_variant_lists_tiny() {
     );
     assert!(stderr.contains("supported: tiny"), "{stderr}");
 }
+
+fn build_four_output_page_spread_pdf() -> Vec<u8> {
+    let mut doc = lopdf::Document::load_mem(&build_spread_scan_pdf()).expect("load spread fixture");
+    let first_page_id = *doc.get_pages().values().next().expect("fixture page");
+    let base_dict = doc.get_dictionary(first_page_id).unwrap().clone();
+    let second_page_id = doc.add_object(lopdf::Object::Dictionary(base_dict));
+    let pages_id = doc
+        .get_dictionary(first_page_id)
+        .unwrap()
+        .get(b"Parent")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let pages_dict = doc.get_dictionary_mut(pages_id).unwrap();
+    pages_dict.set(
+        "Kids",
+        lopdf::Object::Array(vec![
+            lopdf::Object::Reference(first_page_id),
+            lopdf::Object::Reference(second_page_id),
+        ]),
+    );
+    pages_dict.set("Count", lopdf::Object::Integer(2));
+    let mut buf = Vec::new();
+    doc.save_to(&mut buf).unwrap();
+    buf
+}
+
+#[test]
+fn cli_runs_orono_tiny_multi_page_stream_deterministically() {
+    let Some(model_dir) = model_dir() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let pdf = tmp.path().join("spread4.pdf");
+    std::fs::write(&pdf, build_four_output_page_spread_pdf()).unwrap();
+
+    let run = || -> serde_json::Value {
+        let out = Command::new(pdfukei_bin())
+            .env_remove("PDFUKEI_OCR_ENGINE")
+            .args([
+                "--ocr",
+                "--ocr-engine",
+                "orono-tiny",
+                "--ocr-model-dir",
+                model_dir.to_str().unwrap(),
+                "--direction",
+                "ltr",
+                "--dry-run",
+                "--format",
+                "json",
+                pdf.to_str().unwrap(),
+            ])
+            .output()
+            .expect("run pdfukei");
+        assert!(
+            out.status.success(),
+            "stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).expect("JSON on stdout")
+    };
+
+    let run1 = run();
+    let run2 = run();
+    assert_eq!(run1["output_pages"], 4);
+    assert_eq!(run1["ocr"]["engine"], "orono-tiny");
+    assert_eq!(run1["ocr"]["model"], "tiny");
+    let pages = run1["ocr"]["pages"].as_array().expect("ocr pages");
+    assert_eq!(pages.len(), 4);
+    for (idx, page) in pages.iter().enumerate() {
+        assert_eq!(page["output_page_number"], idx + 1);
+    }
+    assert_eq!(run1["ocr"]["pages"], run2["ocr"]["pages"]);
+}

@@ -11,15 +11,17 @@ pub mod sidecar;
 pub mod text_normalize;
 
 use std::path::PathBuf;
+use std::sync::{Mutex, mpsc};
 
+use hayro::RenderCache;
 use image::DynamicImage;
 use lopdf::Document;
 use sha2::{Digest, Sha256};
 
 use crate::cancel::check_cancel;
 use crate::fingerprint::{digest_f64, digest_str};
-
 use crate::geometry::PdfRect;
+use crate::render_session::{page_at, parse_pdf_for_render};
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
 
@@ -226,6 +228,23 @@ pub trait OcrBackend {
     ) -> Option<Result<Vec<Vec<OcrRawLine>>>> {
         None
     }
+
+    /// Whether this backend consumes pages lazily via [`OcrBackend::recognize_page_stream`].
+    fn supports_page_stream(&self) -> bool {
+        false
+    }
+
+    /// Optionally recognize `total_pages` pulled lazily from `pages` so callers avoid
+    /// holding every rasterized page image in memory simultaneously.
+    fn recognize_page_stream(
+        &mut self,
+        _total_pages: usize,
+        _pages: &mut (dyn Iterator<Item = Result<DynamicImage>> + Send),
+        _on_page_done: &mut dyn FnMut(usize),
+        _cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Option<Result<Vec<Vec<OcrRawLine>>>> {
+        None
+    }
 }
 
 /// [`extract_ocr_on_split_document_with_progress`] with per-page progress reporting.
@@ -261,15 +280,208 @@ pub fn extract_ocr_on_split_document_with_progress_and_cancel<B: OcrBackend + ?S
 ) -> Result<OcrDocumentResult> {
     ocr_options.validate()?;
     check_cancel(cancel)?;
-    let rendered_pages =
-        render_split_document_pages_with_cancel(split_doc, output_layout, ocr_options.dpi, cancel)?;
-    extract_ocr_on_rendered_pages_with_cancel(
-        &rendered_pages,
-        ocr_options,
-        backend,
-        progress,
-        cancel,
-    )
+    let total = output_layout.len();
+    if total == 0 {
+        return Ok(OcrDocumentResult {
+            engine: backend.engine_id().to_string(),
+            model: backend.model_variant().to_string(),
+            model_source: backend.model_source(),
+            min_score: ocr_options.min_score,
+            total_lines: 0,
+            pages: Vec::new(),
+        });
+    }
+
+    let pdf_bytes = render::serialize_split_document_for_ocr(split_doc)?;
+    let pdf = parse_pdf_for_render(
+        std::sync::Arc::clone(&pdf_bytes),
+        "split PDF with hayro for OCR",
+    )?;
+    let pages = pdf.pages();
+    if pages.len() != total {
+        return Err(PdfukeiError::PdfStructure(format!(
+            "Split PDF page count ({}) does not match output layout count ({total})",
+            pages.len()
+        )));
+    }
+    let base_scale = render::ocr_base_scale(ocr_options.dpi);
+    let cache = RenderCache::new();
+
+    check_cancel(cancel)?;
+    let first_page = page_at(pages, 0)?;
+    let (first_image, first_w, first_h) =
+        render::render_hayro_ocr_page(first_page, &cache, base_scale)?;
+    backend.warmup_once(first_w, first_h)?;
+    check_cancel(cancel)?;
+
+    let mut accumulator = OcrPageAccumulator::new(total, ocr_options.min_score);
+    if backend.supports_page_stream() {
+        // `hayro::RenderCache` is `!Send`; drop the initial session and open a fresh one
+        // inside the producer thread so pages stream lazily with bounded peak RSS.
+        drop(cache);
+        drop(pdf);
+        let (raw_pages, dims) = run_streaming_ocr(
+            total,
+            first_image,
+            (first_w, first_h),
+            backend,
+            progress,
+            cancel,
+            move |tx| {
+                let prod_pdf = match parse_pdf_for_render(pdf_bytes, "split PDF with hayro for OCR")
+                {
+                    Ok(pdf) => pdf,
+                    Err(err) => {
+                        let _ = tx.send(Err(err));
+                        return;
+                    }
+                };
+                let prod_pages = prod_pdf.pages();
+                if prod_pages.len() != total {
+                    let _ = tx.send(Err(PdfukeiError::PdfStructure(format!(
+                        "Split PDF page count ({}) does not match output layout count ({total})",
+                        prod_pages.len()
+                    ))));
+                    return;
+                }
+                let prod_cache = RenderCache::new();
+                for idx in 1..total {
+                    if let Err(err) = check_cancel(cancel) {
+                        let _ = tx.send(Err(err));
+                        break;
+                    }
+                    let rendered = page_at(prod_pages, idx).and_then(|page| {
+                        render::render_hayro_ocr_page(page, &prod_cache, base_scale)
+                    });
+                    match rendered {
+                        Ok((img, w, h)) => {
+                            if tx.send(Ok((idx, img, w, h))).is_err() {
+                                break;
+                            }
+                        }
+                        Err(err) => {
+                            let _ = tx.send(Err(err));
+                            break;
+                        }
+                    }
+                }
+            },
+        )?;
+        if raw_pages.len() != total {
+            return Err(PdfukeiError::OcrInference(format!(
+                "OCR backend returned {} page results for {total} input pages",
+                raw_pages.len()
+            )));
+        }
+        for ((layout, (w, h)), raw_lines) in output_layout.iter().copied().zip(dims).zip(raw_pages)
+        {
+            check_cancel(cancel)?;
+            accumulator.push_page_meta(layout, w, h, raw_lines);
+        }
+    } else {
+        let first_lines = backend.recognize_image(&first_image)?;
+        drop(first_image);
+        check_cancel(cancel)?;
+        accumulator.push_page_meta(output_layout[0], first_w, first_h, first_lines);
+        if let Some(report) = progress {
+            report(1, total);
+        }
+        for (idx, layout) in output_layout.iter().copied().enumerate().skip(1) {
+            check_cancel(cancel)?;
+            let page = page_at(pages, idx)?;
+            let (image, w, h) = render::render_hayro_ocr_page(page, &cache, base_scale)?;
+            check_cancel(cancel)?;
+            let raw_lines = backend.recognize_image(&image)?;
+            drop(image);
+            check_cancel(cancel)?;
+            accumulator.push_page_meta(layout, w, h, raw_lines);
+            if let Some(report) = progress {
+                report(idx + 1, total);
+            }
+        }
+    }
+
+    Ok(OcrDocumentResult {
+        engine: backend.engine_id().to_string(),
+        model: backend.model_variant().to_string(),
+        model_source: backend.model_source(),
+        min_score: ocr_options.min_score,
+        total_lines: accumulator.total_lines,
+        pages: accumulator.pages,
+    })
+}
+
+/// Result of one streaming OCR run: raw lines per page plus recorded pixel dimensions.
+type StreamingOcrOutput = (Vec<Vec<OcrRawLine>>, Vec<(u32, u32)>);
+
+/// Stream page `0` (already rendered) and pages `1..total` from a scoped producer
+/// over `mpsc::sync_channel(0)` so peak live page memory stays tightly bounded.
+fn run_streaming_ocr<B: OcrBackend + ?Sized, P>(
+    total: usize,
+    first_image: DynamicImage,
+    first_dims: (u32, u32),
+    backend: &mut B,
+    progress: Option<&dyn Fn(usize, usize)>,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    produce_remaining: P,
+) -> Result<StreamingOcrOutput>
+where
+    P: FnOnce(&mpsc::SyncSender<Result<(usize, DynamicImage, u32, u32)>>) + Send,
+{
+    let dims = Mutex::new(vec![(0u32, 0u32); total]);
+    dims.lock().unwrap_or_else(|e| e.into_inner())[0] = first_dims;
+
+    let result = std::thread::scope(|scope| {
+        let (tx, rx) = mpsc::sync_channel::<Result<(usize, DynamicImage, u32, u32)>>(0);
+        if total > 1 {
+            scope.spawn(move || {
+                produce_remaining(&tx);
+                drop(tx);
+            });
+        } else {
+            drop(tx);
+        }
+
+        // Move `rx` into `stream_iter` (so it is `Send`) and drop the iterator
+        // before `std::thread::scope` joins the producer so early return on
+        // cancel / error / `Break` never deadlocks on `sync_channel(0)`.
+        let mut first = Some(first_image);
+        let dims = &dims;
+        let mut stream_iter = std::iter::from_fn(move || {
+            if let Some(img) = first.take() {
+                return Some(Ok(img));
+            }
+            match rx.recv() {
+                Ok(Ok((idx, img, w, h))) => {
+                    let mut guard = dims.lock().unwrap_or_else(|e| e.into_inner());
+                    if idx < guard.len() {
+                        guard[idx] = (w, h);
+                    }
+                    Some(Ok(img))
+                }
+                Ok(Err(err)) => Some(Err(err)),
+                Err(_) => None,
+            }
+        });
+        backend.recognize_page_stream(
+            total,
+            &mut stream_iter,
+            &mut |done| {
+                if let Some(report) = progress {
+                    report(done, total);
+                }
+            },
+            cancel,
+        )
+    });
+
+    let raw_pages = result.ok_or_else(|| {
+        PdfukeiError::OcrInference(
+            "streaming OCR backend declined recognize_page_stream".to_string(),
+        )
+    })??;
+    let dims = dims.into_inner().unwrap_or_else(|e| e.into_inner());
+    Ok((raw_pages, dims))
 }
 
 /// Accumulates filtered/sorted per-page OCR output shared by batch and sequential paths.
@@ -288,16 +500,27 @@ impl OcrPageAccumulator {
         }
     }
 
+    #[cfg(test)]
     fn push_page(&mut self, page: &RenderedOcrPage, raw_lines: Vec<OcrRawLine>) {
+        self.push_page_meta(page.layout, page.width_px, page.height_px, raw_lines);
+    }
+
+    fn push_page_meta(
+        &mut self,
+        layout: OutputPageLayout,
+        width_px: u32,
+        height_px: u32,
+        raw_lines: Vec<OcrRawLine>,
+    ) {
         let (lines, vertical_layout) = filter_and_sort_lines(raw_lines, self.min_score);
         self.total_lines += lines.len();
         self.pages.push(OcrPageResult {
-            output_page_number: page.layout.output_page_number,
-            source_input_page: page.layout.source_input_page,
-            image_width_px: page.width_px,
-            image_height_px: page.height_px,
-            crop_box: page.layout.crop_box,
-            rotation_degrees: page.layout.rotation.degrees(),
+            output_page_number: layout.output_page_number,
+            source_input_page: layout.source_input_page,
+            image_width_px: width_px,
+            image_height_px: height_px,
+            crop_box: layout.crop_box,
+            rotation_degrees: layout.rotation.degrees(),
             vertical_layout,
             lines,
         });
@@ -305,8 +528,8 @@ impl OcrPageAccumulator {
 }
 
 /// Run OCR across pre-rendered output pages, warming up once and filtering/sorting lines per page.
-// 本番経路は [`extract_ocr_on_rendered_pages_with_cancel`]（[`extract_ocr_on_split_document_with_progress_and_cancel`]
-// 経由）を使う。この関数は ocr 内の単体テスト専用のため非テストビルドから除去する。
+// 本番経路は [`extract_ocr_on_split_document_with_progress_and_cancel`] の遅延供給を使う。
+// この関数は ocr 内の単体テスト専用のため非テストビルドから除去する。
 #[cfg(test)]
 pub(crate) fn extract_ocr_on_rendered_pages<B: OcrBackend + ?Sized>(
     rendered_pages: &[RenderedOcrPage],
@@ -319,6 +542,7 @@ pub(crate) fn extract_ocr_on_rendered_pages<B: OcrBackend + ?Sized>(
 
 /// [`extract_ocr_on_rendered_pages`] with cooperative cancellation checked at
 /// page boundaries.
+#[cfg(test)]
 pub(crate) fn extract_ocr_on_rendered_pages_with_cancel<B: OcrBackend + ?Sized>(
     rendered_pages: &[RenderedOcrPage],
     ocr_options: &OcrOptions,
@@ -627,5 +851,226 @@ mod tests {
             assert_eq!(page.lines.len(), 1);
             assert_eq!(page.lines[0].text, format!("batch_p{}_keep", idx + 1));
         }
+    }
+
+    struct StreamingMockBackend {
+        live: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        peak: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        cancel_after_page: Option<(usize, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+    }
+
+    impl OcrBackend for StreamingMockBackend {
+        fn supports_page_stream(&self) -> bool {
+            true
+        }
+
+        fn recognize_image(&mut self, _image: &DynamicImage) -> Result<Vec<OcrRawLine>> {
+            panic!("streaming path must not call recognize_image");
+        }
+
+        fn recognize_page_stream(
+            &mut self,
+            total_pages: usize,
+            pages: &mut (dyn Iterator<Item = Result<DynamicImage>> + Send),
+            on_page_done: &mut dyn FnMut(usize),
+            cancel: Option<&std::sync::atomic::AtomicBool>,
+        ) -> Option<Result<Vec<Vec<OcrRawLine>>>> {
+            let mut out = Vec::with_capacity(total_pages);
+            for (idx, item) in pages.enumerate() {
+                if let Err(err) = check_cancel(cancel) {
+                    return Some(Err(err));
+                }
+                let img = match item {
+                    Ok(img) => img,
+                    Err(err) => return Some(Err(err)),
+                };
+                // Track live pages currently held across producer + consumer.
+                let cur = self.live.load(std::sync::atomic::Ordering::SeqCst);
+                self.peak
+                    .fetch_max(cur, std::sync::atomic::Ordering::SeqCst);
+                out.push(vec![
+                    OcrRawLine {
+                        text: format!("stream_p{}_keep", idx + 1),
+                        confidence: 0.9,
+                        quad: [[10.0, 20.0], [120.0, 20.0], [120.0, 45.0], [10.0, 45.0]],
+                        polygon: vec![[10.0, 20.0], [120.0, 20.0], [120.0, 45.0], [10.0, 45.0]],
+                    },
+                    OcrRawLine {
+                        text: format!("stream_p{}_noise", idx + 1),
+                        confidence: 0.2,
+                        quad: [[10.0, 60.0], [120.0, 60.0], [120.0, 85.0], [10.0, 85.0]],
+                        polygon: vec![[10.0, 60.0], [120.0, 60.0], [120.0, 85.0], [10.0, 85.0]],
+                    },
+                ]);
+                let width = img.width();
+                drop(img);
+                self.live.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                assert!(width > 0);
+                on_page_done(idx + 1);
+                if let Some((target, flag)) = &self.cancel_after_page
+                    && idx + 1 == *target
+                {
+                    flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+            Some(Ok(out))
+        }
+    }
+
+    #[test]
+    fn streaming_ocr_bounds_live_pages_preserves_order_and_progress() {
+        let live = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(1));
+        let peak = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(1));
+        let mut backend = StreamingMockBackend {
+            live: live.clone(),
+            peak: peak.clone(),
+            cancel_after_page: None,
+        };
+        let total = 8usize;
+        let seen = std::cell::RefCell::new(Vec::new());
+        let first_img = DynamicImage::ImageRgb8(RgbImage::new(16, 16));
+        let prod_live = live.clone();
+        let (raw_pages, dims) = run_streaming_ocr(
+            total,
+            first_img,
+            (16, 16),
+            &mut backend,
+            Some(&|done, t| seen.borrow_mut().push((done, t))),
+            None,
+            move |tx| {
+                for idx in 1..total {
+                    prod_live.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let img = DynamicImage::ImageRgb8(RgbImage::new(16 + idx as u32, 16));
+                    if tx.send(Ok((idx, img, 16 + idx as u32, 16))).is_err() {
+                        prod_live.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                        break;
+                    }
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(live.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(
+            peak.load(std::sync::atomic::Ordering::SeqCst) <= 2,
+            "peak live pages must be <= 2, got {}",
+            peak.load(std::sync::atomic::Ordering::SeqCst)
+        );
+        assert_eq!(
+            *seen.borrow(),
+            (1..=total).map(|d| (d, total)).collect::<Vec<_>>()
+        );
+        assert_eq!(raw_pages.len(), total);
+        assert_eq!(dims[7], (23, 16));
+        assert_eq!(raw_pages[0][0].text, "stream_p1_keep");
+        assert_eq!(raw_pages[7][0].text, "stream_p8_keep");
+    }
+
+    #[test]
+    fn streaming_ocr_cancel_and_producer_error_finish_without_deadlock() {
+        // Cancel after page 2 stops producer cleanly without deadlocking sync_channel(0).
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let live = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(1));
+        let peak = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(1));
+        let mut backend = StreamingMockBackend {
+            live: live.clone(),
+            peak,
+            cancel_after_page: Some((2, cancel.clone())),
+        };
+        let first_img = DynamicImage::ImageRgb8(RgbImage::new(8, 8));
+        let err = run_streaming_ocr(
+            8,
+            first_img,
+            (8, 8),
+            &mut backend,
+            None,
+            Some(&cancel),
+            |tx| {
+                for idx in 1..8usize {
+                    let img = DynamicImage::ImageRgb8(RgbImage::new(8, 8));
+                    if tx.send(Ok((idx, img, 8, 8))).is_err() {
+                        break;
+                    }
+                }
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(err, PdfukeiError::CleanCancelled), "{err:?}");
+
+        // Producer error propagates to caller without hanging.
+        let mut err_backend = StreamingMockBackend {
+            live: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(1)),
+            peak: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(1)),
+            cancel_after_page: None,
+        };
+        let first_img = DynamicImage::ImageRgb8(RgbImage::new(8, 8));
+        let err = run_streaming_ocr(4, first_img, (8, 8), &mut err_backend, None, None, |tx| {
+            let _ = tx.send(Err(PdfukeiError::VisualRender("boom".to_string())));
+        })
+        .unwrap_err();
+        assert!(matches!(err, PdfukeiError::VisualRender(_)), "{err:?}");
+    }
+
+    #[test]
+    fn split_doc_non_streaming_backend_processes_pages_sequentially() {
+        use lopdf::dictionary;
+        let mut doc = lopdf::Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let mut kids = Vec::new();
+        let mut layout = Vec::new();
+        for i in 1..=3usize {
+            let content_id = doc.add_object(lopdf::Stream::new(dictionary! {}, Vec::new()));
+            let page_id = doc.add_object(dictionary! {
+                "Type" => "Page",
+                "Parent" => pages_id,
+                "MediaBox" => vec![0.into(), 0.into(), 200.into(), 200.into()],
+                "Contents" => content_id,
+                "Resources" => dictionary! {},
+            });
+            kids.push(lopdf::Object::Reference(page_id));
+            layout.push(OutputPageLayout {
+                output_page_number: i,
+                source_input_page: i,
+                crop_box: PdfRect::new(0.0, 0.0, 200.0, 200.0),
+                rotation: Rotation::Deg0,
+            });
+        }
+        doc.objects.insert(
+            pages_id,
+            lopdf::Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => kids,
+                "Count" => 3,
+            }),
+        );
+        let cat_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", cat_id);
+
+        let mut backend = CountingMockBackend {
+            warmups: 0,
+            runs: 0,
+        };
+        let seen = std::cell::RefCell::new(Vec::new());
+        let opts = OcrOptions {
+            dpi: 72.0,
+            ..OcrOptions::default()
+        };
+        let res = extract_ocr_on_split_document_with_progress_and_cancel(
+            &mut doc,
+            &layout,
+            &opts,
+            &mut backend,
+            Some(&|done, total| seen.borrow_mut().push((done, total))),
+            None,
+        )
+        .unwrap();
+        assert_eq!(backend.warmups, 1);
+        assert_eq!(backend.runs, 3);
+        assert_eq!(*seen.borrow(), vec![(1, 3), (2, 3), (3, 3)]);
+        assert_eq!(res.total_lines, 3);
+        assert_eq!(res.pages[0].lines[0].text, "p1_keep");
+        assert_eq!(res.pages[2].lines[0].text, "p3_keep");
     }
 }

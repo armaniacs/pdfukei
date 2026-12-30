@@ -1,6 +1,6 @@
 # PBI: `orono-tiny` 遅延ストリーミング供給・並列度最適化と投機実行スロットリングを導入する
 
-> **ステータス**: `READY`
+> **ステータス**: `DONE`（PR にて検証・マージ）
 > **作成日**: 2026-12-30
 > **依存**: PBI 17
 
@@ -38,15 +38,15 @@ Scenario: ストリーミング OCR 中のキャンセルと非対応バック�
 ```
 
 ## 受け入れ基準
-- [ ] `src/ocr/engine.rs` に `OcrExecutionProfile`（`#[default] Foreground`, `Background`）と `build_local_speculative_backend` が追加されている（`EngineDescriptor` は不変）
-- [ ] `src/ocr/engines/orono_tiny.rs` に `PAGE_BUDGET_PER_SLOT_BYTES = 352 * 1024 * 1024`、`OronoRuntimeTuning`、`compute_orono_tuning`、`build_speculative_local_backend`、`OronoBackend::from_dir_with_profile`（`from_dir` は `Foreground` 委譲）が実装されている
-- [ ] `OronoBackend` が `supports_page_stream() -> true` および `recognize_page_stream` を実装し、`recognize_pages_with` へ遅延供給する（キャンセル・プロデューサエラー・推論エラーで安全に中断し、`0..total` の厳密順で回収）
-- [ ] `src/ocr/render.rs` に `pub(crate) fn serialize_split_document_for_ocr` / `ocr_base_scale` / `render_hayro_ocr_page<'a>` が抽出され、`render_split_pdf_bytes_with_cancel` がそれを再利用している（既存 `pub` API は不変）
-- [ ] `src/ocr/mod.rs` の `OcrBackend` に既定実装付き `supports_page_stream` / `recognize_page_stream` が追加され、`extract_ocr_on_split_document_with_progress_and_cancel` が遅延供給パス（`std::thread::scope` + `sync_channel(0)`）および非対応バックエンド向け逐次遅延パスを持つ
-- [ ] `src/main.rs` の `RebuildingOcrBackend` が `supports_page_stream` と `recognize_page_stream` を `catch_unwind` + panic 時 `self.backend = None` ガード付きで転送する
-- [ ] `src/speculative.rs` が `build_local_speculative_backend(ocr_opts)?` を呼ぶ
-- [ ] `CHANGELOG.md` の `[Unreleased]` が更新されている
-- [ ] `make ci` および `PDFUKEI_TEST_ORONO_MODEL_DIR=... cargo test -p pdfukei --test e2e e2e_orono_tiny`（4 ページ実モデル回帰テストを含む）が全件パスする
+- [x] `src/ocr/engine.rs` に `OcrExecutionProfile`（`#[default] Foreground`, `Background`）と `build_local_speculative_backend` が追加されている（`EngineDescriptor` は不変）
+- [x] `src/ocr/engines/orono_tiny.rs` に `PAGE_BUDGET_PER_SLOT_BYTES = 352 * 1024 * 1024`、`OronoRuntimeTuning`、`compute_orono_tuning`、`build_speculative_local_backend`、`OronoBackend::from_dir_with_profile`（`from_dir` は `Foreground` 委譲）が実装されている
+- [x] `OronoBackend` が `supports_page_stream() -> true` および `recognize_page_stream` を実装し、`recognize_pages_with` へ遅延供給する（キャンセル・プロデューサエラー・推論エラーで安全に中断し、`0..total` の厳密順で回収）
+- [x] `src/ocr/render.rs` に `pub(crate) fn serialize_split_document_for_ocr` / `ocr_base_scale` / `render_hayro_ocr_page<'a>` が抽出され、`render_split_pdf_bytes_with_cancel` がそれを再利用している（既存 `pub` API は不変）
+- [x] `src/ocr/mod.rs` の `OcrBackend` に既定実装付き `supports_page_stream` / `recognize_page_stream` が追加され、`extract_ocr_on_split_document_with_progress_and_cancel` が遅延供給パス（`std::thread::scope` + `sync_channel(0)`）および非対応バックエンド向け逐次遅延パスを持つ
+- [x] `src/main.rs` の `RebuildingOcrBackend` が `supports_page_stream` と `recognize_page_stream` を `catch_unwind` + panic 時 `self.backend = None` ガード付きで転送する
+- [x] `src/speculative.rs` が `build_local_speculative_backend(ocr_opts)?` を呼ぶ
+- [x] `CHANGELOG.md` の `[Unreleased]` が更新されている
+- [x] `make ci` および `PDFUKEI_TEST_ORONO_MODEL_DIR=... cargo test -p pdfukei --test e2e e2e_orono_tiny`（4 ページ実モデル回帰テストを含む）が全件パスする
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -106,8 +106,8 @@ grep -n "fn recognize_pages_with\|fn build_local\|struct OronoBackend\|struct Re
 - producer が返した最初のエラーを `Mutex<Option<PdfukeiError>>` 等に退避し、コンシューマ側へ確実に伝播させること
 
 ## Definition of Done
-- [ ] 全BDDシナリオが自動テスト（実モデル E2E + ストリーミングモック + 単体テスト）として実装されパスする
-- [ ] `make ci` および `e2e_orono_tiny` が全件パスする（スキップなし）
-- [ ] `CHANGELOG.md` 更新済み
-- [ ] PBI ファイルを `pbi/archive/` へ移動し、台帳を更新済み
-- [ ] PR 経由で 3-OS CI グリーン確認後に `main` へマージ済み
+- [x] 全BDDシナリオが自動テスト（実モデル E2E + ストリーミングモック + 単体テスト）として実装されパスする
+- [x] `make ci` および `e2e_orono_tiny` が全件パスする（スキップなし）
+- [x] `CHANGELOG.md` 更新済み
+- [x] PBI ファイルを `pbi/archive/` へ移動し、台帳を更新済み
+- [ ] PR 経由で 3-OS CI グリーン確認後に `main` へマージ済み（本 PR マージで完了）

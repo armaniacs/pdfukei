@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- `orono-tiny` の OCR 経路を全ページ画像の先行一括保持から `mpsc::sync_channel(0)` 経由の遅延ストリーミング供給（`recognize_pages_with`）へ切り替え、ピーク RSS と処理時間を大幅に削減した（Stage 1 実測: 16p で RSS -26.4%・時間 -5.1%、32p で RSS -39.3%・時間 -6.5%、全テキスト SHA-256 一致）。あわせて前景実行を `OcrExecutionProfile::Foreground`（6 コア以上で `concurrency = 3`、`page_memory_budget_bytes = concurrency × 352 MiB`、`detector_threads = None`）、投機実行を `Background`（`concurrency = 1`、`detector_threads = min(avail, 2)`、`page_memory_budget_bytes = None`）で最適化し、`RebuildingOcrBackend` のストリーミング転送と panic 時再構築、`pp-ocrv6` 等の非対応バックエンド向け逐次遅延供給を追加した（`plan_cache_capacity` は Mutex 直列化のため不採用）
 - `Cargo.toml` の `[profile.release]` に `lto = "thin"` と `codegen-units = 1` を設定した（Stage 1 実測で CLI バイナリ `53.4 → 42.5 MiB` -20.5%、GUI バイナリ `67.4 → 53.2 MiB` -21.0%、OCR 1p -8.5%・16p -7.0%、split 1p -14.7%、SR 1p -4.2%。`lto = "thin"` 単体・`codegen-units = 16` は効果ゼロのため不採用）
 
 ## [0.10.5] - 2026-12-30
