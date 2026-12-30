@@ -26,7 +26,7 @@
 |---|---|---|---|---|---|---|---|---|---|---|
 | 1 | [14](archive/2026-12-30-14-feat-upgrade-orono-tiny-0-2-9.md) | `orono-tiny` を `0.2.6` から `0.2.9` へ更新する | なし | 8 | 2 | 1.0 | 2 | 8.0 | feat | `DONE` |
 | 2 | [15](archive/2026-12-30-15-feat-upgrade-doc-restoration-0-4-1.md) | `doc-restoration` を `0.3.0` から `0.4.1` へ更新・追随する | PBI 14 | 5 | 2 | 1.0 | 3 | 3.3 | feat | `DONE` |
-| 3 | [16](2026-12-30-16-chore-update-rust-workspace-deps.md) | ワークスペースの残り Rust 依存クレートを互換最新安定版へ更新する | PBI 15 | 8 | 1 | 1.0 | 2 | 4.0 | chore | `READY` |
+| 3 | [16](archive/2026-12-30-16-chore-update-rust-workspace-deps.md) | ワークスペースの残り Rust 依存クレートを互換最新安定版へ更新する | PBI 15 | 8 | 1 | 1.0 | 2 | 4.0 | chore | `DONE` |
 
 ## 依存マップ
 
@@ -47,3 +47,12 @@
   - 上流実測で ONNX タイル推論経路が -3.4%〜-8.1%・max RSS -4.2〜-16.0 MB、古典経路が 4.56x〜6.29x 高速化。
   - 公式 `v0.1.0` モデル（`text-first-2x-t128-v0.1.0`、`doc-restoration-2x-textfirst-t128-v0.1.0.onnx`、567,351 B、SHA-256 `65cd0e2a8b2a9dcf2b853e21c089ce4304ea7fd6e5568fe0fd7cbb9a043401f3`）は不変。
   - `tract-onnx = "=0.23.11"`、既定 feature に `ureq`/`ort` なし。
+
+## ラウンド完了記録（2026-12-30）
+
+全 3 PBI（14 → 15 → 16）を実装・検証し、`pbi/archive/` へ移動済み。次は `chore/release-0-10-5` PR で `v0.10.5` のバージョン更新・実機検証・リリースを行う。
+
+### 0.10.6 への申し送り
+- `orono-tiny` 0.2.7+ の `OronoConfig::with_page_memory_budget_bytes` 採用と並列 OCR メモリ/並列度チューニング
+- `doc-restoration` 0.4.x の `Restorer::restore_batch` 活用・スレッド数チューニング・ベンチマーク比較拡張
+- その他リファクタリング・性能最適化

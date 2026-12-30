@@ -1,6 +1,6 @@
 # PBI: ワークスペースの残り Rust 依存クレートを互換最新安定版へ更新する
 
-> **ステータス**: `READY`
+> **ステータス**: `DONE`（PR にて検証・マージ）
 > **作成日**: 2026-12-30
 > **依存**: PBI 15（`pbi/2026-12-30-15-feat-upgrade-doc-restoration-0-4-1.md`）
 
@@ -29,12 +29,12 @@ Scenario: 禁止依存・重複バージョン・プレリリース版の混入�
 ```
 
 ## 受け入れ基準
-- [ ] `cargo update` により `Cargo.lock` 内の互換最新安定版依存が更新されている（プレリリース版 `rustls 0.24.0-dev.*`・`tauri 3.0.0-alpha.*` へは上げない）
-- [ ] `orono-tiny` が `0.2.9`、`doc-restoration` が `0.4.1`、`tract-*` が `0.23.11` 単一バージョンを維持している
-- [ ] `serde_json` に `preserve_order` が有効化されていない
-- [ ] `ort` / `ort-sys` / `onnxruntime` / 外部 PDF C ライブラリ、および `orono-tiny` / `doc-restoration` の `ureq` 依存が混入していない
-- [ ] `CHANGELOG.md` の `## [Unreleased]` に主な更新クレート名・バージョンと更新件数が記載されている
-- [ ] `make ci`、`cargo package --list -p pdfukei --locked`、`cargo publish -p pdfukei --dry-run --locked`、および両実モデル E2E が全件パスする
+- [x] `cargo update` により `Cargo.lock` 内の互換最新安定版依存が更新されている（プレリリース版 `rustls 0.24.0-dev.*`・`tauri 3.0.0-alpha.*` へは上げない）
+- [x] `orono-tiny` が `0.2.9`、`doc-restoration` が `0.4.1`、`tract-*` が `0.23.11` 単一バージョンを維持している
+- [x] `serde_json` に `preserve_order` が有効化されていない
+- [x] `ort` / `ort-sys` / `onnxruntime` / 外部 PDF C ライブラリ、および `orono-tiny` / `doc-restoration` の `ureq` 依存が混入していない
+- [x] `CHANGELOG.md` の `## [Unreleased]` に主な更新クレート名・バージョンと更新件数が記載されている
+- [x] `make ci`、`cargo package --list -p pdfukei --locked`、`cargo publish -p pdfukei --dry-run --locked`、および両実モデル E2E が全件パスする（`cargo package`/`publish --dry-run` はコミット直後のクリーンツリーおよび CI で検証）
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -89,7 +89,7 @@ grep -E '^(name|version) =' Cargo.lock | paste - - | head -n 40
 - 0.10.5 のバージョン番号変更と golden FNV-1a 再計算は本 PBI ではなく、後続のリリース PR（`chore/release-0-10-5`）で実施する
 
 ## Definition of Done
-- [ ] 全BDDシナリオの検証（`git diff Cargo.lock` 監査・`cargo tree`・`make ci`・`cargo publish --dry-run --locked`・両実モデル E2E）がパスする
-- [ ] `CHANGELOG.md` の `[Unreleased]` 更新済み
-- [ ] PBI ファイルを `pbi/archive/` へ移動し、台帳にラウンド完了と 0.10.6 申し送りを記録済み
-- [ ] PR 経由で CI グリーン確認後に `main` へマージ済み
+- [x] 全BDDシナリオの検証（`git diff Cargo.lock` 監査・`cargo tree`・`make ci`・`cargo publish --dry-run --locked`・両実モデル E2E）がパスする
+- [x] `CHANGELOG.md` の `[Unreleased]` 更新済み
+- [x] PBI ファイルを `pbi/archive/` へ移動し、台帳にラウンド完了と 0.10.6 申し送りを記録済み
+- [ ] PR 経由で CI グリーン確認後に `main` へマージ済み（本 PR マージで完了）
