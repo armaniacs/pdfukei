@@ -306,10 +306,16 @@ impl OcrBackend for OronoBackend {
                 let mapped = result
                     .map(|lines| lines.into_iter().map(to_raw_line).collect())
                     .map_err(|e| PdfukeiError::OcrInference(e.to_string()));
-                let is_err = mapped.is_err();
-                slots[index] = Some(mapped);
-                if is_err
-                    || check_cancel(cancel).is_err()
+                match mapped {
+                    Ok(lines) => {
+                        slots[index] = Some(Ok(lines));
+                    }
+                    Err(err) => {
+                        record_first_err(&first_err, err);
+                        return ControlFlow::Break(());
+                    }
+                }
+                if check_cancel(cancel).is_err()
                     || first_err
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
@@ -341,16 +347,20 @@ fn record_first_err(slot: &Mutex<Option<PdfukeiError>>, err: PdfukeiError) {
 
 fn drain_page_slots(slots: Vec<Option<Result<Vec<OcrRawLine>>>>) -> Result<Vec<Vec<OcrRawLine>>> {
     let mut pages = Vec::with_capacity(slots.len());
+    let mut missing_slot = false;
     for slot in slots {
         match slot {
             Some(Ok(lines)) => pages.push(lines),
+            // Surface any real page error even if an earlier slot remained unfilled
+            // because `recognize_pages_with` dropped in-flight pages on `Break`.
             Some(Err(err)) => return Err(err),
-            None => {
-                return Err(PdfukeiError::OcrInference(
-                    "orono-tiny did not return a result for every page".to_string(),
-                ));
-            }
+            None => missing_slot = true,
         }
+    }
+    if missing_slot {
+        return Err(PdfukeiError::OcrInference(
+            "orono-tiny did not return a result for every page".to_string(),
+        ));
     }
     Ok(pages)
 }
@@ -458,5 +468,22 @@ mod tests {
                 "background avail={avail}"
             );
         }
+    }
+
+    #[test]
+    fn drain_page_slots_surfaces_inference_error_over_unfilled_earlier_slot() {
+        let slots = vec![None, Some(Err(PdfukeiError::OcrInference("boom".into())))];
+        let err = drain_page_slots(slots).unwrap_err();
+        assert!(
+            matches!(err, PdfukeiError::OcrInference(ref msg) if msg == "boom"),
+            "expected underlying error, got {err:?}"
+        );
+
+        let missing_only = vec![None, Some(Ok(Vec::new()))];
+        let err = drain_page_slots(missing_only).unwrap_err();
+        assert!(
+            matches!(err, PdfukeiError::OcrInference(ref msg) if msg.contains("did not return a result")),
+            "{err:?}"
+        );
     }
 }
