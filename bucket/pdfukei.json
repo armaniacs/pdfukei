@@ -1,12 +1,12 @@
 {
-  "version": "0.10.4",
+  "version": "0.10.5",
   "description": "Losslessly split scanned 2-page spread PDFs into single pages (CLI)",
   "homepage": "https://github.com/armaniacs/pdfukei",
   "license": "Apache-2.0",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/armaniacs/pdfukei/releases/download/v0.10.4/pdfukei-cli-windows-x86_64.zip",
-      "hash": "d803e63b14ee10932d38e99bbb2456bd42cf59acbdb98e843b507f889a3207cf"
+      "url": "https://github.com/armaniacs/pdfukei/releases/download/v0.10.5/pdfukei-cli-windows-x86_64.zip",
+      "hash": "aa54648c8f596ebceb247f4085b391d470f3de53c0def868d2dd27a40aa809a7"
     }
   },
   "bin": "pdfukei.exe",
