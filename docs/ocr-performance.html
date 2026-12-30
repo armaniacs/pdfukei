@@ -334,6 +334,20 @@
 </div>
 <p><strong>超解像・比較スライダー追加と、既定 OCR 経路の退行ゼロ確認・投機実行の洗練。</strong>OCR 推論エンジンは <code>orono-tiny</code> 0.2.6 のまま、ピン留めモデルストアの共通化、ローカル可用性判定の解決規則との統一、GUI 投機実行の ON/OFF 切替・約 10 秒デバウンス・ローカルにモデルがある場合の超解像の投機対象化を行いました。推論の速さに加えて GUI の体感待ち時間までさらに洗練されています。2026-12-26 の <code>--repeat 5</code> 同一セッション計測では、<code>kokugo.pdf</code>（9 → 16 ページ）が <strong>9.205 秒・1066.4 MiB</strong>（v0.9.7 比 1.02x、v0.9.8 比 1.03x）、<code>shakai_p9.pdf</code>（1 → 1 ページ）が <strong>1.230 秒・518.4 MiB</strong>（v0.9.8 の 1.255 秒とほぼ同等）で、行数・平均信頼度も v0.9.8 と完全一致（kokugo: 288 行 / 0.980、shakai: 40 行 / 0.989）しました。なお新設の 2x 超解像（<code>--super-res</code>）はオプトインの Layer 2 処理であり、既定の <code>--ocr</code> 経路の速度・メモリには影響しません。</p>
 </li>
+<li class="perf-version">
+<div class="perf-version-head">
+<h3 class="perf-version-tag">v0.10.5</h3>
+<span class="perf-version-date">2026-12-30</span>
+</div>
+<p><strong>推論クレートの最新化（<code>orono-tiny</code> 0.2.9 / <code>doc-restoration</code> 0.4.1）。</strong><code>orono-tiny</code> を 0.2.6 から 0.2.9 へ更新し、密ページの認識バッチ並列分割・CTC softmax 高速化・RGB 借用化を取り込みました。あわせて <code>doc-restoration</code> を 0.3.0 から 0.4.1 へ更新し、<code>RowParallelGuard</code> による行並列演算などを有効化しています。合成多ページ日本語 PDF での同一セッション比較では、OCR 1p のピーク RSS が 436.0 → 375.0 MiB（−14.0%）、32p が 1657.8 → 1597.6 MiB に低下し、検出行数・平均信頼度・CER は完全一致。<code>--super-res</code>（16p）は 73.833 → 55.157 秒（1.34x）へ高速化しました。</p>
+</li>
+<li class="perf-version">
+<div class="perf-version-head">
+<h3 class="perf-version-tag">v0.10.6</h3>
+<span class="perf-version-date">2026-12-31</span>
+</div>
+<p><strong>遅延ストリーミング供給・並列度チューニング・thin LTO・超解像 2 並列化。</strong>実測で効果が確認された 3 つの最適化を採用しました: (1) ルート <code>[profile.release]</code> に <code>lto = "thin"</code> と <code>codegen-units = 1</code> を設定し、CLI バイナリ 53.4 → 42.6 MiB（−20.3%）・GUI 53.4 MiB（−20.8%）へ縮小、(2) <code>orono-tiny</code> への供給を全ページ一括保持から <code>sync_channel(0)</code> 遅延ストリーミングへ切り替え、前景 <code>concurrency = 3</code>（<code>3 × 352 MiB</code> 予算）・投機実行 <code>concurrency = 1, detector_threads = min(avail, 2)</code> を適用、(3) <code>--super-res</code> に有界 2 並列パイプライン（<code>threads: 0</code>・所有バッファ受け渡し）を導入。合成多ページ PDF（交互 5 ラウンド、<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.6.md">v0.10.6 計測記録</a>）では、OCR 1p が <strong>1.742 秒</strong>（v0.10.5 比 1.03x）、16p が <strong>7.481 秒・851.9 MiB</strong>（同 1.21x、RSS −21.2%）、32p が <strong>15.773 秒・1009.3 MiB</strong>（同 1.33x、RSS −36.8%）、<code>--super-res</code> 16p が <strong>35.490 秒・1555.2 MiB</strong>（v0.10.5 比 1.55x、v0.10.4 比 2.08x）となり、全出力で検出行数・信頼度・CER および超解像画像ストリーム SHA-256 が完全一致しました。</p>
+</li>
 </ol>
 </section>
 
@@ -387,6 +401,21 @@
 <td>ページの支配要因が認識に移ると効果は相対的に小さくなる</td>
 </tr>
 <tr>
+<th scope="row">ページ遅延ストリーミング供給とメモリ予算（v0.10.6）</th>
+<td>全ページ画像を先行保持せず <code>sync_channel(0)</code> で 1 枚ずつ供給し、前景 <code>concurrency = 3</code> でスループットとピーク RSS を同時に改善（32p で時間 −25.0%・RSS −36.8%）</td>
+<td><code>hayro</code> 描画用に専用プロデューサスレッドを 1 本起動。過大ページ（〜4096px）のみ <code>352 MiB × conc</code> の予算で同時実行を抑制</td>
+</tr>
+<tr>
+<th scope="row">投機実行スロットリングと超解像有界 2 並列（v0.10.6）</th>
+<td>投機実行の OCR を <code>conc = 1, det = min(avail, 2)</code> に抑えて前景競合を低減し、複数ページ <code>--super-res</code> を 2 並列で高速化（16p で 1.55x）</td>
+<td>投機実行自体は遅くなる。超解像 16p のピーク RSS は 998 → 1555 MiB に増えるが、全ページ一括の <code>restore_batch</code>（約 3.4 GiB）より大幅に低い</td>
+</tr>
+<tr>
+<th scope="row">リリースビルドの thin LTO + <code>codegen-units = 1</code>（v0.10.6）</th>
+<td>バイナリサイズを約 20% 縮小（CLI 53.4 → 42.6 MiB、GUI 67.4 → 53.4 MiB）し、OCR・分割の実行速度も底上げ</td>
+<td>ローカルのリリースビルド wall 時間が約 +49〜54% 増加（<code>user</code> CPU 時間はむしろ減少）</td>
+</tr>
+<tr>
 <th scope="row">GUI の投機実行（バックグラウンド先読み）</th>
 <td>プレビュー確認中に分割・清書・ローカル OCR を先読みし、「分割を実行」押下後の体感待ち時間を大幅に短縮（完了済みなら即保存、実行中なら途中合流）</td>
 <td>最大 2 ファイル・推定 256 MiB のキャッシュとバックグラウンド CPU（論理コア数の半分上限）を使用（詳細設定から OFF 可能）</td>
@@ -399,9 +428,9 @@
 
 <section id="tracking" class="guide-section">
 <h2>6. これからの追跡方法</h2>
-<p>このページの数値は 2026-12-26 時点のスナップショットです。今後のリリースでは、前回リリースと今回リリースの release バイナリを同じ固定 PDF・同じマシンで測り、結果を <code>docs/release-metrics/</code> に Markdown と JSON で残す運用にしています。計測スクリプトは分割のみと OCR 有効の両方を測り、OCR のエンジン・モデル・行数・平均信頼度を記録します。正解テキストを用意したデータセットでは CER も記録し、速度だけでなく精度の退行も追えるようにします。</p>
+<p>このページの実スキャン数値は 2026-12-26 時点、合成多ページ PDF による v0.10.4〜v0.10.6 の比較数値は 2026-12-31 時点のスナップショットです。今後のリリースでは、前回リリースと今回リリースの release バイナリを同じ固定 PDF・同じマシンで測り、結果を <code>docs/release-metrics/</code> に Markdown と JSON で残す運用にしています。計測スクリプトは分割のみと OCR 有効の両方を測り、OCR のエンジン・モデル・行数・平均信頼度を記録します。正解テキストを用意したデータセットでは CER も記録し、速度だけでなく精度の退行も追えるようにします。</p>
 <p>既定エンジンの切り替えが速さに与えた影響と、同じエンジン内の最適化の影響を分けて見たいときは、CLI の <code>--ocr-engine</code> と <code>--ocr-model</code> を固定して比較します。数値はホストの負荷や熱状態でも揺れるため、絶対値よりも、同じ手順で測った新旧の差分と出力の一致を重視します。</p>
-<p><a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/README.md">計測手順と記録の一覧（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.0.md">v0.10.0 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/scripts/benchmark-ocr-release.py">計測スクリプト（GitHub）</a></p>
+<p><a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/README.md">計測手順と記録の一覧（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.6.md">v0.10.6 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.1.md">v0.10.1 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.0.md">v0.10.0 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/scripts/benchmark-ocr-release.py">計測スクリプト（GitHub）</a></p>
 </section>
 </article></div>
 <footer class="site-footer">
