@@ -1,6 +1,6 @@
 # PBI: `orono-tiny` を `0.2.6` から `0.2.9` へ更新する
 
-> **ステータス**: `READY`
+> **ステータス**: `DONE`（PR にて検証・マージ）
 > **作成日**: 2026-12-30
 > **依存**: なし
 
@@ -28,12 +28,12 @@ Scenario: 改ざん・不正なモデルファイルと禁止依存を確実に�
 ```
 
 ## 受け入れ基準
-- [ ] `Cargo.toml` が `orono-tiny = "=0.2.9"` に exact pin されている
-- [ ] `tests/guards/architecture_guard.rs` に `orono-tiny = "=0.2.9"` の exact pin ガードテストがある
-- [ ] `Cargo.lock` の `orono-tiny` が `0.2.9` で、`tract-onnx` は `0.23.11` 単一バージョン、`serde_json` に `preserve_order` が有効化されていない、`orono-tiny` に `ureq` / `ort` / `ort-sys` / `onnxruntime` 依存がない
-- [ ] `scripts/ocr-models-orono-tiny.json` および `src/ocr/orono_model_store.rs` のリビジョン・4 ファイル SHA-256 と `orono-tiny 0.2.9` が完全一致する
-- [ ] `README.md` の現行記載（`orono-tiny` バージョン）と `CHANGELOG.md` の `[Unreleased]` が更新されている（過去の `docs/release-metrics/`・設計書は履歴として不変）
-- [ ] `make ci` および `PDFUKEI_TEST_ORONO_MODEL_DIR=... cargo test -p pdfukei --test e2e e2e_orono_tiny` が全件パスする（スキップなし）
+- [x] `Cargo.toml` が `orono-tiny = "=0.2.9"` に exact pin されている
+- [x] `tests/guards/architecture_guard.rs` に `orono-tiny = "=0.2.9"` の exact pin ガードテストがある
+- [x] `Cargo.lock` の `orono-tiny` が `0.2.9` で、`tract-onnx` は `0.23.11` 単一バージョン、`serde_json` に `preserve_order` が有効化されていない、`orono-tiny` に `ureq` / `ort` / `ort-sys` / `onnxruntime` 依存がない
+- [x] `scripts/ocr-models-orono-tiny.json` および `src/ocr/orono_model_store.rs` のリビジョン・4 ファイル SHA-256 と `orono-tiny 0.2.9` が完全一致する
+- [x] `README.md` の現行記載（`orono-tiny` バージョン）と `CHANGELOG.md` の `[Unreleased]` が更新されている（過去の `docs/release-metrics/`・設計書は履歴として不変）
+- [x] `make ci` および `PDFUKEI_TEST_ORONO_MODEL_DIR=... cargo test -p pdfukei --test e2e e2e_orono_tiny` が全件パスする（スキップなし）
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -88,9 +88,9 @@ grep -rn "orono-tiny\|orono_tiny" Cargo.toml src/ tests/ README.md scripts/
 - `src/ocr/orono_model_store.rs` のテスト用コメントや `OronoConfig::default()` に破壊的変更はないが、`with_page_memory_budget_bytes` など新機能の導入は 0.10.6 の対象なのでここでは行わない
 
 ## Definition of Done
-- [ ] 全BDDシナリオが自動テスト（実モデル E2E + ガード + ユニットテスト）として実装・実行されパスする
-- [ ] `make ci` が全件パスする
-- [ ] 依存不変条件（`tract-onnx 0.23.11` 単一、`serde_json/preserve_order` 無効、`ureq`/`ort` 非依存）を確認済み
-- [ ] `README.md` / `CHANGELOG.md` 更新済み
-- [ ] PBI ファイルを `pbi/archive/` へ移動し、台帳を更新済み
-- [ ] PR 経由で CI グリーン確認後に `main` へマージ済み
+- [x] 全BDDシナリオが自動テスト（実モデル E2E + ガード + ユニットテスト）として実装・実行されパスする
+- [x] `make ci` が全件パスする
+- [x] 依存不変条件（`tract-onnx 0.23.11` 単一、`serde_json/preserve_order` 無効、`ureq`/`ort` 非依存）を確認済み
+- [x] `README.md` / `CHANGELOG.md` 更新済み
+- [x] PBI ファイルを `pbi/archive/` へ移動し、台帳を更新済み
+- [ ] PR 経由で CI グリーン確認後に `main` へマージ済み（本 PR マージで完了）

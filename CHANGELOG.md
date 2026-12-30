@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `orono-tiny` を `0.2.6` から `0.2.9` に更新した（密なページの認識バッチ並列分割・CTC softmax 高速化・行 crop RGB 双一次サンプリング高速経路・`CropGeometry` 共有・RGB8 バッファ借用化・PSE `seeded` 配列廃止・極端な入力寸法での panic 防止を取り込み。固定モデルのリビジョン・4 ファイル SHA-256・CLI/GUI 契約は不変。`page_memory_budget_bytes` 採用・チューニングは 0.10.6 で検討）
+
 ## [0.10.4] - 2026-12-30
 
 ### Added
