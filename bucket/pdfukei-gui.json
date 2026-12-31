@@ -1,12 +1,12 @@
 {
-  "version": "0.10.6",
+  "version": "0.10.7",
   "description": "Losslessly split scanned 2-page spread PDFs into single pages (Desktop GUI)",
   "homepage": "https://github.com/armaniacs/pdfukei",
   "license": "Apache-2.0",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/armaniacs/pdfukei/releases/download/v0.10.6/pdfukei-gui-windows-x86_64.zip",
-      "hash": "f3bab9bcb39a0d2a8b39387a99c8b963026117a56ede109f67b1ec888f6e4ac8"
+      "url": "https://github.com/armaniacs/pdfukei/releases/download/v0.10.7/pdfukei-gui-windows-x86_64.zip",
+      "hash": "5d9e3c714eee823856c89b1c4bd96fa5ad426a640dc0c6944541a5a25dfa60bd"
     }
   },
   "bin": [
