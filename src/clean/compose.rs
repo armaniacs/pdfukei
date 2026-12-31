@@ -243,9 +243,21 @@ pub(crate) fn apply_layer1_clean(
         check_cancel(cancel)?;
         let layout = &mut output_layout[idx];
         if let Some(reason) = plan.skipped {
-            let mut dto = CleanPageDto::empty(layout);
-            dto.skipped_reason = Some(reason);
-            dto_pages.push(dto);
+            dto_pages.push(CleanPageDto {
+                output_page_number: layout.output_page_number,
+                source_input_page: layout.source_input_page,
+                skew_deg: 0.0,
+                content_box: None,
+                detected_color_space: None,
+                effective_clean_mode: None,
+                skipped_reason: Some(reason),
+                dewarp_status: None,
+                dewarp_curvature: None,
+                dewarp_mesh: None,
+                ink_black_point: None,
+                ink_applied: None,
+                figure_protected_ratio: None,
+            });
             continue;
         }
         if resolved_dewarp
@@ -253,7 +265,21 @@ pub(crate) fn apply_layer1_clean(
             .is_some_and(ResolvedPageDewarp::is_applied)
         {
             // Dewarped pages run Layer 1 geometry (deskew/crop/unify) after unrolling in Layer 2.
-            dto_pages.push(CleanPageDto::empty(layout));
+            dto_pages.push(CleanPageDto {
+                output_page_number: layout.output_page_number,
+                source_input_page: layout.source_input_page,
+                skew_deg: 0.0,
+                content_box: None,
+                detected_color_space: None,
+                effective_clean_mode: None,
+                skipped_reason: None,
+                dewarp_status: None,
+                dewarp_curvature: None,
+                dewarp_mesh: None,
+                ink_black_point: None,
+                ink_applied: None,
+                figure_protected_ratio: None,
+            });
             continue;
         }
         compose_planned_page(doc, layout, plan, unified_canvas, clean)?;
@@ -275,16 +301,26 @@ fn clean_page_dto(
     plan: &PlannedPage,
     skipped_reason: Option<CleanSkipReason>,
 ) -> CleanPageDto {
-    let mut dto = CleanPageDto::empty(layout);
-    dto.skew_deg = (plan.skew_deg * 100.0).round() / 100.0;
-    dto.content_box = Some([
-        plan.content_box.x0,
-        plan.content_box.y0,
-        plan.content_box.x1,
-        plan.content_box.y1,
-    ]);
-    dto.skipped_reason = skipped_reason;
-    dto
+    CleanPageDto {
+        output_page_number: layout.output_page_number,
+        source_input_page: layout.source_input_page,
+        skew_deg: (plan.skew_deg * 100.0).round() / 100.0,
+        content_box: Some([
+            plan.content_box.x0,
+            plan.content_box.y0,
+            plan.content_box.x1,
+            plan.content_box.y1,
+        ]),
+        detected_color_space: None,
+        effective_clean_mode: None,
+        skipped_reason,
+        dewarp_status: None,
+        dewarp_curvature: None,
+        dewarp_mesh: None,
+        ink_black_point: None,
+        ink_applied: None,
+        figure_protected_ratio: None,
+    }
 }
 
 fn compose_planned_page(
@@ -1161,6 +1197,56 @@ mod tests {
         assert!(!page.has(b"ArtBox"));
         assert!(page.has(b"Trans"));
         assert!(page.has(b"Metadata"));
+    }
+
+    #[test]
+    fn clean_page_dto_populates_every_field_and_rounds_skew() {
+        let layout = OutputPageLayout {
+            output_page_number: 2,
+            source_input_page: 5,
+            crop_box: PdfRect::new(0.0, 0.0, 300.0, 400.0),
+            rotation: Rotation::Deg0,
+        };
+        let plan = PlannedPage {
+            page_id: (0, 0),
+            output_page_number: 2,
+            single_kept: false,
+            orig_crop: layout.crop_box,
+            orig_rot: Rotation::Deg0,
+            w_disp: 300.0,
+            h_disp: 400.0,
+            skipped: None,
+            skew_deg: 1.234,
+            content_box: NormalizedRect {
+                x0: 0.05,
+                y0: 0.1,
+                x1: 0.95,
+                y1: 0.9,
+            },
+        };
+        let expected = CleanPageDto {
+            output_page_number: 2,
+            source_input_page: 5,
+            skew_deg: 1.23,
+            content_box: Some([0.05, 0.1, 0.95, 0.9]),
+            detected_color_space: None,
+            effective_clean_mode: None,
+            skipped_reason: None,
+            dewarp_status: None,
+            dewarp_curvature: None,
+            dewarp_mesh: None,
+            ink_black_point: None,
+            ink_applied: None,
+            figure_protected_ratio: None,
+        };
+        assert_eq!(clean_page_dto(&layout, &plan, None), expected);
+
+        let mut skipped = expected;
+        skipped.skipped_reason = Some(CleanSkipReason::UserOverride);
+        assert_eq!(
+            clean_page_dto(&layout, &plan, Some(CleanSkipReason::UserOverride)),
+            skipped
+        );
     }
 
     #[test]

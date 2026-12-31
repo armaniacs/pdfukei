@@ -45,13 +45,13 @@ Scenario: マージと生成のリファクタリング後も JSON キー順・�
 ```
 
 ## 受け入れ基準
-- [ ] `merge_clean_reports` が L1/L2 DTO を構造体パターンで網羅分解（`CleanPageDto { .. }` のワイルドカードなし、または網羅フィールド列挙）し、新フィールド追加時に未処理フィールドがコンパイルエラーになる。フィールドごとのマージ優先順位（L1 優先 / L2 優先）は現行 `src/clean/mod.rs:815-838` と同一で、意図をコメントまたは補助関数で明示する
-- [ ] 生成関数（`clean_page_dto`、`processed_page_dto`、`push_skipped_layer2_dto`、`push_pass_through_layer2_dto`、compose の skip/dewarp ページ）を `empty()` 起点の個別代入から全フィールド構造体リテラル構築へ置き換え、フィールド追加時に E0063 になる
-- [ ] `CleanPageDto::empty(layout)` の用途を整理する: 既定値そのものが仕様である経路（`build_pass_through_clean_report`、`merge_clean_reports` のページ欠落フォールバック、compose の dewarp 適用空 DTO 等）に限定して残すか、全フィールド明示の専用ヘルパへ置換する。残す場合は「意図的な既定値」であることをコメントで示す
-- [ ] `src/clean/mod.rs:1164-1220` の既存単体テストおよび `src/clean/mod.rs:1222-1254` の snake_case JSON テスト、`src/clean/enhance/apply.rs:1450-1458` の `processed_page_dto` テストを維持し、必要なら構造体リテラル比較を維持したまま通す
-- [ ] JSON キー順・値の不変を pin するテストを追加または既存契約テスト（`tests/e2e/e2e_cli.rs:2066-2103` 等）を拡充し、変更前後で出力 JSON が一致することを確認する
-- [ ] 負の証明として、`CleanPageDto` へ一時的にダミーフィールドを追加したとき生成・マージ箇所でコンパイルエラーになることを確認し、元に戻す
-- [ ] `RUSTC_WRAPPER="" make ci` が全件パスする（fmt / clippy `-D warnings` 含む）
+- [x] `merge_clean_reports` が L1/L2 DTO を構造体パターンで網羅分解（`CleanPageDto { .. }` のワイルドカードなし、または網羅フィールド列挙）し、新フィールド追加時に未処理フィールドがコンパイルエラーになる。フィールドごとのマージ優先順位（L1 優先 / L2 優先）は現行 `src/clean/mod.rs:815-838` と同一で、意図をコメントまたは補助関数で明示する
+- [x] 生成関数（`clean_page_dto`、`processed_page_dto`、`push_skipped_layer2_dto`、`push_pass_through_layer2_dto`、compose の skip/dewarp ページ）を `empty()` 起点の個別代入から全フィールド構造体リテラル構築へ置き換え、フィールド追加時に E0063 になる
+- [x] `CleanPageDto::empty(layout)` の用途を整理する: 既定値そのものが仕様である経路（`build_pass_through_clean_report`、`merge_clean_reports` のページ欠落フォールバック、compose の dewarp 適用空 DTO 等）に限定して残すか、全フィールド明示の専用ヘルパへ置換する。残す場合は「意図的な既定値」であることをコメントで示す
+- [x] `src/clean/mod.rs:1164-1220` の既存単体テストおよび `src/clean/mod.rs:1222-1254` の snake_case JSON テスト、`src/clean/enhance/apply.rs:1450-1458` の `processed_page_dto` テストを維持し、必要なら構造体リテラル比較を維持したまま通す
+- [x] JSON キー順・値の不変を pin するテストを追加または既存契約テスト（`tests/e2e/e2e_cli.rs:2066-2103` 等）を拡充し、変更前後で出力 JSON が一致することを確認する
+- [x] 負の証明として、`CleanPageDto` へ一時的にダミーフィールドを追加したとき生成・マージ箇所でコンパイルエラーになることを確認し、元に戻す
+- [x] `RUSTC_WRAPPER="" make ci` が全件パスする（fmt / clippy `-D warnings` 含む）
 
 ## テスト戦略（t_wadaスタイル）
 - **単体テスト**: `merge_clean_reports` の全分岐（L1 のみ / L2 のみ / 両方 / 両方なし / ページ数不一致 / L2 の `content_box`・`skew_deg` 上書き / `or` 優先順位 / dewarp・ink・figure フィールド）を固定入力で検証し、変更前の出力と等価であることを先に固定する。`processed_page_dto`・skip/pass-through DTO の各フィールド値を網羅的に検証する。
@@ -113,8 +113,8 @@ Scenario: マージと生成のリファクタリング後も JSON キー順・�
 - 他 PBI が追加するテストや台帳・CHANGELOG は触らない。
 
 ## Definition of Done
-- [ ] 全BDDシナリオが自動テスト・負の証明（ダミーフィールド追加でのコンパイルエラー確認）で検証済み
-- [ ] `merge_clean_reports` と全生成関数が網羅分解・構造体リテラルで構築され、`empty()` の残存用途が整理済み
-- [ ] 既存 JSON 契約テスト・統合テスト・CLI E2E が全件パスし、JSON キー順・値が不変
-- [ ] `RUSTC_WRAPPER="" make ci` が全件パスする
-- [ ] PR 経由で 3-OS CI グリーン確認後に `main` へマージ済み
+- [x] 全BDDシナリオが自動テスト・負の証明（ダミーフィールド追加でのコンパイルエラー確認）で検証済み
+- [x] `merge_clean_reports` と全生成関数が網羅分解・構造体リテラルで構築され、`empty()` の残存用途が整理済み
+- [x] 既存 JSON 契約テスト・統合テスト・CLI E2E が全件パスし、JSON キー順・値が不変
+- [x] `RUSTC_WRAPPER="" make ci` が全件パスする
+- [x] PR 経由で 3-OS CI グリーン確認後に `main` へマージ済み

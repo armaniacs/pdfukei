@@ -751,7 +751,12 @@ pub struct CleanReport {
 }
 
 impl CleanPageDto {
-    /// Construct a zeroed telemetry DTO for `layout` so new fields are added in one place.
+    /// Construct a zeroed telemetry DTO for `layout`.
+    ///
+    /// Intentional-default paths only: pass-through reports, the `merge_clean_reports`
+    /// fallback when Layer 1 produced no page DTO, and the Layer 1 empty DTO for
+    /// dewarp-applied pages. All telemetry-producing paths build a full struct
+    /// literal so adding a field forces an explicit decision there (E0063).
     pub(crate) fn empty(layout: &crate::splitter::OutputPageLayout) -> Self {
         Self {
             output_page_number: layout.output_page_number,
@@ -776,6 +781,8 @@ impl CleanPageDto {
 pub(crate) fn build_pass_through_clean_report(
     output_layout: &[crate::splitter::OutputPageLayout],
 ) -> CleanReport {
+    // Intentional defaults: pre-layer flags (auto-rotate / rotate-pages /
+    // adaptive-gutter) emit one zeroed telemetry page per output page.
     let pages = output_layout.iter().map(CleanPageDto::empty).collect();
     CleanReport {
         summary: CleanSummaryDto {
@@ -811,30 +818,69 @@ pub(crate) fn merge_clean_reports(
         let mut page = l1_pages
             .and_then(|pages| pages.get(idx))
             .cloned()
+            // Intentional defaults: no Layer 1 DTO exists for this page.
             .unwrap_or_else(|| CleanPageDto::empty(layout));
         if let Some(l2_page) = l2_pages.and_then(|pages| pages.get(idx))
             && l2_page.output_page_number == page.output_page_number
         {
-            if l2_page.content_box.is_some() {
-                page.content_box = l2_page.content_box;
-            }
-            if l2_page.skew_deg != 0.0 {
-                page.skew_deg = l2_page.skew_deg;
-            }
-            page.detected_color_space = l2_page.detected_color_space;
-            page.effective_clean_mode = l2_page.effective_clean_mode;
-            page.skipped_reason = page.skipped_reason.or(l2_page.skipped_reason);
-            page.dewarp_status = l2_page.dewarp_status.or(page.dewarp_status);
-            page.dewarp_curvature = l2_page.dewarp_curvature.or(page.dewarp_curvature);
-            page.dewarp_mesh = l2_page
-                .dewarp_mesh
-                .clone()
-                .or_else(|| page.dewarp_mesh.clone());
-            page.ink_black_point = l2_page.ink_black_point.or(page.ink_black_point);
-            page.ink_applied = l2_page.ink_applied.or(page.ink_applied);
-            page.figure_protected_ratio = l2_page
-                .figure_protected_ratio
-                .or(page.figure_protected_ratio);
+            // Exhaustive destructuring: adding a CleanPageDto field fails here
+            // (E0027) until its merge rule below is decided.
+            let CleanPageDto {
+                output_page_number: _,
+                source_input_page: _,
+                skew_deg: l2_skew_deg,
+                content_box: l2_content_box,
+                detected_color_space: l2_detected_color_space,
+                effective_clean_mode: l2_effective_clean_mode,
+                skipped_reason: l2_skipped_reason,
+                dewarp_status: l2_dewarp_status,
+                dewarp_curvature: l2_dewarp_curvature,
+                dewarp_mesh: l2_dewarp_mesh,
+                ink_black_point: l2_ink_black_point,
+                ink_applied: l2_ink_applied,
+                figure_protected_ratio: l2_figure_protected_ratio,
+            } = l2_page;
+            let CleanPageDto {
+                output_page_number,
+                source_input_page,
+                skew_deg,
+                content_box,
+                // Always overwritten by Layer 2, so the Layer 1 values are unused.
+                detected_color_space: _,
+                effective_clean_mode: _,
+                skipped_reason,
+                dewarp_status,
+                dewarp_curvature,
+                dewarp_mesh,
+                ink_black_point,
+                ink_applied,
+                figure_protected_ratio,
+            } = page;
+            page = CleanPageDto {
+                output_page_number,
+                source_input_page,
+                // Layer 1 owns page geometry unless Layer 2 actually measured
+                // a non-zero skew or explicit content box.
+                skew_deg: if *l2_skew_deg != 0.0 {
+                    *l2_skew_deg
+                } else {
+                    skew_deg
+                },
+                content_box: (*l2_content_box).or(content_box),
+                // Layer 2 owns color/encoding telemetry (always overwrites,
+                // even with None).
+                detected_color_space: *l2_detected_color_space,
+                effective_clean_mode: *l2_effective_clean_mode,
+                // Skip reason is Layer 1 priority.
+                skipped_reason: skipped_reason.or(*l2_skipped_reason),
+                // Dewarp, ink, and figure telemetry are Layer 2 priority.
+                dewarp_status: (*l2_dewarp_status).or(dewarp_status),
+                dewarp_curvature: (*l2_dewarp_curvature).or(dewarp_curvature),
+                dewarp_mesh: l2_dewarp_mesh.clone().or(dewarp_mesh),
+                ink_black_point: (*l2_ink_black_point).or(ink_black_point),
+                ink_applied: (*l2_ink_applied).or(ink_applied),
+                figure_protected_ratio: (*l2_figure_protected_ratio).or(figure_protected_ratio),
+            };
         }
         pages.push(page);
     }
@@ -1251,6 +1297,384 @@ mod tests {
         assert_eq!(json["pages"][0]["ink_black_point"], 140);
         assert_eq!(json["pages"][0]["ink_applied"], true);
         assert_eq!(json["pages"][0]["figure_protected_ratio"], 0.0537);
+    }
+
+    fn merge_test_layout(
+        output_page_number: usize,
+        source_input_page: usize,
+    ) -> crate::splitter::OutputPageLayout {
+        crate::splitter::OutputPageLayout {
+            output_page_number,
+            source_input_page,
+            crop_box: crate::geometry::PdfRect::new(0.0, 0.0, 100.0, 200.0),
+            rotation: crate::geometry::Rotation::Deg0,
+        }
+    }
+
+    #[test]
+    fn merge_clean_reports_merges_layer1_and_layer2_with_field_priority() {
+        let layouts = vec![
+            merge_test_layout(1, 10),
+            merge_test_layout(2, 20),
+            merge_test_layout(3, 30),
+        ];
+        let mesh = DewarpMesh::identity();
+
+        // Page 1: both layers populate every field -> L2 overrides except
+        // skipped_reason (L1 priority) and base page identity (L1 priority).
+        let l1_page1 = CleanPageDto {
+            output_page_number: 1,
+            source_input_page: 10,
+            skew_deg: -1.25,
+            content_box: Some([0.1, 0.1, 0.9, 0.9]),
+            detected_color_space: Some(ColorClass::Gray),
+            effective_clean_mode: Some(CleanMode::Gray),
+            skipped_reason: Some(CleanSkipReason::UserOverride),
+            dewarp_status: Some(DewarpStatus::FlatSkipped),
+            dewarp_curvature: Some(0.11),
+            dewarp_mesh: Some(mesh.clone()),
+            ink_black_point: Some(100),
+            ink_applied: Some(false),
+            figure_protected_ratio: Some(0.2),
+        };
+        let l2_page1 = CleanPageDto {
+            output_page_number: 1,
+            source_input_page: 99,
+            skew_deg: 2.5,
+            content_box: Some([0.2, 0.2, 0.8, 0.8]),
+            detected_color_space: Some(ColorClass::Color),
+            effective_clean_mode: Some(CleanMode::Mono),
+            skipped_reason: Some(CleanSkipReason::Annotations),
+            dewarp_status: Some(DewarpStatus::Applied),
+            dewarp_curvature: Some(0.33),
+            dewarp_mesh: Some(mesh.clone()),
+            ink_black_point: Some(50),
+            ink_applied: Some(true),
+            figure_protected_ratio: Some(0.4),
+        };
+        let expected_page1 = CleanPageDto {
+            output_page_number: 1,
+            source_input_page: 10,
+            skew_deg: 2.5,
+            content_box: Some([0.2, 0.2, 0.8, 0.8]),
+            detected_color_space: Some(ColorClass::Color),
+            effective_clean_mode: Some(CleanMode::Mono),
+            skipped_reason: Some(CleanSkipReason::UserOverride),
+            dewarp_status: Some(DewarpStatus::Applied),
+            dewarp_curvature: Some(0.33),
+            dewarp_mesh: Some(mesh.clone()),
+            ink_black_point: Some(50),
+            ink_applied: Some(true),
+            figure_protected_ratio: Some(0.4),
+        };
+
+        // Page 2: L2 has defaults only -> geometry/skip/dewarp/ink/figure fall
+        // back to L1, while L2 color/mode still overwrite with None.
+        let l1_page2 = CleanPageDto {
+            output_page_number: 2,
+            source_input_page: 20,
+            skew_deg: 1.5,
+            content_box: Some([0.05, 0.05, 0.95, 0.95]),
+            detected_color_space: Some(ColorClass::Color),
+            effective_clean_mode: Some(CleanMode::Auto),
+            skipped_reason: Some(CleanSkipReason::UserUnit),
+            dewarp_status: Some(DewarpStatus::Skipped),
+            dewarp_curvature: Some(0.44),
+            dewarp_mesh: Some(mesh.clone()),
+            ink_black_point: Some(90),
+            ink_applied: Some(false),
+            figure_protected_ratio: Some(0.3),
+        };
+        let l2_page2 = CleanPageDto {
+            output_page_number: 2,
+            source_input_page: 77,
+            skew_deg: 0.0,
+            content_box: None,
+            detected_color_space: None,
+            effective_clean_mode: None,
+            skipped_reason: Some(CleanSkipReason::Annotations),
+            dewarp_status: None,
+            dewarp_curvature: None,
+            dewarp_mesh: None,
+            ink_black_point: None,
+            ink_applied: None,
+            figure_protected_ratio: None,
+        };
+        let expected_page2 = CleanPageDto {
+            output_page_number: 2,
+            source_input_page: 20,
+            skew_deg: 1.5,
+            content_box: Some([0.05, 0.05, 0.95, 0.95]),
+            detected_color_space: None,
+            effective_clean_mode: None,
+            skipped_reason: Some(CleanSkipReason::UserUnit),
+            dewarp_status: Some(DewarpStatus::Skipped),
+            dewarp_curvature: Some(0.44),
+            dewarp_mesh: Some(mesh.clone()),
+            ink_black_point: Some(90),
+            ink_applied: Some(false),
+            figure_protected_ratio: Some(0.3),
+        };
+
+        // Page 3: no L1 page -> layout identity defaults merged with L2.
+        let l2_page3 = CleanPageDto {
+            output_page_number: 3,
+            source_input_page: 88,
+            skew_deg: 3.0,
+            content_box: Some([0.0, 0.0, 1.0, 1.0]),
+            detected_color_space: Some(ColorClass::Gray),
+            effective_clean_mode: Some(CleanMode::Gray),
+            skipped_reason: Some(CleanSkipReason::Annotations),
+            dewarp_status: Some(DewarpStatus::FlatSkipped),
+            dewarp_curvature: Some(0.55),
+            dewarp_mesh: Some(mesh.clone()),
+            ink_black_point: Some(70),
+            ink_applied: Some(true),
+            figure_protected_ratio: Some(0.6),
+        };
+        let expected_page3 = CleanPageDto {
+            output_page_number: 3,
+            source_input_page: 30,
+            skew_deg: 3.0,
+            content_box: Some([0.0, 0.0, 1.0, 1.0]),
+            detected_color_space: Some(ColorClass::Gray),
+            effective_clean_mode: Some(CleanMode::Gray),
+            skipped_reason: Some(CleanSkipReason::Annotations),
+            dewarp_status: Some(DewarpStatus::FlatSkipped),
+            dewarp_curvature: Some(0.55),
+            dewarp_mesh: Some(mesh.clone()),
+            ink_black_point: Some(70),
+            ink_applied: Some(true),
+            figure_protected_ratio: Some(0.6),
+        };
+
+        let l1 = CleanReport {
+            summary: CleanSummaryDto {
+                layer1_enabled: true,
+                layer2_enabled: false,
+                pages: vec![l1_page1.clone(), l1_page2.clone()],
+            },
+            warnings: vec!["l1 warning".to_string()],
+        };
+        let l2 = CleanReport {
+            summary: CleanSummaryDto {
+                layer1_enabled: false,
+                layer2_enabled: true,
+                pages: vec![l2_page1, l2_page2, l2_page3],
+            },
+            warnings: vec!["l2 warning a".to_string(), "l2 warning b".to_string()],
+        };
+
+        let merged = merge_clean_reports(Some(l1), Some(l2), &layouts).unwrap();
+        assert_eq!(
+            merged,
+            CleanReport {
+                summary: CleanSummaryDto {
+                    layer1_enabled: true,
+                    layer2_enabled: true,
+                    pages: vec![expected_page1, expected_page2, expected_page3],
+                },
+                warnings: vec![
+                    "l1 warning".to_string(),
+                    "l2 warning a".to_string(),
+                    "l2 warning b".to_string(),
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn merge_clean_reports_handles_missing_and_mismatched_layers() {
+        let layout = merge_test_layout(1, 4);
+        let layouts = [layout];
+        assert_eq!(merge_clean_reports(None, None, &layouts), None);
+
+        let l1_page = CleanPageDto {
+            output_page_number: 1,
+            source_input_page: 4,
+            skew_deg: 0.5,
+            content_box: Some([0.1, 0.1, 0.9, 0.9]),
+            detected_color_space: None,
+            effective_clean_mode: None,
+            skipped_reason: Some(CleanSkipReason::UserUnit),
+            dewarp_status: None,
+            dewarp_curvature: None,
+            dewarp_mesh: None,
+            ink_black_point: None,
+            ink_applied: None,
+            figure_protected_ratio: None,
+        };
+        let l1_report = CleanReport {
+            summary: CleanSummaryDto {
+                layer1_enabled: true,
+                layer2_enabled: false,
+                pages: vec![l1_page.clone()],
+            },
+            warnings: vec!["l1".to_string()],
+        };
+
+        // L1 only keeps the Layer 1 DTO and flags unchanged.
+        let l1_only = merge_clean_reports(Some(l1_report.clone()), None, &layouts).unwrap();
+        assert_eq!(l1_only, l1_report);
+
+        // L2 only starts from the layout-default page, then applies L2 rules.
+        let l2_page = CleanPageDto {
+            output_page_number: 1,
+            source_input_page: 9,
+            skew_deg: 1.75,
+            content_box: Some([0.2, 0.2, 0.8, 0.8]),
+            detected_color_space: Some(ColorClass::Color),
+            effective_clean_mode: Some(CleanMode::Mono),
+            skipped_reason: Some(CleanSkipReason::Annotations),
+            dewarp_status: Some(DewarpStatus::Applied),
+            dewarp_curvature: Some(0.25),
+            dewarp_mesh: Some(DewarpMesh::identity()),
+            ink_black_point: Some(140),
+            ink_applied: Some(true),
+            figure_protected_ratio: Some(0.125),
+        };
+        let l2_report = CleanReport {
+            summary: CleanSummaryDto {
+                layer1_enabled: false,
+                layer2_enabled: true,
+                pages: vec![l2_page.clone()],
+            },
+            warnings: vec!["l2".to_string()],
+        };
+        let l2_only = merge_clean_reports(None, Some(l2_report.clone()), &layouts).unwrap();
+        assert_eq!(
+            l2_only,
+            CleanReport {
+                summary: CleanSummaryDto {
+                    layer1_enabled: false,
+                    layer2_enabled: true,
+                    pages: vec![CleanPageDto {
+                        output_page_number: 1,
+                        source_input_page: 4,
+                        skew_deg: 1.75,
+                        content_box: Some([0.2, 0.2, 0.8, 0.8]),
+                        detected_color_space: Some(ColorClass::Color),
+                        effective_clean_mode: Some(CleanMode::Mono),
+                        skipped_reason: Some(CleanSkipReason::Annotations),
+                        dewarp_status: Some(DewarpStatus::Applied),
+                        dewarp_curvature: Some(0.25),
+                        dewarp_mesh: Some(DewarpMesh::identity()),
+                        ink_black_point: Some(140),
+                        ink_applied: Some(true),
+                        figure_protected_ratio: Some(0.125),
+                    }],
+                },
+                warnings: vec!["l2".to_string()],
+            }
+        );
+
+        // L2 pages whose output_page_number disagrees are ignored for merging,
+        // while report-level warnings are still collected from both layers.
+        let mismatched_l2 = CleanReport {
+            summary: CleanSummaryDto {
+                layer1_enabled: false,
+                layer2_enabled: true,
+                pages: vec![CleanPageDto {
+                    output_page_number: 99,
+                    ..l2_page
+                }],
+            },
+            warnings: vec!["l2".to_string()],
+        };
+        let merged = merge_clean_reports(Some(l1_report), Some(mismatched_l2), &layouts).unwrap();
+        assert_eq!(
+            merged,
+            CleanReport {
+                summary: CleanSummaryDto {
+                    layer1_enabled: true,
+                    layer2_enabled: true,
+                    pages: vec![l1_page],
+                },
+                warnings: vec!["l1".to_string(), "l2".to_string()],
+            }
+        );
+    }
+
+    #[test]
+    fn clean_page_dto_json_contract_is_pinned() {
+        let full = CleanPageDto {
+            output_page_number: 3,
+            source_input_page: 7,
+            skew_deg: -1.25,
+            content_box: Some([0.1, 0.2, 0.9, 0.8]),
+            detected_color_space: Some(ColorClass::Gray),
+            effective_clean_mode: Some(CleanMode::Gray),
+            skipped_reason: Some(CleanSkipReason::UserOverride),
+            dewarp_status: Some(DewarpStatus::Applied),
+            dewarp_curvature: Some(0.25),
+            dewarp_mesh: Some(DewarpMesh::identity()),
+            ink_black_point: Some(140),
+            ink_applied: Some(true),
+            figure_protected_ratio: Some(0.0537),
+        };
+        // camelCase field-declaration key order (GUI/serde contract).
+        assert_eq!(
+            serde_json::to_string(&full).unwrap(),
+            concat!(
+                "{\"outputPageNumber\":3,\"sourceInputPage\":7,\"skewDeg\":-1.25,",
+                "\"contentBox\":[0.1,0.2,0.9,0.8],\"detectedColorSpace\":\"gray\",",
+                "\"effectiveCleanMode\":\"gray\",\"skippedReason\":\"user_override\",",
+                "\"dewarpStatus\":\"applied\",\"dewarpCurvature\":0.25,",
+                "\"dewarpMesh\":{\"topPts\":[[0.0,0.0],[0.5,0.0],[1.0,0.0]],",
+                "\"bottomPts\":[[0.0,1.0],[0.5,1.0],[1.0,1.0]],\"depthPerception\":2.0},",
+                "\"inkBlackPoint\":140,\"inkApplied\":true,",
+                "\"figureProtectedRatio\":0.0537}"
+            )
+        );
+        // snake_case sorted-key CLI contract via CleanSummaryDto::to_json().
+        let summary = CleanSummaryDto {
+            layer1_enabled: true,
+            layer2_enabled: true,
+            pages: vec![full],
+        };
+        assert_eq!(
+            serde_json::to_string(&summary.to_json()).unwrap(),
+            concat!(
+                "{\"layer1_enabled\":true,\"layer2_enabled\":true,\"pages\":[{",
+                "\"content_box\":[0.1,0.2,0.9,0.8],\"detected_color_space\":\"gray\",",
+                "\"dewarp_curvature\":0.25,",
+                "\"dewarp_mesh\":{\"bottom_pts\":[[0.0,1.0],[0.5,1.0],[1.0,1.0]],",
+                "\"depth_perception\":2.0,",
+                "\"top_pts\":[[0.0,0.0],[0.5,0.0],[1.0,0.0]]},",
+                "\"dewarp_status\":\"applied\",\"effective_clean_mode\":\"gray\",",
+                "\"figure_protected_ratio\":0.0537,\"ink_applied\":true,",
+                "\"ink_black_point\":140,\"output_page_number\":3,",
+                "\"skew_deg\":-1.25,\"skipped_reason\":\"user_override\",",
+                "\"source_input_page\":7}]}"
+            )
+        );
+
+        let empty = CleanPageDto::empty(&merge_test_layout(1, 2));
+        assert_eq!(
+            serde_json::to_string(&empty).unwrap(),
+            concat!(
+                "{\"outputPageNumber\":1,\"sourceInputPage\":2,\"skewDeg\":0.0,",
+                "\"contentBox\":null,\"detectedColorSpace\":null,",
+                "\"effectiveCleanMode\":null,\"skippedReason\":null}"
+            )
+        );
+        assert_eq!(
+            serde_json::to_string(
+                &CleanSummaryDto {
+                    layer1_enabled: false,
+                    layer2_enabled: false,
+                    pages: vec![empty],
+                }
+                .to_json()
+            )
+            .unwrap(),
+            concat!(
+                "{\"layer1_enabled\":false,\"layer2_enabled\":false,\"pages\":[{",
+                "\"content_box\":null,\"detected_color_space\":null,",
+                "\"effective_clean_mode\":null,\"output_page_number\":1,",
+                "\"skew_deg\":0.0,\"skipped_reason\":null,\"source_input_page\":2}]}"
+            )
+        );
     }
 
     #[test]

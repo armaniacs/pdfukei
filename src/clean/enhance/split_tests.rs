@@ -454,3 +454,73 @@ fn push_plan_layer2_dtos_matches_legacy_no_raster_dto_order_and_warnings() {
     assert_eq!(dto_pages[1].dewarp_status, Some(DewarpStatus::Skipped));
     assert_eq!(dto_pages[2].skipped_reason, Some(CleanSkipReason::UserUnit));
 }
+
+#[test]
+fn layer2_skip_and_pass_through_dtos_populate_every_field() {
+    use super::{push_pass_through_layer2_dto, push_skipped_layer2_dto};
+    use crate::clean::dewarp::{DewarpMesh, DewarpStatus, ResolvedPageDewarp};
+    use crate::clean::{CleanPageDto, CleanSkipReason};
+    use crate::geometry::{PdfRect, Rotation};
+    use crate::splitter::OutputPageLayout;
+    use std::collections::BTreeMap;
+
+    let layout = OutputPageLayout {
+        output_page_number: 4,
+        source_input_page: 9,
+        crop_box: PdfRect::new(0.0, 0.0, 72.0, 72.0),
+        rotation: Rotation::Deg0,
+    };
+    let mut resolved = BTreeMap::new();
+    resolved.insert(
+        4usize,
+        ResolvedPageDewarp::applied(DewarpMesh::identity(), 0.125),
+    );
+
+    let mut dto_pages = Vec::new();
+    let mut warnings = Vec::new();
+    push_skipped_layer2_dto(
+        &mut dto_pages,
+        &mut warnings,
+        &layout,
+        CleanSkipReason::Annotations,
+        resolved.get(&4),
+    );
+    assert_eq!(
+        dto_pages.pop(),
+        Some(CleanPageDto {
+            output_page_number: 4,
+            source_input_page: 9,
+            skew_deg: 0.0,
+            content_box: None,
+            detected_color_space: None,
+            effective_clean_mode: None,
+            skipped_reason: Some(CleanSkipReason::Annotations),
+            dewarp_status: Some(DewarpStatus::Applied),
+            dewarp_curvature: None,
+            dewarp_mesh: None,
+            ink_black_point: None,
+            ink_applied: None,
+            figure_protected_ratio: None,
+        })
+    );
+
+    push_pass_through_layer2_dto(&mut dto_pages, &layout, resolved.get(&4));
+    assert_eq!(
+        dto_pages.pop(),
+        Some(CleanPageDto {
+            output_page_number: 4,
+            source_input_page: 9,
+            skew_deg: 0.0,
+            content_box: None,
+            detected_color_space: None,
+            effective_clean_mode: None,
+            skipped_reason: None,
+            dewarp_status: Some(DewarpStatus::Applied),
+            dewarp_curvature: Some(0.125),
+            dewarp_mesh: Some(DewarpMesh::identity()),
+            ink_black_point: None,
+            ink_applied: None,
+            figure_protected_ratio: None,
+        })
+    );
+}

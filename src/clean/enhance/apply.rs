@@ -1143,18 +1143,21 @@ fn processed_page_dto(
     resolved: Option<&ResolvedPageDewarp>,
     processed: &Layer2ProcessedPage,
 ) -> CleanPageDto {
-    let mut dto = CleanPageDto::empty(layout);
-    dto.skew_deg = processed.skew_deg;
-    dto.content_box = processed.content_box;
-    dto.detected_color_space = Some(processed.encoded.color_class);
-    dto.effective_clean_mode = Some(processed.encoded.effective_mode);
-    dto.dewarp_status = processed.dewarp_status;
-    dto.dewarp_curvature = resolved.and_then(|d| d.curvature);
-    dto.dewarp_mesh = resolved.and_then(|d| d.mesh.clone());
-    dto.ink_black_point = processed.encoded.ink_black_point;
-    dto.ink_applied = processed.encoded.ink_applied;
-    dto.figure_protected_ratio = processed.encoded.figure_protected_ratio;
-    dto
+    CleanPageDto {
+        output_page_number: layout.output_page_number,
+        source_input_page: layout.source_input_page,
+        skew_deg: processed.skew_deg,
+        content_box: processed.content_box,
+        detected_color_space: Some(processed.encoded.color_class),
+        effective_clean_mode: Some(processed.encoded.effective_mode),
+        skipped_reason: None,
+        dewarp_status: processed.dewarp_status,
+        dewarp_curvature: resolved.and_then(|d| d.curvature),
+        dewarp_mesh: resolved.and_then(|d| d.mesh.clone()),
+        ink_black_point: processed.encoded.ink_black_point,
+        ink_applied: processed.encoded.ink_applied,
+        figure_protected_ratio: processed.encoded.figure_protected_ratio,
+    }
 }
 
 fn apply_dewarp_to_rgb(
@@ -1608,7 +1611,7 @@ mod tests {
             speculative: false,
         };
         let plan = Layer2RenderPlan::compute(72.0, None, 72.0, false);
-        let processed = session
+        let mut processed = session
             .process_page(&job, session_test_request(0, plan))
             .unwrap();
         assert_eq!(processed.disp_w, 72.0);
@@ -1634,12 +1637,46 @@ mod tests {
         let dto = processed_page_dto(&layout, None, &processed);
         assert_eq!(dto.output_page_number, 1);
         assert_eq!(dto.source_input_page, 1);
+        assert_eq!(dto.skew_deg, 0.0);
+        assert_eq!(dto.content_box, None);
         assert_eq!(dto.effective_clean_mode, Some(CleanMode::Gray));
         assert_eq!(dto.detected_color_space, Some(ColorClass::Gray));
         assert_eq!(dto.skipped_reason, None);
         assert_eq!(dto.dewarp_status, None);
         assert_eq!(dto.dewarp_curvature, None);
         assert_eq!(dto.dewarp_mesh, None);
+        assert_eq!(dto.ink_black_point, None);
+        assert_eq!(dto.ink_applied, None);
+        assert_eq!(dto.figure_protected_ratio, None);
+
+        // Every optional telemetry field maps from the processed page / dewarp.
+        processed.dewarp_status = Some(DewarpStatus::Applied);
+        processed.skew_deg = -0.75;
+        processed.content_box = Some([0.1, 0.2, 0.9, 0.8]);
+        processed.encoded.ink_black_point = Some(140);
+        processed.encoded.ink_applied = Some(true);
+        processed.encoded.figure_protected_ratio = Some(0.125);
+        let dewarp =
+            ResolvedPageDewarp::applied(crate::clean::dewarp::DewarpMesh::identity(), 0.25);
+        let dto = processed_page_dto(&layout, Some(&dewarp), &processed);
+        assert_eq!(
+            dto,
+            CleanPageDto {
+                output_page_number: 1,
+                source_input_page: 1,
+                skew_deg: -0.75,
+                content_box: Some([0.1, 0.2, 0.9, 0.8]),
+                detected_color_space: Some(ColorClass::Gray),
+                effective_clean_mode: Some(CleanMode::Gray),
+                skipped_reason: None,
+                dewarp_status: Some(DewarpStatus::Applied),
+                dewarp_curvature: Some(0.25),
+                dewarp_mesh: Some(crate::clean::dewarp::DewarpMesh::identity()),
+                ink_black_point: Some(140),
+                ink_applied: Some(true),
+                figure_protected_ratio: Some(0.125),
+            }
+        );
     }
 
     #[test]

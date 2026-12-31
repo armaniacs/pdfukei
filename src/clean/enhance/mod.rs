@@ -408,10 +408,21 @@ fn push_skipped_layer2_dto(
             layout.source_input_page
         ));
     }
-    let mut dto = CleanPageDto::empty(layout);
-    dto.skipped_reason = Some(reason);
-    dto.dewarp_status = resolved.map(|d| d.status);
-    dto_pages.push(dto);
+    dto_pages.push(CleanPageDto {
+        output_page_number: layout.output_page_number,
+        source_input_page: layout.source_input_page,
+        skew_deg: 0.0,
+        content_box: None,
+        detected_color_space: None,
+        effective_clean_mode: None,
+        skipped_reason: Some(reason),
+        dewarp_status: resolved.map(|d| d.status),
+        dewarp_curvature: None,
+        dewarp_mesh: None,
+        ink_black_point: None,
+        ink_applied: None,
+        figure_protected_ratio: None,
+    });
 }
 
 fn push_pass_through_layer2_dto(
@@ -419,11 +430,21 @@ fn push_pass_through_layer2_dto(
     layout: &OutputPageLayout,
     resolved: Option<&ResolvedPageDewarp>,
 ) {
-    let mut dto = CleanPageDto::empty(layout);
-    dto.dewarp_status = resolved.map(|d| d.status);
-    dto.dewarp_curvature = resolved.and_then(|d| d.curvature);
-    dto.dewarp_mesh = resolved.and_then(|d| d.mesh.clone());
-    dto_pages.push(dto);
+    dto_pages.push(CleanPageDto {
+        output_page_number: layout.output_page_number,
+        source_input_page: layout.source_input_page,
+        skew_deg: 0.0,
+        content_box: None,
+        detected_color_space: None,
+        effective_clean_mode: None,
+        skipped_reason: None,
+        dewarp_status: resolved.map(|d| d.status),
+        dewarp_curvature: resolved.and_then(|d| d.curvature),
+        dewarp_mesh: resolved.and_then(|d| d.mesh.clone()),
+        ink_black_point: None,
+        ink_applied: None,
+        figure_protected_ratio: None,
+    });
 }
 
 /// Pure per-page Layer 2 rasterization plan (requested DPI, native DPI, page size,
