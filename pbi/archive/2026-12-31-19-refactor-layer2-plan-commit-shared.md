@@ -60,14 +60,14 @@ Scenario: no-raster 経路のスキップ/素通り DTO が従来と一致する
 ```
 
 ## 受け入れ基準
-- [ ] `src/clean/enhance/apply.rs` に共有スロット型（例: `Layer2Slot { Skipped { idx, reason }, PassThrough { idx }, Raster { idx } }`）と計画ヘルパ `build_layer2_slots`（unified canvas 計算、`indices`/`skip_reasons` zip、`check_cancel`、`Skip`/`PassThrough`/`Raster` 判定、`estimate_native_dpi`、`Layer2RenderPlan::compute`、`Layer2PageRequest` 列生成を 1 箇所に集約）を導入し、直列・並列の両経路が利用する
-- [ ] `flush_layer2_slots`（スロット順の Skipped/PassThrough DTO 生成、`replace_page_with_image`、`update_layout_after_replace`、`processed_page_dto`、`next_slot` 前進、Raster 結果の `Result` 処理）を共有化し、直列の `flush_serial_layer2_slots` と並列の `flush_ready` が同じコミット処理を使う。直列/並列の差分は結果の取得・並べ替え・ワーカー構成（実行戦略）と進捗コールバックのタイミングのみに閉じる
-- [ ] split PDF 直列化（`doc.save_to` と既存エラー文言）、`reachable_objects` による GC、`CleanReport` 組み立てを共有ヘルパまたは共有後処理に集約し、GC は成功時のみ `any_replaced` に応じて走る既存条件を維持する
-- [ ] `src/clean/enhance/mod.rs:292-304` の no-raster 経路の DTO 列構築を、スロット計画または plan からの共有ヘルパ（例: `push_plan_layer2_dtos`）へ寄せ、`push_skipped_layer2_dto` / `push_pass_through_layer2_dto` の警告文言・フィールド順を変更しない
-- [ ] 進捗コールバックの既存順序（直列=コミット順・Raster のみ、並列=完了順・受信ごと）を維持し、その意図を共有コードのコメントと単体テストで明記する。どちらの経路も `total_raster_pages` と最終件数は従来どおり
-- [ ] 公開シグネチャ・`Layer2Job` の外部契約・エラー型/文言・DTO JSON キー順・PDF 出力バイト・キャンセル位置の挙動を変更しない（`refactor` のため機能変更なし）
-- [ ] 直列/並列の等価を検証するテスト（出力 PDF バイト一致・CleanReport JSON 一致・進捗記録の意図的な差異・キャンセル/エラー）を追加し、既存の Layer 2 単体/統合/CLI E2E テストが変更なしで全緑である
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑である（GUI 変更なし）
+- [x] `src/clean/enhance/apply.rs` に共有スロット型（例: `Layer2Slot { Skipped { idx, reason }, PassThrough { idx }, Raster { idx } }`）と計画ヘルパ `build_layer2_slots`（unified canvas 計算、`indices`/`skip_reasons` zip、`check_cancel`、`Skip`/`PassThrough`/`Raster` 判定、`estimate_native_dpi`、`Layer2RenderPlan::compute`、`Layer2PageRequest` 列生成を 1 箇所に集約）を導入し、直列・並列の両経路が利用する
+- [x] `flush_layer2_slots`（スロット順の Skipped/PassThrough DTO 生成、`replace_page_with_image`、`update_layout_after_replace`、`processed_page_dto`、`next_slot` 前進、Raster 結果の `Result` 処理）を共有化し、直列の `flush_serial_layer2_slots` と並列の `flush_ready` が同じコミット処理を使う。直列/並列の差分は結果の取得・並べ替え・ワーカー構成（実行戦略）と進捗コールバックのタイミングのみに閉じる
+- [x] split PDF 直列化（`doc.save_to` と既存エラー文言）、`reachable_objects` による GC、`CleanReport` 組み立てを共有ヘルパまたは共有後処理に集約し、GC は成功時のみ `any_replaced` に応じて走る既存条件を維持する
+- [x] `src/clean/enhance/mod.rs:292-304` の no-raster 経路の DTO 列構築を、スロット計画または plan からの共有ヘルパ（例: `push_plan_layer2_dtos`）へ寄せ、`push_skipped_layer2_dto` / `push_pass_through_layer2_dto` の警告文言・フィールド順を変更しない
+- [x] 進捗コールバックの既存順序（直列=コミット順・Raster のみ、並列=完了順・受信ごと）を維持し、その意図を共有コードのコメントと単体テストで明記する。どちらの経路も `total_raster_pages` と最終件数は従来どおり
+- [x] 公開シグネチャ・`Layer2Job` の外部契約・エラー型/文言・DTO JSON キー順・PDF 出力バイト・キャンセル位置の挙動を変更しない（`refactor` のため機能変更なし）
+- [x] 直列/並列の等価を検証するテスト（出力 PDF バイト一致・CleanReport JSON 一致・進捗記録の意図的な差異・キャンセル/エラー）を追加し、既存の Layer 2 単体/統合/CLI E2E テストが変更なしで全緑である
+- [x] `RUSTC_WRAPPER="" make ci` が全緑である（GUI 変更なし）
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -137,9 +137,9 @@ grep -n "fn apply_layer2_pages_serial\|fn apply_layer2_pages_parallel\|fn flush_
 - 進捗コールバックは `job.on_page: Option<&dyn Fn(usize, usize)>`。クロージャのキャプチャや `Send/Sync` 要件、`std::thread::scope` 境界を壊さないよう、コールバック呼び出しはメインスレッド側に留める
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] 既存の Layer 2 単体・統合・CLI E2E テストが変更なし（または等価確認のみ）で全緑
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
-- [ ] 出力 PDF・DTO JSON・エラー文言・進捗順序の不変をテストと diff レビューで確認済み
-- [ ] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす
+- [x] 既存の Layer 2 単体・統合・CLI E2E テストが変更なし（または等価確認のみ）で全緑
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 出力 PDF・DTO JSON・エラー文言・進捗順序の不変をテストと diff レビューで確認済み
+- [x] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する

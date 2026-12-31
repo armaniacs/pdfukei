@@ -292,24 +292,17 @@ fn prepare_layer2_pages(
     if !any_raster {
         let mut dto_pages = Vec::with_capacity(indices.len());
         let mut warnings = Vec::new();
-        for (&idx, &skip) in indices.iter().zip(skip_reasons.iter()) {
-            let layout = &output_layout[idx];
-            let out_num = layout.output_page_number;
-            let resolved = resolved_dewarp.get(&out_num);
-            if let Some(reason) = skip {
-                push_skipped_layer2_dto(&mut dto_pages, &mut warnings, layout, reason, resolved);
-            } else {
-                push_pass_through_layer2_dto(&mut dto_pages, layout, resolved);
-            }
-        }
-        return Ok(Layer2Preparation::Complete(CleanReport {
-            summary: CleanSummaryDto {
-                layer1_enabled: false,
-                layer2_enabled: true,
-                pages: dto_pages,
-            },
-            warnings,
-        }));
+        push_plan_layer2_dtos(
+            &mut dto_pages,
+            &mut warnings,
+            output_layout,
+            resolved_dewarp,
+            indices,
+            &skip_reasons,
+        );
+        return Ok(Layer2Preparation::Complete(layer2_clean_report(
+            dto_pages, warnings,
+        )));
     }
 
     Ok(Layer2Preparation::Raster(Layer2RasterPlan {
@@ -355,6 +348,43 @@ fn run_layer2_pages(
                 speculative: job.speculative,
             };
             apply_layer2_pages(doc, output_layout, plan, &active_job)
+        }
+    }
+}
+
+/// Assemble the Layer 2 [`CleanReport`] shared by the no-raster path and both
+/// serial/parallel execution strategies.
+fn layer2_clean_report(dto_pages: Vec<CleanPageDto>, warnings: Vec<String>) -> CleanReport {
+    CleanReport {
+        summary: CleanSummaryDto {
+            layer1_enabled: false,
+            layer2_enabled: true,
+            pages: dto_pages,
+        },
+        warnings,
+    }
+}
+
+/// Build the ordered DTO list for a plan that has no raster pages by zipping
+/// the requested indices with their per-page skip decisions. Shared with the
+/// no-raster path so warning order (page order) and DTO field order stay in one
+/// place.
+fn push_plan_layer2_dtos(
+    dto_pages: &mut Vec<CleanPageDto>,
+    warnings: &mut Vec<String>,
+    output_layout: &[OutputPageLayout],
+    resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
+    indices: &[usize],
+    skip_reasons: &[Option<CleanSkipReason>],
+) {
+    for (&idx, &skip) in indices.iter().zip(skip_reasons.iter()) {
+        let layout = &output_layout[idx];
+        let resolved = resolved_dewarp.get(&layout.output_page_number);
+        match skip {
+            Some(reason) => {
+                push_skipped_layer2_dto(dto_pages, warnings, layout, reason, resolved);
+            }
+            None => push_pass_through_layer2_dto(dto_pages, layout, resolved),
         }
     }
 }

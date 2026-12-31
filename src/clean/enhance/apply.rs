@@ -2,7 +2,7 @@
 //! render→RGB→dewarp→post-dewarp Layer 1→super-res→encode pipeline, and PDF
 //! page replacement/GC orchestration.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::Duration;
@@ -10,7 +10,7 @@ use std::time::Duration;
 use hayro::RenderCache;
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::page::Pages;
-use lopdf::Document;
+use lopdf::{Document, ObjectId};
 
 use crate::cancel::check_cancel;
 use crate::clean::super_res::SuperResBackend;
@@ -31,7 +31,8 @@ use super::filters::{
 use super::post_dewarp::apply_post_dewarp_layer1_rgb;
 use super::{
     InkContrastOutcome, Layer2RasterPlan, Layer2RenderPlan, clamp_long_side_to_pixels,
-    estimate_native_dpi, push_pass_through_layer2_dto, push_skipped_layer2_dto,
+    estimate_native_dpi, layer2_clean_report, push_pass_through_layer2_dto,
+    push_skipped_layer2_dto,
 };
 use crate::clean::compose::unified_target_size_for_layout;
 use crate::clean::dewarp::{
@@ -44,8 +45,8 @@ use crate::clean::protect::{
     FigureProtectionEstimator, FigureProtectionMap, SignalFigureProtectionEstimator,
 };
 use crate::clean::{
-    CleanMode, CleanOptions, CleanPageDto, CleanReport, CleanSkipReason, CleanSummaryDto,
-    ColorClass, PageCleanModeOverride,
+    CleanMode, CleanOptions, CleanPageDto, CleanReport, CleanSkipReason, ColorClass,
+    PageCleanModeOverride,
 };
 
 /// Bound page-level super-resolution workers to avoid memory spikes and contention.
@@ -352,30 +353,39 @@ pub(super) fn apply_layer2_pages(
     apply_layer2_pages_serial(doc, output_layout, plan, job)
 }
 
-fn apply_layer2_pages_serial(
-    doc: &mut Document,
-    output_layout: &mut [OutputPageLayout],
-    plan: Layer2RasterPlan,
+/// Shared Layer 2 slot plan: the ordered commit slots and the raster requests
+/// to execute (each paired with its slot position for the `pending` buffer).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Layer2Slot {
+    Skipped { idx: usize, reason: CleanSkipReason },
+    PassThrough { idx: usize },
+    Raster { idx: usize },
+}
+
+struct Layer2SlotPlan {
+    slots: Vec<Layer2Slot>,
+    requests: Vec<(usize, Layer2PageRequest)>,
+}
+
+/// Build the ordered Layer 2 slot plan shared by serial and parallel execution:
+/// unified canvas computation, skip/pass-through classification, render budget
+/// and per-page render requests live here only.
+fn build_layer2_slots(
+    doc: &Document,
+    output_layout: &[OutputPageLayout],
+    ordered_page_ids: &[ObjectId],
     job: &Layer2Job<'_>,
-) -> Result<CleanReport> {
-    let Layer2RasterPlan {
-        ordered_page_ids,
-        skip_reasons,
-        total_raster_pages,
-    } = plan;
+    skip_reasons: &[Option<CleanSkipReason>],
+) -> Result<Layer2SlotPlan> {
     let indices = job.indices;
     let clean = job.clean;
-    let single_kept = job.single_kept;
     let resolved_dewarp = job.resolved_dewarp;
-    let worker_ctx = job.worker_context();
-    let mut dto_pages = Vec::with_capacity(indices.len());
-    let mut warnings = Vec::new();
     let unified_canvas = if clean.is_layer1_enabled() && clean.unify_margins {
         Some(unified_target_size_for_layout(
             doc,
             output_layout,
-            &ordered_page_ids,
-            single_kept,
+            ordered_page_ids,
+            job.single_kept,
             clean,
         )?)
     } else {
@@ -383,9 +393,9 @@ fn apply_layer2_pages_serial(
     };
 
     // Build the ordered page plan up front so DTO/commit/progress order stays
-    // slot-ordered even while JPEG encoding runs asynchronously.
+    // slot-ordered even while rendering and encoding run asynchronously.
     let mut slots = Vec::with_capacity(indices.len());
-    let mut requests = Vec::with_capacity(total_raster_pages);
+    let mut requests = Vec::with_capacity(indices.len());
     for (slot_pos, (&idx, &skip)) in indices.iter().zip(skip_reasons.iter()).enumerate() {
         check_cancel(job.cancel)?;
         let layout = &output_layout[idx];
@@ -395,11 +405,11 @@ fn apply_layer2_pages_serial(
         let dewarp_applied = resolved.is_some_and(ResolvedPageDewarp::has_applied_mesh);
 
         if let Some(reason) = skip {
-            slots.push(ParallelSlot::Skipped { idx, reason });
+            slots.push(Layer2Slot::Skipped { idx, reason });
             continue;
         }
         if !dewarp_applied && !clean.page_needs_layer2_without_dewarp(out_num) {
-            slots.push(ParallelSlot::PassThrough { idx });
+            slots.push(Layer2Slot::PassThrough { idx });
             continue;
         }
 
@@ -423,20 +433,188 @@ fn apply_layer2_pages_serial(
                 unified_canvas,
             },
         ));
-        slots.push(ParallelSlot::Raster { idx });
+        slots.push(Layer2Slot::Raster { idx });
     }
+    Ok(Layer2SlotPlan { slots, requests })
+}
 
-    let reachable_before = crate::redact::reachable_objects(doc);
-
+/// Serialize the split PDF once before Layer 2 whitespace replacement.
+fn serialize_layer2_split_pdf(doc: &mut Document) -> Result<Vec<u8>> {
     let mut pdf_bytes = Vec::new();
     doc.save_to(&mut pdf_bytes).map_err(|e| {
         PdfukeiError::VisualRender(format!(
             "Failed to serialize split PDF for Layer 2 whitening: {e}"
         ))
     })?;
-    let mut any_replaced = false;
-    let mut processed_raster_pages = 0usize;
-    let mut next_slot = 0usize;
+    Ok(pdf_bytes)
+}
+
+/// Drop objects that became unreachable after page replacement. Runs only on
+/// successful pipelines and only when at least one page was replaced.
+fn collect_layer2_gc(doc: &mut Document, reachable_before: &HashSet<ObjectId>, any_replaced: bool) {
+    if any_replaced {
+        let reachable_after = crate::redact::reachable_objects(doc);
+        for id in reachable_before.difference(&reachable_after) {
+            doc.objects.remove(id);
+        }
+    }
+}
+
+struct Layer2FlushContext<'a> {
+    doc: &'a mut Document,
+    output_layout: &'a mut [OutputPageLayout],
+    ordered_page_ids: &'a [ObjectId],
+    resolved_dewarp: &'a BTreeMap<usize, ResolvedPageDewarp>,
+    cancel: Option<&'a AtomicBool>,
+    slots: &'a [Layer2Slot],
+}
+
+struct Layer2FlushState {
+    dto_pages: Vec<CleanPageDto>,
+    warnings: Vec<String>,
+    any_replaced: bool,
+    next_slot: usize,
+    processed_raster_pages: usize,
+}
+
+impl Layer2FlushState {
+    fn new(capacity: usize) -> Self {
+        Self {
+            dto_pages: Vec::with_capacity(capacity),
+            warnings: Vec::new(),
+            any_replaced: false,
+            next_slot: 0,
+            processed_raster_pages: 0,
+        }
+    }
+}
+
+/// Commit completed Layer 2 slots in strict slot order, shared by serial and
+/// parallel strategies. Skipped/PassThrough slots commit immediately; a Raster
+/// slot commits only once its result is present in `pending`, otherwise the
+/// loop stops at `next_slot` until the caller supplies it.
+///
+/// Progress callback semantics intentionally differ by execution strategy and
+/// must not be unified:
+/// - serial passes `progress = Some((on_page, total))`, so `on_page` fires only
+///   for Raster slots, in commit (slot) order, after PDF replacement;
+/// - parallel passes `progress = None` and reports progress from its receive
+///   loop in completion order (once per completed raster page) instead.
+///
+/// `on_raster_commit` lets the parallel strategy return one pipeline credit
+/// after each committed raster page; serial passes `None`.
+type Layer2CommitProgress<'a> = (&'a dyn Fn(usize, usize), usize);
+
+fn flush_layer2_slots(
+    ctx: &mut Layer2FlushContext<'_>,
+    state: &mut Layer2FlushState,
+    pending: &mut BTreeMap<usize, Result<Layer2ProcessedPage>>,
+    progress: Option<Layer2CommitProgress<'_>>,
+    mut on_raster_commit: Option<&mut dyn FnMut()>,
+) -> Result<()> {
+    while state.next_slot < ctx.slots.len() {
+        match &ctx.slots[state.next_slot] {
+            Layer2Slot::Skipped { idx, reason } => {
+                let layout = &ctx.output_layout[*idx];
+                let resolved = ctx.resolved_dewarp.get(&layout.output_page_number);
+                push_skipped_layer2_dto(
+                    &mut state.dto_pages,
+                    &mut state.warnings,
+                    layout,
+                    *reason,
+                    resolved,
+                );
+                state.next_slot += 1;
+            }
+            Layer2Slot::PassThrough { idx } => {
+                let layout = &ctx.output_layout[*idx];
+                let resolved = ctx.resolved_dewarp.get(&layout.output_page_number);
+                push_pass_through_layer2_dto(&mut state.dto_pages, layout, resolved);
+                state.next_slot += 1;
+            }
+            Layer2Slot::Raster { idx } => {
+                let Some(result) = pending.remove(&state.next_slot) else {
+                    break;
+                };
+                check_cancel(ctx.cancel)?;
+                let processed = result?;
+                let page_id = ctx.ordered_page_ids[*idx];
+                replace_page_with_image(
+                    ctx.doc,
+                    page_id,
+                    processed.disp_w,
+                    processed.disp_h,
+                    &processed.encoded.encoded,
+                )?;
+                let layout = &mut ctx.output_layout[*idx];
+                update_layout_after_replace(layout, processed.disp_w, processed.disp_h);
+                state.any_replaced = true;
+                state.processed_raster_pages += 1;
+                if let Some((cb, total)) = progress {
+                    cb(state.processed_raster_pages, total);
+                }
+                let resolved = ctx.resolved_dewarp.get(&layout.output_page_number);
+                state
+                    .dto_pages
+                    .push(processed_page_dto(layout, resolved, &processed));
+                state.next_slot += 1;
+                if let Some(callback) = on_raster_commit.as_deref_mut() {
+                    callback();
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Serial strategy adapter: commit-order progress callback, no pipeline credit.
+#[allow(clippy::too_many_arguments)]
+fn flush_serial_layer2_slots(
+    doc: &mut Document,
+    output_layout: &mut [OutputPageLayout],
+    ordered_page_ids: &[ObjectId],
+    job: &Layer2Job<'_>,
+    slots: &[Layer2Slot],
+    total_raster_pages: usize,
+    state: &mut Layer2FlushState,
+    pending: &mut BTreeMap<usize, Result<Layer2ProcessedPage>>,
+) -> Result<()> {
+    let mut ctx = Layer2FlushContext {
+        doc,
+        output_layout,
+        ordered_page_ids,
+        resolved_dewarp: job.resolved_dewarp,
+        cancel: job.cancel,
+        slots,
+    };
+    flush_layer2_slots(
+        &mut ctx,
+        state,
+        pending,
+        job.on_page.map(|cb| (cb, total_raster_pages)),
+        None,
+    )
+}
+
+fn apply_layer2_pages_serial(
+    doc: &mut Document,
+    output_layout: &mut [OutputPageLayout],
+    plan: Layer2RasterPlan,
+    job: &Layer2Job<'_>,
+) -> Result<CleanReport> {
+    let Layer2RasterPlan {
+        ordered_page_ids,
+        skip_reasons,
+        total_raster_pages,
+    } = plan;
+    let indices_len = job.indices.len();
+    let worker_ctx = job.worker_context();
+    let Layer2SlotPlan { slots, requests } =
+        build_layer2_slots(doc, output_layout, &ordered_page_ids, job, &skip_reasons)?;
+
+    let reachable_before = crate::redact::reachable_objects(doc);
+    let pdf_bytes = Arc::new(serialize_layer2_split_pdf(doc)?);
+    let mut state = Layer2FlushState::new(indices_len);
     let mut pending: BTreeMap<usize, Result<Layer2ProcessedPage>> = BTreeMap::new();
 
     // Dedicated renderer worker: hayro rendering of page N+1 overlaps with
@@ -444,7 +622,6 @@ fn apply_layer2_pages_serial(
     let request_count = requests.len();
     let (render_tx, render_rx) =
         mpsc::sync_channel::<(usize, Result<(Layer2PageRequest, PageRaster)>)>(0);
-    let pdf_bytes = Arc::new(pdf_bytes);
     let cancel = job.cancel;
 
     // Scoped threads: if the main thread returns early or unwinds, the local
@@ -506,17 +683,11 @@ fn apply_layer2_pages_serial(
                     doc,
                     output_layout,
                     &ordered_page_ids,
-                    resolved_dewarp,
-                    job.cancel,
-                    job.on_page,
-                    total_raster_pages,
+                    job,
                     &slots,
+                    total_raster_pages,
+                    &mut state,
                     &mut pending,
-                    &mut dto_pages,
-                    &mut warnings,
-                    &mut any_replaced,
-                    &mut processed_raster_pages,
-                    &mut next_slot,
                 )?;
             }
             Ok(())
@@ -534,21 +705,16 @@ fn apply_layer2_pages_serial(
                     doc,
                     output_layout,
                     &ordered_page_ids,
-                    resolved_dewarp,
-                    job.cancel,
-                    job.on_page,
-                    total_raster_pages,
+                    job,
                     &slots,
+                    total_raster_pages,
+                    &mut state,
                     &mut pending,
-                    &mut dto_pages,
-                    &mut warnings,
-                    &mut any_replaced,
-                    &mut processed_raster_pages,
-                    &mut next_slot,
                 )?;
-                if next_slot != slots.len() {
+                if state.next_slot != slots.len() {
                     return Err(PdfukeiError::CleanEncode(format!(
-                        "Layer 2 pipeline committed {next_slot} of {} pages",
+                        "Layer 2 pipeline committed {} of {} pages",
+                        state.next_slot,
                         slots.len()
                     )));
                 }
@@ -565,21 +731,9 @@ fn apply_layer2_pages_serial(
     pipeline_outcome?;
     collect_outcome?;
 
-    if any_replaced {
-        let reachable_after = crate::redact::reachable_objects(doc);
-        for id in reachable_before.difference(&reachable_after) {
-            doc.objects.remove(id);
-        }
-    }
+    collect_layer2_gc(doc, &reachable_before, state.any_replaced);
 
-    Ok(CleanReport {
-        summary: CleanSummaryDto {
-            layer1_enabled: false,
-            layer2_enabled: true,
-            pages: dto_pages,
-        },
-        warnings,
-    })
+    Ok(layer2_clean_report(state.dto_pages, state.warnings))
 }
 
 fn run_serial_renderer(
@@ -738,71 +892,30 @@ fn worker_panic_recorded(slot: &Mutex<Option<WorkerPanic>>) -> bool {
     slot.lock().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 
+/// Parallel strategy adapter: completion-order progress is reported by the
+/// receive loop, and each committed raster page returns a pipeline credit.
 #[allow(clippy::too_many_arguments)]
-fn flush_serial_layer2_slots(
+fn flush_parallel_layer2_slots(
     doc: &mut Document,
     output_layout: &mut [OutputPageLayout],
-    ordered_page_ids: &[lopdf::ObjectId],
+    ordered_page_ids: &[ObjectId],
     resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
     cancel: Option<&AtomicBool>,
-    on_page: Option<&dyn Fn(usize, usize)>,
-    total_raster_pages: usize,
-    slots: &[ParallelSlot],
+    slots: &[Layer2Slot],
+    state: &mut Layer2FlushState,
     pending: &mut BTreeMap<usize, Result<Layer2ProcessedPage>>,
-    dto_pages: &mut Vec<CleanPageDto>,
-    warnings: &mut Vec<String>,
-    any_replaced: &mut bool,
-    processed_raster_pages: &mut usize,
-    next_slot: &mut usize,
+    gate: &Layer2ParallelGate,
 ) -> Result<()> {
-    while *next_slot < slots.len() {
-        match &slots[*next_slot] {
-            ParallelSlot::Skipped { idx, reason } => {
-                let layout = &output_layout[*idx];
-                let resolved = resolved_dewarp.get(&layout.output_page_number);
-                push_skipped_layer2_dto(dto_pages, warnings, layout, *reason, resolved);
-                *next_slot += 1;
-            }
-            ParallelSlot::PassThrough { idx } => {
-                let layout = &output_layout[*idx];
-                let resolved = resolved_dewarp.get(&layout.output_page_number);
-                push_pass_through_layer2_dto(dto_pages, layout, resolved);
-                *next_slot += 1;
-            }
-            ParallelSlot::Raster { idx } => {
-                let Some(result) = pending.remove(next_slot) else {
-                    break;
-                };
-                check_cancel(cancel)?;
-                let processed = result?;
-                let page_id = ordered_page_ids[*idx];
-                replace_page_with_image(
-                    doc,
-                    page_id,
-                    processed.disp_w,
-                    processed.disp_h,
-                    &processed.encoded.encoded,
-                )?;
-                let layout = &mut output_layout[*idx];
-                update_layout_after_replace(layout, processed.disp_w, processed.disp_h);
-                *any_replaced = true;
-                *processed_raster_pages += 1;
-                if let Some(cb) = on_page {
-                    cb(*processed_raster_pages, total_raster_pages);
-                }
-                let resolved = resolved_dewarp.get(&layout.output_page_number);
-                dto_pages.push(processed_page_dto(layout, resolved, &processed));
-                *next_slot += 1;
-            }
-        }
-    }
-    Ok(())
-}
-
-enum ParallelSlot {
-    Skipped { idx: usize, reason: CleanSkipReason },
-    PassThrough { idx: usize },
-    Raster { idx: usize },
+    let mut ctx = Layer2FlushContext {
+        doc,
+        output_layout,
+        ordered_page_ids,
+        resolved_dewarp,
+        cancel,
+        slots,
+    };
+    let mut release_credit = || gate.release_credit();
+    flush_layer2_slots(&mut ctx, state, pending, None, Some(&mut release_credit))
 }
 
 /// Bounded producer/worker pipeline for multi-page `--super-res`.
@@ -823,131 +936,24 @@ fn apply_layer2_pages_parallel(
         skip_reasons,
         total_raster_pages,
     } = plan;
-    let indices = job.indices;
-    let clean = job.clean;
-    let single_kept = job.single_kept;
+    let indices_len = job.indices.len();
     let resolved_dewarp = job.resolved_dewarp;
-    let unified_canvas = if clean.is_layer1_enabled() && clean.unify_margins {
-        Some(unified_target_size_for_layout(
-            doc,
-            output_layout,
-            &ordered_page_ids,
-            single_kept,
-            clean,
-        )?)
-    } else {
-        None
-    };
-
-    let mut slots = Vec::with_capacity(indices.len());
-    let mut raster_queue = Vec::with_capacity(total_raster_pages);
-    for (slot_pos, (&idx, &skip)) in indices.iter().zip(skip_reasons.iter()).enumerate() {
-        check_cancel(job.cancel)?;
-        let layout = &output_layout[idx];
-        let out_num = layout.output_page_number;
-        let page_id = ordered_page_ids[idx];
-        let resolved = resolved_dewarp.get(&out_num);
-        let dewarp_applied = resolved.is_some_and(ResolvedPageDewarp::has_applied_mesh);
-
-        if let Some(reason) = skip {
-            slots.push(ParallelSlot::Skipped { idx, reason });
-            continue;
-        }
-        if !dewarp_applied && !clean.page_needs_layer2_without_dewarp(out_num) {
-            slots.push(ParallelSlot::PassThrough { idx });
-            continue;
-        }
-
-        let (disp_w, disp_h) = layout.crop_box.display_size(layout.rotation);
-        let max_side_pt = disp_w.max(disp_h);
-        let native_dpi = estimate_native_dpi(doc, page_id, max_side_pt);
-        let render_plan = Layer2RenderPlan::compute(
-            f64::from(clean.dpi),
-            native_dpi,
-            max_side_pt,
-            job.use_super_res_render_budget,
-        );
-        let request = Layer2PageRequest {
-            idx,
-            out_num,
-            disp_w,
-            disp_h,
-            render_plan,
-            unified_canvas,
-        };
-        raster_queue.push((slot_pos, request));
-        slots.push(ParallelSlot::Raster { idx });
-    }
+    let Layer2SlotPlan {
+        slots,
+        requests: raster_queue,
+    } = build_layer2_slots(doc, output_layout, &ordered_page_ids, job, &skip_reasons)?;
 
     check_cancel(job.cancel)?;
     let reachable_before = crate::redact::reachable_objects(doc);
+    let pdf_bytes = Arc::new(serialize_layer2_split_pdf(doc)?);
 
-    let mut pdf_bytes = Vec::new();
-    doc.save_to(&mut pdf_bytes).map_err(|e| {
-        PdfukeiError::VisualRender(format!(
-            "Failed to serialize split PDF for Layer 2 whitening: {e}"
-        ))
-    })?;
-    let pdf_bytes = Arc::new(pdf_bytes);
-
-    let mut dto_pages = Vec::with_capacity(indices.len());
-    let mut warnings = Vec::new();
-    let mut any_replaced = false;
-    let mut next_slot = 0usize;
-    let mut pending: BTreeMap<usize, Layer2ProcessedPage> = BTreeMap::new();
+    let mut state = Layer2FlushState::new(indices_len);
+    let mut pending: BTreeMap<usize, Result<Layer2ProcessedPage>> = BTreeMap::new();
     let worker_ctx = job.worker_context();
 
     let credit_limit = layer2_parallel_credit_limit(workers);
     let gate = Layer2ParallelGate::new(credit_limit);
     let worker_panic: Mutex<Option<WorkerPanic>> = Mutex::new(None);
-
-    let flush_ready = |doc: &mut Document,
-                       output_layout: &mut [OutputPageLayout],
-                       dto_pages: &mut Vec<CleanPageDto>,
-                       warnings: &mut Vec<String>,
-                       any_replaced: &mut bool,
-                       next_slot: &mut usize,
-                       pending: &mut BTreeMap<usize, Layer2ProcessedPage>|
-     -> Result<()> {
-        while *next_slot < slots.len() {
-            match &slots[*next_slot] {
-                ParallelSlot::Skipped { idx, reason } => {
-                    let layout = &output_layout[*idx];
-                    let resolved = resolved_dewarp.get(&layout.output_page_number);
-                    push_skipped_layer2_dto(dto_pages, warnings, layout, *reason, resolved);
-                    *next_slot += 1;
-                }
-                ParallelSlot::PassThrough { idx } => {
-                    let layout = &output_layout[*idx];
-                    let resolved = resolved_dewarp.get(&layout.output_page_number);
-                    push_pass_through_layer2_dto(dto_pages, layout, resolved);
-                    *next_slot += 1;
-                }
-                ParallelSlot::Raster { idx, .. } => {
-                    let Some(processed) = pending.remove(next_slot) else {
-                        break;
-                    };
-                    check_cancel(job.cancel)?;
-                    let page_id = ordered_page_ids[*idx];
-                    replace_page_with_image(
-                        doc,
-                        page_id,
-                        processed.disp_w,
-                        processed.disp_h,
-                        &processed.encoded.encoded,
-                    )?;
-                    let layout = &mut output_layout[*idx];
-                    update_layout_after_replace(layout, processed.disp_w, processed.disp_h);
-                    *any_replaced = true;
-                    let resolved = resolved_dewarp.get(&layout.output_page_number);
-                    dto_pages.push(processed_page_dto(layout, resolved, &processed));
-                    *next_slot += 1;
-                    gate.release_credit();
-                }
-            }
-        }
-        Ok(())
-    };
 
     let outcome: Result<()> = std::thread::scope(|scope| {
         let (work_tx, work_rx) = mpsc::sync_channel::<(usize, Layer2PageRequest, PageRaster)>(1);
@@ -1072,19 +1078,24 @@ fn apply_layer2_pages_parallel(
                     return Err(err);
                 }
             };
+            // Parallel progress is reported in completion (receive) order, once
+            // per completed raster page. This intentionally differs from the
+            // serial strategy's commit-order callback in `flush_layer2_slots`.
             completed_raster_pages += 1;
             if let Some(cb) = job.on_page {
                 cb(completed_raster_pages, total_raster_pages);
             }
-            pending.insert(slot_pos, processed);
-            if let Err(err) = flush_ready(
+            pending.insert(slot_pos, Ok(processed));
+            if let Err(err) = flush_parallel_layer2_slots(
                 doc,
                 output_layout,
-                &mut dto_pages,
-                &mut warnings,
-                &mut any_replaced,
-                &mut next_slot,
+                &ordered_page_ids,
+                resolved_dewarp,
+                job.cancel,
+                &slots,
+                &mut state,
                 &mut pending,
+                &gate,
             ) {
                 gate.abort();
                 return Err(err);
@@ -1100,14 +1111,16 @@ fn apply_layer2_pages_parallel(
                 "Parallel super-resolution completed {completed_raster_pages} of {total_raster_pages} pages"
             )));
         }
-        flush_ready(
+        flush_parallel_layer2_slots(
             doc,
             output_layout,
-            &mut dto_pages,
-            &mut warnings,
-            &mut any_replaced,
-            &mut next_slot,
+            &ordered_page_ids,
+            resolved_dewarp,
+            job.cancel,
+            &slots,
+            &mut state,
             &mut pending,
+            &gate,
         )
     });
     if let Some(panic) = worker_panic.into_inner().unwrap_or_else(|e| e.into_inner()) {
@@ -1115,21 +1128,9 @@ fn apply_layer2_pages_parallel(
     }
     outcome?;
 
-    if any_replaced {
-        let reachable_after = crate::redact::reachable_objects(doc);
-        for id in reachable_before.difference(&reachable_after) {
-            doc.objects.remove(id);
-        }
-    }
+    collect_layer2_gc(doc, &reachable_before, state.any_replaced);
 
-    Ok(CleanReport {
-        summary: CleanSummaryDto {
-            layer1_enabled: false,
-            layer2_enabled: true,
-            pages: dto_pages,
-        },
-        warnings,
-    })
+    Ok(layer2_clean_report(state.dto_pages, state.warnings))
 }
 
 fn update_layout_after_replace(layout: &mut OutputPageLayout, disp_w: f64, disp_h: f64) {
@@ -2296,5 +2297,274 @@ mod tests {
             calls < pages,
             "worker panic must abort remaining pages instead of completing all {pages}; calls={calls}"
         );
+    }
+
+    #[test]
+    fn build_layer2_slots_covers_skip_pass_through_canvas_budget_and_cancel() {
+        let pages = 3;
+        let doc = multipage_doc(pages, false);
+        let layouts = multipage_layouts(pages);
+        let ordered_page_ids: Vec<_> = doc.get_pages().into_values().collect();
+        let indices: Vec<usize> = (0..pages).collect();
+        let single_kept = vec![true; pages];
+        let resolved = BTreeMap::new();
+
+        // No Layer 2 feature, no dewarp: non-skipped pages pass through.
+        let clean = CleanOptions {
+            dpi: 72.0,
+            ..Default::default()
+        };
+        let job = Layer2Job {
+            indices: &indices,
+            clean: &clean,
+            single_kept: &single_kept,
+            resolved_dewarp: &resolved,
+            cancel: None,
+            super_res_backend: None,
+            use_super_res_render_budget: false,
+            on_page: None,
+            speculative: false,
+        };
+        let skip_reasons = vec![None, Some(CleanSkipReason::Annotations), None];
+        let plan =
+            build_layer2_slots(&doc, &layouts, &ordered_page_ids, &job, &skip_reasons).unwrap();
+        assert_eq!(
+            plan.slots,
+            vec![
+                Layer2Slot::PassThrough { idx: 0 },
+                Layer2Slot::Skipped {
+                    idx: 1,
+                    reason: CleanSkipReason::Annotations
+                },
+                Layer2Slot::PassThrough { idx: 2 },
+            ]
+        );
+        assert!(plan.requests.is_empty());
+
+        // Whiten + unified margins: raster requests carry the shared canvas.
+        let clean = CleanOptions {
+            dpi: 72.0,
+            whiten: true,
+            unify_margins: true,
+            ..Default::default()
+        };
+        let job = Layer2Job {
+            clean: &clean,
+            ..job
+        };
+        let skip_reasons = vec![Some(CleanSkipReason::UserUnit), None, None];
+        let plan =
+            build_layer2_slots(&doc, &layouts, &ordered_page_ids, &job, &skip_reasons).unwrap();
+        assert_eq!(
+            plan.slots,
+            vec![
+                Layer2Slot::Skipped {
+                    idx: 0,
+                    reason: CleanSkipReason::UserUnit
+                },
+                Layer2Slot::Raster { idx: 1 },
+                Layer2Slot::Raster { idx: 2 },
+            ]
+        );
+        let positions: Vec<usize> = plan.requests.iter().map(|(pos, _)| *pos).collect();
+        assert_eq!(positions, vec![1, 2]);
+        let canvas = plan.requests[0].1.unified_canvas;
+        assert!(canvas.is_some());
+        assert!(
+            plan.requests
+                .iter()
+                .all(|(_, req)| req.unified_canvas == canvas)
+        );
+        assert!(
+            plan.requests
+                .iter()
+                .all(|(_, req)| req.render_plan.max_in_long_side
+                    == super::super::MAX_RENDER_LONG_SIDE_PX)
+        );
+
+        // super-res render budget flag narrows the input long-side cap.
+        let job = Layer2Job {
+            use_super_res_render_budget: true,
+            ..job
+        };
+        let skip_reasons = vec![None, None, None];
+        let plan =
+            build_layer2_slots(&doc, &layouts, &ordered_page_ids, &job, &skip_reasons).unwrap();
+        assert_eq!(plan.requests.len(), pages);
+        assert!(
+            plan.requests
+                .iter()
+                .all(|(_, req)| req.render_plan.max_in_long_side
+                    == super::super::MAX_SUPER_RES_INPUT_LONG_SIDE_PX)
+        );
+
+        // Cancellation during planning returns CleanCancelled before requests.
+        let cancel = AtomicBool::new(true);
+        let job = Layer2Job {
+            cancel: Some(&cancel),
+            ..job
+        };
+        let err = match build_layer2_slots(&doc, &layouts, &ordered_page_ids, &job, &skip_reasons) {
+            Ok(_) => panic!("cancelled planning must not produce a slot plan"),
+            Err(err) => err,
+        };
+        assert!(matches!(err, PdfukeiError::CleanCancelled), "{err:?}");
+    }
+
+    #[test]
+    fn flush_layer2_slots_commits_in_order_stops_on_missing_raster_and_reports_progress() {
+        let pages = 4;
+        let mut doc = multipage_doc(pages, false);
+        let mut layouts = multipage_layouts(pages);
+        let ordered_page_ids: Vec<_> = doc.get_pages().into_values().collect();
+        let resolved = BTreeMap::new();
+        layouts[1].rotation = Rotation::Deg90;
+        layouts[1].crop_box = PdfRect::new(1.0, 1.0, 2.0, 2.0);
+        let slots = vec![
+            Layer2Slot::Skipped {
+                idx: 0,
+                reason: CleanSkipReason::Annotations,
+            },
+            Layer2Slot::Raster { idx: 1 },
+            Layer2Slot::PassThrough { idx: 2 },
+            Layer2Slot::Raster { idx: 3 },
+        ];
+        let mut state = Layer2FlushState::new(pages);
+        let mut pending: BTreeMap<usize, Result<Layer2ProcessedPage>> = BTreeMap::new();
+        // Only the later Raster (slot 3) has arrived; slot 1 is still missing.
+        pending.insert(
+            3,
+            Ok(encode_prepared_layer2_page(prepared_page_for_encode(40)).unwrap()),
+        );
+        let progress_log = std::cell::RefCell::new(Vec::new());
+
+        // Slot 0 Skipped commits, then the loop stops at missing Raster slot 1
+        // while leaving the later slot 3 result untouched in `pending`.
+        {
+            let mut ctx = Layer2FlushContext {
+                doc: &mut doc,
+                output_layout: &mut layouts,
+                ordered_page_ids: &ordered_page_ids,
+                resolved_dewarp: &resolved,
+                cancel: None,
+                slots: &slots,
+            };
+            let on_page = |done: usize, total: usize| {
+                progress_log.borrow_mut().push((done, total));
+            };
+            let mut released = 0usize;
+            let mut release = || released += 1;
+            flush_layer2_slots(
+                &mut ctx,
+                &mut state,
+                &mut pending,
+                Some((&on_page, 2)),
+                Some(&mut release),
+            )
+            .unwrap();
+            assert_eq!(released, 0);
+        }
+        assert_eq!(state.next_slot, 1);
+        assert!(
+            pending.contains_key(&3),
+            "no result may be consumed past a gap"
+        );
+        assert_eq!(state.dto_pages.len(), 1);
+        assert_eq!(state.dto_pages[0].output_page_number, 1);
+        assert_eq!(state.warnings.len(), 1);
+        assert!(state.warnings[0].contains("output page 1"));
+        assert_eq!(*progress_log.borrow(), Vec::<(usize, usize)>::new());
+        assert!(!state.any_replaced);
+
+        // Supplying slot 1 lets slots 1..4 commit in order; progress only fires
+        // for Raster slots (slot 1 then slot 3) in commit order.
+        pending.insert(
+            1,
+            Ok(encode_prepared_layer2_page(prepared_page_for_encode(20)).unwrap()),
+        );
+        {
+            let mut ctx = Layer2FlushContext {
+                doc: &mut doc,
+                output_layout: &mut layouts,
+                ordered_page_ids: &ordered_page_ids,
+                resolved_dewarp: &resolved,
+                cancel: None,
+                slots: &slots,
+            };
+            let on_page = |done: usize, total: usize| {
+                progress_log.borrow_mut().push((done, total));
+            };
+            let mut released = 0usize;
+            let mut release = || released += 1;
+            flush_layer2_slots(
+                &mut ctx,
+                &mut state,
+                &mut pending,
+                Some((&on_page, 2)),
+                Some(&mut release),
+            )
+            .unwrap();
+            assert_eq!(released, 2);
+        }
+        assert_eq!(state.next_slot, slots.len());
+        assert_eq!(state.dto_pages.len(), pages);
+        assert_eq!(
+            state
+                .dto_pages
+                .iter()
+                .map(|d| d.output_page_number)
+                .collect::<Vec<_>>(),
+            vec![1, 2, 3, 4]
+        );
+        assert_eq!(layouts[1].rotation, Rotation::Deg0);
+        assert_eq!(layouts[1].crop_box, PdfRect::new(0.0, 0.0, 2.0, 2.0));
+        assert_eq!(*progress_log.borrow(), vec![(1, 2), (2, 2)]);
+        assert!(state.any_replaced);
+    }
+
+    #[test]
+    fn flush_layer2_slots_propagates_result_errors_and_cancellation_without_commit() {
+        for (cancel_flag, result, expect_cancel) in
+            [(false, Err("commit boom"), false), (true, Ok(()), true)]
+        {
+            let mut doc = multipage_doc(1, false);
+            let mut layouts = multipage_layouts(1);
+            let ordered_page_ids: Vec<_> = doc.get_pages().into_values().collect();
+            let resolved = BTreeMap::new();
+            let slots = vec![Layer2Slot::Raster { idx: 0 }];
+            let mut state = Layer2FlushState::new(1);
+            let mut pending: BTreeMap<usize, Result<Layer2ProcessedPage>> = BTreeMap::new();
+            pending.insert(
+                0,
+                match result {
+                    Ok(()) => {
+                        Ok(encode_prepared_layer2_page(prepared_page_for_encode(30)).unwrap())
+                    }
+                    Err(msg) => Err(PdfukeiError::CleanEncode(msg.to_string())),
+                },
+            );
+            let cancel = AtomicBool::new(cancel_flag);
+            let mut ctx = Layer2FlushContext {
+                doc: &mut doc,
+                output_layout: &mut layouts,
+                ordered_page_ids: &ordered_page_ids,
+                resolved_dewarp: &resolved,
+                cancel: Some(&cancel),
+                slots: &slots,
+            };
+            let err =
+                flush_layer2_slots(&mut ctx, &mut state, &mut pending, None, None).unwrap_err();
+            if expect_cancel {
+                assert!(matches!(err, PdfukeiError::CleanCancelled), "{err:?}");
+            } else {
+                assert!(
+                    matches!(&err, PdfukeiError::CleanEncode(msg) if msg == "commit boom"),
+                    "{err:?}"
+                );
+            }
+            assert_eq!(state.next_slot, 0);
+            assert!(state.dto_pages.is_empty());
+            assert!(!state.any_replaced);
+        }
     }
 }

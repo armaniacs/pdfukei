@@ -370,3 +370,87 @@ fn pipeline_combinations_cover_filters_protection_and_dimension_failures() {
     let err = run_pipeline(&mut short, 2, 2, &clean, 300.0).unwrap_err();
     assert!(matches!(err, PdfukeiError::CleanEncode(_)), "{err:?}");
 }
+
+#[test]
+fn push_plan_layer2_dtos_matches_legacy_no_raster_dto_order_and_warnings() {
+    use super::{push_pass_through_layer2_dto, push_plan_layer2_dtos, push_skipped_layer2_dto};
+    use crate::clean::CleanSkipReason;
+    use crate::clean::dewarp::{DewarpStatus, ResolvedPageDewarp};
+    use crate::geometry::{PdfRect, Rotation};
+    use crate::splitter::OutputPageLayout;
+    use std::collections::BTreeMap;
+
+    let layout = |page: usize| OutputPageLayout {
+        output_page_number: page,
+        source_input_page: page,
+        crop_box: PdfRect::new(0.0, 0.0, 72.0, 72.0),
+        rotation: Rotation::Deg0,
+    };
+    let layouts = vec![layout(1), layout(2), layout(3)];
+    let indices = vec![0usize, 1, 2];
+    let skip_reasons = vec![
+        Some(CleanSkipReason::Annotations),
+        None,
+        Some(CleanSkipReason::UserUnit),
+    ];
+    let mut resolved = BTreeMap::new();
+    resolved.insert(2usize, ResolvedPageDewarp::skipped());
+
+    let mut dto_pages = Vec::new();
+    let mut warnings = Vec::new();
+    push_plan_layer2_dtos(
+        &mut dto_pages,
+        &mut warnings,
+        &layouts,
+        &resolved,
+        &indices,
+        &skip_reasons,
+    );
+
+    // Equivalent to the previous inline no-raster loop (DTO order and warnings).
+    let mut expected_pages = Vec::new();
+    let mut expected_warnings = Vec::new();
+    for (&idx, &skip) in indices.iter().zip(skip_reasons.iter()) {
+        let layout = &layouts[idx];
+        let dewarp = resolved.get(&layout.output_page_number);
+        if let Some(reason) = skip {
+            push_skipped_layer2_dto(
+                &mut expected_pages,
+                &mut expected_warnings,
+                layout,
+                reason,
+                dewarp,
+            );
+        } else {
+            push_pass_through_layer2_dto(&mut expected_pages, layout, dewarp);
+        }
+    }
+    assert_eq!(
+        serde_json::to_string(&dto_pages).unwrap(),
+        serde_json::to_string(&expected_pages).unwrap()
+    );
+    assert_eq!(warnings, expected_warnings);
+    assert_eq!(
+        warnings,
+        vec![
+            "Warning: output page 1 (from input page 1) contains /Annots; skipped background whitening"
+                .to_string(),
+            "Warning: output page 3 (from input page 3) has non-default /UserUnit; skipped background whitening"
+                .to_string(),
+        ]
+    );
+    assert_eq!(
+        dto_pages
+            .iter()
+            .map(|d| d.output_page_number)
+            .collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
+    assert_eq!(
+        dto_pages[0].skipped_reason,
+        Some(CleanSkipReason::Annotations)
+    );
+    assert_eq!(dto_pages[1].skipped_reason, None);
+    assert_eq!(dto_pages[1].dewarp_status, Some(DewarpStatus::Skipped));
+    assert_eq!(dto_pages[2].skipped_reason, Some(CleanSkipReason::UserUnit));
+}
