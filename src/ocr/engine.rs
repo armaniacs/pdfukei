@@ -27,6 +27,10 @@ pub enum OcrExecutionProfile {
 }
 
 /// Static description of one OCR engine compiled into this build.
+///
+/// Every field is mandatory and descriptors are built with struct literals, so
+/// adding an engine without filling in all factories (including
+/// [`Self::build_local_speculative`]) is a compile-time E0063 error.
 #[derive(Clone, Copy)]
 pub struct EngineDescriptor {
     pub id: &'static str,
@@ -35,8 +39,13 @@ pub struct EngineDescriptor {
     pub build: BackendFactory,
     /// Build a backend using only locally present models (never downloads).
     pub build_local: BackendFactory,
-    /// Whether the engine's model files are already present locally (no download).
-    pub is_locally_ready: fn(&OcrOptions) -> bool,
+    /// Build a local-only backend throttled for speculative background execution.
+    /// Kept separate from [`Self::build_local`] so background tuning cannot be lost.
+    pub build_local_speculative: BackendFactory,
+    /// Whether the engine's model files for the already-resolved `variant` are
+    /// present locally (no download). Implementations must not re-resolve the
+    /// variant from `options.model`; `resolve_engine` is the single source of truth.
+    pub is_locally_ready: fn(&OcrOptions, &str) -> bool,
 }
 
 /// Engines compiled into this build. Optional engines are appended behind `#[cfg(feature = ...)]`.
@@ -112,22 +121,32 @@ pub fn build_backend_with_progress(
 
 /// Build the selected backend without any possibility of network download.
 pub fn build_local_backend(options: &OcrOptions) -> Result<Box<dyn OcrBackend>> {
+    build_local_backend_in(&registry(), options)
+}
+
+/// [`build_local_backend`] from an explicit registry (used by tests to inject engines).
+pub fn build_local_backend_in(
+    registry: &[EngineDescriptor],
+    options: &OcrOptions,
+) -> Result<Box<dyn OcrBackend>> {
     options.validate_bounds()?;
-    let registry = registry();
-    let (desc, variant) = resolve_engine(&registry, &options.engine, options.model.as_deref())?;
+    let (desc, variant) = resolve_engine(registry, &options.engine, options.model.as_deref())?;
     (desc.build_local)(options, variant, None)
 }
 
 /// Build the selected backend for speculative background execution without network download.
 pub fn build_local_speculative_backend(options: &OcrOptions) -> Result<Box<dyn OcrBackend>> {
+    build_local_speculative_backend_in(&registry(), options)
+}
+
+/// [`build_local_speculative_backend`] from an explicit registry (used by tests to inject engines).
+pub fn build_local_speculative_backend_in(
+    registry: &[EngineDescriptor],
+    options: &OcrOptions,
+) -> Result<Box<dyn OcrBackend>> {
     options.validate_bounds()?;
-    let registry = registry();
-    let (desc, variant) = resolve_engine(&registry, &options.engine, options.model.as_deref())?;
-    if desc.id == super::engines::orono_tiny::ENGINE_ID {
-        super::engines::orono_tiny::build_speculative_local_backend(options)
-    } else {
-        (desc.build_local)(options, variant, None)
-    }
+    let (desc, variant) = resolve_engine(registry, &options.engine, options.model.as_deref())?;
+    (desc.build_local_speculative)(options, variant, None)
 }
 
 /// Human-readable engine list printed by `--list-ocr-engines`.
@@ -183,7 +202,7 @@ pub(crate) mod test_support {
         }
     }
 
-    fn build_dummy(
+    pub(super) fn build_dummy(
         _options: &OcrOptions,
         variant: &str,
         progress: Option<ModelProgressFn<'_>>,
@@ -202,7 +221,7 @@ pub(crate) mod test_support {
         }))
     }
 
-    fn dummy_local_ready(_options: &OcrOptions) -> bool {
+    fn dummy_local_ready(_options: &OcrOptions, _variant: &str) -> bool {
         false
     }
 
@@ -212,14 +231,59 @@ pub(crate) mod test_support {
         default_variant: "tiny",
         build: build_dummy,
         build_local: build_dummy,
+        build_local_speculative: build_dummy,
         is_locally_ready: dummy_local_ready,
     };
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::test_support::DUMMY;
     use super::*;
+
+    static LOCAL_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static LOCAL_SPECULATIVE_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static LOCAL_VARIANT: Mutex<Option<String>> = Mutex::new(None);
+    static LOCAL_SPECULATIVE_VARIANT: Mutex<Option<String>> = Mutex::new(None);
+    static READY_VARIANT: Mutex<Option<String>> = Mutex::new(None);
+
+    fn record_local(
+        options: &OcrOptions,
+        variant: &str,
+        progress: Option<ModelProgressFn<'_>>,
+    ) -> Result<Box<dyn OcrBackend>> {
+        LOCAL_CALLS.fetch_add(1, Ordering::SeqCst);
+        *LOCAL_VARIANT.lock().unwrap() = Some(variant.to_string());
+        super::test_support::build_dummy(options, variant, progress)
+    }
+
+    fn record_local_speculative(
+        options: &OcrOptions,
+        variant: &str,
+        progress: Option<ModelProgressFn<'_>>,
+    ) -> Result<Box<dyn OcrBackend>> {
+        LOCAL_SPECULATIVE_CALLS.fetch_add(1, Ordering::SeqCst);
+        *LOCAL_SPECULATIVE_VARIANT.lock().unwrap() = Some(variant.to_string());
+        super::test_support::build_dummy(options, variant, progress)
+    }
+
+    fn record_ready(_options: &OcrOptions, variant: &str) -> bool {
+        *READY_VARIANT.lock().unwrap() = Some(variant.to_string());
+        true
+    }
+
+    const RECORDING: EngineDescriptor = EngineDescriptor {
+        id: "recording",
+        variants: &["tiny", "big"],
+        default_variant: "tiny",
+        build: super::test_support::build_dummy,
+        build_local: record_local,
+        build_local_speculative: record_local_speculative,
+        is_locally_ready: record_ready,
+    };
 
     #[test]
     fn default_build_registers_orono_tiny_first_then_pp_ocrv6() {
@@ -314,6 +378,95 @@ mod tests {
         };
         let err = build_backend_in(&[DUMMY], &opts).err().unwrap();
         assert!(matches!(err, PdfukeiError::InvalidOcrMinScore(_)), "{err}");
+    }
+
+    #[test]
+    fn local_and_speculative_builders_dispatch_to_their_own_factory() {
+        LOCAL_CALLS.store(0, Ordering::SeqCst);
+        LOCAL_SPECULATIVE_CALLS.store(0, Ordering::SeqCst);
+        *LOCAL_VARIANT.lock().unwrap() = None;
+        *LOCAL_SPECULATIVE_VARIANT.lock().unwrap() = None;
+
+        let opts = OcrOptions {
+            engine: "recording".to_string(),
+            model: Some("big".to_string()),
+            ..OcrOptions::default()
+        };
+        let backend = build_local_backend_in(&[RECORDING], &opts).unwrap();
+        assert_eq!(backend.engine_id(), "dummy");
+        assert_eq!(backend.model_variant(), "big");
+        assert_eq!(LOCAL_CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(LOCAL_SPECULATIVE_CALLS.load(Ordering::SeqCst), 0);
+        assert_eq!(LOCAL_VARIANT.lock().unwrap().as_deref(), Some("big"));
+
+        let backend = build_local_speculative_backend_in(&[RECORDING], &opts).unwrap();
+        assert_eq!(backend.engine_id(), "dummy");
+        assert_eq!(backend.model_variant(), "big");
+        assert_eq!(LOCAL_CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(LOCAL_SPECULATIVE_CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            LOCAL_SPECULATIVE_VARIANT.lock().unwrap().as_deref(),
+            Some("big")
+        );
+
+        // Omitted model resolves to the default variant once and passes it through.
+        let default_opts = OcrOptions {
+            engine: "recording".to_string(),
+            ..OcrOptions::default()
+        };
+        let backend = build_local_speculative_backend_in(&[RECORDING], &default_opts).unwrap();
+        assert_eq!(backend.model_variant(), "tiny");
+        assert_eq!(LOCAL_SPECULATIVE_CALLS.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            LOCAL_SPECULATIVE_VARIANT.lock().unwrap().as_deref(),
+            Some("tiny")
+        );
+    }
+
+    #[test]
+    fn is_locally_ready_receives_resolved_variant() {
+        *READY_VARIANT.lock().unwrap() = None;
+        let opts = OcrOptions {
+            engine: "recording".to_string(),
+            model: Some("big".to_string()),
+            ..OcrOptions::default()
+        };
+        let (desc, variant) =
+            resolve_engine(&[RECORDING], &opts.engine, opts.model.as_deref()).unwrap();
+        assert_eq!(variant, "big");
+        assert!((desc.is_locally_ready)(&opts, variant));
+        assert_eq!(READY_VARIANT.lock().unwrap().as_deref(), Some("big"));
+    }
+
+    #[test]
+    fn local_builders_preserve_unknown_engine_and_unsupported_variant_errors() {
+        let unknown = OcrOptions {
+            engine: "nope".to_string(),
+            ..OcrOptions::default()
+        };
+        let spec_err = build_local_speculative_backend_in(&[DUMMY], &unknown)
+            .err()
+            .unwrap();
+        assert!(matches!(spec_err, PdfukeiError::UnknownOcrEngine { .. }));
+        assert!(spec_err.to_string().contains("available: dummy"));
+        let local_err = build_local_backend_in(&[DUMMY], &unknown).err().unwrap();
+        assert!(matches!(local_err, PdfukeiError::UnknownOcrEngine { .. }));
+        assert_eq!(local_err.to_string(), spec_err.to_string());
+
+        let bad = OcrOptions {
+            engine: "dummy".to_string(),
+            model: Some("xl".to_string()),
+            ..OcrOptions::default()
+        };
+        let spec_err = build_local_speculative_backend_in(&[DUMMY], &bad)
+            .err()
+            .unwrap();
+        assert!(matches!(spec_err, PdfukeiError::UnsupportedOcrModel { .. }));
+        assert_eq!(
+            spec_err.to_string(),
+            "OCR engine 'dummy' does not support model variant 'xl' (supported: tiny, big)"
+        );
+        assert!(!(DUMMY.is_locally_ready)(&bad, "tiny"));
     }
 
     #[test]

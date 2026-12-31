@@ -21,15 +21,14 @@ pub const DESCRIPTOR: EngineDescriptor = EngineDescriptor {
     default_variant: "medium",
     build: build_backend,
     build_local: build_backend_local,
+    build_local_speculative: build_backend_local,
     is_locally_ready,
 };
 
-fn is_locally_ready(options: &OcrOptions) -> bool {
-    let variant_name = options
-        .model
-        .as_deref()
-        .unwrap_or(DESCRIPTOR.default_variant);
-    let Ok(variant) = variant_name.parse::<OcrModelVariant>() else {
+fn is_locally_ready(options: &OcrOptions, variant: &str) -> bool {
+    // `variant` is already resolved and validated by `resolve_engine`; keep a
+    // defensive parse so direct callers with an unknown variant get `false`.
+    let Ok(variant) = variant.parse::<OcrModelVariant>() else {
         return false;
     };
     let ctx = ModelStoreContext::from_process_env(options.model_dir.clone());
@@ -228,6 +227,51 @@ mod tests {
         );
         assert_eq!(normal.allow_download, baseline.allow_download);
         assert!(!local.allow_download);
+    }
+
+    #[test]
+    fn descriptor_registers_local_factory_for_background_execution() {
+        assert!(std::ptr::fn_addr_eq(
+            DESCRIPTOR.build_local_speculative,
+            DESCRIPTOR.build_local
+        ));
+    }
+
+    fn write_pp_variant_fixture(dir: &std::path::Path, variant: &str) {
+        for stage in [
+            format!("PP-OCRv6_{variant}_det_onnx"),
+            format!("PP-OCRv6_{variant}_rec_onnx"),
+        ] {
+            let stage_dir = dir.join(stage);
+            std::fs::create_dir_all(&stage_dir).unwrap();
+            std::fs::write(stage_dir.join("inference.onnx"), b"x").unwrap();
+            std::fs::write(stage_dir.join("inference.yml"), b"y").unwrap();
+        }
+    }
+
+    #[test]
+    fn is_locally_ready_uses_passed_variant_not_options_model() {
+        let dir = tempfile::tempdir().unwrap();
+        write_pp_variant_fixture(dir.path(), "small");
+
+        let conflicting_model = OcrOptions {
+            model: Some("medium".to_string()),
+            model_dir: Some(dir.path().to_path_buf()),
+            ..OcrOptions::default()
+        };
+        assert!(!is_locally_ready(&conflicting_model, "medium"));
+        assert!(is_locally_ready(&conflicting_model, "small"));
+
+        let omitted_model = OcrOptions {
+            model: None,
+            model_dir: Some(dir.path().to_path_buf()),
+            ..OcrOptions::default()
+        };
+        assert!(is_locally_ready(&omitted_model, "small"));
+        assert!(!is_locally_ready(&omitted_model, "medium"));
+
+        // Unknown variant passed directly still defensively returns false.
+        assert!(!is_locally_ready(&omitted_model, "unknown"));
     }
 
     #[test]

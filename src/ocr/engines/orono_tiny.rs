@@ -29,10 +29,11 @@ pub const DESCRIPTOR: EngineDescriptor = EngineDescriptor {
     default_variant: VARIANT,
     build: build_backend,
     build_local: build_backend_local,
+    build_local_speculative: build_speculative_local_backend,
     is_locally_ready,
 };
 
-fn is_locally_ready(options: &OcrOptions) -> bool {
+fn is_locally_ready(options: &OcrOptions, _variant: &str) -> bool {
     let ctx = OronoStoreContext::from_process_env(options.model_dir.clone());
     is_orono_model_available_locally(&ctx)
 }
@@ -119,7 +120,11 @@ pub(crate) fn compute_orono_tuning(
 }
 
 /// Build a local-only backend throttled for speculative background execution.
-pub(crate) fn build_speculative_local_backend(options: &OcrOptions) -> Result<Box<dyn OcrBackend>> {
+pub(crate) fn build_speculative_local_backend(
+    options: &OcrOptions,
+    _variant: &str,
+    _progress: Option<ModelProgressFn<'_>>,
+) -> Result<Box<dyn OcrBackend>> {
     let ctx = context_with_download_policy(options, false);
     let resolved = resolve_orono_model_dir_with_progress(&ctx, None)?;
     Ok(Box::new(OronoBackend::from_dir_with_profile(
@@ -436,6 +441,23 @@ mod tests {
         let raw = to_raw_line(sample_line(vec![[1.0, 2.0], [3.0, 4.0]]));
         assert_eq!(raw.polygon.len(), 4);
         assert_eq!(raw.polygon, raw.quad.to_vec());
+    }
+
+    #[test]
+    fn descriptor_registers_background_factory_separately_from_foreground() {
+        use crate::ocr::engine::BackendFactory;
+
+        let local: BackendFactory = build_backend_local;
+        let background: BackendFactory = build_speculative_local_backend;
+        assert!(std::ptr::fn_addr_eq(DESCRIPTOR.build_local, local));
+        assert!(std::ptr::fn_addr_eq(
+            DESCRIPTOR.build_local_speculative,
+            background
+        ));
+        assert!(!std::ptr::fn_addr_eq(
+            DESCRIPTOR.build_local,
+            DESCRIPTOR.build_local_speculative
+        ));
     }
 
     #[test]
