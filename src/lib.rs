@@ -49,6 +49,7 @@ pub mod panic_guard;
 pub(crate) mod pdf_obj;
 pub mod pdf_text;
 pub mod pipeline;
+pub(crate) mod pixel;
 pub mod preview;
 mod redact;
 pub(crate) mod render_session;

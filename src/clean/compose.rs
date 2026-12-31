@@ -8,9 +8,10 @@ use hayro::RenderCache;
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 
 use crate::cancel::check_cancel;
-use crate::detector::{MAX_ANALYSIS_DIM_PX, rgba_premul_to_grayscale_on_white};
+use crate::detector::MAX_ANALYSIS_DIM_PX;
 use crate::geometry::{PdfRect, Rotation};
 use crate::pdf_obj::{MAX_DECOMPRESSED_BYTES, decode_stream_with_limit_detailed, deref_object};
+use crate::pixel::rgba_premul_to_grayscale_on_white;
 use crate::render_session::{page_at, parse_pdf_for_render, render_page_scaled, render_scale_for};
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};

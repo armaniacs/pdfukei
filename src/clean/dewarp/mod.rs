@@ -20,7 +20,7 @@ use hayro::RenderCache;
 use lopdf::{Document, ObjectId};
 
 use crate::cancel::check_cancel;
-use crate::detector::rgba_premul_to_grayscale_on_white;
+use crate::pixel::rgba_premul_to_grayscale_on_white;
 use crate::render_session::{page_at, parse_pdf_for_render, render_page_scaled};
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};

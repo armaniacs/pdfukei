@@ -4,9 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use hayro::RenderCache;
-use image::{DynamicImage, RgbImage};
+use image::DynamicImage;
 use lopdf::Document;
-use rayon::prelude::*;
 
 use crate::cancel::check_cancel;
 use crate::render_session::{page_at, parse_pdf_for_render, render_page_scaled, render_scale_for};
@@ -150,23 +149,7 @@ fn render_split_pdf_bytes_arc_with_cancel(
 }
 
 /// Composite premultiplied RGBA8 pixels over opaque white `(255, 255, 255)` into an [`RgbImage`].
-pub fn rgba_premul_to_rgb_on_white(rgba_premul: &[u8], width: u32, height: u32) -> RgbImage {
-    let pixel_count = (width as usize) * (height as usize);
-    let pixels = rgba_premul.as_chunks::<4>().0;
-    let take = pixel_count.min(pixels.len());
-    let mut rgb = vec![0u8; take * 3];
-    if take > 0 {
-        rgb.par_chunks_exact_mut(3)
-            .zip(pixels[..take].par_iter())
-            .for_each(|(out, px)| {
-                let inv_a = 255u16.saturating_sub(u16::from(px[3]));
-                out[0] = (u16::from(px[0]) + inv_a).min(255) as u8;
-                out[1] = (u16::from(px[1]) + inv_a).min(255) as u8;
-                out[2] = (u16::from(px[2]) + inv_a).min(255) as u8;
-            });
-    }
-    RgbImage::from_raw(width, height, rgb).expect("RGB buffer size matches width * height * 3")
-}
+pub use crate::pixel::rgba_premul_to_rgb_on_white;
 
 #[cfg(test)]
 mod tests {

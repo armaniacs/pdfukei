@@ -70,14 +70,14 @@ Scenario: 既存の公開 API と利用者コードは無変更で動作する
 ```
 
 ## 受け入れ基準
-- [ ] 中立モジュール（例: `src/pixel.rs`、`src/lib.rs` に `pub(crate) mod pixel;` または必要に応じ `pub mod pixel;`）を新設し、`luma_rgb`・RGBA over-white 変換（グレースケール版・RGB 版）・双一次軸テーブルの共通型/生成関数を集約する。中立モジュールは `crate::clean` / `crate::detector` / `crate::ocr` を参照しない（`std`・`rayon`・`image` 等の外部依存のみ）
-- [ ] 既存パス互換: `detector::image::luma_rgb`/`detector::mod.rs:19` 再輸出、`clean::enhance::raster::luma_rgb`（`src/clean/enhance/raster.rs:15`）、`detector::rgba_premul_to_grayscale_on_white`（`src/detector/image.rs:12`・`src/detector/mod.rs:22`）、`ocr::render::rgba_premul_to_rgb_on_white`（`src/ocr/render.rs:153`）は、公開・再輸出または薄い委譲で既存の公開シグネチャ・可視性・戻り型を維持する
-- [ ] 双一次軸テーブルの二重実装（`src/clean/protect.rs:143-179,202-207` の `ProtectionSamplingTable` と `src/clean/enhance/raster.rs:602-628` の `BackgroundSampleAxes`）が共通型（例: `BilinearAxisTable<T>` / `AxisWeights<T>`）と生成・サンプルヘルパーへ寄せられ、両呼び出し元は薄い委譲または型エイリアス互換で動作する
-- [ ] `clean` の画素変換 import が中立モジュール経由に張り替えられる（`src/clean/compose.rs:11`・`src/clean/orientation.rs:11-14` の画素変換部分・`src/clean/dewarp/mod.rs:23`・`src/clean/enhance/apply.rs:17`・`src/clean/enhance/raster.rs:15`）。`orientation.rs` の `analyze_writing_direction_vote` 等 genuine な detector 判定機能の依存は維持してよい
-- [ ] 全ビット一致テストを追加/維持し、既存の `sampling_table_matches_legacy_bilinear_bit_for_bit`・`background_sampling_axes_match_legacy_bilinear_bit_for_bit` を無変更でパスさせる。`luma_rgb` の `to_bits` 一致、RGBA over-white のバイト/bit 一致（グレースケールは `Vec<f64>` の `to_bits`、RGB は `RgbImage` バイト一致、透明・半透明・端値 `a=255` を含む）を pin する
-- [ ] E2E golden（`tests/e2e/e2e_cli.rs` の CLI golden 群）・既存の clean/detector/ocr テスト・画像系テストがすべて無変更でパスし、出力 PDF/画像/JSON が byte-identical である
-- [ ] 既存テストの削除・緩和・スキップがない（実施前後のテスト件数を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑（fmt / clippy `-D warnings` / 全 Rust・ガード・E2E テスト）。ドキュメント更新要否を判断し記録する（内部 refactor のため通常は README/CHANGELOG 不要）
+- [x] 中立モジュール（例: `src/pixel.rs`、`src/lib.rs` に `pub(crate) mod pixel;` または必要に応じ `pub mod pixel;`）を新設し、`luma_rgb`・RGBA over-white 変換（グレースケール版・RGB 版）・双一次軸テーブルの共通型/生成関数を集約する。中立モジュールは `crate::clean` / `crate::detector` / `crate::ocr` を参照しない（`std`・`rayon`・`image` 等の外部依存のみ）
+- [x] 既存パス互換: `detector::image::luma_rgb`/`detector::mod.rs:19` 再輸出、`clean::enhance::raster::luma_rgb`（`src/clean/enhance/raster.rs:15`）、`detector::rgba_premul_to_grayscale_on_white`（`src/detector/image.rs:12`・`src/detector/mod.rs:22`）、`ocr::render::rgba_premul_to_rgb_on_white`（`src/ocr/render.rs:153`）は、公開・再輸出または薄い委譲で既存の公開シグネチャ・可視性・戻り型を維持する
+- [x] 双一次軸テーブルの二重実装（`src/clean/protect.rs:143-179,202-207` の `ProtectionSamplingTable` と `src/clean/enhance/raster.rs:602-628` の `BackgroundSampleAxes`）が共通型（例: `BilinearAxisTable<T>` / `AxisWeights<T>`）と生成・サンプルヘルパーへ寄せられ、両呼び出し元は薄い委譲または型エイリアス互換で動作する
+- [x] `clean` の画素変換 import が中立モジュール経由に張り替えられる（`src/clean/compose.rs:11`・`src/clean/orientation.rs:11-14` の画素変換部分・`src/clean/dewarp/mod.rs:23`・`src/clean/enhance/apply.rs:17`・`src/clean/enhance/raster.rs:15`）。`orientation.rs` の `analyze_writing_direction_vote` 等 genuine な detector 判定機能の依存は維持してよい
+- [x] 全ビット一致テストを追加/維持し、既存の `sampling_table_matches_legacy_bilinear_bit_for_bit`・`background_sampling_axes_match_legacy_bilinear_bit_for_bit` を無変更でパスさせる。`luma_rgb` の `to_bits` 一致、RGBA over-white のバイト/bit 一致（グレースケールは `Vec<f64>` の `to_bits`、RGB は `RgbImage` バイト一致、透明・半透明・端値 `a=255` を含む）を pin する
+- [x] E2E golden（`tests/e2e/e2e_cli.rs` の CLI golden 群）・既存の clean/detector/ocr テスト・画像系テストがすべて無変更でパスし、出力 PDF/画像/JSON が byte-identical である
+- [x] 既存テストの削除・緩和・スキップがない（実施前後のテスト件数を記録）
+- [x] `RUSTC_WRAPPER="" make ci` が全緑（fmt / clippy `-D warnings` / 全 Rust・ガード・E2E テスト）。ドキュメント更新要否を判断し記録する（内部 refactor のため通常は README/CHANGELOG 不要）
 
 ## テスト戦略
 - **parity/golden 先行 pin 方針**: 実装前に現行の `luma_rgb`・`rgba_premul_to_grayscale_on_white`・`rgba_premul_to_rgb_on_white`・両軸テーブル生成の出力を固定値で pin するテスト（未整備分のみ追加）を用意し、Red → 移動 → Green で bit-identical を検証する。既存の 2 つの bitwise parity テストは無変更のまま green を維持する
@@ -132,10 +132,10 @@ grep -rn "crate::detector\|crate::ocr" src/clean/
 - アーキテクチャ guard や golden テストの `lib.rs` モジュール列挙・docs_site 等に影響がないか確認する（`src/pixel.rs` の追加は既存 guard の禁止パターンに抵触しない想定だが、実装時に確認する）
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テスト（parity/golden・参照ゼロ確認・既存呼び出し互換）として実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑（fmt / clippy `-D warnings` / 全 Rust・guard・E2E テスト）
-- [ ] ドキュメント更新判断済み（ユーザー向け変更の有無を確認し、README/CHANGELOG の要否を記録）
+- [x] 全 BDD シナリオが自動テスト（parity/golden・参照ゼロ確認・既存呼び出し互換）として実装されパスする
+- [x] 受け入れ基準をすべて満たす
+- [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
+- [x] `RUSTC_WRAPPER="" make ci` 全緑（fmt / clippy `-D warnings` / 全 Rust・guard・E2E テスト）
+- [x] ドキュメント更新判断済み（ユーザー向け変更の有無を確認し、README/CHANGELOG の要否を記録）
 - [ ] コードレビュー完了（PR で実施）
-- [ ] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）
+- [x] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）

@@ -8,6 +8,7 @@
 use rayon::prelude::*;
 
 use crate::clean::enhance::raster::for_each_component_8;
+use crate::pixel::{BilinearAxisTable, sample_bilinear_protection_f32};
 
 /// Target physical resolution (DPI) for multiscale low-pass downscaling.
 /// Turns 150–300 DPI offset halftone dot grids into continuous midtones.
@@ -149,40 +150,11 @@ impl FigureProtectionMap {
         {
             return ProtectionSamplingTable::default();
         }
-        let mw = self.grid_w;
-        let mh = self.grid_h;
-        let x: Vec<(usize, usize, f32)> = (0..width)
-            .map(|x| {
-                let fx = if width <= 1 {
-                    0.0
-                } else {
-                    (x as f64 + 0.5) * mw as f64 / width as f64 - 0.5
-                }
-                .clamp(0.0, (mw - 1) as f64);
-                let x0 = fx.floor() as usize;
-                (x0, (x0 + 1).min(mw - 1), (fx - x0 as f64) as f32)
-            })
-            .collect();
-        let y: Vec<(usize, usize, f32)> = (0..height)
-            .map(|y| {
-                let fy = if height <= 1 {
-                    0.0
-                } else {
-                    (y as f64 + 0.5) * mh as f64 / height as f64 - 0.5
-                }
-                .clamp(0.0, (mh - 1) as f64);
-                let y0 = fy.floor() as usize;
-                (y0, (y0 + 1).min(mh - 1), (fy - y0 as f64) as f32)
-            })
-            .collect();
-        debug_assert_eq!(x.len(), width);
-        debug_assert_eq!(y.len(), height);
-        ProtectionSamplingTable {
-            width,
-            height,
-            x,
-            y,
-        }
+        let table =
+            BilinearAxisTable::<f32>::from_protection_grid(width, height, self.grid_w, self.grid_h);
+        debug_assert_eq!(table.x.len(), width);
+        debug_assert_eq!(table.y.len(), height);
+        table
     }
 
     /// Sample using precomputed [`ProtectionSamplingTable`] weights, replaying the
@@ -198,49 +170,13 @@ impl FigureProtectionMap {
         x: usize,
         y: usize,
     ) -> f32 {
-        if self.grid_w == 0 || self.grid_h == 0 || self.values.is_empty() {
-            return 0.0;
-        }
-        let mw = self.grid_w;
-        let mh = self.grid_h;
-        if table.width == 0
-            || table.height == 0
-            || x >= table.width
-            || y >= table.height
-            || table.x.len() != table.width
-            || table.y.len() != table.height
-        {
-            return 0.0;
-        }
-        let Some(&(x0, x1, tx)) = table.x.get(x) else {
-            return 0.0;
-        };
-        let Some(&(y0, y1, ty)) = table.y.get(y) else {
-            return 0.0;
-        };
-        if x0 >= mw || x1 >= mw || y0 >= mh || y1 >= mh {
-            return 0.0;
-        }
-        let Some(expected) = mw.checked_mul(mh) else {
-            return 0.0;
-        };
-        if self.values.len() < expected {
-            return 0.0;
-        }
-        let top = self.values[y0 * mw + x0] * (1.0 - tx) + self.values[y0 * mw + x1] * tx;
-        let bot = self.values[y1 * mw + x0] * (1.0 - tx) + self.values[y1 * mw + x1] * tx;
-        top * (1.0 - ty) + bot * ty
+        sample_bilinear_protection_f32(&self.values, self.grid_w, self.grid_h, table, x, y)
+            .unwrap_or(0.0)
     }
 }
 
 /// Per-axis bilinear weights for [`FigureProtectionMap`] sampling.
-#[derive(Default)]
-pub(crate) struct ProtectionSamplingTable {
-    width: usize,
-    height: usize,
-    x: Vec<(usize, usize, f32)>,
-    y: Vec<(usize, usize, f32)>,
-}
+pub(crate) type ProtectionSamplingTable = BilinearAxisTable<f32>;
 
 /// Pluggable boundary for estimating continuous figure/photo protection maps.
 ///

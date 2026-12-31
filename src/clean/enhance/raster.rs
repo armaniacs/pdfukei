@@ -19,9 +19,9 @@ pub(super) fn checked_rgb_len(width: usize, height: usize) -> Option<usize> {
     width.checked_mul(height).and_then(|n| n.checked_mul(3))
 }
 
-/// Rec.601 luminance re-exported from `detector::image` (single definition,
-/// shared without a detector → clean back-reference).
-pub(crate) use crate::detector::luma_rgb;
+/// Rec.601 luminance re-exported from the neutral `pixel` module (single
+/// definition, shared without a detector → clean back-reference).
+pub(crate) use crate::pixel::luma_rgb;
 
 /// Solve `a x = b` by partial-pivoted Gauss-Jordan elimination.
 ///
@@ -622,27 +622,14 @@ pub(crate) fn sample_bilinear(map: &[f32], w8: usize, h8: usize, x: usize, y: us
 /// Replaying [`sample_bilinear`] with these tables executes the identical f64
 /// expressions and yields bit-identical values without per-pixel division.
 pub(super) struct BackgroundSampleAxes {
-    x: Vec<(usize, usize, f64)>,
-    y: Vec<(usize, usize, f64)>,
+    table: crate::pixel::BilinearAxisTable<f64>,
 }
 
 impl BackgroundSampleAxes {
     pub(super) fn new(width: usize, height: usize, w8: usize, h8: usize) -> Self {
-        let x = (0..width)
-            .map(|x| {
-                let fx = ((x as f64 + 0.5) / 8.0 - 0.5).clamp(0.0, w8.saturating_sub(1) as f64);
-                let x0 = fx.floor() as usize;
-                (x0, (x0 + 1).min(w8.saturating_sub(1)), fx - x0 as f64)
-            })
-            .collect();
-        let y = (0..height)
-            .map(|y| {
-                let fy = ((y as f64 + 0.5) / 8.0 - 0.5).clamp(0.0, h8.saturating_sub(1) as f64);
-                let y0 = fy.floor() as usize;
-                (y0, (y0 + 1).min(h8.saturating_sub(1)), fy - y0 as f64)
-            })
-            .collect();
-        Self { x, y }
+        Self {
+            table: crate::pixel::BilinearAxisTable::from_scale8_grid(width, height, w8, h8),
+        }
     }
 }
 
@@ -655,18 +642,7 @@ pub(super) fn sample_background_bilinear(
     x: usize,
     y: usize,
 ) -> f64 {
-    if w8 == 0 || h8 == 0 || map.is_empty() {
-        return 255.0;
-    }
-    let (x0, x1, tx) = axes.x[x];
-    let (y0, y1, ty) = axes.y[y];
-    let v00 = f64::from(map[y0 * w8 + x0]);
-    let v10 = f64::from(map[y0 * w8 + x1]);
-    let v01 = f64::from(map[y1 * w8 + x0]);
-    let v11 = f64::from(map[y1 * w8 + x1]);
-    let top = v00 * (1.0 - tx) + v10 * tx;
-    let bottom = v01 * (1.0 - tx) + v11 * tx;
-    top * (1.0 - ty) + bottom * ty
+    crate::pixel::sample_bilinear_scale8_f64(map, w8, h8, &axes.table, x, y).unwrap_or(255.0)
 }
 
 #[cfg(test)]

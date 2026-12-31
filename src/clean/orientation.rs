@@ -10,9 +10,9 @@ use lopdf::{Document, Object};
 use crate::cancel::check_cancel;
 use crate::detector::{
     MAX_ANALYSIS_DIM_PX, OrientationVote, PageMetrics, analyze_writing_direction_vote,
-    rgba_premul_to_grayscale_on_white,
 };
 use crate::geometry::Rotation;
+use crate::pixel::rgba_premul_to_grayscale_on_white;
 use crate::render_session::{render_page_scaled, render_scale_for};
 use crate::splitter::ResolvedPageInfo;
 use crate::{PdfukeiError, Result};
