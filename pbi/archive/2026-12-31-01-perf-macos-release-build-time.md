@@ -39,15 +39,15 @@ Scenario: build-macos-app.sh が不正引数およびビルド済みバイナリ
 ```
 
 ## 受け入れ基準
-- [ ] `.github/workflows/release.yml` から旧単一ジョブ `build-macos` が置換され、`build-macos-arm64` と `build-macos-x86_64` の 2 並列ジョブになっている。
-- [ ] `build-macos-arm64` と `build-windows` が `cargo build --release -p pdfukei -p pdfukei-gui` の単一呼び出しになっている。
-- [ ] `release.yml` の全ジョブから `Swatinem/rust-cache@v2` が削除されている（`ci.yml` は変更しない）。
-- [ ] `publish-release` の `needs` が `[build-macos-arm64, build-macos-x86_64, build-windows, build-linux]` で、生成アセット 8 点の契約が変わらない。
-- [ ] `scripts/build-macos-app.sh` が `--skip-build`・`-h`/`--help`（exit 0）・未知引数（exit 2）・不在バイナリ（exit 1）を正しく扱う。
-- [ ] `scripts/build-macos-app.sh` を引数なしで呼んだ場合（`scripts/e2e-gui.sh` / `make app`）は従来どおりビルド込みで動作する。
-- [ ] `Makefile` の `build` / `release` / `install` が二重ビルドを発生させず、`build-cli` / `build-gui` / `release-cli` / `release-gui` / `install-cli` / `install-app` の単独互換を維持する。
-- [ ] `Cargo.toml` の `[profile.release]`（`lto = "thin"`, `codegen-units = 1`）と `tests/guards/architecture_guard.rs` は変更しない。
-- [ ] `make ci`、`make release && ./scripts/build-macos-app.sh --skip-build`、`make e2e-app` がすべて通過する。
+- [x] `.github/workflows/release.yml` から旧単一ジョブ `build-macos` が置換され、`build-macos-arm64` と `build-macos-x86_64` の 2 並列ジョブになっている。
+- [x] `build-macos-arm64` と `build-windows` が `cargo build --release -p pdfukei -p pdfukei-gui` の単一呼び出しになっている。
+- [x] `release.yml` の全ジョブから `Swatinem/rust-cache@v2` が削除されている（`ci.yml` は変更しない）。
+- [x] `publish-release` の `needs` が `[build-macos-arm64, build-macos-x86_64, build-windows, build-linux]` で、生成アセット 8 点の契約が変わらない。
+- [x] `scripts/build-macos-app.sh` が `--skip-build`・`-h`/`--help`（exit 0）・未知引数（exit 2）・不在バイナリ（exit 1）を正しく扱う。
+- [x] `scripts/build-macos-app.sh` を引数なしで呼んだ場合（`scripts/e2e-gui.sh` / `make app`）は従来どおりビルド込みで動作する。
+- [x] `Makefile` の `build` / `release` / `install` が二重ビルドを発生させず、`build-cli` / `build-gui` / `release-cli` / `release-gui` / `install-cli` / `install-app` の単独互換を維持する。
+- [x] `Cargo.toml` の `[profile.release]`（`lto = "thin"`, `codegen-units = 1`）と `tests/guards/architecture_guard.rs` は変更しない。
+- [x] `make ci`、`make release && ./scripts/build-macos-app.sh --skip-build`、`make e2e-app` がすべて通過する。
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -99,8 +99,8 @@ Scenario: build-macos-app.sh が不正引数およびビルド済みバイナリ
 - `.github/workflows/ci.yml` の `Swatinem/rust-cache@v2` はブランチ間キャッシュが有効なため削除しない。
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] `make ci`（fmt / clippy `-D warnings` / JS / shell / Python / JSON / 全 Rust テスト）がパスする
-- [ ] `RUSTC_WRAPPER="" make release && ./scripts/build-macos-app.sh --skip-build` と `RUSTC_WRAPPER="" make e2e-app` がパスする
-- [ ] 設計書・実装計画・PBI が CP932 文字種規約に適合している
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] `make ci`（fmt / clippy `-D warnings` / JS / shell / Python / JSON / 全 Rust テスト）がパスする
+- [x] `RUSTC_WRAPPER="" make release && ./scripts/build-macos-app.sh --skip-build` と `RUSTC_WRAPPER="" make e2e-app` がパスする
+- [x] 設計書・実装計画・PBI が CP932 文字種規約に適合している
 - [ ] 次回リリース（`v0.10.7` 等）の実 CI 所要時間で改善効果を追跡確認できる状態になっている
