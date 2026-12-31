@@ -13,7 +13,7 @@ use pdfukei::clean::{
 use pdfukei::detector::{DirectionMode, PageOverride, SplitAxisMode, VerticalOrder};
 use pdfukei::geometry::Rotation;
 use pdfukei::ocr::engine::DEFAULT_ENGINE_ID;
-use pdfukei::ocr::{DEFAULT_OCR_DPI, OcrOptions};
+use pdfukei::ocr::{DEFAULT_OCR_DPI, DEFAULT_OCR_MIN_SCORE, OcrOptions};
 use pdfukei::output_policy::{SplitSettings, build_split_options};
 use pdfukei::splitter::SplitOptions;
 use serde::{Deserialize, Serialize};
@@ -325,7 +325,7 @@ fn default_ocr_engine() -> String {
 }
 
 fn default_ocr_min_score() -> f64 {
-    0.5
+    DEFAULT_OCR_MIN_SCORE
 }
 
 impl GuiOcrOptions {

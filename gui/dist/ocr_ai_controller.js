@@ -2,6 +2,7 @@
 // DOM elements are injected by app.js so the controller is importable and testable.
 
 import {
+  DEFAULT_AI_SETTINGS,
   DEFAULT_OCR_SETTINGS,
   applyEngineChoice,
   buildSuggestParams,
@@ -274,7 +275,7 @@ export function createOcrAiController({
         provider: el.aiProvider?.value ?? "auto",
         baseUrl: el.aiBaseUrl?.value.trim() ?? "",
         model: el.aiModel?.value.trim() ?? "",
-        keyEnv: el.aiKeyEnv?.value.trim() || "PDFUKEI_AI_API_KEY",
+        keyEnv: el.aiKeyEnv?.value.trim() || DEFAULT_AI_SETTINGS.keyEnv,
         timeoutSecs: state.aiSettings.ai.timeoutSecs,
         applyRename: el.optApplyRename?.checked === true,
         heuristicRefine: el.optAiHeuristicRefine?.checked !== false,

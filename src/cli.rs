@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use clap::{Parser, ValueEnum};
 
 use crate::ai::AiProvider;
+use crate::ai::openai_compat::{DEFAULT_API_KEY_ENV, DEFAULT_TIMEOUT_SECS};
 use crate::clean::{
     CleanOptions, MarginMode, PageCleanOverride, parse_clean_mode_pages, parse_content_boxes,
     parse_rotate_pages,
@@ -369,7 +370,7 @@ pub struct Cli {
     pub ai_model: Option<String>,
 
     /// Environment variable holding the API key (never a CLI flag)
-    #[arg(long, value_name = "ENV_VAR", default_value = "PDFUKEI_AI_API_KEY")]
+    #[arg(long, value_name = "ENV_VAR", default_value = DEFAULT_API_KEY_ENV)]
     pub ai_api_key_env: String,
 
     /// Single-file communication log path (default: OS data dir, daily files)
@@ -377,7 +378,7 @@ pub struct Cli {
     pub ai_comm_log: Option<PathBuf>,
 
     /// OpenAI-compatible request timeout in seconds
-    #[arg(long, default_value_t = 30)]
+    #[arg(long, default_value_t = DEFAULT_TIMEOUT_SECS)]
     pub ai_timeout_secs: u64,
 
     /// Allow overwriting an existing output file (refused by default)

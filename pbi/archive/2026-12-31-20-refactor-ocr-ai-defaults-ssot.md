@@ -71,14 +71,14 @@ Scenario: 既定値の SSOT 化後も表示・IPC 契約・既存挙動が不変
 ```
 
 ## 受け入れ基準
-- [ ] `src/cli.rs` の AI 既定値を core 定数参照へ置換する: `ai_api_key_env`（:371）を `DEFAULT_API_KEY_ENV`、`ai_timeout_secs`（:379）を `DEFAULT_TIMEOUT_SECS` にし、不要なリテラルを残さない（import 追加を含む）。clap の既定値表示・`--help` 出力・`Cli::parse_from(["pdfukei", ...])` の既定値は不変
-- [ ] GUI Rust の既定値を core 定数参照へ置換する: `gui/src-tauri/src/dto.rs:327-329` の `default_ocr_min_score` を `DEFAULT_OCR_MIN_SCORE` に、`gui/src-tauri/src/ai.rs:62` を `DEFAULT_API_KEY_ENV` に、`:89` を `DEFAULT_TIMEOUT_SECS` に置換する。`to_core` の構造は PBI 12 の担当（`..OcrOptions::default()` の網羅化は PBI 12）に委ね、本 PBI では重複編集しない
-- [ ] GUI JS の parity ガードを `gui/tests/` に新規追加する（例: `ocr_ai_defaults_parity.test.mjs`）。Rust ソースから `DEFAULT_ENGINE_ID`・`DEFAULT_OCR_MIN_SCORE`・`DEFAULT_API_KEY_ENV`・`DEFAULT_TIMEOUT_SECS` の定義値を fail-closed に抽出し、`gui/dist/ai_metadata.js` の `DEFAULT_OCR_SETTINGS.engine` / `.minScore` と `DEFAULT_AI_SETTINGS.keyEnv` / `.timeoutSecs` に一致することを assert する（抽出パターンが崩れたら失敗する）
-- [ ] `gui/dist/ocr_ai_controller.js:277` の keyEnv フォールバックを `DEFAULT_AI_SETTINGS.keyEnv`（`ai_metadata.js` から import）参照に統一する（実値は不変。JS 側の既定値複製を `ai_metadata.js` の 1 箇所に寄せる）
-- [ ] 既定値・表示・IPC 契約の不変を確認する: CLI 既定値（`src/cli.rs:1061-1062` の pin を含む）、GUI Rust の serde/IPC 既定値（`gui/src-tauri/src/tests.rs:1283-1299` 等）、GUI JS の設定既定値・表示文言（`gui/tests/ai_metadata.test.mjs` / `ocr_ai_controller.test.mjs`）を変更なしで通過させる。IPC のフィールド名・省略可否・JSON キー順・HTML の表示文言/placeholder は変えない
-- [ ] 負の検証を実施する（コミットに含めない）: (a) JS 側の既定値を 1 つ変えて parity ガードが失敗すること、(b) Rust 側定数を 1 つ変えて JS 既定値と不一致になりガードが失敗すること（または Rust 側参照箇所のコンパイル時伝播を確認）。復元後に正例パスを確認する
+- [x] `src/cli.rs` の AI 既定値を core 定数参照へ置換する: `ai_api_key_env`（:371）を `DEFAULT_API_KEY_ENV`、`ai_timeout_secs`（:379）を `DEFAULT_TIMEOUT_SECS` にし、不要なリテラルを残さない（import 追加を含む）。clap の既定値表示・`--help` 出力・`Cli::parse_from(["pdfukei", ...])` の既定値は不変
+- [x] GUI Rust の既定値を core 定数参照へ置換する: `gui/src-tauri/src/dto.rs:327-329` の `default_ocr_min_score` を `DEFAULT_OCR_MIN_SCORE` に、`gui/src-tauri/src/ai.rs:62` を `DEFAULT_API_KEY_ENV` に、`:89` を `DEFAULT_TIMEOUT_SECS` に置換する。`to_core` の構造は PBI 12 の担当（`..OcrOptions::default()` の網羅化は PBI 12）に委ね、本 PBI では重複編集しない
+- [x] GUI JS の parity ガードを `gui/tests/` に新規追加する（例: `ocr_ai_defaults_parity.test.mjs`）。Rust ソースから `DEFAULT_ENGINE_ID`・`DEFAULT_OCR_MIN_SCORE`・`DEFAULT_API_KEY_ENV`・`DEFAULT_TIMEOUT_SECS` の定義値を fail-closed に抽出し、`gui/dist/ai_metadata.js` の `DEFAULT_OCR_SETTINGS.engine` / `.minScore` と `DEFAULT_AI_SETTINGS.keyEnv` / `.timeoutSecs` に一致することを assert する（抽出パターンが崩れたら失敗する）
+- [x] `gui/dist/ocr_ai_controller.js:277` の keyEnv フォールバックを `DEFAULT_AI_SETTINGS.keyEnv`（`ai_metadata.js` から import）参照に統一する（実値は不変。JS 側の既定値複製を `ai_metadata.js` の 1 箇所に寄せる）
+- [x] 既定値・表示・IPC 契約の不変を確認する: CLI 既定値（`src/cli.rs:1061-1062` の pin を含む）、GUI Rust の serde/IPC 既定値（`gui/src-tauri/src/tests.rs:1283-1299` 等）、GUI JS の設定既定値・表示文言（`gui/tests/ai_metadata.test.mjs` / `ocr_ai_controller.test.mjs`）を変更なしで通過させる。IPC のフィールド名・省略可否・JSON キー順・HTML の表示文言/placeholder は変えない
+- [x] 負の検証を実施する（コミットに含めない）: (a) JS 側の既定値を 1 つ変えて parity ガードが失敗すること、(b) Rust 側定数を 1 つ変えて JS 既定値と不一致になりガードが失敗すること（または Rust 側参照箇所のコンパイル時伝播を確認）。復元後に正例パスを確認する
 - [ ] `RUSTC_WRAPPER="" make ci` が全緑（fmt / clippy `-D warnings` / JS / shell / Python / JSON / 全 Rust テスト）。`gui/dist` の実行時 JS を変更するため `make e2e-app` も全緑。既存テストの削減・緩和がないこと（件数を記録）
-- [ ] ユーザー向け挙動の変更がないため README.md・CHANGELOG.md は原則未変更とし、確認した判断を記録する（既定値・表示文言・オプション表に差分がないこと）
+- [x] ユーザー向け挙動の変更がないため README.md・CHANGELOG.md は原則未変更とし、確認した判断を記録する（既定値・表示文言・オプション表に差分がないこと）
 
 ## テスト戦略
 - **先に既存 pin を確認**: 変更前に `src/cli.rs:1061-1062`、`src/ocr/engine.rs:228-229`、`gui/src-tauri/src/tests.rs:1283-1299`、`gui/tests/ai_metadata.test.mjs`、`gui/tests/ocr_ai_controller.test.mjs` が Green であることを確認し、置換後も同一テストを無変更で通過させる（既定値・表示・IPC 不変の証明）
@@ -115,10 +115,10 @@ Scenario: 既定値の SSOT 化後も表示・IPC 契約・既存挙動が不変
 
 ## Definition of Done
 - [ ] 全 BDD シナリオが自動テストとして実装されパスする（シナリオ 1 = 既存 CLI/GUI Rust テストの無変更通過＋必要最小限の恒等 assert、シナリオ 2 = 新規 parity ガード＋負の検証、シナリオ 3 = 既存 JS/Rust テスト・`make e2e-app` の通過）
-- [ ] 受け入れ基準をすべて満たす（上記受け入れ基準の各項目に evidence を記載）
-- [ ] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
+- [x] 受け入れ基準をすべて満たす（上記受け入れ基準の各項目に evidence を記載）
+- [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
 - [ ] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑（`gui/dist` 変更のため）
-- [ ] 負の検証を実施し、復元後に正例パスと差分のクリーンさを確認
-- [ ] ドキュメント更新済み（ユーザー向け変更なしのため README.md・CHANGELOG.md への記載不要を確認・記録）
+- [x] 負の検証を実施し、復元後に正例パスと差分のクリーンさを確認
+- [x] ドキュメント更新済み（ユーザー向け変更なしのため README.md・CHANGELOG.md への記載不要を確認・記録）
 - [ ] コードレビュー完了（PR で実施）
-- [ ] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）
+- [x] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）

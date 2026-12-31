@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use pdfukei::ai::openai_compat::{AiNetworkEvent, NetworkReporter};
+use pdfukei::ai::openai_compat::{
+    AiNetworkEvent, DEFAULT_API_KEY_ENV, DEFAULT_TIMEOUT_SECS, NetworkReporter,
+};
 use pdfukei::ai::{AiProvider, MetadataSuggestion, OpenAiCompatRequest, SuggestionRequest};
 use pdfukei::ocr::ModelDownloadProgress;
 use pdfukei::pdf_text::extract_document_text;
@@ -59,7 +61,7 @@ pub(crate) fn build_openai_request(
         .ai_api_key_env
         .clone()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "PDFUKEI_AI_API_KEY".to_string());
+        .unwrap_or_else(|| DEFAULT_API_KEY_ENV.to_string());
     let sink = Arc::clone(network_sink);
     let last: Arc<std::sync::Mutex<(String, String)>> =
         Arc::new(std::sync::Mutex::new((String::new(), String::new())));
@@ -86,7 +88,7 @@ pub(crate) fn build_openai_request(
         model: ai.ai_model.clone(),
         api_key_env: key_env,
         api_key_session: ai.ai_key_session.clone(),
-        timeout_secs: ai.ai_timeout_secs.unwrap_or(30),
+        timeout_secs: ai.ai_timeout_secs.unwrap_or(DEFAULT_TIMEOUT_SECS),
         comm_log: ai.ai_comm_log.clone().map(PathBuf::from),
         file_name: Some(file_name.to_string()),
         reporter,
