@@ -336,5 +336,53 @@ process.stdout.write(JSON.stringify(draws));
         )
 
 
+class BuildMacosAppAndMakefileTest(unittest.TestCase):
+    BUILD_APP_SCRIPT = SCRIPTS_DIR / "build-macos-app.sh"
+    MAKEFILE = REPO_ROOT / "Makefile"
+
+    def run_build_app(self, *args, env_extra=None):
+        import os
+
+        env = os.environ.copy()
+        env["RUSTC_WRAPPER"] = ""
+        if env_extra:
+            env.update(env_extra)
+        return subprocess.run(
+            ["bash", str(self.BUILD_APP_SCRIPT), *args],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+    def test_help_prints_usage_and_exits_0(self):
+        for flag in ("-h", "--help"):
+            with self.subTest(flag=flag):
+                result = self.run_build_app(flag)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "usage: build-macos-app.sh [--skip-build]\n")
+
+    def test_unknown_argument_exits_2_with_message(self):
+        result = self.run_build_app("--bogus")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("unknown argument: --bogus", result.stderr)
+        self.assertIn("usage: build-macos-app.sh [--skip-build]", result.stderr)
+
+    def test_skip_build_fails_fast_when_release_binary_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.run_build_app(
+                "--skip-build",
+                env_extra={"CARGO_TARGET_DIR": tmp},
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("Error: release binary not found at", result.stderr)
+
+    def test_makefile_uses_unified_workspace_builds_and_skip_build(self):
+        makefile = self.MAKEFILE.read_text(encoding="utf-8")
+        self.assertRegex(makefile, r"(?m)^build:[^\n]*\n\t\$\(CARGO\) build --workspace$")
+        self.assertRegex(makefile, r"(?m)^release:[^\n]*\n\t\$\(CARGO\) build --release --workspace$")
+        self.assertIn("install: release", makefile)
+        self.assertIn("./scripts/build-macos-app.sh --skip-build", makefile)
+
+
 if __name__ == "__main__":
     unittest.main()

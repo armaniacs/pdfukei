@@ -2,6 +2,25 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+SKIP_BUILD=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --skip-build)
+      SKIP_BUILD=1
+      shift
+      ;;
+    -h|--help)
+      echo "usage: build-macos-app.sh [--skip-build]"
+      exit 0
+      ;;
+    *)
+      echo "unknown argument: $1" >&2
+      echo "usage: build-macos-app.sh [--skip-build]" >&2
+      exit 2
+      ;;
+  esac
+done
+
 # shellcheck source=scripts/_cargo-version.sh
 source "$ROOT_DIR/scripts/_cargo-version.sh"
 APP_NAME="pdfukei"
@@ -23,8 +42,12 @@ if [[ ! -f "$ICON_PNG" || ! -f "$ICON_ICNS" ]]; then
   python3 "$ROOT_DIR/scripts/generate-icon.py"
 fi
 
-echo "==> Building pdfukei-gui (release)..."
-cargo build --release -p pdfukei-gui --manifest-path "$ROOT_DIR/Cargo.toml"
+if [[ "$SKIP_BUILD" -eq 0 ]]; then
+  echo "==> Building pdfukei-gui (release)..."
+  cargo build --release -p pdfukei-gui --manifest-path "$ROOT_DIR/Cargo.toml"
+else
+  echo "==> Skipping cargo build (--skip-build); reusing existing release binary..."
+fi
 
 # Resolve the target dir via cargo so CARGO_TARGET_DIR / build.target-dir is honored.
 TARGET_DIR="$(cargo metadata --format-version 1 --no-deps --manifest-path "$ROOT_DIR/Cargo.toml" \
