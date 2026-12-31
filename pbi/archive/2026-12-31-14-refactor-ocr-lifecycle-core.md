@@ -67,13 +67,13 @@ Scenario: CLI の利用・再利用・panic 時再構築の挙動が変わらな
 
 ## 受け入れ基準
 
-- [ ] `RebuildingOcrBackend`（構造体・`new`・`ensure_backend`・`with_backend`・`OcrBackend` 実装、現在の `src/main.rs:35-182` 相当）が `src/ocr/session.rs`（新設）へ移設され、`src/ocr/mod.rs` からモジュール宣言と必要な re-export が行われている。`src/main.rs` からは private 定義と専用 import（`OcrBackendSlot` の周辺を除く）が消え、`pdfukei::ocr::session::RebuildingOcrBackend`（または re-export 経路）を参照してバッチループ（`src/main.rs:747-755`）で従来どおり `new(backend, move || build_backend_reporting_downloads(&ocr_options))` と包む
-- [ ] `warmup_once` / `recognize_image` / `recognize_images` / `recognize_page_stream` の unwind 保護が `with_backend` 系の 1 本の共有処理（例: `with_backend` を `Option<Result<...>>` 返却メソッドも扱える形、または `with_backend` + `with_backend_optional` の薄い共有コア）へ統合され、`catch_unwind` と `self.backend = None` / `resume_unwind` の重複が解消されている。panic 時の `AssertUnwindSafe` と再送出セマンティクスは不変
-- [ ] CLI の挙動不変: 正常ファイル間のバックエンド再利用（warmup は先頭 1 回）、panic を `with_panic_contained` が包囲した後の遅延再構築＋再 warmup、`rebuild` 失敗時のエラー文言 `OCR backend rebuild failed: {err:#}`、凍結ラベル（`engine_id` / `model_variant` / `model_source` / `supports_page_stream`）の報告、`recognize_images` の `None` フォールバック — これらすべてが移設前と同一（既存 CLI テスト・E2E・golden が無変更で green）
-- [ ] `rebuilding_ocr_backend_drops_panicked_instance_and_rewarms_fresh_one`（`src/main.rs:1320-1367`）と `rebuilding_ocr_backend_forwards_page_stream_and_drops_on_panic`（`src/main.rs:1406-1449`）の検証内容が `src/ocr/session.rs` の単体テストへ移設（または同等以上で再現）され、`src/main.rs` 側の重複テストは残さない。必要に応じて `recognize_images` 経路の panic ドロップと rebuild 失敗メッセージのテストを追加する
-- [ ] GUI の再利用変更は行わない: `gui/src-tauri/src/ocr.rs:108-133` は毎回新規構築のまま変更せず、`RebuildingOcrBackend` の GUI 配線も追加しない（別途判断）
-- [ ] 公開 API の扱いが明記され、`RebuildingOcrBackend` が `#[cfg(test)]` 限定にならず core モジュールとしてコンパイルされる（テスト専用ではなく CLI 本番経路で使うため）。`src/lib.rs` / `src/ocr/mod.rs` のモジュール doc に `ocr::session` の責務が 1 行で追記される
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑（fmt / clippy `-D warnings` / JS / shell / Python / JSON / 全 Rust テスト）。`tests/guards/architecture_guard.rs` の無劣化・ピュア Rust・CLI/GUI ロジック共有ガードが無変更で green
+- [x] `RebuildingOcrBackend`（構造体・`new`・`ensure_backend`・`with_backend`・`OcrBackend` 実装、現在の `src/main.rs:35-182` 相当）が `src/ocr/session.rs`（新設）へ移設され、`src/ocr/mod.rs` からモジュール宣言と必要な re-export が行われている。`src/main.rs` からは private 定義と専用 import（`OcrBackendSlot` の周辺を除く）が消え、`pdfukei::ocr::session::RebuildingOcrBackend`（または re-export 経路）を参照してバッチループ（`src/main.rs:747-755`）で従来どおり `new(backend, move || build_backend_reporting_downloads(&ocr_options))` と包む
+- [x] `warmup_once` / `recognize_image` / `recognize_images` / `recognize_page_stream` の unwind 保護が `with_backend` 系の 1 本の共有処理（例: `with_backend` を `Option<Result<...>>` 返却メソッドも扱える形、または `with_backend` + `with_backend_optional` の薄い共有コア）へ統合され、`catch_unwind` と `self.backend = None` / `resume_unwind` の重複が解消されている。panic 時の `AssertUnwindSafe` と再送出セマンティクスは不変
+- [x] CLI の挙動不変: 正常ファイル間のバックエンド再利用（warmup は先頭 1 回）、panic を `with_panic_contained` が包囲した後の遅延再構築＋再 warmup、`rebuild` 失敗時のエラー文言 `OCR backend rebuild failed: {err:#}`、凍結ラベル（`engine_id` / `model_variant` / `model_source` / `supports_page_stream`）の報告、`recognize_images` の `None` フォールバック — これらすべてが移設前と同一（既存 CLI テスト・E2E・golden が無変更で green）
+- [x] `rebuilding_ocr_backend_drops_panicked_instance_and_rewarms_fresh_one`（`src/main.rs:1320-1367`）と `rebuilding_ocr_backend_forwards_page_stream_and_drops_on_panic`（`src/main.rs:1406-1449`）の検証内容が `src/ocr/session.rs` の単体テストへ移設（または同等以上で再現）され、`src/main.rs` 側の重複テストは残さない。必要に応じて `recognize_images` 経路の panic ドロップと rebuild 失敗メッセージのテストを追加する
+- [x] GUI の再利用変更は行わない: `gui/src-tauri/src/ocr.rs:108-133` は毎回新規構築のまま変更せず、`RebuildingOcrBackend` の GUI 配線も追加しない（別途判断）
+- [x] 公開 API の扱いが明記され、`RebuildingOcrBackend` が `#[cfg(test)]` 限定にならず core モジュールとしてコンパイルされる（テスト専用ではなく CLI 本番経路で使うため）。`src/lib.rs` / `src/ocr/mod.rs` のモジュール doc に `ocr::session` の責務が 1 行で追記される
+- [x] `RUSTC_WRAPPER="" make ci` が全緑（fmt / clippy `-D warnings` / JS / shell / Python / JSON / 全 Rust テスト）。`tests/guards/architecture_guard.rs` の無劣化・ピュア Rust・CLI/GUI ロジック共有ガードが無変更で green
 
 ## テスト戦略
 
@@ -118,10 +118,10 @@ Scenario: CLI の利用・再利用・panic 時再構築の挙動が変わらな
 
 ## Definition of Done
 
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする（session.rs の単体テスト＋既存 CLI 回帰テスト＋`make ci` 全緑で検証）
-- [ ] 受け入れ基準をすべて満たす（移設後の `src/ocr/session.rs`、`src/main.rs` の差分、テスト移設・追加結果を記録）
-- [ ] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録。移設 2 本は session.rs 側で同等以上のアサーションを維持）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑
-- [ ] ドキュメント更新済み、または内部 refactor でユーザー向け変更がないため更新不要と判断を記録（`src/ocr/mod.rs`・`src/lib.rs` のモジュール doc の整合を確認）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする（session.rs の単体テスト＋既存 CLI 回帰テスト＋`make ci` 全緑で検証）
+- [x] 受け入れ基準をすべて満たす（移設後の `src/ocr/session.rs`、`src/main.rs` の差分、テスト移設・追加結果を記録）
+- [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録。移設 2 本は session.rs 側で同等以上のアサーションを維持）
+- [x] `RUSTC_WRAPPER="" make ci` 全緑
+- [x] ドキュメント更新済み、または内部 refactor でユーザー向け変更がないため更新不要と判断を記録（`src/ocr/mod.rs`・`src/lib.rs` のモジュール doc の整合を確認）
 - [ ] コードレビュー完了（PR で実施）
-- [ ] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）
+- [x] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）

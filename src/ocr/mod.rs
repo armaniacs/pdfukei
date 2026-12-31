@@ -1,4 +1,7 @@
 //! On-device Japanese OCR pipeline (pluggable engines + `hayro` post-split rasterization).
+//!
+//! [`session`] owns the reusable backend lifecycle: reuse across pages and
+//! batch files, panic-triggered drop, and lazy local rebuild before next use.
 
 pub mod engine;
 pub mod engines;
@@ -7,6 +10,7 @@ pub mod model_store;
 pub mod orono_model_store;
 pub mod reading_order;
 pub mod render;
+pub mod session;
 pub mod sidecar;
 pub mod text_normalize;
 
@@ -36,6 +40,7 @@ pub use render::{
     DEFAULT_OCR_DPI, RenderedOcrPage, render_split_document_pages,
     render_split_document_pages_with_cancel,
 };
+pub use session::RebuildingOcrBackend;
 pub use sidecar::{
     OcrSidecar, SidecarPaths, format_ocr_sidecar, sidecar_paths, validate_sidecar_output,
 };
