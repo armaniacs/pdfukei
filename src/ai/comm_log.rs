@@ -4,7 +4,8 @@
 //! This module performs no network I/O (enforced by the I7 guard in
 //! `tests/guards/architecture_guard.rs`).
 
-use std::io::Write;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -12,11 +13,13 @@ use crate::{PdfukeiError, Result};
 
 /// Communication log retention (7 days, in hours for file-name math).
 pub const LOG_RETENTION_DAYS: i64 = 7;
-/// Maximum total size of a [`CommLogTarget::SingleFile`] log in bytes.
+/// Maximum size of a single communication log file in bytes.
 ///
-/// Every append compacts the file: records older than [`LOG_RETENTION_DAYS`]
-/// are removed, then the oldest fresh records are dropped until the rewritten
-/// file fits this budget. The newest record is always retained.
+/// Shared by [`CommLogTarget::SingleFile`] and each daily file of
+/// [`CommLogTarget::DailyDir`]. Records older than [`LOG_RETENTION_DAYS`] are
+/// removed, then the oldest fresh records are dropped until the rewritten
+/// file fits this budget. The newest record is always retained. Reads of
+/// oversized files are bounded to the tail window of this size.
 pub const SINGLE_FILE_MAX_BYTES: usize = 8 * 1024 * 1024;
 /// Sibling suffix used to quarantine unparseable lines from a single-file log.
 pub const SINGLE_FILE_QUARANTINE_SUFFIX: &str = ".corrupt";
@@ -24,7 +27,8 @@ pub const SINGLE_FILE_QUARANTINE_SUFFIX: &str = ".corrupt";
 /// Where communication records go.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommLogTarget {
-    /// OS data dir, one `ai-comm-YYYY-MM-DD.jsonl` per UTC day + 7-day purge.
+    /// OS data dir, one `ai-comm-YYYY-MM-DD.jsonl` per UTC day + 7-day purge,
+    /// with the same per-file size cap as [`CommLogTarget::SingleFile`].
     DailyDir(PathBuf),
     /// Explicit single file with 7-day record compaction on every write.
     SingleFile(PathBuf),
@@ -310,6 +314,19 @@ impl AiCommLogger {
         let path = dir.join(format!("ai-comm-{y:04}-{m:02}-{d:02}.jsonl"));
         self.write_jsonl_line(&path, &record.to_json().to_string())?;
         self.purge_daily_dir(dir, today)?;
+        let len = std::fs::metadata(&path)
+            .map_err(|source| {
+                PdfukeiError::AiMetadata(format!(
+                    "cannot inspect log file {}: {source}",
+                    path.display()
+                ))
+            })?
+            .len();
+        if len > self.max_single_file_bytes as u64 {
+            // Reuse the single-file compaction path (7-day filter, corrupt
+            // line quarantine, size trim, atomic 0600 rewrite).
+            self.rewrite_single_file(&path, None)?;
+        }
         Ok(())
     }
 
@@ -367,13 +384,7 @@ impl AiCommLogger {
     fn read_fresh_records(&self, path: &Path, today: i64) -> Result<(Vec<String>, Vec<String>)> {
         let mut kept = Vec::new();
         let mut corrupt = Vec::new();
-        if path.exists() {
-            let content = std::fs::read_to_string(path).map_err(|source| {
-                PdfukeiError::AiMetadata(format!(
-                    "cannot read log file {}: {source}",
-                    path.display()
-                ))
-            })?;
+        if let Some(content) = self.read_log_content(path)? {
             for line in content.lines().filter(|l| !l.trim().is_empty()) {
                 let days = serde_json::from_str::<serde_json::Value>(line)
                     .ok()
@@ -393,6 +404,67 @@ impl AiCommLogger {
             }
         }
         Ok((kept, corrupt))
+    }
+
+    /// Read the log file for parsing, bounded by `max_single_file_bytes`.
+    ///
+    /// Files within the cap are read whole (unchanged behavior). Oversized
+    /// files are never loaded wholesale: only the trailing window of at most
+    /// `max_single_file_bytes` bytes is read, dropping the leading partial
+    /// line. If that window contains no complete line (a single line exceeds
+    /// the cap), an explicit error is returned instead of reading the file.
+    fn read_log_content(&self, path: &Path) -> Result<Option<String>> {
+        if !path.exists() {
+            return Ok(None);
+        }
+        let read_err = |source: &dyn std::fmt::Display| {
+            PdfukeiError::AiMetadata(format!("cannot read log file {}: {source}", path.display()))
+        };
+        let max = self.max_single_file_bytes;
+        let len = std::fs::metadata(path)
+            .map_err(|source| read_err(&source))?
+            .len();
+        if len <= max as u64 {
+            let content = std::fs::read_to_string(path).map_err(|source| read_err(&source))?;
+            return Ok(Some(content));
+        }
+        // Read one extra byte before the tail so we can tell whether the tail
+        // starts on a line boundary (the preceding byte is '\n').
+        let window = max
+            .checked_add(1)
+            .ok_or_else(|| read_err(&"log size cap overflow"))?;
+        let start = len - window as u64;
+        let mut file = File::open(path).map_err(|source| read_err(&source))?;
+        file.seek(SeekFrom::Start(start))
+            .map_err(|source| read_err(&source))?;
+        let mut buf = vec![0u8; window];
+        file.read_exact(&mut buf)
+            .map_err(|source| read_err(&source))?;
+        let complete = if buf[0] == b'\n' {
+            &buf[1..]
+        } else {
+            match buf[1..].iter().position(|&b| b == b'\n') {
+                Some(pos) => &buf[1 + pos + 1..],
+                None => {
+                    return Err(PdfukeiError::AiMetadata(format!(
+                        "log file {} exceeds the {} byte cap with a single oversized line",
+                        path.display(),
+                        max
+                    )));
+                }
+            }
+        };
+        if complete.is_empty() {
+            return Err(PdfukeiError::AiMetadata(format!(
+                "log file {} exceeds the {} byte cap with a single oversized line",
+                path.display(),
+                max
+            )));
+        }
+        let content = std::str::from_utf8(complete)
+            .map_err(|source| read_err(&source))?
+            .to_string();
+        Ok(Some(content))
     }
 
     fn quarantine_corrupt_lines(&self, path: &Path, lines: &[String]) -> Result<()> {
@@ -821,5 +893,202 @@ mod tests {
                 0o700
             );
         }
+    }
+
+    fn daily_path(logger: &AiCommLogger, dir: &Path) -> PathBuf {
+        let (y, m, d) = date_stamp(logger.today_days()).unwrap();
+        dir.join(format!("ai-comm-{y:04}-{m:02}-{d:02}.jsonl"))
+    }
+
+    #[test]
+    fn daily_log_below_cap_appends_exact_jsonl_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let logger = AiCommLogger::new(
+            CommLogTarget::DailyDir(dir.path().to_path_buf()),
+            test_clock,
+        );
+        let path = daily_path(&logger, dir.path());
+        let r1 = test_record(&logger, "r1");
+        let r2 = test_record(&logger, "r2");
+        logger.log(&r1).unwrap();
+        let first = std::fs::read_to_string(&path).unwrap();
+        logger.log(&r2).unwrap();
+        let second = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            second.starts_with(&first),
+            "existing bytes must be untouched"
+        );
+        assert_eq!(
+            second,
+            format!("{}\n{}\n", r1.to_json(), r2.to_json()),
+            "under-cap daily log must be appended-only JSONL in order"
+        );
+        assert!(!single_file_quarantine_path(&path).exists());
+    }
+
+    #[test]
+    fn daily_log_caps_size_and_drops_oldest() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut logger = AiCommLogger::new(
+            CommLogTarget::DailyDir(dir.path().to_path_buf()),
+            test_clock,
+        );
+        let path = daily_path(&logger, dir.path());
+        let mut template = test_record(&logger, "r0");
+        template.response_body = Some("x".repeat(200));
+        let line_bytes = template.to_json().to_string().len() + 1;
+        let cap = line_bytes * 2 + 1;
+        logger.max_single_file_bytes = cap;
+
+        for i in 1..=7 {
+            let mut record = template.clone();
+            record.request_id = format!("r{i}");
+            logger.log(&record).unwrap();
+            assert!(
+                std::fs::metadata(&path).unwrap().len() as usize <= cap,
+                "daily log must stay within the size cap"
+            );
+        }
+
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert!(content.len() <= cap);
+        let lines: Vec<&str> = content.lines().collect();
+        assert_eq!(lines.len(), 2, "only the newest records fit");
+        assert!(
+            lines
+                .iter()
+                .all(|line| serde_json::from_str::<serde_json::Value>(line).is_ok())
+        );
+        assert!(content.contains("\"r6\""), "newest-1 record kept");
+        assert!(content.contains("\"r7\""), "newest record kept");
+        assert!(!content.contains("\"r1\""), "oldest record evicted");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600,
+                "daily trim rewrite must stay 0600"
+            );
+        }
+    }
+
+    #[test]
+    fn daily_log_cap_rewrite_quarantines_corrupt_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut logger = AiCommLogger::new(
+            CommLogTarget::DailyDir(dir.path().to_path_buf()),
+            test_clock,
+        );
+        let path = daily_path(&logger, dir.path());
+        let base = test_record(&logger, "r-base");
+        let line_bytes = base.to_json().to_string().len() + 1;
+        let corrupt = "not-json-tail";
+        logger.max_single_file_bytes = line_bytes + 64;
+        std::fs::write(&path, format!("{}\n{corrupt}\n", base.to_json())).unwrap();
+        let next = test_record(&logger, "r-next");
+        logger.log(&next).unwrap();
+
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert!(content.contains("r-next"), "newest record kept");
+        assert!(!content.contains("not-json-tail"));
+        assert!(std::fs::metadata(&path).unwrap().len() as usize <= logger.max_single_file_bytes);
+        let quarantine = std::fs::read_to_string(single_file_quarantine_path(&path)).unwrap();
+        assert!(quarantine.contains("not-json-tail"));
+    }
+
+    #[test]
+    fn oversized_log_is_read_from_bounded_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("comm.jsonl");
+        let mut logger = AiCommLogger::new(CommLogTarget::SingleFile(path.clone()), test_clock);
+        let fresh = test_record(&logger, "r-fresh").to_json().to_string();
+        let cap = fresh.len() + 128;
+        logger.max_single_file_bytes = cap;
+
+        let expired = "{\"timestamp\":\"2026-11-01T00:00:00Z\",\"old\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}\n";
+        let mut body = String::new();
+        while body.len() < cap * 10 {
+            body.push_str(expired);
+        }
+        body.push_str("not-json-tail\n");
+        body.push_str(&fresh);
+        body.push('\n');
+        std::fs::write(&path, &body).unwrap();
+        assert!(std::fs::metadata(&path).unwrap().len() as usize > cap * 10);
+
+        logger.purge().unwrap();
+
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(content, format!("{fresh}\n"));
+        let quarantine = std::fs::read_to_string(single_file_quarantine_path(&path)).unwrap();
+        assert_eq!(quarantine, "not-json-tail\n");
+    }
+
+    #[test]
+    fn oversized_log_read_drops_partial_leading_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("comm.jsonl");
+        let mut logger = AiCommLogger::new(CommLogTarget::SingleFile(path.clone()), test_clock);
+        let fresh_a = test_record(&logger, "r-a").to_json().to_string();
+        let fresh_b = test_record(&logger, "r-b").to_json().to_string();
+        // Cap fits one full line (plus a partial line prefix) in the tail.
+        let cap = fresh_b.len() + 64;
+        logger.max_single_file_bytes = cap;
+
+        let expired = "{\"timestamp\":\"2026-11-01T00:00:00Z\",\"old\":\"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\"}\n";
+        let mut body = String::new();
+        while body.len() < cap * 5 {
+            body.push_str(expired);
+        }
+        body.push_str(&fresh_a);
+        body.push('\n');
+        body.push_str(&fresh_b);
+        body.push('\n');
+        std::fs::write(&path, &body).unwrap();
+
+        let (kept, corrupt) = logger
+            .read_fresh_records(&path, logger.today_days())
+            .unwrap();
+        assert!(corrupt.is_empty());
+        assert_eq!(kept, vec![fresh_b], "partial leading line is discarded");
+    }
+
+    #[test]
+    fn read_cap_boundary_exact_is_read_whole_and_one_byte_over_is_bounded_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("comm.jsonl");
+        let mut logger = AiCommLogger::new(CommLogTarget::SingleFile(path.clone()), test_clock);
+        let cap = 128usize;
+        logger.max_single_file_bytes = cap;
+        let make_line = |total: usize| {
+            let prefix = "{\"timestamp\":\"2026-12-09T00:00:00Z\",\"pad\":\"";
+            let suffix = "\"}";
+            let pad = total - 1 - prefix.len() - suffix.len();
+            format!("{prefix}{}{suffix}\n", "x".repeat(pad))
+        };
+
+        let exact = make_line(cap);
+        assert_eq!(exact.len(), cap);
+        std::fs::write(&path, &exact).unwrap();
+        let (kept, corrupt) = logger
+            .read_fresh_records(&path, logger.today_days())
+            .unwrap();
+        assert!(corrupt.is_empty());
+        assert_eq!(kept.len(), 1, "file at exactly the cap is read normally");
+
+        let over = make_line(cap + 1);
+        assert_eq!(over.len(), cap + 1);
+        std::fs::write(&path, &over).unwrap();
+        let err = logger.purge().unwrap_err();
+        assert!(
+            matches!(err, PdfukeiError::AiMetadata(_)),
+            "single oversized line must return explicit AiMetadata error"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            over,
+            "oversized file must be left untouched on read error"
+        );
     }
 }

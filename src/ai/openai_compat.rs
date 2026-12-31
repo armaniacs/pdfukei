@@ -1077,6 +1077,31 @@ mod tests {
     }
 
     #[test]
+    fn daily_dir_logging_failure_does_not_fail_successful_suggestion() {
+        let (base_url, _, handle) = serve_canned(1, |_, _| {
+            (
+                200,
+                r#"{"choices": [{"message": {"content": "{\"suggested_filename\": \"daily-ok\", \"category\": \"その他\", \"summary\": \"s\"}"}}]}"#.to_string(),
+            )
+        });
+        let dir = tempfile::tempdir().unwrap();
+        // A regular file where the daily log directory should be makes every
+        // daily log write fail.
+        let blocked_dir = dir.path().join("blocked-logs");
+        std::fs::write(&blocked_dir, b"not a directory").unwrap();
+        let mut config = test_config(CommLogTarget::DailyDir(blocked_dir));
+        config.base_url = base_url.clone();
+        config.endpoint_url = format!("{base_url}/v1/chat/completions");
+        config.host = base_url.trim_start_matches("http://").to_string();
+        let advisor = OpenAiCompatAdvisor::new(config, None, Arc::new(|_: AiNetworkEvent| {}));
+        let suggestion = advisor
+            .suggest("本文")
+            .expect("daily log failure must not fail a successful suggestion");
+        assert_eq!(suggestion.suggested_filename, "daily-ok");
+        handle.join().unwrap();
+    }
+
+    #[test]
     fn authority_hostname_parses_host_port_and_ipv6_authority() {
         assert_eq!(
             authority_hostname("example.com:443"),
