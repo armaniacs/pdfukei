@@ -8,9 +8,10 @@ use hayro::RenderCache;
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 
 use crate::cancel::check_cancel;
-use crate::detector::{MAX_ANALYSIS_DIM_PX, rgba_premul_to_grayscale_on_white};
+use crate::detector::MAX_ANALYSIS_DIM_PX;
 use crate::geometry::{PdfRect, Rotation};
-use crate::pdf_obj::deref_object;
+use crate::pdf_obj::{MAX_DECOMPRESSED_BYTES, decode_stream_with_limit_detailed, deref_object};
+use crate::pixel::rgba_premul_to_grayscale_on_white;
 use crate::render_session::{page_at, parse_pdf_for_render, render_page_scaled, render_scale_for};
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
@@ -32,8 +33,6 @@ use super::{
 pub(crate) type Affine2D = [f64; 6];
 
 pub(crate) const ANALYSIS_DPI: f32 = 150.0;
-/// Upper bound for a single decompressed page content stream (memory/DoS guard).
-const MAX_DECOMPRESSED_PAGE_BYTES: usize = 512 * 1024 * 1024;
 
 /// Compose two PDF row-vector affine transforms: apply `m1` first, then `m2`.
 pub(crate) fn affine_mul(m1: Affine2D, m2: Affine2D) -> Affine2D {
@@ -244,9 +243,21 @@ pub(crate) fn apply_layer1_clean(
         check_cancel(cancel)?;
         let layout = &mut output_layout[idx];
         if let Some(reason) = plan.skipped {
-            let mut dto = CleanPageDto::empty(layout);
-            dto.skipped_reason = Some(reason);
-            dto_pages.push(dto);
+            dto_pages.push(CleanPageDto {
+                output_page_number: layout.output_page_number,
+                source_input_page: layout.source_input_page,
+                skew_deg: 0.0,
+                content_box: None,
+                detected_color_space: None,
+                effective_clean_mode: None,
+                skipped_reason: Some(reason),
+                dewarp_status: None,
+                dewarp_curvature: None,
+                dewarp_mesh: None,
+                ink_black_point: None,
+                ink_applied: None,
+                figure_protected_ratio: None,
+            });
             continue;
         }
         if resolved_dewarp
@@ -254,7 +265,21 @@ pub(crate) fn apply_layer1_clean(
             .is_some_and(ResolvedPageDewarp::is_applied)
         {
             // Dewarped pages run Layer 1 geometry (deskew/crop/unify) after unrolling in Layer 2.
-            dto_pages.push(CleanPageDto::empty(layout));
+            dto_pages.push(CleanPageDto {
+                output_page_number: layout.output_page_number,
+                source_input_page: layout.source_input_page,
+                skew_deg: 0.0,
+                content_box: None,
+                detected_color_space: None,
+                effective_clean_mode: None,
+                skipped_reason: None,
+                dewarp_status: None,
+                dewarp_curvature: None,
+                dewarp_mesh: None,
+                ink_black_point: None,
+                ink_applied: None,
+                figure_protected_ratio: None,
+            });
             continue;
         }
         compose_planned_page(doc, layout, plan, unified_canvas, clean)?;
@@ -276,16 +301,26 @@ fn clean_page_dto(
     plan: &PlannedPage,
     skipped_reason: Option<CleanSkipReason>,
 ) -> CleanPageDto {
-    let mut dto = CleanPageDto::empty(layout);
-    dto.skew_deg = (plan.skew_deg * 100.0).round() / 100.0;
-    dto.content_box = Some([
-        plan.content_box.x0,
-        plan.content_box.y0,
-        plan.content_box.x1,
-        plan.content_box.y1,
-    ]);
-    dto.skipped_reason = skipped_reason;
-    dto
+    CleanPageDto {
+        output_page_number: layout.output_page_number,
+        source_input_page: layout.source_input_page,
+        skew_deg: (plan.skew_deg * 100.0).round() / 100.0,
+        content_box: Some([
+            plan.content_box.x0,
+            plan.content_box.y0,
+            plan.content_box.x1,
+            plan.content_box.y1,
+        ]),
+        detected_color_space: None,
+        effective_clean_mode: None,
+        skipped_reason,
+        dewarp_status: None,
+        dewarp_curvature: None,
+        dewarp_mesh: None,
+        ink_black_point: None,
+        ink_applied: None,
+        figure_protected_ratio: None,
+    }
 }
 
 fn compose_planned_page(
@@ -556,26 +591,23 @@ fn collect_page_content_bytes(doc: &Document, page_dict: &Dictionary) -> Result<
 }
 
 fn decode_stream(stream: &Stream) -> Result<Vec<u8>> {
-    decode_stream_with_limit(stream, MAX_DECOMPRESSED_PAGE_BYTES)
+    decode_page_stream_with_limit(stream, MAX_DECOMPRESSED_BYTES)
 }
 
-fn decode_stream_with_limit(stream: &Stream, max_bytes: usize) -> Result<Vec<u8>> {
-    if stream.dict.has(b"Filter") {
-        stream
-            .decompressed_content_with_limit(max_bytes)
-            .map_err(|e| {
-                PdfukeiError::PdfStructure(format!(
-                    "Failed to decode page stream (limit {max_bytes} bytes): {e}"
-                ))
-            })
-    } else {
-        if stream.content.len() > max_bytes {
-            return Err(PdfukeiError::PdfStructure(format!(
-                "Page content stream exceeds limit ({max_bytes} bytes)"
-            )));
+fn decode_page_stream_with_limit(stream: &Stream, max_bytes: usize) -> Result<Vec<u8>> {
+    decode_stream_with_limit_detailed(stream, max_bytes).map_err(|e| {
+        if e.is_unfiltered_over_limit() {
+            PdfukeiError::PdfStructure(format!(
+                "Page content stream exceeds limit ({} bytes)",
+                e.limit()
+            ))
+        } else {
+            PdfukeiError::PdfStructure(format!(
+                "Failed to decode page stream (limit {} bytes): {e}",
+                e.limit()
+            ))
         }
-        Ok(stream.content.clone())
-    }
+    })
 }
 
 /// Explicit `/Group` handling when a page dictionary is rewritten.
@@ -796,12 +828,47 @@ mod tests {
     fn decode_stream_with_limit_rejects_expansion_beyond_limit() {
         let mut stream = Stream::new(lopdf::Dictionary::new(), vec![0u8; 128]);
         stream.compress().unwrap();
-        assert!(decode_stream_with_limit(&stream, 64).is_err());
-        assert_eq!(decode_stream_with_limit(&stream, 128).unwrap().len(), 128);
+        let err = decode_page_stream_with_limit(&stream, 64).unwrap_err();
+        assert!(matches!(err, PdfukeiError::PdfStructure(_)));
+        let msg = err.to_string();
+        assert!(
+            msg.contains("Failed to decode page stream (limit 64 bytes): "),
+            "unexpected message: {msg}"
+        );
+        assert_eq!(
+            decode_page_stream_with_limit(&stream, 128).unwrap().len(),
+            128
+        );
 
         let raw = Stream::new(lopdf::Dictionary::new(), vec![1u8; 32]);
-        assert!(decode_stream_with_limit(&raw, 16).is_err());
-        assert_eq!(decode_stream_with_limit(&raw, 32).unwrap().len(), 32);
+        let err = decode_page_stream_with_limit(&raw, 16).unwrap_err();
+        assert!(matches!(err, PdfukeiError::PdfStructure(_)));
+        let msg = err.to_string();
+        assert!(
+            msg.contains("Page content stream exceeds limit (16 bytes)"),
+            "unexpected message: {msg}"
+        );
+        assert!(!msg.contains(": couldn't decompress stream"), "{msg}");
+        assert_eq!(decode_page_stream_with_limit(&raw, 32).unwrap().len(), 32);
+    }
+
+    #[test]
+    fn collect_page_content_bytes_preserves_filtered_decode_error_wording() {
+        let mut doc = Document::new();
+        let mut dict = Dictionary::new();
+        dict.set("Filter", Object::Name(b"UnknownFilter".to_vec()));
+        let stream = Stream::new(dict, vec![0, 1, 2, 3]);
+        let stream_id = doc.add_object(Object::Stream(stream));
+        let mut page = Dictionary::new();
+        page.set("Contents", Object::Reference(stream_id));
+
+        let err = collect_page_content_bytes(&doc, &page).unwrap_err();
+        assert!(matches!(err, PdfukeiError::PdfStructure(_)));
+        let msg = err.to_string();
+        assert!(
+            msg.contains("Failed to decode page stream (limit 536870912 bytes): "),
+            "unexpected message: {msg}"
+        );
     }
 
     #[test]
@@ -1130,6 +1197,56 @@ mod tests {
         assert!(!page.has(b"ArtBox"));
         assert!(page.has(b"Trans"));
         assert!(page.has(b"Metadata"));
+    }
+
+    #[test]
+    fn clean_page_dto_populates_every_field_and_rounds_skew() {
+        let layout = OutputPageLayout {
+            output_page_number: 2,
+            source_input_page: 5,
+            crop_box: PdfRect::new(0.0, 0.0, 300.0, 400.0),
+            rotation: Rotation::Deg0,
+        };
+        let plan = PlannedPage {
+            page_id: (0, 0),
+            output_page_number: 2,
+            single_kept: false,
+            orig_crop: layout.crop_box,
+            orig_rot: Rotation::Deg0,
+            w_disp: 300.0,
+            h_disp: 400.0,
+            skipped: None,
+            skew_deg: 1.234,
+            content_box: NormalizedRect {
+                x0: 0.05,
+                y0: 0.1,
+                x1: 0.95,
+                y1: 0.9,
+            },
+        };
+        let expected = CleanPageDto {
+            output_page_number: 2,
+            source_input_page: 5,
+            skew_deg: 1.23,
+            content_box: Some([0.05, 0.1, 0.95, 0.9]),
+            detected_color_space: None,
+            effective_clean_mode: None,
+            skipped_reason: None,
+            dewarp_status: None,
+            dewarp_curvature: None,
+            dewarp_mesh: None,
+            ink_black_point: None,
+            ink_applied: None,
+            figure_protected_ratio: None,
+        };
+        assert_eq!(clean_page_dto(&layout, &plan, None), expected);
+
+        let mut skipped = expected;
+        skipped.skipped_reason = Some(CleanSkipReason::UserOverride);
+        assert_eq!(
+            clean_page_dto(&layout, &plan, Some(CleanSkipReason::UserOverride)),
+            skipped
+        );
     }
 
     #[test]

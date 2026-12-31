@@ -12,8 +12,8 @@ use pdfukei::clean::{
 };
 use pdfukei::detector::{DirectionMode, PageOverride, SplitAxisMode, VerticalOrder};
 use pdfukei::geometry::Rotation;
-use pdfukei::ocr::OcrOptions;
 use pdfukei::ocr::engine::DEFAULT_ENGINE_ID;
+use pdfukei::ocr::{DEFAULT_OCR_DPI, DEFAULT_OCR_MIN_SCORE, OcrOptions};
 use pdfukei::output_policy::{SplitSettings, build_split_options};
 use pdfukei::splitter::SplitOptions;
 use serde::{Deserialize, Serialize};
@@ -325,16 +325,19 @@ fn default_ocr_engine() -> String {
 }
 
 fn default_ocr_min_score() -> f64 {
-    0.5
+    DEFAULT_OCR_MIN_SCORE
 }
 
 impl GuiOcrOptions {
     pub(crate) fn to_core(&self) -> Result<OcrOptions, String> {
+        // Explicit full literal: adding a field to `OcrOptions` must fail to
+        // compile here rather than silently taking `OcrOptions::default()`.
         let opts = OcrOptions {
             engine: self.engine.clone(),
             model: self.model.clone(),
+            model_dir: None,
             min_score: self.min_score,
-            ..OcrOptions::default()
+            dpi: DEFAULT_OCR_DPI,
         };
         opts.validate().map_err(format_gui_error)?;
         Ok(opts)

@@ -22,7 +22,7 @@ use crate::ocr::sidecar::{
 use crate::ocr::{
     OcrBackend, OcrDocumentResult, OcrOptions, extract_ocr_on_split_document_with_progress,
 };
-use crate::output_policy::{ensure_writable_output, resolve_renamed_output};
+use crate::output_policy::{RenamedReservation, ensure_writable_output, resolve_renamed_output};
 use crate::pdf_text::{TextEmbedMode, embed_transparent_text_layer, extract_document_text};
 use crate::safe_fs::OutputBackup;
 
@@ -283,6 +283,59 @@ pub fn commit_document_with_sidecar(
     Ok(Some(paths))
 }
 
+/// Bracket a write with the rename reservation protocol: acquire the
+/// reservation, run `write`, and keep the reservation only when `write`
+/// succeeds. Any `Err` or panic unwinding through `write` drops the guard and
+/// releases the reserved name (see [`RenamedReservation`]).
+fn with_rename_reservation<T>(
+    renamed: bool,
+    output: &Path,
+    used_names: &mut HashSet<String>,
+    write: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let reservation = RenamedReservation::acquire(renamed, output, used_names);
+    let value = write()?;
+    reservation.commit();
+    Ok(value)
+}
+
+/// Shared finalize protocol for CLI single, CLI batch, and GUI batch.
+///
+/// Acquires the rename reservation, saves the PDF and optional OCR sidecars
+/// via [`commit_document_with_sidecar`], and commits the reservation only on
+/// success. On failure the guard drops and releases the reserved name, and the
+/// existing output PDF/sidecars are restored by `OutputBackup`'s drop. Error
+/// conversion stays with each caller so CLI keeps `PdfukeiError`/anyhow and
+/// the GUI keeps its `format_gui_error` string mapping.
+#[allow(clippy::too_many_arguments)]
+pub fn finalize_output_with_reservation(
+    renamed: bool,
+    used_names: &mut HashSet<String>,
+    input: &Path,
+    output: &Path,
+    doc: &mut Document,
+    report: &SplitReport,
+    ocr_result: Option<&OcrDocumentResult>,
+    metadata: Option<&MetadataSuggestion>,
+    text_mode: TextEmbedMode,
+    sidecar_dir: Option<&Path>,
+    force: bool,
+) -> Result<Option<SidecarPaths>> {
+    with_rename_reservation(renamed, output, used_names, || {
+        commit_document_with_sidecar(
+            input,
+            output,
+            doc,
+            report,
+            ocr_result,
+            metadata,
+            text_mode,
+            sidecar_dir,
+            force,
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -502,5 +555,104 @@ mod tests {
             .filter(|name| name.starts_with('.'))
             .collect();
         assert!(hidden.is_empty(), "backup must be discarded: {hidden:?}");
+    }
+
+    #[test]
+    fn finalize_commits_reservation_and_suffixes_later_candidates() {
+        let (dir, input, _output, sidecar_dir, _doc, report, ocr) = failing_sidecar_fixture();
+        let mut doc = crate::test_support::single_page_document(
+            "1.7",
+            crate::test_support::PageSpec::new(100, 100)
+                .empty_content()
+                .empty_resources(),
+        )
+        .0;
+        let base = dir.path().join("base.pdf");
+        let mut used = HashSet::new();
+        let first = resolve_renamed_output(&input, &base, "renamed", &mut used, true).unwrap();
+        assert_eq!(first, dir.path().join("renamed.pdf"));
+
+        let paths = finalize_output_with_reservation(
+            true,
+            &mut used,
+            &input,
+            &first,
+            &mut doc,
+            &report,
+            Some(&ocr),
+            None,
+            TextEmbedMode::KeepExisting,
+            Some(&sidecar_dir),
+            true,
+        )
+        .expect("finalize must succeed")
+        .expect("sidecar paths");
+        assert_eq!(paths.markdown, sidecar_dir.join("scan.md"));
+        assert!(
+            used.contains("renamed.pdf"),
+            "successful finalize must commit the reservation"
+        );
+        let second = resolve_renamed_output(&input, &base, "renamed", &mut used, true).unwrap();
+        assert_eq!(second, dir.path().join("renamed_2.pdf"));
+    }
+
+    #[test]
+    fn finalize_failure_releases_reservation_and_restores_output() {
+        let (dir, input, _output, sidecar_dir, mut doc, report, ocr) = failing_sidecar_fixture();
+        let base = dir.path().join("base.pdf");
+        let mut used = HashSet::new();
+        let output = resolve_renamed_output(&input, &base, "renamed", &mut used, true).unwrap();
+        let err = finalize_output_with_reservation(
+            true,
+            &mut used,
+            &input,
+            &output,
+            &mut doc,
+            &report,
+            Some(&ocr),
+            None,
+            TextEmbedMode::KeepExisting,
+            Some(&sidecar_dir),
+            true,
+        )
+        .expect_err("embedding into a document without pages must fail");
+        assert!(matches!(err, PdfukeiError::PdfStructure(_)), "{err:?}");
+        assert!(
+            !used.contains("renamed.pdf"),
+            "failed finalize must release the reservation"
+        );
+        assert_eq!(
+            std::fs::read_to_string(sidecar_dir.join("scan.md")).unwrap(),
+            "old md"
+        );
+        let again = resolve_renamed_output(&input, &base, "renamed", &mut used, true).unwrap();
+        assert_eq!(
+            again, output,
+            "later same-suggestion file must get the unsuffixed candidate"
+        );
+    }
+
+    #[test]
+    fn finalize_panic_releases_reservation() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("scan.pdf");
+        let output = dir.path().join("renamed.pdf");
+        let base = dir.path().join("base.pdf");
+        std::fs::write(&input, b"%PDF-1.7 input").unwrap();
+        let mut used = HashSet::new();
+        let resolved = resolve_renamed_output(&input, &base, "renamed", &mut used, true).unwrap();
+        assert_eq!(resolved, output);
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = with_rename_reservation(true, &output, &mut used, || -> Result<()> {
+                panic!("simulated panic during save");
+            });
+        }));
+        assert!(unwound.is_err(), "the simulated panic must unwind");
+        assert!(
+            !used.contains("renamed.pdf"),
+            "panic unwinding must release the reservation"
+        );
+        let again = resolve_renamed_output(&input, &base, "renamed", &mut used, true).unwrap();
+        assert_eq!(again, output);
     }
 }

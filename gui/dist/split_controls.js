@@ -4,9 +4,30 @@
 // "split only" filter live here so app.js stays a thin DOM binder and the logic
 // is covered by node --test.
 
-const TB_ACTIONS = new Set(["split_tb", "top", "bottom"]);
-const SPLIT_ACTIONS = new Set(["split", "split_tb"]);
-const CUT_ACTIONS = new Set(["split", "left", "right", "split_tb", "top", "bottom"]);
+import {
+  PAGE_ACTION_CODES,
+  PAGE_ACTION_META,
+  PAGE_OVERRIDE_AUTO_LABEL,
+  actionMeta,
+} from "./page_actions.js";
+
+const TB_ACTIONS = new Set(
+  PAGE_ACTION_CODES.filter((action) => PAGE_ACTION_META[action].axis === "tb")
+);
+const SPLIT_ACTIONS = new Set(
+  PAGE_ACTION_CODES.filter((action) => PAGE_ACTION_META[action].split)
+);
+const CUT_ACTIONS = new Set(
+  PAGE_ACTION_CODES.filter((action) => PAGE_ACTION_META[action].cut)
+);
+
+function shortLabel(action) {
+  return PAGE_ACTION_META[action].shortLabel;
+}
+
+function sideText(action) {
+  return PAGE_ACTION_META[action].sideLabel;
+}
 
 export function isSplitAction(action) {
   return SPLIT_ACTIONS.has(action);
@@ -32,22 +53,15 @@ export function inferAxis(pageInfo, splitAxisOption = "auto", pageAxisChoice = n
 export function overrideChoices(axis) {
   const cut =
     axis === "tb"
-      ? [
-          { value: "split_tb", label: "上下2分割" },
-          { value: "top", label: "上のみ" },
-          { value: "bottom", label: "下のみ" },
-        ]
-      : [
-          { value: "split", label: "2分割" },
-          { value: "left", label: "左のみ" },
-          { value: "right", label: "右のみ" },
-        ];
+      ? ["split_tb", "top", "bottom"]
+      : ["split", "left", "right"];
+  const choice = (value) => ({ value, label: shortLabel(value) });
   return [
-    { value: "auto", label: "自動" },
-    ...cut.slice(0, 1),
-    { value: "keep", label: "単ページ" },
-    ...cut.slice(1),
-    { value: "drop", label: "削除" },
+    { value: "auto", label: PAGE_OVERRIDE_AUTO_LABEL },
+    choice(cut[0]),
+    choice("keep"),
+    ...cut.slice(1).map(choice),
+    choice("drop"),
   ];
 }
 
@@ -56,59 +70,27 @@ export function matchesSplitFilter(pageInfo) {
   return pageInfo?.shouldSplit ?? isSplitAction(pageInfo?.action);
 }
 
-const MASK_BY_ACTION = Object.freeze({
-  drop: "mask-all",
-  left: "mask-right",
-  right: "mask-left",
-  top: "mask-bottom",
-  bottom: "mask-top",
-});
+const MASK_BY_ACTION = Object.freeze(
+  Object.fromEntries(
+    PAGE_ACTION_CODES.filter((action) => PAGE_ACTION_META[action].maskClass != null).map(
+      (action) => [action, PAGE_ACTION_META[action].maskClass]
+    )
+  )
+);
 
 function labelsFor(action, verticalOrder, effectiveRtl) {
-  switch (action) {
-    case "drop":
-      return { first: { text: "このページは削除", dropped: true }, second: null };
-    case "left":
-      return {
-        first: { text: "出力・左", dropped: false },
-        second: { text: "削除・右", dropped: true },
-      };
-    case "right":
-      return {
-        first: { text: "削除・左", dropped: true },
-        second: { text: "出力・右", dropped: false },
-      };
-    case "top":
-      return {
-        first: { text: "出力・上", dropped: false },
-        second: { text: "削除・下", dropped: true },
-      };
-    case "bottom":
-      return {
-        first: { text: "削除・上", dropped: true },
-        second: { text: "出力・下", dropped: false },
-      };
-    case "split_tb":
-      return verticalOrder === "btt"
-        ? {
-            first: { text: "出力 2・上", dropped: false },
-            second: { text: "出力 1・下", dropped: false },
-          }
-        : {
-            first: { text: "出力 1・上", dropped: false },
-            second: { text: "出力 2・下", dropped: false },
-          };
-    default:
-      return effectiveRtl
-        ? {
-            first: { text: "出力 2・左", dropped: false },
-            second: { text: "出力 1・右", dropped: false },
-          }
-        : {
-            first: { text: "出力 1・左", dropped: false },
-            second: { text: "出力 2・右", dropped: false },
-          };
+  const spec = actionMeta(action)?.overlayLabels ?? PAGE_ACTION_META.split.overlayLabels;
+  if (spec.second === null) {
+    return { first: { ...spec.first }, second: null };
   }
+  if (Array.isArray(spec.first)) {
+    const index = action === "split_tb" ? (verticalOrder === "btt" ? 1 : 0) : effectiveRtl ? 1 : 0;
+    return {
+      first: { text: spec.first[index], dropped: false },
+      second: { text: spec.second[index], dropped: false },
+    };
+  }
+  return { first: { ...spec.first }, second: { ...spec.second } };
 }
 
 // Overlay description for one page. `first` is the left/top badge, `second` the
@@ -135,12 +117,13 @@ export function overlayState(pageInfo, options = {}, { effectiveRtl = false } = 
   };
 }
 
-const SINGLE_SIDE_LABEL = Object.freeze({
-  left: "左",
-  right: "右",
-  top: "上",
-  bottom: "下",
-});
+const SINGLE_SIDE_LABEL = Object.freeze(
+  Object.fromEntries(
+    PAGE_ACTION_CODES.filter((action) => PAGE_ACTION_META[action].sideLabel != null).map(
+      (action) => [action, PAGE_ACTION_META[action].sideLabel]
+    )
+  )
+);
 
 /**
  * Spatial slots for After preview cards matching Before placement:
@@ -171,16 +154,16 @@ export function afterPreviewSlots(
       return {
         layout: "row",
         slots: [
-          { outputPageNumber: p1, side: "left", label: `出力 ${p1}・左` },
-          { outputPageNumber: p0, side: "right", label: `出力 ${p0}・右` },
+          { outputPageNumber: p1, side: "left", label: `出力 ${p1}・${sideText("left")}` },
+          { outputPageNumber: p0, side: "right", label: `出力 ${p0}・${sideText("right")}` },
         ],
       };
     }
     return {
       layout: "row",
       slots: [
-        { outputPageNumber: p0, side: "left", label: `出力 ${p0}・左` },
-        { outputPageNumber: p1, side: "right", label: `出力 ${p1}・右` },
+        { outputPageNumber: p0, side: "left", label: `出力 ${p0}・${sideText("left")}` },
+        { outputPageNumber: p1, side: "right", label: `出力 ${p1}・${sideText("right")}` },
       ],
     };
   }
@@ -191,16 +174,16 @@ export function afterPreviewSlots(
       return {
         layout: "column",
         slots: [
-          { outputPageNumber: p1, side: "top", label: `出力 ${p1}・上` },
-          { outputPageNumber: p0, side: "bottom", label: `出力 ${p0}・下` },
+          { outputPageNumber: p1, side: "top", label: `出力 ${p1}・${sideText("top")}` },
+          { outputPageNumber: p0, side: "bottom", label: `出力 ${p0}・${sideText("bottom")}` },
         ],
       };
     }
     return {
       layout: "column",
       slots: [
-        { outputPageNumber: p0, side: "top", label: `出力 ${p0}・上` },
-        { outputPageNumber: p1, side: "bottom", label: `出力 ${p1}・下` },
+        { outputPageNumber: p0, side: "top", label: `出力 ${p0}・${sideText("top")}` },
+        { outputPageNumber: p1, side: "bottom", label: `出力 ${p1}・${sideText("bottom")}` },
       ],
     };
   }

@@ -428,8 +428,7 @@ fn materialize_planned_pages(
 ) -> Result<MaterializedSplit> {
     let mut new_kids: Vec<Object> = Vec::with_capacity(page_infos.len() * 2);
     let mut output_layout: Vec<OutputPageLayout> = Vec::with_capacity(page_infos.len() * 2);
-    let mut split_count = 0usize;
-    let mut dropped_count = 0usize;
+    let counts = PageDetection::decision_counts(detections);
     let mut dropped_page_ids: Vec<ObjectId> = Vec::new();
     let mut redact_targets: Vec<crate::redact::RedactPageTarget> = Vec::new();
     let mut plan_cursor = 0usize;
@@ -437,7 +436,6 @@ fn materialize_planned_pages(
     for (source_index, (info, detection)) in page_infos.iter().zip(detections.iter()).enumerate() {
         check_cancel(cancel)?;
         if matches!(detection.decision, SplitDecision::DropPage(_)) {
-            dropped_count += 1;
             dropped_page_ids.push(info.page_id);
             continue;
         }
@@ -470,20 +468,6 @@ fn materialize_planned_pages(
         }
         base_dict.set("Parent", Object::Reference(pages_root_id));
 
-        match detection.decision {
-            SplitDecision::SplitSpread(_) | SplitDecision::SplitVerticalSpread(_) => {
-                split_count += 1
-            }
-            SplitDecision::KeepLeftOnly(_)
-            | SplitDecision::KeepRightOnly(_)
-            | SplitDecision::KeepTopOnly(_)
-            | SplitDecision::KeepBottomOnly(_) => {
-                dropped_count += 1;
-            }
-            SplitDecision::KeepSingle(_) => {}
-            SplitDecision::DropPage(_) => unreachable!("dropped pages are handled above"),
-        }
-
         let start = plan_cursor;
         while plan_cursor < planned.len() && planned[plan_cursor].source_index == source_index {
             plan_cursor += 1;
@@ -514,6 +498,12 @@ fn materialize_planned_pages(
         }
     }
 
+    debug_assert_eq!(
+        counts.output_pages,
+        new_kids.len(),
+        "materialized output pages must match shared decision counts"
+    );
+
     if new_kids.is_empty() {
         return Err(PdfukeiError::AllPagesDropped);
     }
@@ -530,8 +520,8 @@ fn materialize_planned_pages(
     Ok(MaterializedSplit {
         output_pages,
         output_layout,
-        split_count,
-        dropped_count,
+        split_count: counts.split_count,
+        dropped_count: counts.dropped_count,
         dropped_page_ids,
         redact_targets,
     })

@@ -4,9 +4,9 @@
 use lopdf::content::Operation;
 use lopdf::{Dictionary, Document, Object, Stream};
 
-use super::{MAX_DECOMPRESSED_BYTES, err, redact_message};
+use super::{err, redact_message};
 use crate::geometry::PdfRect;
-use crate::pdf_obj::deref_object;
+use crate::pdf_obj::{MAX_DECOMPRESSED_BYTES, decode_stream_with_limit_detailed, deref_object};
 use crate::{PdfukeiError, Result};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -721,6 +721,19 @@ fn rewrite_generic_samples(
     }
 }
 
+fn decode_image_data_with_limit(
+    stream: &Stream,
+    page_number: usize,
+    max_bytes: usize,
+) -> Result<Vec<u8>> {
+    decode_stream_with_limit_detailed(stream, max_bytes).map_err(|e| {
+        err(
+            page_number,
+            format!("cannot decode image data (limit {max_bytes} bytes): {e}"),
+        )
+    })
+}
+
 pub(super) fn redact_generic_stream(
     doc: &Document,
     stream: &Stream,
@@ -729,14 +742,7 @@ pub(super) fn redact_generic_stream(
     page_number: usize,
 ) -> Result<(Stream, Option<CropInfo>)> {
     let spec = image_spec(doc, &stream.dict).map_err(|e| err(page_number, redact_message(e)))?;
-    let raw = stream
-        .decompressed_content_with_limit(MAX_DECOMPRESSED_BYTES)
-        .map_err(|e| {
-            err(
-                page_number,
-                format!("cannot decode image data (limit {MAX_DECOMPRESSED_BYTES} bytes): {e}"),
-            )
-        })?;
+    let raw = decode_image_data_with_limit(stream, page_number, MAX_DECOMPRESSED_BYTES)?;
     let (new_raw, crop_info) = rewrite_generic_samples(&raw, &spec, visible, crop, page_number)?;
     let mut new_stream = stream.clone();
     if let Some(info) = crop_info {
@@ -756,6 +762,29 @@ pub(super) fn redact_generic_stream(
 mod tests {
     use super::*;
     use lopdf::dictionary;
+
+    #[test]
+    fn decode_image_data_preserves_page_limit_error_wording() {
+        let raw = Stream::new(Dictionary::new(), vec![0u8; 64]);
+        assert_eq!(decode_image_data_with_limit(&raw, 6, 64).unwrap().len(), 64);
+        let err = decode_image_data_with_limit(&raw, 6, 63).unwrap_err();
+        assert!(matches!(err, PdfukeiError::Redact(_)));
+        let msg = err.to_string();
+        assert!(
+            msg.contains("page 6: cannot decode image data (limit 63 bytes): "),
+            "unexpected message: {msg}"
+        );
+
+        let mut dict = Dictionary::new();
+        dict.set("Filter", Object::Name(b"UnknownFilter".to_vec()));
+        let corrupt = Stream::new(dict, vec![0, 1, 2, 3]);
+        let err = decode_image_data_with_limit(&corrupt, 8, MAX_DECOMPRESSED_BYTES).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("page 8: cannot decode image data (limit 536870912 bytes): "),
+            "unexpected message: {msg}"
+        );
+    }
 
     #[test]
     fn color_components_propagates_unresolved_reference() {

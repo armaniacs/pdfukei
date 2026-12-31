@@ -4,18 +4,19 @@
 // app.js so they can be tested directly under Node without window/document.
 
 import { isSplitAction, matchesSplitFilter } from "./split_controls.js";
+import {
+  PAGE_ACTION_CODES,
+  PAGE_ACTION_META,
+  PAGE_SHORT_LABEL_FALLBACK,
+  actionMeta,
+} from "./page_actions.js";
 
-const MANUAL_OVERRIDES = new Set([
-  "split",
-  "keep",
-  "left",
-  "right",
-  "drop",
-  "split_tb",
-  "top",
-  "bottom",
-]);
-const HALF_ACTIONS = new Set(["left", "right", "top", "bottom"]);
+const MANUAL_OVERRIDES = new Set(
+  PAGE_ACTION_CODES.filter((action) => PAGE_ACTION_META[action].manualOverride)
+);
+const HALF_ACTIONS = new Set(
+  PAGE_ACTION_CODES.filter((action) => PAGE_ACTION_META[action].half)
+);
 
 export function isFiniteInRange(value, min, max) {
   return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
@@ -79,22 +80,5 @@ export function getFilteredPages(inspection, filter = "all") {
 }
 
 export function actionShortLabel(action) {
-  switch (action) {
-    case "split":
-      return "2分割";
-    case "split_tb":
-      return "上下2分割";
-    case "left":
-      return "左のみ";
-    case "right":
-      return "右のみ";
-    case "top":
-      return "上のみ";
-    case "bottom":
-      return "下のみ";
-    case "drop":
-      return "削除";
-    default:
-      return "単ページ";
-  }
+  return actionMeta(action)?.shortLabel ?? PAGE_SHORT_LABEL_FALLBACK;
 }

@@ -13,7 +13,8 @@ pub use analyze::{
     analyze_document_with_cancel, is_portrait_split_candidate,
 };
 pub use decision::{
-    DropReason, HalfKeepReason, KeepReason, PageDetection, SplitDecision, SplitReason,
+    DecisionCounts, DropReason, HalfKeepReason, KeepReason, PageDetection, SplitDecision,
+    SplitReason,
 };
 pub use direction::analyze_writing_direction_vote;
 pub(crate) use image::luma_rgb;

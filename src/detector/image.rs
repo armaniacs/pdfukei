@@ -1,26 +1,14 @@
 use super::grid::{PixelRegion, analyze_grid_structure, has_structured_ink_components};
 use super::{BLANK_PAGE_STDDEV_THRESHOLD, KeepReason, RegionBlankness, SplitDecision, SplitReason};
 
-/// Rec.601 luminance `0.299 R + 0.587 G + 0.114 B` in `f64`.
-#[inline]
-pub(crate) fn luma_rgb(r: f64, g: f64, b: f64) -> f64 {
-    0.299 * r + 0.587 * g + 0.114 * b
-}
+pub(crate) use crate::pixel::luma_rgb;
 
 /// Convert premultiplied RGBA8 pixels into grayscale luminance `[0.0, 255.0]`,
 /// compositing transparent areas over a white background.
+///
+/// Thin compatibility wrapper over the neutral `pixel` implementation.
 pub fn rgba_premul_to_grayscale_on_white(rgba: &[u8]) -> Vec<f64> {
-    let mut gray = Vec::with_capacity(rgba.len() / 4);
-    for px in rgba.as_chunks::<4>().0 {
-        let a = px[3] as f64;
-        // Premultiplied over opaque white: out = c_premul + (255 - a)
-        let inv_a = 255.0 - a;
-        let r = (px[0] as f64 + inv_a).min(255.0);
-        let g = (px[1] as f64 + inv_a).min(255.0);
-        let b = (px[2] as f64 + inv_a).min(255.0);
-        gray.push(luma_rgb(r, g, b));
-    }
-    gray
+    crate::pixel::rgba_premul_to_grayscale_on_white_with(rgba, crate::detector::luma_rgb)
 }
 
 /// Transpose a row-major `width x height` grayscale buffer into a `height x width` one

@@ -13,6 +13,7 @@
 //! - [`pipeline`]: Shared split/OCR/embed/save steps used by the CLI and GUI.
 //! - [`output_policy`]: Shared output-path naming and overwrite-guard policy for the CLI and GUI.
 //! - [`ocr`]: On-device Japanese OCR (`pure-onnx-ocr`) and 3-tier PP-OCRv6 model resolution.
+//! - [`ocr::session`]: Reusable OCR backend wrapper that drops and lazily rebuilds after a contained panic.
 //! - [`ai`]: AI metadata suggestions (Apple Intelligence + heuristic fallback).
 //! - [`pdf_text`]: Lossless transparent-text embedding (glyphless font + `ToUnicode`).
 //!
@@ -48,6 +49,7 @@ pub mod panic_guard;
 pub(crate) mod pdf_obj;
 pub mod pdf_text;
 pub mod pipeline;
+pub(crate) mod pixel;
 pub mod preview;
 mod redact;
 pub(crate) mod render_session;

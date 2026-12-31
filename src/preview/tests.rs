@@ -1513,3 +1513,43 @@ fn target_page_resolution_matches_estimate_and_render_contracts() {
         other => panic!("expected PageOutOfRange from both APIs, got {other:?}"),
     }
 }
+
+#[test]
+fn inspect_and_split_counts_agree_for_mixed_half_keep_and_drop_decisions() {
+    let mut builder = crate::test_support::PdfBuilder::new("1.5");
+    for _ in 0..8 {
+        builder.add_page(PageSpec::new(400, 600));
+    }
+    let mut doc = builder.finish();
+    let mut pdf = Vec::new();
+    doc.save_to(&mut pdf).unwrap();
+
+    let mut options = SplitOptions {
+        no_visual: true,
+        ..SplitOptions::default()
+    };
+    for (page, override_value) in [
+        (1, PageOverride::ForceSplit),
+        (2, PageOverride::ForceSplitTopBottom),
+        (3, PageOverride::ForceKeep),
+        (4, PageOverride::ForceLeftOnly),
+        (5, PageOverride::ForceRightOnly),
+        (6, PageOverride::ForceTopOnly),
+        (7, PageOverride::ForceBottomOnly),
+        (8, PageOverride::ForceDrop),
+    ] {
+        options.page_overrides.insert(page, override_value);
+    }
+
+    let inspection = inspect_pdf_bytes(pdf.clone(), &options).unwrap();
+    let (_, report) = crate::splitter::split_pdf_bytes(pdf, &options).unwrap();
+
+    assert_eq!(inspection.split_count, 2);
+    assert_eq!(inspection.dropped_count, 5);
+    assert_eq!(inspection.output_pages, 9);
+    assert_eq!(inspection.input_pages, 8);
+    assert_eq!(inspection.split_count, report.split_count);
+    assert_eq!(inspection.dropped_count, report.dropped_count);
+    assert_eq!(inspection.output_pages, report.output_pages);
+    assert_eq!(report.output_pages, report.output_layout.len());
+}

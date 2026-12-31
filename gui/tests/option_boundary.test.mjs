@@ -182,6 +182,23 @@ test("Split option cliFlag strings match the README option table", () => {
   }
 });
 
+test("Clean option cliFlag strings match the README option table", () => {
+  // The README table is pinned to the real clap parser by
+  // tests/guards/cli_help_parity.rs, so matching it transitively pins the
+  // schema's cliFlag/cliFalseFlag metadata to the actual CLI flags.
+  const readme = readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), "..", "..", "README.md"),
+    "utf8"
+  );
+  for (const field of CLEAN_OPTION_FIELDS) {
+    const flag = field.cliFlag ?? field.cliFalseFlag;
+    assert.ok(flag, `${field.key}: missing cliFlag/cliFalseFlag`);
+    // The table writes value-taking flags as `--ratio <FLOAT>`.
+    const listed = readme.includes(`\`${flag}\``) || readme.includes(`\`${flag} <`);
+    assert.ok(listed, `${field.key}: ${flag}`);
+  }
+});
+
 test("DEFAULT_CLEAN_OPTIONS matches the snapshot and DEFAULT_OPTIONS.clean is that same object", () => {
   // DEFAULT_CLEAN_OPTIONS is *derived* in gui/dist/settings.js via
   // Object.fromEntries(CLEAN_OPTION_FIELDS...), so this loop detects a broken

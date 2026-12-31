@@ -2,25 +2,23 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use clap::Parser;
-use image::DynamicImage;
 
 use pdfukei::ai::openai_compat::{AiNetworkEvent, NetworkReporter};
 use pdfukei::ai::{AiProvider, MetadataSuggestion, OpenAiCompatRequest, SuggestionRequest};
 use pdfukei::clean::CleanReport;
-use pdfukei::clean::super_res::{DocRestorationBackend, SuperResBackend, resolve_cached_backend};
+use pdfukei::clean::super_res::{
+    RebuildingSuperResBackend, SuperResBackend, resolve_cached_backend,
+};
 use pdfukei::cli::{AiRequest, Cli};
 use pdfukei::ocr::measurement::OcrMeasurement;
-use pdfukei::ocr::model_store::OcrModelSource;
+use pdfukei::ocr::session::RebuildingOcrBackend;
 use pdfukei::ocr::{
-    ModelDownloadProgress, OcrBackend, OcrDocumentResult, OcrOptions, OcrRawLine,
-    build_backend_with_progress,
+    ModelDownloadProgress, OcrBackend, OcrDocumentResult, OcrOptions, build_backend_with_progress,
 };
-use pdfukei::output_policy::{
-    RenamedReservation, ensure_writable_output, file_name_of, resolve_batch_output_path,
-};
-use pdfukei::pdf_text::{TextEmbedMode, TextLayerPage, extract_document_text, page_text_presence};
+use pdfukei::output_policy::{ensure_writable_output, file_name_of, resolve_batch_output_path};
+use pdfukei::pdf_text::{TextLayerPage, extract_document_text, page_text_presence};
 use pdfukei::pipeline::{
-    commit_document_with_sidecar, metadata_pages, resolve_output_path, resolve_rename_decision,
+    finalize_output_with_reservation, metadata_pages, resolve_output_path, resolve_rename_decision,
     split_pdf_file_with_ocr_and_super_res, suggest_metadata_for_pages,
 };
 use pdfukei::preview::inspect_pdf_file;
@@ -31,155 +29,6 @@ use pdfukei::splitter::{
 
 /// Reusable OCR backend borrowed across pages and batch files.
 type OcrBackendSlot<'a> = Option<&'a mut (dyn OcrBackend + 'static)>;
-
-/// OCR backend holder for the batch loop that survives contained panics.
-///
-/// The loop reuses one OCR backend across files (model load and warmup are
-/// the expensive part). A contained panic (see [`with_panic_contained`]) can
-/// unwind through an engine's inference call, leaving third-party runtime
-/// state (tract plans, ONNX sessions) in a condition nobody has verified.
-/// Rather than betting on it, the holder drops the instance when a panic
-/// unwinds through any of its methods and rebuilds a fresh backend from the
-/// local model files before the next file's first inference. The models were
-/// just used by the failed file, so the rebuild reads local files (no
-/// download); the cost is one model load per panic — rare by construction —
-/// while reuse across successful files stays exactly as before. Resetting
-/// intentionally does not touch `ocr_measurement`, whose partial update after
-/// a failure remains the accepted aggregate-report behavior.
-struct RebuildingOcrBackend<R> {
-    backend: Option<Box<dyn OcrBackend>>,
-    /// Engine labels frozen from the wrapped backend. They are reported even
-    /// while a panicked instance is dropped and before the next use rebuilds
-    /// (e.g. a document with no renderable pages runs no inference but still
-    /// labels its result). A rebuild passes the same [`OcrOptions`], so the
-    /// labels describe the replacement backend too.
-    engine: (String, String, OcrModelSource),
-    supports_page_stream: bool,
-    rebuild: R,
-}
-
-impl<R: FnMut() -> Result<Box<dyn OcrBackend>>> RebuildingOcrBackend<R> {
-    /// Wrap an initial backend, freezing its engine labels for reports.
-    fn new(backend: Box<dyn OcrBackend>, rebuild: R) -> Self {
-        let engine = (
-            backend.engine_id().to_string(),
-            backend.model_variant().to_string(),
-            backend.model_source(),
-        );
-        let supports_page_stream = backend.supports_page_stream();
-        Self {
-            backend: Some(backend),
-            engine,
-            supports_page_stream,
-            rebuild,
-        }
-    }
-
-    /// Current backend, lazily rebuilding when a previous panic dropped the
-    /// instance. A rebuild failure surfaces as a regular OCR-model error.
-    fn ensure_backend(&mut self) -> pdfukei::Result<&mut (dyn OcrBackend + 'static)> {
-        if self.backend.is_none() {
-            self.backend = Some((self.rebuild)().map_err(|err| {
-                pdfukei::PdfukeiError::OcrModel(format!("OCR backend rebuild failed: {err:#}"))
-            })?);
-        }
-        Ok(self
-            .backend
-            .as_mut()
-            .expect("backend is present after the rebuild check")
-            .as_mut())
-    }
-
-    /// Run the `Result`-returning backend method `f`, dropping the instance
-    /// when a panic unwinds through it. A panic is resumed — the containment
-    /// boundary (`with_panic_contained`) converts it into a per-file error
-    /// as before.
-    fn with_backend<T>(
-        &mut self,
-        f: impl FnOnce(&mut dyn OcrBackend) -> pdfukei::Result<T>,
-    ) -> pdfukei::Result<T> {
-        // AssertUnwindSafe mirrors `catch_panic`: the callers capture `&mut`
-        // state that is not statically unwind-safe; a panic here is resumed,
-        // never swallowed.
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self.ensure_backend()?))) {
-            Ok(outcome) => outcome,
-            Err(payload) => {
-                // The panic unwound through engine internals whose state is
-                // unverified: drop the instance so the next use rebuilds.
-                self.backend = None;
-                std::panic::resume_unwind(payload);
-            }
-        }
-    }
-}
-
-impl<R: FnMut() -> Result<Box<dyn OcrBackend>>> OcrBackend for RebuildingOcrBackend<R> {
-    fn model_source(&self) -> OcrModelSource {
-        self.engine.2
-    }
-
-    fn engine_id(&self) -> &str {
-        &self.engine.0
-    }
-
-    fn model_variant(&self) -> &str {
-        &self.engine.1
-    }
-
-    fn warmup_once(&mut self, width: u32, height: u32) -> pdfukei::Result<()> {
-        self.with_backend(|backend| backend.warmup_once(width, height))
-    }
-
-    fn recognize_image(&mut self, image: &DynamicImage) -> pdfukei::Result<Vec<OcrRawLine>> {
-        self.with_backend(|backend| backend.recognize_image(image))
-    }
-
-    fn recognize_images(
-        &mut self,
-        images: &[&DynamicImage],
-        on_page_done: &mut dyn FnMut(usize),
-    ) -> Option<pdfukei::Result<Vec<Vec<OcrRawLine>>>> {
-        // `ensure_backend` runs inside the same unwind guard so a panic while
-        // rebuilding or recognizing drops the instance; a rebuild failure is
-        // reported as a regular OCR-model error on this batch path.
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.ensure_backend()
-                .map(|backend| backend.recognize_images(images, on_page_done))
-        })) {
-            Ok(Ok(batch)) => batch,
-            Ok(Err(err)) => Some(Err(err)),
-            Err(payload) => {
-                self.backend = None;
-                std::panic::resume_unwind(payload);
-            }
-        }
-    }
-
-    fn supports_page_stream(&self) -> bool {
-        self.supports_page_stream
-    }
-
-    fn recognize_page_stream(
-        &mut self,
-        total_pages: usize,
-        pages: &mut (dyn Iterator<Item = pdfukei::Result<DynamicImage>> + Send),
-        on_page_done: &mut dyn FnMut(usize),
-        cancel: Option<&std::sync::atomic::AtomicBool>,
-    ) -> Option<pdfukei::Result<Vec<Vec<OcrRawLine>>>> {
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.ensure_backend().map(|backend| {
-                backend.recognize_page_stream(total_pages, pages, on_page_done, cancel)
-            })
-        })) {
-            Ok(Ok(batch)) => batch,
-            Ok(Err(err)) => Some(Err(err)),
-            Err(payload) => {
-                self.backend = None;
-                std::panic::resume_unwind(payload);
-            }
-        }
-    }
-}
 
 const MIB: f64 = 1024.0 * 1024.0;
 
@@ -231,7 +80,7 @@ fn download_progress_reporter(label: &'static str) -> impl Fn(&ModelDownloadProg
 /// Build the super-resolution backend (fail-fast), printing download progress to stderr.
 fn resolve_super_res_reporting_downloads(
     explicit_dir: Option<&Path>,
-) -> Result<std::sync::Arc<DocRestorationBackend>> {
+) -> Result<std::sync::Arc<RebuildingSuperResBackend>> {
     let report = download_progress_reporter("super-resolution model");
     Ok(resolve_cached_backend(explicit_dir, Some(&report))?)
 }
@@ -403,23 +252,21 @@ fn run_single(
             &doc,
             &mut used_names,
         )?;
-        // Release the reservation if the write never happens (Err or panic);
-        // commit keeps it only after a successful save. One file runs here,
-        // so the ghost hazard is theoretical — the lifecycle is kept uniform
-        // with the batch path.
-        let reservation = RenamedReservation::acquire(renamed, &output_path, &mut used_names);
-        let sidecar = embed_and_save(
+        // Shared reservation/save/commit protocol: the reservation is released
+        // on Err or panic and kept only after a successful save.
+        let sidecar = finalize_output_with_reservation(
+            renamed,
+            &mut used_names,
             input,
             &output_path,
             &mut doc,
             &report,
             ocr_result.as_ref(),
             metadata.as_ref(),
-            cli.force_ocr,
+            pdfukei::pdf_text::TextEmbedMode::from(cli.force_ocr),
             cli.ocr_sidecar.as_deref(),
             cli.force,
         )?;
-        reservation.commit();
         Ok(RunOutcome {
             report,
             ocr_result,
@@ -531,7 +378,7 @@ fn embedded_text_of_input(input: &Path) -> Result<Vec<String>> {
 /// `--apply-rename` can redirect the file name. `base_output` is the default
 /// output path (single-run resolved path or batch per-file path). Returns the
 /// suggestion, the resolved path, and whether that path is a rename
-/// reservation (see [`RenamedReservation`] for the reservation lifecycle).
+/// reservation (the shared finalize in `pdfukei::pipeline` brackets it).
 #[allow(clippy::type_complexity)]
 fn resolve_real_output(
     cli: &Cli,
@@ -795,23 +642,22 @@ fn run_batch(
                 &doc,
                 &mut used_names,
             )?;
-            // Release the reservation if the write never happens (Err or
-            // panic); commit keeps it only after a successful save. Without
-            // this, one failed file would haunt later same-suggestion files
-            // with needless `_2` suffixes.
-            let reservation = RenamedReservation::acquire(renamed, &output_path, &mut used_names);
-            let sidecar = embed_and_save(
+            // Shared reservation/save/commit protocol: the reservation is
+            // released on Err or panic so one failed file does not haunt
+            // later same-suggestion files with needless `_2` suffixes.
+            let sidecar = finalize_output_with_reservation(
+                renamed,
+                &mut used_names,
                 input,
                 &output_path,
                 &mut doc,
                 &report,
                 ocr_res.as_ref(),
                 metadata.as_ref(),
-                cli.force_ocr,
+                pdfukei::pdf_text::TextEmbedMode::from(cli.force_ocr),
                 cli.ocr_sidecar.as_deref(),
                 cli.force,
             )?;
-            reservation.commit();
             Ok(BatchWorkOutcome::Run(RunOutcome {
                 report,
                 ocr_result: ocr_res,
@@ -865,34 +711,6 @@ fn split_and_extract_ocr(
         None,
     )?;
     Ok((prepared.doc, prepared.report, prepared.ocr))
-}
-
-/// Embed the OCR text layer and AI metadata (when present), atomically save
-/// the document, and optionally publish structured OCR sidecars.
-#[allow(clippy::too_many_arguments)]
-fn embed_and_save(
-    input: &Path,
-    output_path: &Path,
-    doc: &mut lopdf::Document,
-    report: &SplitReport,
-    ocr_result: Option<&OcrDocumentResult>,
-    metadata: Option<&MetadataSuggestion>,
-    force_ocr: bool,
-    sidecar_dir: Option<&Path>,
-    force: bool,
-) -> Result<Option<pdfukei::ocr::SidecarPaths>> {
-    let sidecar = commit_document_with_sidecar(
-        input,
-        output_path,
-        doc,
-        report,
-        ocr_result,
-        metadata,
-        TextEmbedMode::from(force_ocr),
-        sidecar_dir,
-        force,
-    )?;
-    Ok(sidecar)
 }
 
 /// Best-effort embedded-text presence and clean report for dry-run display:
@@ -1211,23 +1029,14 @@ mod tests {
         std::fs::write(path, buf).unwrap();
     }
 
-    /// OCR double with no lines per page and an optional inference panic.
-    /// Warmup calls are shared through `Rc` so tests can observe re-warmups.
-    struct FakeLoopOcrBackend {
-        panic_on_recognize: bool,
-        warmups: std::rc::Rc<std::cell::Cell<usize>>,
-    }
+    /// OCR double with no output lines for batch wiring tests.
+    struct FakeLoopOcrBackend;
 
     impl OcrBackend for FakeLoopOcrBackend {
-        fn warmup_once(&mut self, _width: u32, _height: u32) -> pdfukei::Result<()> {
-            self.warmups.set(self.warmups.get() + 1);
-            Ok(())
-        }
-
-        fn recognize_image(&mut self, _image: &DynamicImage) -> pdfukei::Result<Vec<OcrRawLine>> {
-            if self.panic_on_recognize {
-                panic!("boom: inference panic");
-            }
+        fn recognize_image(
+            &mut self,
+            _image: &image::DynamicImage,
+        ) -> pdfukei::Result<Vec<pdfukei::ocr::OcrRawLine>> {
             Ok(Vec::new())
         }
     }
@@ -1273,10 +1082,7 @@ mod tests {
         ]);
         let options = cli.to_split_options().unwrap();
         let mut ocr_measurement = None;
-        let backend: Box<dyn OcrBackend> = Box::new(FakeLoopOcrBackend {
-            panic_on_recognize: false,
-            warmups: std::rc::Rc::new(std::cell::Cell::new(0)),
-        });
+        let backend: Box<dyn OcrBackend> = Box::new(FakeLoopOcrBackend);
 
         let result = run_batch(
             &cli,
@@ -1315,136 +1121,5 @@ mod tests {
         // b's sidecars were written; a's blocked target is untouched.
         assert!(sidecar_dir.join("b.md").is_file());
         assert!(sidecar_dir.join("a.md").is_dir());
-    }
-
-    #[test]
-    fn rebuilding_ocr_backend_drops_panicked_instance_and_rewarms_fresh_one() {
-        // Negative verification (recorded in the PR): without the
-        // `self.backend = None` drop in `with_backend`'s panic arm, the
-        // panicked instance is reused and no rebuild/re-warmup happens,
-        // failing this test.
-        let first_warmups = std::rc::Rc::new(std::cell::Cell::new(0usize));
-        let second_warmups = std::rc::Rc::new(std::cell::Cell::new(0usize));
-        let rebuilds = std::rc::Rc::new(std::cell::Cell::new(0usize));
-        let image = DynamicImage::ImageRgb8(image::RgbImage::new(4, 4));
-
-        let mut backend = RebuildingOcrBackend::new(
-            Box::new(FakeLoopOcrBackend {
-                panic_on_recognize: true,
-                warmups: first_warmups.clone(),
-            }),
-            {
-                let rebuilds = rebuilds.clone();
-                let second_warmups = second_warmups.clone();
-                move || {
-                    rebuilds.set(rebuilds.get() + 1);
-                    Ok(Box::new(FakeLoopOcrBackend {
-                        panic_on_recognize: false,
-                        warmups: second_warmups.clone(),
-                    }) as Box<dyn OcrBackend>)
-                }
-            },
-        );
-
-        // File 1: warmup succeeds, then inference panics.
-        backend.warmup_once(4, 4).unwrap();
-        let err =
-            pdfukei::panic_guard::catch_panic(|| backend.recognize_image(&image)).unwrap_err();
-        assert!(err.to_string().contains("boom: inference panic"));
-        assert_eq!(first_warmups.get(), 1);
-        assert_eq!(rebuilds.get(), 0, "the rebuild is lazy until the next use");
-
-        // File 2: the first backend use rebuilds a fresh instance and warms
-        // it up again — the panicked instance is never reused.
-        backend.warmup_once(4, 4).unwrap();
-        assert_eq!(rebuilds.get(), 1, "the panicked instance must be rebuilt");
-        assert_eq!(second_warmups.get(), 1, "the fresh instance re-warms");
-        assert_eq!(
-            first_warmups.get(),
-            1,
-            "the old instance is never touched again"
-        );
-    }
-
-    struct FakeStreamingOcrBackend {
-        panic_on_stream: bool,
-        stream_calls: std::rc::Rc<std::cell::Cell<usize>>,
-    }
-
-    impl OcrBackend for FakeStreamingOcrBackend {
-        fn supports_page_stream(&self) -> bool {
-            true
-        }
-
-        fn recognize_image(&mut self, _image: &DynamicImage) -> pdfukei::Result<Vec<OcrRawLine>> {
-            panic!("streaming wrapper must forward to recognize_page_stream");
-        }
-
-        fn recognize_page_stream(
-            &mut self,
-            _total_pages: usize,
-            pages: &mut (dyn Iterator<Item = pdfukei::Result<DynamicImage>> + Send),
-            on_page_done: &mut dyn FnMut(usize),
-            _cancel: Option<&std::sync::atomic::AtomicBool>,
-        ) -> Option<pdfukei::Result<Vec<Vec<OcrRawLine>>>> {
-            self.stream_calls.set(self.stream_calls.get() + 1);
-            if self.panic_on_stream {
-                panic!("boom: stream panic");
-            }
-            let mut out = Vec::new();
-            for (idx, img) in pages.enumerate() {
-                if let Err(err) = img {
-                    return Some(Err(err));
-                }
-                out.push(Vec::new());
-                on_page_done(idx + 1);
-            }
-            Some(Ok(out))
-        }
-    }
-
-    #[test]
-    fn rebuilding_ocr_backend_forwards_page_stream_and_drops_on_panic() {
-        let calls1 = std::rc::Rc::new(std::cell::Cell::new(0usize));
-        let calls2 = std::rc::Rc::new(std::cell::Cell::new(0usize));
-        let rebuilds = std::rc::Rc::new(std::cell::Cell::new(0usize));
-        let mut backend = RebuildingOcrBackend::new(
-            Box::new(FakeStreamingOcrBackend {
-                panic_on_stream: true,
-                stream_calls: calls1.clone(),
-            }),
-            {
-                let rebuilds = rebuilds.clone();
-                let calls2 = calls2.clone();
-                move || {
-                    rebuilds.set(rebuilds.get() + 1);
-                    Ok(Box::new(FakeStreamingOcrBackend {
-                        panic_on_stream: false,
-                        stream_calls: calls2.clone(),
-                    }) as Box<dyn OcrBackend>)
-                }
-            },
-        );
-        assert!(backend.supports_page_stream());
-        let mut iter1 = std::iter::once(Ok(DynamicImage::ImageRgb8(image::RgbImage::new(4, 4))));
-        let err = pdfukei::panic_guard::catch_panic(|| {
-            backend.recognize_page_stream(1, &mut iter1, &mut |_| {}, None)
-        })
-        .unwrap_err();
-        assert!(err.to_string().contains("boom: stream panic"));
-        assert_eq!(calls1.get(), 1);
-        assert_eq!(rebuilds.get(), 0);
-        // Frozen supports_page_stream stays true while backend is dropped.
-        assert!(backend.supports_page_stream());
-
-        let mut iter2 = std::iter::once(Ok(DynamicImage::ImageRgb8(image::RgbImage::new(4, 4))));
-        let res = backend
-            .recognize_page_stream(1, &mut iter2, &mut |_| {}, None)
-            .expect("stream result")
-            .unwrap();
-        assert_eq!(res.len(), 1);
-        assert_eq!(rebuilds.get(), 1);
-        assert_eq!(calls2.get(), 1);
-        assert_eq!(calls1.get(), 1);
     }
 }

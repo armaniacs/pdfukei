@@ -142,6 +142,54 @@ pub fn catch_panic<T>(f: impl FnOnce() -> T) -> Result<T, PdfukeiError> {
     })
 }
 
+/// A panic caught on a worker thread, carrying both its payload and the
+/// panic location recorded on that worker.
+///
+/// The normal [`catch_panic`] policy deliberately never crosses thread
+/// boundaries. This type is the explicit opt-in for a thread that a caller
+/// later joins and whose payload it re-throws on the joining thread via
+/// [`resume_worker_panic`]: the worker captures its own location at the panic
+/// site, and the joining thread restores that location into its own TLS slot
+/// immediately before `resume_unwind`, so an outer [`catch_panic`] reports the
+/// worker's panic site instead of the re-throw site.
+pub struct WorkerPanic {
+    payload: Box<dyn std::any::Any + Send>,
+    location: Option<String>,
+}
+
+/// Run `f` on a worker thread, catching a panic as a [`WorkerPanic`] with the
+/// worker's panic location attached.
+///
+/// The thread-local recording slot is cleared first so only `f`'s own panic
+/// can supply the location. The worker itself does not unwind when this
+/// returns `Err`; the caller must re-throw exactly once with
+/// [`resume_worker_panic`].
+pub fn catch_worker_panic<T>(f: impl FnOnce() -> T) -> Result<T, WorkerPanic> {
+    ensure_location_hook();
+    clear_recorded_location();
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(value) => Ok(value),
+        Err(payload) => Err(WorkerPanic {
+            payload,
+            location: take_recorded_location(),
+        }),
+    }
+}
+
+/// Re-throw a panic captured by [`catch_worker_panic`], preserving its original
+/// panic location for an outer [`catch_panic`].
+///
+/// `resume_unwind` does not invoke the panic hook, so installing the captured
+/// location in this thread's slot just before resuming makes the outer
+/// [`catch_panic`] report the worker's panic site. This is the only path that
+/// intentionally carries a position across a thread boundary.
+pub fn resume_worker_panic(panic: WorkerPanic) -> ! {
+    ensure_location_hook();
+    let WorkerPanic { payload, location } = panic;
+    LAST_PANIC_LOCATION.with(|slot| slot.set(location));
+    std::panic::resume_unwind(payload)
+}
+
 /// Human-readable message for a panic payload (`&str`, `String`, or other).
 pub fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(s) = payload.downcast_ref::<&str>() {
@@ -265,6 +313,64 @@ mod tests {
             worker_location, main_location,
             "positions are per-thread: the worker's panic site must not be attributed to the main thread"
         );
+    }
+
+    #[test]
+    fn joined_worker_panic_carries_its_location_and_payload_to_the_catcher() {
+        // Explicit opt-in path: the worker captures its own panic location and
+        // payload; the joining thread restores the location and resumes the
+        // unwind so the outer catch reports the worker's panic site.
+        let worker_panic = std::thread::spawn(|| {
+            catch_worker_panic(|| {
+                panic!("worker captured boom");
+            })
+            .unwrap_err()
+        })
+        .join()
+        .unwrap();
+
+        let err = catch_panic(|| resume_worker_panic(worker_panic)).unwrap_err();
+        let PdfukeiError::Panic { message, location } = &err else {
+            panic!("expected PdfukeiError::Panic, got {err:?}")
+        };
+        assert_eq!(message, "worker captured boom");
+        let location = location
+            .as_deref()
+            .expect("the worker's panic position must survive the join");
+        assert!(
+            location.contains("panic_guard.rs") && location.contains(':'),
+            "the recorded position must point at the worker panic site: {location}"
+        );
+        // Display wording is unchanged by location propagation.
+        assert_eq!(
+            err.to_string(),
+            "unexpected panic while processing: worker captured boom"
+        );
+    }
+
+    #[test]
+    fn joined_worker_panic_without_recorded_location_does_not_reuse_caller_slot() {
+        // The explicit path never invents or leaks a position: restoring
+        // `None` must clear the caller's stale slot too.
+        let _ = catch_panic(|| panic!("earlier main boom"));
+        let worker_panic = std::thread::spawn(|| {
+            // Capture a real payload on a worker, then drop its location to
+            // model a panic that happened before the hook could record one.
+            let mut panic = catch_worker_panic(|| {
+                panic!("worker boom");
+            })
+            .unwrap_err();
+            panic.location = None;
+            panic
+        })
+        .join()
+        .unwrap();
+        let err = catch_panic(|| resume_worker_panic(worker_panic)).unwrap_err();
+        let PdfukeiError::Panic { message, location } = &err else {
+            panic!("expected PdfukeiError::Panic, got {err:?}")
+        };
+        assert_eq!(message, "worker boom");
+        assert_eq!(*location, None);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::Result;
-use crate::detector::{DetectedDirection, PageOverride, SplitDecision};
+use crate::detector::{DetectedDirection, PageDetection, PageOverride};
 use crate::pdf_text::{TextLayerPage, has_existing_text_operations};
 use crate::splitter::{LoadedAnalysis, SplitOptions, load_and_analyze};
 
@@ -105,9 +105,7 @@ pub fn inspect_pdf_bytes_with_text_layer(
 
 fn inspection_from_loaded(loaded: &LoadedAnalysis) -> PdfInspection {
     let analysis = &loaded.analysis;
-    let mut split_count = 0usize;
-    let mut dropped_count = 0usize;
-    let mut output_pages = 0usize;
+    let counts = PageDetection::decision_counts(&analysis.detections);
     let mut pages = Vec::with_capacity(analysis.detections.len());
 
     for ((metric, info), det) in loaded
@@ -117,21 +115,6 @@ fn inspection_from_loaded(loaded: &LoadedAnalysis) -> PdfInspection {
         .zip(analysis.detections.iter())
     {
         let should_split = det.decision.should_split();
-        if should_split {
-            split_count += 1;
-        }
-        if matches!(
-            det.decision,
-            SplitDecision::DropPage(_)
-                | SplitDecision::KeepLeftOnly(_)
-                | SplitDecision::KeepRightOnly(_)
-                | SplitDecision::KeepTopOnly(_)
-                | SplitDecision::KeepBottomOnly(_)
-        ) {
-            dropped_count += 1;
-        }
-        output_pages += det.decision.output_page_count();
-
         let (reason_code, reason_text) = (det.decision.reason_code(), det.decision.reason_text());
         pages.push(PageInspection {
             page_number: metric.page_number,
@@ -164,9 +147,9 @@ fn inspection_from_loaded(loaded: &LoadedAnalysis) -> PdfInspection {
 
     PdfInspection {
         input_pages,
-        split_count,
-        dropped_count,
-        output_pages,
+        split_count: counts.split_count,
+        dropped_count: counts.dropped_count,
+        output_pages: counts.output_pages,
         detected_direction: analysis.detected_direction,
         effective_rtl: analysis.effective_rtl,
         direction_reason: analysis.direction_reason.clone(),

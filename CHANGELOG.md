@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2027-01-01
+
+### Changed
+- Layer 2 清書の画素カーネル（`--whiten` / `--darken-ink` / `--enhance-text` / `--despeckle`）を行・列・バケット並列化し、照明マップ・図版保護マップの双一次補間を事前計算テーブル化（タプル配列 + `#[inline(always)]`）、図版保護タイル採点と `rgba_premul_to_rgb_on_white` を並列化した。さらに非 super-res 経路をレンダリング先行ワーカー・並列フィルタ・専用エンコードワーカーの 3 段パイプライン化し、JPEG/CCITT エンコードと hayro レンダリングを次ページ処理と重ねた。演算順序・f64/f32 丸め・オブジェクト追加順は旧実装と同一で、固定合成データセット（1p / 16p / 32p / 薄墨 16p / カラーページ / Mono モード）と追加フラグ組み合わせの出力 PDF SHA-256 は v0.10.7 と完全一致。16p の安定時交互計測で `--enhance-text` `11.81 → 3.61s`（3.27x）、`--whiten` `8.32 → 2.29s`（3.64x）、`--darken-ink` `6.00 → 1.98s`（3.04x）・薄墨 `11.12 → 3.74s`（3.18x）、`--despeckle` `4.13 → 1.79s`（2.31x）。ピーク RSS は `--enhance-text` で +22〜80 MiB（16p 最大 833〜845 MiB、旧実装比 <11% 増）、他のフィルタは同等〜微減（parity 単体テスト 3 種と負の証明 3 件を追加）
+- `--clean` の傾き検出（`detect_skew_deg`）の投影分散評価を角度並列化し、同点時の先勝ち順序を維持したまま 16p `--clean` を `1.80 → 1.23s`（-32%）へ短縮した（`--clean` / `--clean --whiten` / `--clean --enhance-text` の出力 PDF SHA-256 は v0.10.7 と完全一致）
+- `orono-tiny` バックエンドの起動時 warmup を省略した（`plan_cache_capacity` 既定 0 では汎用プランのみで上流 `warmup()` のダミー検出 1 回＋認識 8 回が再利用されないため）。OCR 1p の固定費が `1.54 → 1.28s`（-17%）、16p/32p も -1.7〜-1.9%。あわせて 8 論理コア以上では前景 OCR のページ並列度を 3 から 5（メモリ予算 5 × 352 MiB）へ引き上げ、16p `11.24 → 9.20s`（-18.1%）・32p `22.80 → 19.31s`（-15.3%）と高速化した（ピーク RSS は 16p 924 → 1085 MiB / 32p 958 → 1109 MiB、出力 PDF SHA-256 は v0.10.7 と完全一致）
+
+### Fixed
+- AI 通信ログの DailyDir モードに 1 ファイル 8MiB の上限と破損行隔離付きの原子 trim を追加し、肥大化したログファイルは全体を読み込まず末尾の有界範囲だけを解析するようにした。単一行が上限を超える場合は明示的な `AiMetadata` エラーを返す
+- super-res バックエンドが包含 panic 後にプロセスキャッシュを無効化し、次回呼び出しでローカルモデルのみから再構築するようにした（ダウンロードへのフォールバックなし、正常時のロード回数・出力は不変）
+- Layer 2 の直列レンダラー／エンコーダーワーカーへキャンセルを伝播し、worker panic の発生位置を `Panic` エラーへ引き継ぎ、メイン側の任意の終了経路でチャネルを閉じて worker を join するようにした。並列 `--super-res` は credit 制バックプレッシャと worker panic 時の即時中断を追加
+- Layer 2 画素フィルタと図版保護サンプリングテーブルの入口に長さ・乗算・添字ガードを統一し、不正な縮退入力で panic しないようにした
+
+### Changed
+- SplitDecision の表示メタデータを単一の網羅表へ集約し、CLI/JSON/GUI の語彙と手動上書き理由文を GUI JS 単一表と parity テストで固定した。判定件数集計は `DecisionCounts` に共有化した
+- PDF ストリームの 512MiB デコード上限・エラー写像を `pdf_obj` に統一し、compose/redact のローカル重複を削除した。OCR EngineDescriptor に背景用 factory / variant 対応 ready を追加し中央の ID 特例を削除、OCR 再構築ライフサイクルを `ocr::session` へ共有化した
+- 出力予約・finalize protocol を `pipeline::finalize_output_with_reservation` に集約し、CLI 単一・CLI バッチ・GUI バッチで共有した。CLI clean オプションと GUI OCR 既定値・`CleanPageDto` 生成/マージを網羅保護し、画素変換と双一次軸テーブルを中立 `pixel` モジュールへ集約した
+- 依存クレートを更新した: `doc-restoration` を exact pin `=0.4.1` から `=0.4.3` へ更新（profile feature・1x BilinearMap fast path・despeckle プレーン再利用・max filter 最適化。公式モデル manifest は不変でモデル SHA-256 再ピン不要）、`cargo update` により `serde_json` 1.0.158・`thiserror` 2.0.28・`syn` 3.0.15・`bitflags` 2.13.4・Tauri 推移依存（`tao` 0.38.1 / `wry` 0.58.3 / wasm-bindgen 系）等を更新した。`tract-onnx` 0.23.11 単一・`orono-tiny = "=0.2.9"`・`serde_json` `preserve_order` 無効・純 Rust は維持し、固定合成データセットの `--super-res`（1p / 16p）と `split`（16p）で出力 PDF SHA-256 完全一致を確認した
+- 公開 Rust API の変更（0.11.0）: `EngineDescriptor` に必須フィールド `build_local_speculative` を追加し `is_locally_ready` を解決済み variant を受け取るシグネチャへ変更、`resolve_cached_backend` / `resolve_local_cached_backend` の戻り値を `Arc<RebuildingSuperResBackend>` に変更した
+
 ## [0.10.7] - 2026-12-31
 
 ### Fixed

@@ -1169,8 +1169,8 @@ fn doc_restoration_is_exact_pinned_without_download_or_native_features() {
     let cargo_toml =
         std::fs::read_to_string(manifest_dir().join("Cargo.toml")).expect("read Cargo.toml");
     assert!(
-        cargo_toml.contains("doc-restoration = \"=0.4.1\""),
-        "Cargo.toml must exact-pin doc-restoration = \"=0.4.1\" with default features only"
+        cargo_toml.contains("doc-restoration = \"=0.4.3\""),
+        "Cargo.toml must exact-pin doc-restoration = \"=0.4.3\" with default features only"
     );
     let lock_text =
         std::fs::read_to_string(manifest_dir().join("Cargo.lock")).expect("read Cargo.lock");
@@ -1220,6 +1220,59 @@ fn orono_tiny_is_exact_pinned_without_download_or_native_features() {
                         "orono-tiny must not depend on `{forbidden}` (found `{line}`)"
                     );
                 }
+            }
+        }
+    }
+}
+
+/// Guard: pixel conversions live in the neutral `pixel` module. `clean` must not
+/// reference them through `detector`/`ocr`, and `pixel` must not depend on any
+/// pipeline layer (`clean`/`detector`/`ocr`).
+#[test]
+fn pixel_conversions_use_neutral_module_not_reverse_dependencies() {
+    fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("read src dir").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect_rs_files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    let root = manifest_dir();
+    let pixel = std::fs::read_to_string(root.join("src/pixel.rs")).expect("read src/pixel.rs");
+    for forbidden in ["crate::clean", "crate::detector", "crate::ocr"] {
+        assert!(
+            !pixel.contains(forbidden),
+            "src/pixel.rs must stay neutral (found `{forbidden}`)"
+        );
+    }
+
+    let pixel_symbols = [
+        "luma_rgb",
+        "rgba_premul_to_grayscale_on_white",
+        "rgba_premul_to_rgb_on_white",
+    ];
+    let mut clean_files = Vec::new();
+    collect_rs_files(&root.join("src/clean"), &mut clean_files);
+    for file in clean_files {
+        let rel = file
+            .strip_prefix(&root)
+            .expect("clean file under repo root")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let text = std::fs::read_to_string(&file).expect("read clean source");
+        for segment in text.split(';') {
+            if !segment.contains("crate::detector") && !segment.contains("crate::ocr") {
+                continue;
+            }
+            for symbol in pixel_symbols {
+                assert!(
+                    !segment.contains(symbol),
+                    "{rel} must import `{symbol}` from crate::pixel, not detector/ocr"
+                );
             }
         }
     }

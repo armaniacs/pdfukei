@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use hayro::RenderCache;
-use image::{DynamicImage, RgbImage};
+use image::DynamicImage;
 use lopdf::Document;
 
 use crate::cancel::check_cancel;
@@ -149,17 +149,7 @@ fn render_split_pdf_bytes_arc_with_cancel(
 }
 
 /// Composite premultiplied RGBA8 pixels over opaque white `(255, 255, 255)` into an [`RgbImage`].
-pub fn rgba_premul_to_rgb_on_white(rgba_premul: &[u8], width: u32, height: u32) -> RgbImage {
-    let pixel_count = (width as usize) * (height as usize);
-    let mut rgb = Vec::with_capacity(pixel_count * 3);
-    for px in rgba_premul.as_chunks::<4>().0.iter().take(pixel_count) {
-        let inv_a = 255u16.saturating_sub(u16::from(px[3]));
-        rgb.push((u16::from(px[0]) + inv_a).min(255) as u8);
-        rgb.push((u16::from(px[1]) + inv_a).min(255) as u8);
-        rgb.push((u16::from(px[2]) + inv_a).min(255) as u8);
-    }
-    RgbImage::from_raw(width, height, rgb).expect("RGB buffer size matches width * height * 3")
-}
+pub use crate::pixel::rgba_premul_to_rgb_on_white;
 
 #[cfg(test)]
 mod tests {

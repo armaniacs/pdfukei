@@ -715,12 +715,12 @@ pub fn speculative_thread_count() -> usize {
 /// 本番経路: `run_local_speculative_stage_with_backend`（ローカルモデル存在判定）／ 統合テスト用。
 pub fn ocr_model_ready_locally(options: &OcrOptions) -> bool {
     let registry = crate::ocr::engine::registry();
-    let Ok((desc, _variant)) =
+    let Ok((desc, variant)) =
         crate::ocr::engine::resolve_engine(&registry, &options.engine, options.model.as_deref())
     else {
         return false;
     };
-    (desc.is_locally_ready)(options)
+    (desc.is_locally_ready)(options, variant)
 }
 
 /// Run the local-only speculative stage (split + cleanup + local OCR when the
@@ -1001,6 +1001,24 @@ mod tests {
         };
         assert!(ocr_model_ready_locally(&pp));
         std::fs::remove_dir_all(pp_dir.path().join("PP-OCRv6_small_rec_onnx")).unwrap();
+        assert!(!ocr_model_ready_locally(&pp));
+
+        // Omitted model resolves to the engine default (`medium`) once in
+        // `resolve_engine`, so readiness must follow that resolved variant.
+        let pp_default = OcrOptions {
+            engine: "pp-ocrv6".to_string(),
+            model: None,
+            model_dir: Some(pp_dir.path().to_path_buf()),
+            ..Default::default()
+        };
+        assert!(!ocr_model_ready_locally(&pp_default));
+        for stage in ["PP-OCRv6_medium_det_onnx", "PP-OCRv6_medium_rec_onnx"] {
+            let stage_dir = pp_dir.path().join(stage);
+            std::fs::create_dir_all(&stage_dir).unwrap();
+            std::fs::write(stage_dir.join("inference.onnx"), b"x").unwrap();
+            std::fs::write(stage_dir.join("inference.yml"), b"y").unwrap();
+        }
+        assert!(ocr_model_ready_locally(&pp_default));
         assert!(!ocr_model_ready_locally(&pp));
     }
 }
