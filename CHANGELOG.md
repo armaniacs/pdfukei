@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Layer 2 清書の画素カーネル（`--whiten` / `--darken-ink` / `--enhance-text` / `--despeckle`）を行・列・バケット並列化し、照明マップ・図版保護マップの双一次補間を事前計算テーブル化（タプル配列 + `#[inline(always)]`）、図版保護タイル採点と `rgba_premul_to_rgb_on_white` を並列化した。さらに非 super-res 経路をレンダリング先行ワーカー・並列フィルタ・専用エンコードワーカーの 3 段パイプライン化し、JPEG/CCITT エンコードと hayro レンダリングを次ページ処理と重ねた。演算順序・f64/f32 丸め・オブジェクト追加順は旧実装と同一で、固定合成データセット（1p / 16p / 32p / 薄墨 16p / カラーページ / Mono モード）と追加フラグ組み合わせの出力 PDF SHA-256 は v0.10.7 と完全一致。16p の安定時交互計測で `--enhance-text` `11.81 → 3.61s`（3.27x）、`--whiten` `8.32 → 2.29s`（3.64x）、`--darken-ink` `6.00 → 1.98s`（3.04x）・薄墨 `11.12 → 3.74s`（3.18x）、`--despeckle` `4.13 → 1.79s`（2.31x）。ピーク RSS は `--enhance-text` で +22〜80 MiB（16p 最大 833〜845 MiB、旧実装比 <11% 増）、他のフィルタは同等〜微減（parity 単体テスト 3 種と負の証明 3 件を追加）
+- `--clean` の傾き検出（`detect_skew_deg`）の投影分散評価を角度並列化し、同点時の先勝ち順序を維持したまま 16p `--clean` を `1.80 → 1.23s`（-32%）へ短縮した（`--clean` / `--clean --whiten` / `--clean --enhance-text` の出力 PDF SHA-256 は v0.10.7 と完全一致）
+- `orono-tiny` バックエンドの起動時 warmup を省略した（`plan_cache_capacity` 既定 0 では汎用プランのみで上流 `warmup()` のダミー検出 1 回＋認識 8 回が再利用されないため）。OCR 1p の固定費が `1.54 → 1.28s`（-17%）、16p/32p も -1.7〜-1.9%。あわせて 8 論理コア以上では前景 OCR のページ並列度を 3 から 5（メモリ予算 5 × 352 MiB）へ引き上げ、16p `11.24 → 9.20s`（-18.1%）・32p `22.80 → 19.31s`（-15.3%）と高速化した（ピーク RSS は 16p 924 → 1085 MiB / 32p 958 → 1109 MiB、出力 PDF SHA-256 は v0.10.7 と完全一致）
+
 ## [0.10.7] - 2026-12-31
 
 ### Fixed

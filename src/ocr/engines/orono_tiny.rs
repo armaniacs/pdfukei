@@ -92,7 +92,15 @@ pub(crate) fn compute_orono_tuning(
     let avail = available_parallelism.max(1);
     match profile {
         OcrExecutionProfile::Foreground => {
-            let page_concurrency = if avail >= 6 { 3 } else { avail.min(2) };
+            // 5 in-flight pages on 8+ logical cores measured 16p 11.24→9.20s and
+            // 32p 22.80→19.31s vs 3 (identical output; +0.16–0.17 GiB peak RSS).
+            let page_concurrency = if avail >= 8 {
+                5
+            } else if avail >= 6 {
+                3
+            } else {
+                avail.min(2)
+            };
             let page_memory_budget_bytes = (page_concurrency > 1)
                 .then(|| page_concurrency.checked_mul(PAGE_BUDGET_PER_SLOT_BYTES))
                 .flatten();
@@ -131,7 +139,6 @@ fn context_with_download_policy(options: &OcrOptions, allow_download: bool) -> O
 pub struct OronoBackend {
     ocr: OronoOcr,
     source: OcrModelSource,
-    warmed_up: bool,
     page_concurrency: usize,
 }
 
@@ -157,7 +164,6 @@ impl OronoBackend {
         Ok(Self {
             ocr,
             source,
-            warmed_up: false,
             page_concurrency: tuning.page_concurrency,
         })
     }
@@ -197,13 +203,11 @@ impl OcrBackend for OronoBackend {
     }
 
     fn warmup_once(&mut self, _width: u32, _height: u32) -> Result<()> {
-        // The detector always letterboxes onto a fixed 1024x1024 canvas, so the page size is irrelevant.
-        if !self.warmed_up {
-            self.ocr.warmup().map_err(|e| {
-                PdfukeiError::OcrInference(format!("OCR engine warmup failed: {e}"))
-            })?;
-            self.warmed_up = true;
-        }
+        // `plan_cache_capacity` stays at its default (0 / shape-generic plans), so
+        // the upstream `warmup()` dummy detector + 8 recognizer passes build no
+        // reusable per-shape plans and only add fixed startup latency (~0.22s on
+        // an 8-core Apple M1). The first real page builds the two generic plans
+        // on demand through the same guarded inference path.
         Ok(())
     }
 
@@ -444,7 +448,7 @@ mod tests {
             (2, 2, Some(2 * PAGE_BUDGET_PER_SLOT_BYTES)),
             (4, 2, Some(2 * PAGE_BUDGET_PER_SLOT_BYTES)),
             (6, 3, Some(3 * PAGE_BUDGET_PER_SLOT_BYTES)),
-            (8, 3, Some(3 * PAGE_BUDGET_PER_SLOT_BYTES)),
+            (8, 5, Some(5 * PAGE_BUDGET_PER_SLOT_BYTES)),
         ] {
             let fg = compute_orono_tuning(avail, OcrExecutionProfile::Foreground);
             assert_eq!(
