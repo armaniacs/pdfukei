@@ -18,6 +18,7 @@ use std::process::Command;
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/ai/apple_bridge.swift");
+    println!("cargo:rerun-if-env-changed=PDFUKEI_REQUIRE_APPLE_INTELLIGENCE");
     println!("cargo::rustc-check-cfg=cfg(pdfukei_apple_intelligence)");
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos")
@@ -26,8 +27,14 @@ fn main() {
         return;
     }
 
+    let require_apple = std::env::var("PDFUKEI_REQUIRE_APPLE_INTELLIGENCE").as_deref() == Ok("1");
     match try_enable_apple_intelligence() {
         Ok(()) => {}
+        Err(reason) if require_apple => {
+            panic!(
+                "pdfukei: Apple Intelligence backend required (PDFUKEI_REQUIRE_APPLE_INTELLIGENCE=1) but failed: {reason}"
+            );
+        }
         Err(reason) => {
             println!("cargo:warning=pdfukei: Apple Intelligence backend disabled ({reason})");
         }

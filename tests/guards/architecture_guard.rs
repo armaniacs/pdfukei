@@ -577,6 +577,48 @@ fn apple_bridge_linkage_parity_between_cli_and_gui() {
     }
 }
 
+/// Guard: `src/ai/apple_bridge.swift` must use `GenerationOptions(sampling:)`
+/// so macOS 26 SDK runners compile the bridge instead of failing on the
+/// macOS 27-only `samplingMode:` wrapper label.
+#[test]
+fn apple_bridge_uses_macos26_sdk_compatible_generation_options() {
+    let swift = std::fs::read_to_string(manifest_dir().join("src/ai/apple_bridge.swift"))
+        .expect("read src/ai/apple_bridge.swift");
+    let code_lines: Vec<&str> = swift
+        .lines()
+        .map(str::trim_start)
+        .filter(|line| !line.starts_with("//"))
+        .collect();
+    let code = code_lines.join("\n");
+    assert!(
+        code.contains("GenerationOptions(sampling: .greedy)"),
+        "apple_bridge.swift must call GenerationOptions(sampling: .greedy) for macOS 26 SDK compatibility"
+    );
+    assert!(
+        !code.contains("GenerationOptions(samplingMode:"),
+        "apple_bridge.swift must not call GenerationOptions(samplingMode: (unavailable in macOS 26 SDK)"
+    );
+}
+
+/// Guard: `build.rs` must honor `PDFUKEI_REQUIRE_APPLE_INTELLIGENCE=1` and fail
+/// loudly instead of silently degrading to the stub backend.
+#[test]
+fn build_rs_enforces_strict_apple_intelligence_env_gate() {
+    let build_rs = std::fs::read_to_string(manifest_dir().join("build.rs")).expect("read build.rs");
+    assert!(
+        build_rs.contains("cargo:rerun-if-env-changed=PDFUKEI_REQUIRE_APPLE_INTELLIGENCE"),
+        "build.rs must rerun when PDFUKEI_REQUIRE_APPLE_INTELLIGENCE changes"
+    );
+    assert!(
+        build_rs.contains("PDFUKEI_REQUIRE_APPLE_INTELLIGENCE"),
+        "build.rs must inspect PDFUKEI_REQUIRE_APPLE_INTELLIGENCE"
+    );
+    assert!(
+        build_rs.contains("panic!"),
+        "build.rs must panic when PDFUKEI_REQUIRE_APPLE_INTELLIGENCE=1 and bridge compilation fails"
+    );
+}
+
 /// I1 (Layer 1): `--clean` must remain lossless — original Image XObject streams inside
 /// Form XObjects must retain exact byte-identical compressed data (SHA-256 invariant).
 #[test]

@@ -21,6 +21,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "render-package-manifests.py"
 RELEASE_YML = REPO_ROOT / ".github" / "workflows" / "release.yml"
+CI_YML = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 
 DIGESTS = {
     "macos-arm64": "a" * 64,
@@ -228,6 +229,21 @@ class TestReleaseWorkflowWiring(unittest.TestCase):
         self.assertIn("build-linux", publish_needs)
         self.assertIn("build-macos", publish_needs)
         self.assertIn("build-windows", publish_needs)
+
+    def test_macos_ci_and_release_require_apple_intelligence_bridge(self):
+        ci_text = CI_YML.read_text(encoding="utf-8")
+        ci_macos = _extract_job_block(ci_text, "check-workspace-macos")
+        self.assertRegex(
+            ci_macos,
+            r'(?m)^\s+PDFUKEI_REQUIRE_APPLE_INTELLIGENCE:\s*["\']?1["\']?\s*$',
+        )
+
+        release_text = RELEASE_YML.read_text(encoding="utf-8")
+        release_macos = _extract_job_block(release_text, "build-macos")
+        self.assertRegex(
+            release_macos,
+            r'(?m)^\s+PDFUKEI_REQUIRE_APPLE_INTELLIGENCE:\s*["\']?1["\']?\s*$',
+        )
 
 
 if __name__ == "__main__":
