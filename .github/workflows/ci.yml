@@ -49,6 +49,8 @@ jobs:
   check-workspace-macos:
     name: Workspace CLI + Tauri GUI (macOS)
     runs-on: macos-latest
+    env:
+      PDFUKEI_REQUIRE_APPLE_INTELLIGENCE: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable

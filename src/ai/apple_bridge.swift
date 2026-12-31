@@ -93,7 +93,10 @@ public func pdfukeiFmAvailable() -> Bool {
         instructions: String
     ) async throws -> String {
         let session = LanguageModelSession(instructions: instructions)
-        let options = GenerationOptions(samplingMode: .greedy)
+        // Use `sampling:` (macOS 26 SDK) rather than `samplingMode:` (only added as
+        // a @backDeployed wrapper in the macOS 27 SDK) so macOS 26 runners compile
+        // the bridge instead of degrading to the stub backend.
+        let options = GenerationOptions(sampling: .greedy)
         let response = try await session.respond(
             to: context,
             schema: schema,
