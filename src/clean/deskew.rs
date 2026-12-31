@@ -6,6 +6,8 @@
 //! counter-clockwise in bottom-left-origin PDF space (or rotating pixels CCW by
 //! `skew_deg` in top-left display space) restores horizontal/vertical alignment.
 
+use rayon::prelude::*;
+
 use crate::clean::resample::{UprightRotation, bilerp4};
 
 const MIN_DIM_PX: usize = 32;
@@ -56,21 +58,28 @@ pub fn detect_skew_deg(gray: &[f64], width: usize, height: usize) -> f64 {
     let diag = ((width * width + height * height) as f64).sqrt();
     let num_bins = (diag / BIN_SIZE_PX).ceil() as usize + 4;
     let bin_center = (num_bins as f64) * 0.5;
-    let mut hist = vec![0.0f64; num_bins];
 
-    let var_h0 = projection_variance(
-        &dark_pts,
-        0.0,
-        DominantAxis::Horizontal,
-        bin_center,
-        &mut hist,
-    );
-    let var_v0 = projection_variance(
-        &dark_pts,
-        0.0,
-        DominantAxis::Vertical,
-        bin_center,
-        &mut hist,
+    let (var_h0, var_v0) = rayon::join(
+        || {
+            let mut hist = vec![0.0f64; num_bins];
+            projection_variance(
+                &dark_pts,
+                0.0,
+                DominantAxis::Horizontal,
+                bin_center,
+                &mut hist,
+            )
+        },
+        || {
+            let mut hist = vec![0.0f64; num_bins];
+            projection_variance(
+                &dark_pts,
+                0.0,
+                DominantAxis::Vertical,
+                bin_center,
+                &mut hist,
+            )
+        },
     );
     let (axis, score0) = if var_h0 >= var_v0 {
         (DominantAxis::Horizontal, var_h0)
@@ -81,12 +90,20 @@ pub fn detect_skew_deg(gray: &[f64], width: usize, height: usize) -> f64 {
         return 0.0;
     }
 
-    // Stage 1: coarse search -5.0..=+5.0 (step 0.5).
+    // Stage 1: coarse search -5.0..=+5.0 (step 0.5). Scores are independent per
+    // angle; collect in step order and fold with the legacy `>` tie-breaking.
+    let coarse_scores: Vec<(f64, f64)> = (-10..=10)
+        .into_par_iter()
+        .map(|step| {
+            let deg = (step as f64) * 0.5;
+            let mut hist = vec![0.0f64; num_bins];
+            let score = projection_variance(&dark_pts, deg, axis, bin_center, &mut hist);
+            (deg, score)
+        })
+        .collect();
     let mut best_coarse_deg = 0.0f64;
     let mut best_coarse_score = f64::NEG_INFINITY;
-    for step in -10..=10 {
-        let deg = (step as f64) * 0.5;
-        let score = projection_variance(&dark_pts, deg, axis, bin_center, &mut hist);
+    for (deg, score) in coarse_scores {
         if score > best_coarse_score {
             best_coarse_score = score;
             best_coarse_deg = deg;
@@ -94,11 +111,18 @@ pub fn detect_skew_deg(gray: &[f64], width: usize, height: usize) -> f64 {
     }
 
     // Stage 2: fine search ±0.6 around coarse peak (step 0.05), clamped to [-5.0, 5.0].
+    let fine_scores: Vec<(f64, f64)> = (-12..=12)
+        .into_par_iter()
+        .map(|step| {
+            let deg = (best_coarse_deg + (step as f64) * 0.05).clamp(-5.0, 5.0);
+            let mut hist = vec![0.0f64; num_bins];
+            let score = projection_variance(&dark_pts, deg, axis, bin_center, &mut hist);
+            (deg, score)
+        })
+        .collect();
     let mut best_deg = best_coarse_deg;
     let mut best_score = best_coarse_score;
-    for step in -12..=12 {
-        let deg = (best_coarse_deg + (step as f64) * 0.05).clamp(-5.0, 5.0);
-        let score = projection_variance(&dark_pts, deg, axis, bin_center, &mut hist);
+    for (deg, score) in fine_scores {
         if score > best_score {
             best_score = score;
             best_deg = deg;
