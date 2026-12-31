@@ -77,7 +77,7 @@ Scenario: 既定値の SSOT 化後も表示・IPC 契約・既存挙動が不変
 - [x] `gui/dist/ocr_ai_controller.js:277` の keyEnv フォールバックを `DEFAULT_AI_SETTINGS.keyEnv`（`ai_metadata.js` から import）参照に統一する（実値は不変。JS 側の既定値複製を `ai_metadata.js` の 1 箇所に寄せる）
 - [x] 既定値・表示・IPC 契約の不変を確認する: CLI 既定値（`src/cli.rs:1061-1062` の pin を含む）、GUI Rust の serde/IPC 既定値（`gui/src-tauri/src/tests.rs:1283-1299` 等）、GUI JS の設定既定値・表示文言（`gui/tests/ai_metadata.test.mjs` / `ocr_ai_controller.test.mjs`）を変更なしで通過させる。IPC のフィールド名・省略可否・JSON キー順・HTML の表示文言/placeholder は変えない
 - [x] 負の検証を実施する（コミットに含めない）: (a) JS 側の既定値を 1 つ変えて parity ガードが失敗すること、(b) Rust 側定数を 1 つ変えて JS 既定値と不一致になりガードが失敗すること（または Rust 側参照箇所のコンパイル時伝播を確認）。復元後に正例パスを確認する
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑（fmt / clippy `-D warnings` / JS / shell / Python / JSON / 全 Rust テスト）。`gui/dist` の実行時 JS を変更するため `make e2e-app` も全緑。既存テストの削減・緩和がないこと（件数を記録）
+- [x] `RUSTC_WRAPPER="" make ci` が全緑（fmt / clippy `-D warnings` / JS / shell / Python / JSON / 全 Rust テスト）。`gui/dist` の実行時 JS を変更するため `make e2e-app` も全緑。既存テストの削減・緩和がないこと（件数を記録）
 - [x] ユーザー向け挙動の変更がないため README.md・CHANGELOG.md は原則未変更とし、確認した判断を記録する（既定値・表示文言・オプション表に差分がないこと）
 
 ## テスト戦略
@@ -114,10 +114,10 @@ Scenario: 既定値の SSOT 化後も表示・IPC 契約・既存挙動が不変
 - 定数参照化に伴い、`src/cli.rs:1061-1062` 等の既存テストの期待値リテラルは「独立した値の pin」として残してよい（消すと既定値検証が弱くなる）
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする（シナリオ 1 = 既存 CLI/GUI Rust テストの無変更通過＋必要最小限の恒等 assert、シナリオ 2 = 新規 parity ガード＋負の検証、シナリオ 3 = 既存 JS/Rust テスト・`make e2e-app` の通過）
+- [x] 全 BDD シナリオが自動テストとして実装されパスする（シナリオ 1 = 既存 CLI/GUI Rust テストの無変更通過＋必要最小限の恒等 assert、シナリオ 2 = 新規 parity ガード＋負の検証、シナリオ 3 = 既存 JS/Rust テスト・`make e2e-app` の通過）
 - [x] 受け入れ基準をすべて満たす（上記受け入れ基準の各項目に evidence を記載）
 - [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑（`gui/dist` 変更のため）
+- [x] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑（`gui/dist` 変更のため）
 - [x] 負の検証を実施し、復元後に正例パスと差分のクリーンさを確認
 - [x] ドキュメント更新済み（ユーザー向け変更なしのため README.md・CHANGELOG.md への記載不要を確認・記録）
 - [ ] コードレビュー完了（PR で実施）

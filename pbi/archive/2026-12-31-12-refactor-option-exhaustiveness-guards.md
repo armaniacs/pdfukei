@@ -66,7 +66,7 @@ Scenario: CLI clean・GUI OCR の既存契約が不変である
 - [x] `gui/tests/option_boundary.test.mjs` に `CLEAN_OPTION_FIELDS` の `cliFlag` / `cliFalseFlag` と README オプション表の一致を検証するガードテストを追加する（`SPLIT_OPTION_FIELDS` の既存テスト `:169-183` と同様に各フィールドのフラグ文字列が README の表記に存在することを確認し、`protectFigures` は `cliFalseFlag: "--no-protect-figures"` を使う。全 clean フィールドが `cliFlag` か `cliFalseFlag` のいずれかを持つことも fail-closed で assert する）。README は `tests/guards/cli_help_parity.rs` により clap の実フラグと固定済みであることをコメントで明記する。既存値（`--clean` / `--auto-rotate` / `--adaptive-gutter` / `--margin-mode` / `--whiten` / `--whiten-strength` / `--darken-ink` / `--ink-strength` / `--enhance-text` / `--enhance-strength` / `--super-res` / `--no-protect-figures` / `--despeckle` / `--clean-mode` / `--clean-dpi` / `--dewarp` / `--dewarp-depth`）がすべて一致することを確認する
 - [x] 既存 CLI 契約が不変: `Cli::to_split_options` が返す `SplitOptions.clean` の全フィールド値（既定値、`--clean` 短縮、各フラグ、ページ別上書き）はリファクタ前と同一。`src/cli.rs` の既存ユニットテストと `tests/guards/cli_help_parity.rs` を変更・削減しない
 - [x] 既存 GUI 契約が不変: `GuiOcrOptions::to_core` の戻り値とエラー（`opts.validate().map_err(format_gui_error)`）はリファクタ前と同一。`gui/src-tauri/src/tests.rs` の既存 OCR テストを変更・削減しない
-- [ ] 負の検証を実施して記録する（コミットには含めない）: (a) `CleanOptions` にダミーフィールドを一時追加 → `cargo check` が `apply_clean_settings` の E0063 で失敗、(b) `OcrOptions` にダミーフィールドを一時追加 → `cargo check` が `to_core` の E0063 で失敗、(c) `CLEAN_OPTION_FIELDS` の `cliFlag` を 1 件ダミー値へ変更 → option boundary ガードが FAIL、それぞれ復元後 PASS
+- [x] 負の検証を実施して記録する（コミットには含めない）: (a) `CleanOptions` にダミーフィールドを一時追加 → `cargo check` が `apply_clean_settings` の E0063 で失敗、(b) `OcrOptions` にダミーフィールドを一時追加 → `cargo check` が `to_core` の E0063 で失敗、(c) `CLEAN_OPTION_FIELDS` の `cliFlag` を 1 件ダミー値へ変更 → option boundary ガードが FAIL、それぞれ復元後 PASS
 - [x] ドキュメント更新判断を記録する: 分類 refactor でユーザー向け挙動・CLI オプション・README 表記に変更はないため README / CHANGELOG は更新不要（README は既存の表記のままガードが通ることを確認する）
 - [x] `RUSTC_WRAPPER="" make ci` が全緑（fmt / clippy `-D warnings` / JS / shell / Python / JSON / 全 Rust テスト）。テスト件数の実施前後を記録し、既存テストの削減・緩和がないことを確認する
 
@@ -126,7 +126,7 @@ sed -n '1,70p' tests/guards/cli_help_parity.rs
 - [x] 全 BDD シナリオが自動テストまたは負の検証として確認されパスする
 - [x] 受け入れ基準をすべて満たす
 - [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑（必要に応じて `make e2e-app`）
+- [x] `RUSTC_WRAPPER="" make ci` 全緑（必要に応じて `make e2e-app`）
 - [x] ドキュメント更新判断済み（refactor でユーザー向け変更なし・README/CHANGELOG 更新不要と記録）
 - [ ] コードレビュー完了（PR で実施）
 - [x] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）

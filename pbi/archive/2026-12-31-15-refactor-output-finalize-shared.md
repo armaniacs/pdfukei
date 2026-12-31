@@ -57,7 +57,7 @@ Scenario: 保存中の panic でも予約が残らない
 - [x] 出力名・`_2` 連番・エラー文言（CLI の anyhow 連鎖／GUI の `format_gui_error` ラップ）・失敗時の既存ファイル復元・サイドカー staging/commit・進捗イベント順序・キャンセル挙動は不変。`TextEmbedMode` の決定（`force_ocr`）は現行どおり呼び出し側が渡す
 - [x] 予約成功・保存失敗ロールバック・panic ロールバック・連番 `_2` の振る舞いを自動テストで固定し、CLI 3 経路のうち少なくとも単体とバッチ、GUI バッチの既存回帰テスト（`src/main.rs:1236-1318`、`gui/src-tauri/src/tests.rs:3593-3750`）を無変更または強化済みで通す
 - [x] GUI の split フック共有化（`gui/src-tauri/src/batch.rs:663-766` と `src/pipeline.rs:102-155` の入口統合）は対象外とし、触らない。GUI の失敗時キャッシュ復元（`batch.rs:1137-1203` の 4 分岐）も挙動を変えず、commit 失敗時に予約解放と復元が順序どおり走ることを維持する
-- [ ] 既存テストの削減・緩和なし。GUI バックエンドを変更するため `RUSTC_WRAPPER="" make ci` と `make e2e-app` が全緑（実施前後のテスト件数を記録）
+- [x] 既存テストの削減・緩和なし。GUI バックエンドを変更するため `RUSTC_WRAPPER="" make ci` と `make e2e-app` が全緑（実施前後のテスト件数を記録）
 
 ## テスト戦略
 - Outside-In / 単体: `src/pipeline.rs` に共有 finalize 関数の単体テストを追加する。一時ディレクトリで (a) 成功時に予約が残り後続が `_2` になる、(b) 保存失敗（サイドカー先をディレクトリにする等の既存手法）で予約が解放され素の候補名に戻る、(c) `catch_unwind` 内で panic させても予約が解放される、の 3 点を固定
@@ -117,5 +117,5 @@ sed -n '260,305p' src/output_policy.rs
 - [x] 受け入れ基準の全項目を満たす
 - [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
 - [x] 負の検証（共有 finalize の commit/drop を外すとテストが FAIL → 復元後 PASS）を記録
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑
+- [x] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑
 - [ ] コードレビュー完了

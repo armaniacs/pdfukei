@@ -12,6 +12,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--clean` の傾き検出（`detect_skew_deg`）の投影分散評価を角度並列化し、同点時の先勝ち順序を維持したまま 16p `--clean` を `1.80 → 1.23s`（-32%）へ短縮した（`--clean` / `--clean --whiten` / `--clean --enhance-text` の出力 PDF SHA-256 は v0.10.7 と完全一致）
 - `orono-tiny` バックエンドの起動時 warmup を省略した（`plan_cache_capacity` 既定 0 では汎用プランのみで上流 `warmup()` のダミー検出 1 回＋認識 8 回が再利用されないため）。OCR 1p の固定費が `1.54 → 1.28s`（-17%）、16p/32p も -1.7〜-1.9%。あわせて 8 論理コア以上では前景 OCR のページ並列度を 3 から 5（メモリ予算 5 × 352 MiB）へ引き上げ、16p `11.24 → 9.20s`（-18.1%）・32p `22.80 → 19.31s`（-15.3%）と高速化した（ピーク RSS は 16p 924 → 1085 MiB / 32p 958 → 1109 MiB、出力 PDF SHA-256 は v0.10.7 と完全一致）
 
+### Fixed
+- AI 通信ログの DailyDir モードに 1 ファイル 8MiB の上限と破損行隔離付きの原子 trim を追加し、肥大化したログファイルは全体を読み込まず末尾の有界範囲だけを解析するようにした。単一行が上限を超える場合は明示的な `AiMetadata` エラーを返す
+- super-res バックエンドが包含 panic 後にプロセスキャッシュを無効化し、次回呼び出しでローカルモデルのみから再構築するようにした（ダウンロードへのフォールバックなし、正常時のロード回数・出力は不変）
+- Layer 2 の直列レンダラー／エンコーダーワーカーへキャンセルを伝播し、worker panic の発生位置を `Panic` エラーへ引き継ぎ、メイン側の任意の終了経路でチャネルを閉じて worker を join するようにした。並列 `--super-res` は credit 制バックプレッシャと worker panic 時の即時中断を追加
+- Layer 2 画素フィルタと図版保護サンプリングテーブルの入口に長さ・乗算・添字ガードを統一し、不正な縮退入力で panic しないようにした
+
+### Changed
+- SplitDecision の表示メタデータを単一の網羅表へ集約し、CLI/JSON/GUI の語彙と手動上書き理由文を GUI JS 単一表と parity テストで固定した。判定件数集計は `DecisionCounts` に共有化した
+- PDF ストリームの 512MiB デコード上限・エラー写像を `pdf_obj` に統一し、compose/redact のローカル重複を削除した。OCR EngineDescriptor に背景用 factory / variant 対応 ready を追加し中央の ID 特例を削除、OCR 再構築ライフサイクルを `ocr::session` へ共有化した
+- 出力予約・finalize protocol を `pipeline::finalize_output_with_reservation` に集約し、CLI 単一・CLI バッチ・GUI バッチで共有した。CLI clean オプションと GUI OCR 既定値・`CleanPageDto` 生成/マージを網羅保護し、画素変換と双一次軸テーブルを中立 `pixel` モジュールへ集約した
+
 ## [0.10.7] - 2026-12-31
 
 ### Fixed

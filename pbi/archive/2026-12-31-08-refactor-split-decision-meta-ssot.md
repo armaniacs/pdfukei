@@ -74,7 +74,7 @@ Scenario: Rust のアクション語彙と手動上書き理由文が JS 表と�
 - [x] `gui/tests/` に Rust ソース（`src/detector/decision.rs` の表）と `gui/dist/page_actions.js` を照合する parity テストを追加する（action code 集合・手動上書き理由文 8 件を最低限カバーし、片方だけの改変で失敗すること）
 - [x] ゼロビルド ES module 制約（`I4`: 相対 `.js` import のみ・`require` なし・新規ビルド工程なし）を維持し、既存の JS 単体テスト・契約テストを削除・緩和せず全緑にする
 - [x] 外部挙動・文言・契約が不変である: CLI ログ、`--dry-run` / 検査 JSON のキーと値、`reason_code` / `reason_text`、GUI 表示文言と DOM class、IPC 名・引数・戻り値、エラー文言を変更しない
-- [ ] `RUSTC_WRAPPER="" make ci`（fmt / clippy `-D warnings` / JS・shell・Python・JSON 検査 / 全 Rust テスト）と `make e2e-app` が全緑である（gui/dist を変更するため）
+- [x] `RUSTC_WRAPPER="" make ci`（fmt / clippy `-D warnings` / JS・shell・Python・JSON 検査 / 全 Rust テスト）と `make e2e-app` が全緑である（gui/dist を変更するため）
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -141,7 +141,7 @@ Scenario: Rust のアクション語彙と手動上書き理由文が JS 表と�
 - [x] 全 BDD シナリオが自動テストとして実装されパスする
 - [x] 受け入れ基準をすべて満たす
 - [x] 既存テストの削除・緩和がないことを確認（実施前後のテスト件数を記録）
-- [ ] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑（gui/dist を変更するため）
+- [x] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑（gui/dist を変更するため）
 - [x] ドキュメント更新済み（ユーザー向け変更なしのため README.md・CHANGELOG.md は確認の上で判断を記録）
 - [ ] コードレビュー完了（PR で実施）
 - [x] 完了後 `pbi/archive/` へアーカイブし、ラウンド台帳のステータスを更新する（コーディネータ）

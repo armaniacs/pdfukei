@@ -130,7 +130,7 @@ sed -n '705,755p' gui/src-tauri/src/batch.rs
 ## Definition of Done
 - [x] 全 BDD シナリオが自動テストとして実装されパスする
 - [x] 受け入れ基準をすべて満たす
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑（必要に応じ `make e2e-app` も確認）
+- [x] `RUSTC_WRAPPER="" make ci` が全緑（必要に応じ `make e2e-app` も確認）
 - [x] 負の証明（キャッシュ無効化を外すと panic 後再構築テストが失敗する）を確認した
 - [ ] コードレビュー完了
 - [x] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する
