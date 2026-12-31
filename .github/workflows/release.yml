@@ -11,43 +11,65 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
 
+# Tag-push runs cannot read caches written by earlier tags under GitHub Actions
+# cache scoping, so `Swatinem/rust-cache` is intentionally omitted here to avoid
+# dead uploads that crowd out `main` CI's 10 GiB cache budget.
+# CLI and GUI share identical resolved features when built together (`-p pdfukei
+# -p pdfukei-gui`), eliminating 138 (macOS) / 147 (Windows) duplicated crate builds.
+
 jobs:
-  build-macos:
-    name: Build macOS CLI & .app Bundle
+  build-macos-arm64:
+    name: Build macOS arm64 CLI & .app Bundle
     runs-on: macos-latest
     env:
       PDFUKEI_REQUIRE_APPLE_INTELLIGENCE: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
 
-      - name: Build CLI release binary
-        run: cargo build --release -p pdfukei
+      - name: Build CLI and GUI release binaries (unified workspace)
+        run: cargo build --release -p pdfukei -p pdfukei-gui
 
-      - name: Cross-compile Intel Mac CLI release binary
-        run: cargo build --release --target x86_64-apple-darwin -p pdfukei
+      - name: Assemble macOS .app bundle
+        run: ./scripts/build-macos-app.sh --skip-build
 
-      - name: Build macOS .app bundle
-        run: ./scripts/build-macos-app.sh
-
-      - name: Package macOS release archives
+      - name: Package macOS arm64 release archives
         run: |
           mkdir -p release-assets
           cp target/release/pdfukei release-assets/pdfukei
           tar -czf "release-assets/pdfukei-cli-macos-arm64.tar.gz" -C release-assets pdfukei
           rm release-assets/pdfukei
+          ditto -c -k --sequesterRsrc --keepParent dist/pdfukei.app "release-assets/pdfukei-gui-macos-arm64.app.zip"
+
+      - name: Upload macOS arm64 release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-macos-arm64
+          path: release-assets/*
+
+  build-macos-x86_64:
+    name: Build macOS x86_64 CLI
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+
+      - name: Cross-compile Intel Mac CLI release binary
+        run: cargo build --release --target x86_64-apple-darwin -p pdfukei
+
+      - name: Package macOS x86_64 release archive
+        run: |
+          mkdir -p release-assets
           cp target/x86_64-apple-darwin/release/pdfukei release-assets/pdfukei
           tar -czf "release-assets/pdfukei-cli-macos-x86_64.tar.gz" -C release-assets pdfukei
           rm release-assets/pdfukei
-          ditto -c -k --sequesterRsrc --keepParent dist/pdfukei.app "release-assets/pdfukei-gui-macos-arm64.app.zip"
 
-      - name: Upload macOS release artifacts
+      - name: Upload macOS x86_64 release artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: release-macos
+          name: release-macos-x86_64
           path: release-assets/*
 
   build-windows:
@@ -59,13 +81,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
 
-      - name: Build CLI release binary
-        run: cargo build --release -p pdfukei
-
-      - name: Build GUI release binary
-        run: cargo build --release -p pdfukei-gui
+      - name: Build CLI and GUI release binaries (unified workspace)
+        run: cargo build --release -p pdfukei -p pdfukei-gui
 
       - name: Package Windows release archives
         run: |
@@ -110,9 +128,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.target }}
 
       - name: Build CLI release binary
         run: cargo build --release --target ${{ matrix.target }} -p pdfukei
@@ -132,7 +147,7 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
-    needs: [build-macos, build-windows, build-linux]
+    needs: [build-macos-arm64, build-macos-x86_64, build-windows, build-linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -178,7 +193,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
 
       - name: Verify tag matches Cargo.toml version
         id: version

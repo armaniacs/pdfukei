@@ -220,15 +220,35 @@ class TestReleaseWorkflowWiring(unittest.TestCase):
         self.assertIn("pdfukei-cli-linux-x86_64.tar.gz", archives)
         self.assertIn("pdfukei-cli-linux-aarch64.tar.gz", archives)
 
-        macos_block = _extract_job_block(workflow_text, "build-macos")
-        self.assertIn("x86_64-apple-darwin", macos_block)
-        self.assertIn("pdfukei-cli-macos-x86_64.tar.gz", macos_block)
+        self.assertIsNone(
+            re.search(r"^  build-macos:\n", workflow_text, re.MULTILINE),
+            "legacy single build-macos job should be replaced by parallel arm64/x86_64 jobs",
+        )
+
+        macos_arm64_block = _extract_job_block(workflow_text, "build-macos-arm64")
+        self.assertIn("cargo build --release -p pdfukei -p pdfukei-gui", macos_arm64_block)
+        self.assertIn("./scripts/build-macos-app.sh --skip-build", macos_arm64_block)
+        self.assertIn("pdfukei-cli-macos-arm64.tar.gz", macos_arm64_block)
+        self.assertIn("pdfukei-gui-macos-arm64.app.zip", macos_arm64_block)
+
+        macos_x86_64_block = _extract_job_block(workflow_text, "build-macos-x86_64")
+        self.assertIn("x86_64-apple-darwin", macos_x86_64_block)
+        self.assertIn("pdfukei-cli-macos-x86_64.tar.gz", macos_x86_64_block)
+
+        windows_block = _extract_job_block(workflow_text, "build-windows")
+        self.assertIn("cargo build --release -p pdfukei -p pdfukei-gui", windows_block)
+        self.assertNotRegex(windows_block, r"cargo build --release -p pdfukei\s*\n")
+        self.assertNotRegex(windows_block, r"cargo build --release -p pdfukei-gui\s*\n")
 
         publish_block = _extract_job_block(workflow_text, "publish-release")
         publish_needs = _parse_needs(publish_block)
-        self.assertIn("build-linux", publish_needs)
-        self.assertIn("build-macos", publish_needs)
-        self.assertIn("build-windows", publish_needs)
+        for job in ("build-linux", "build-macos-arm64", "build-macos-x86_64", "build-windows"):
+            self.assertIn(job, publish_needs)
+
+        non_comment_lines = "\n".join(
+            line for line in workflow_text.splitlines() if not line.lstrip().startswith("#")
+        )
+        self.assertNotIn("Swatinem/rust-cache", non_comment_lines)
 
     def test_macos_ci_and_release_require_apple_intelligence_bridge(self):
         ci_text = CI_YML.read_text(encoding="utf-8")
@@ -239,7 +259,7 @@ class TestReleaseWorkflowWiring(unittest.TestCase):
         )
 
         release_text = RELEASE_YML.read_text(encoding="utf-8")
-        release_macos = _extract_job_block(release_text, "build-macos")
+        release_macos = _extract_job_block(release_text, "build-macos-arm64")
         self.assertRegex(
             release_macos,
             r'(?m)^\s+PDFUKEI_REQUIRE_APPLE_INTELLIGENCE:\s*["\']?1["\']?\s*$',

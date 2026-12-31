@@ -30,7 +30,8 @@ help: ## Show available make targets
 	@printf "Usage: make <target> [BIN_DIR=~/.local/bin] [APP_DIR=/Applications]\n\n"
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-build: build-cli build-gui ## Debug build for CLI and GUI
+build: ## Debug build for CLI and GUI (unified workspace build)
+	$(CARGO) build --workspace
 
 build-cli: ## Debug build for CLI (pdfukei)
 	$(CARGO) build -p pdfukei
@@ -38,7 +39,8 @@ build-cli: ## Debug build for CLI (pdfukei)
 build-gui: ## Debug build for macOS GUI (pdfukei-gui)
 	$(CARGO) build -p pdfukei-gui
 
-release: release-cli release-gui ## Release build for CLI and GUI
+release: ## Release build for CLI and GUI (unified workspace build)
+	$(CARGO) build --release --workspace
 
 release-cli: ## Release build for CLI (pdfukei)
 	$(CARGO) build --release -p pdfukei
@@ -87,7 +89,15 @@ e2e-real-apple: ## Run opt-in Apple Intelligence E2E tests (macOS 26+ with Apple
 
 ci: check test ## Run fast, zero-duplication local CI gate (use `make e2e-app` for release .app bundling)
 
-install: install-cli install-app ## Install CLI to BIN_DIR and .app to APP_DIR
+install: release ## Install CLI to BIN_DIR and .app to APP_DIR (unified build)
+	mkdir -p "$(BIN_DIR)"
+	install -m 755 $(TARGET_DIR)/release/pdfukei "$(BIN_DIR)/pdfukei"
+	@echo "Installed CLI -> $(BIN_DIR)/pdfukei"
+	./scripts/build-macos-app.sh --skip-build
+	mkdir -p "$(APP_DIR)"
+	rm -rf "$(APP_DIR)/$(APP_NAME)"
+	ditto "dist/$(APP_NAME)" "$(APP_DIR)/$(APP_NAME)"
+	@echo "Installed App -> $(APP_DIR)/$(APP_NAME)"
 
 install-cli: release-cli ## Install release CLI binary to $(BIN_DIR)/pdfukei
 	mkdir -p "$(BIN_DIR)"
