@@ -58,14 +58,14 @@ Scenario: 半ページ維持とページ削除の件数定義が両経路で一�
 ```
 
 ## 受け入れ基準
-- [ ] `src/detector/decision.rs` に `DecisionCounts`（`split_count` / `dropped_count` / `output_pages` を保持）と、判定列から集計する `DecisionCounts::from_decisions`（または同等の網羅 `match` 集計入口）が追加され、`SplitDecision` の全バリアントを明示列挙する網羅 `match` で件数を算出する
-- [ ] 集計は `should_split()`・`output_page_count()` を再利用し、`dropped_count` の対象（`DropPage` / `KeepLeftOnly` / `KeepRightOnly` / `KeepTopOnly` / `KeepBottomOnly`）の定義を単一箇所に持つ。`src/detector/mod.rs` の公開 re-export に `DecisionCounts` を追加する（必要なら `pub(crate)` でよいが、公開面の選択をテストで固定する）
-- [ ] `src/preview/inspect.rs` の `inspection_from_loaded` は非網羅 `matches!` による判定列挙を削除し、`DecisionCounts` から `split_count` / `dropped_count` / `output_pages` を取得する
-- [ ] `src/splitter.rs` の `materialize_planned_pages` は判定種別ごとの `split_count` / `dropped_count` の手書き集計を廃止し、`DecisionCounts`（共有集計）を利用する。`dropped_page_ids`・`DropPage` の早期処理・`AllPagesDropped` 判定・`unreachable!` 相当の挙動と誤差は変えない
-- [ ] 既存の `tests/guards/load_analyze_parity.rs::dry_run_and_split_decisions_agree`、`tests/e2e/e2e_cli.rs` のゴールデン JSON、`src/preview/tests.rs` が無変更で通る（JSON キー順・値・レポート値不変）
-- [ ] 新規単体テストが `DecisionCounts` について全バリアント網羅の集計結果（`DropPage` = output 0 / dropped 1、`Split*` = split 1 / output 2、`Keep*Only` = dropped 1 / output 1、`KeepSingle` = output 1）を pin し、半ページ系と `DropPage` の混在ケースでも `inspect` と `split` の件数一致を確認する
-- [ ] 負の検証として、`SplitDecision` にダミーバリアントを一時追加すると集計側（`decision.rs`）が E0004 でコンパイル失敗することを確認し、元へ復元する（手順を実装結果メモに記録）
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] `src/detector/decision.rs` に `DecisionCounts`（`split_count` / `dropped_count` / `output_pages` を保持）と、判定列から集計する `DecisionCounts::from_decisions`（または同等の網羅 `match` 集計入口）が追加され、`SplitDecision` の全バリアントを明示列挙する網羅 `match` で件数を算出する
+- [x] 集計は `should_split()`・`output_page_count()` を再利用し、`dropped_count` の対象（`DropPage` / `KeepLeftOnly` / `KeepRightOnly` / `KeepTopOnly` / `KeepBottomOnly`）の定義を単一箇所に持つ。`src/detector/mod.rs` の公開 re-export に `DecisionCounts` を追加する（必要なら `pub(crate)` でよいが、公開面の選択をテストで固定する）
+- [x] `src/preview/inspect.rs` の `inspection_from_loaded` は非網羅 `matches!` による判定列挙を削除し、`DecisionCounts` から `split_count` / `dropped_count` / `output_pages` を取得する
+- [x] `src/splitter.rs` の `materialize_planned_pages` は判定種別ごとの `split_count` / `dropped_count` の手書き集計を廃止し、`DecisionCounts`（共有集計）を利用する。`dropped_page_ids`・`DropPage` の早期処理・`AllPagesDropped` 判定・`unreachable!` 相当の挙動と誤差は変えない
+- [x] 既存の `tests/guards/load_analyze_parity.rs::dry_run_and_split_decisions_agree`、`tests/e2e/e2e_cli.rs` のゴールデン JSON、`src/preview/tests.rs` が無変更で通る（JSON キー順・値・レポート値不変）
+- [x] 新規単体テストが `DecisionCounts` について全バリアント網羅の集計結果（`DropPage` = output 0 / dropped 1、`Split*` = split 1 / output 2、`Keep*Only` = dropped 1 / output 1、`KeepSingle` = output 1）を pin し、半ページ系と `DropPage` の混在ケースでも `inspect` と `split` の件数一致を確認する
+- [x] 負の検証として、`SplitDecision` にダミーバリアントを一時追加すると集計側（`decision.rs`）が E0004 でコンパイル失敗することを確認し、元へ復元する（手順を実装結果メモに記録）
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 
 ## テスト戦略（t_wadaスタイル）
 現行契約を pin してから共有化し、出力・JSON・レポートが不変であることを確認する。
@@ -142,9 +142,9 @@ Outside-In: 既存の dry-run ↔ 実分割パリティと CLI JSON ゴールデ
 - `PdfInspection` / `InspectionDto` / `SplitReport` の構造体フィールド順・型・名前は変更しない（JSON キー順・IPC 契約不変）。
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
-- [ ] 負の検証（`SplitDecision` ダミー追加で E0004）を実施し、実装結果メモに記録した
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす
+- [x] 負の検証（`SplitDecision` ダミー追加で E0004）を実施し、実装結果メモに記録した
+- [x] `RUSTC_WRAPPER="" make ci` が全緑
 - [ ] コードレビュー完了
-- [ ] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する
+- [x] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する

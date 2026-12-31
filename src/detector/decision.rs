@@ -374,6 +374,57 @@ impl SplitDecision {
     }
 }
 
+/// Aggregate decision counts shared by dry-run inspection and real splitting.
+///
+/// Definitions:
+/// - `split_count`: decisions that split a page in two ([`SplitDecision::should_split`]).
+/// - `dropped_count`: `DropPage` plus single-half-kept decisions
+///   (`KeepLeftOnly` / `KeepRightOnly` / `KeepTopOnly` / `KeepBottomOnly`).
+/// - `output_pages`: sum of [`SplitDecision::output_page_count`] (`0` for
+///   `DropPage`, `1` for `KeepSingle` and `Keep*Only`, `2` for split decisions).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DecisionCounts {
+    pub split_count: usize,
+    pub dropped_count: usize,
+    pub output_pages: usize,
+}
+
+impl DecisionCounts {
+    /// Aggregate counts from a sequence of decisions.
+    pub fn from_decisions<'a>(decisions: impl IntoIterator<Item = &'a SplitDecision>) -> Self {
+        let mut counts = Self::default();
+        for decision in decisions {
+            counts.add(decision);
+        }
+        counts
+    }
+
+    /// Accumulate a single decision.
+    ///
+    /// The exhaustive `match` below is the single source of truth for which
+    /// decisions count as dropped; adding a [`SplitDecision`] variant fails to
+    /// compile here until it is classified explicitly.
+    pub fn add(&mut self, decision: &SplitDecision) {
+        if decision.should_split() {
+            self.split_count += 1;
+        }
+        let dropped = match decision {
+            SplitDecision::DropPage(_)
+            | SplitDecision::KeepLeftOnly(_)
+            | SplitDecision::KeepRightOnly(_)
+            | SplitDecision::KeepTopOnly(_)
+            | SplitDecision::KeepBottomOnly(_) => true,
+            SplitDecision::KeepSingle(_)
+            | SplitDecision::SplitSpread(_)
+            | SplitDecision::SplitVerticalSpread(_) => false,
+        };
+        if dropped {
+            self.dropped_count += 1;
+        }
+        self.output_pages += decision.output_page_count();
+    }
+}
+
 /// Detection outcome for one input page.
 #[derive(Debug, Clone)]
 pub struct PageDetection {
@@ -399,6 +450,12 @@ pub struct PageDetection {
 }
 
 impl PageDetection {
+    /// Aggregate [`DecisionCounts`] across a slice of detections using the
+    /// shared exhaustive counting table.
+    pub fn decision_counts(detections: &[PageDetection]) -> DecisionCounts {
+        DecisionCounts::from_decisions(detections.iter().map(|detection| &detection.decision))
+    }
+
     /// Format a concise human-readable log line for this page.
     ///
     /// The wording comes from the single [`SplitDecision`] display table
@@ -412,5 +469,134 @@ impl PageDetection {
             self.aspect_ratio,
             self.decision.log_detail()
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn decision(label: &str) -> SplitDecision {
+        match label {
+            "keep_single" => SplitDecision::KeepSingle(KeepReason::ManualOverride),
+            "split_spread" => SplitDecision::SplitSpread(SplitReason::ManualOverride),
+            "keep_left" => SplitDecision::KeepLeftOnly(HalfKeepReason::ManualOverride),
+            "keep_right" => SplitDecision::KeepRightOnly(HalfKeepReason::ManualOverride),
+            "drop_page" => SplitDecision::DropPage(DropReason::ManualOverride),
+            "split_vertical" => SplitDecision::SplitVerticalSpread(SplitReason::ManualOverride),
+            "keep_top" => SplitDecision::KeepTopOnly(HalfKeepReason::ManualOverride),
+            "keep_bottom" => SplitDecision::KeepBottomOnly(HalfKeepReason::ManualOverride),
+            other => panic!("unknown decision label: {other}"),
+        }
+    }
+
+    fn single_counts(decision: &SplitDecision) -> DecisionCounts {
+        DecisionCounts::from_decisions(std::iter::once(decision))
+    }
+
+    #[test]
+    fn decision_counts_pin_every_variant() {
+        let cases = [
+            // label, split_count, dropped_count, output_pages
+            ("keep_single", 0, 0, 1),
+            ("split_spread", 1, 0, 2),
+            ("keep_left", 0, 1, 1),
+            ("keep_right", 0, 1, 1),
+            ("drop_page", 0, 1, 0),
+            ("split_vertical", 1, 0, 2),
+            ("keep_top", 0, 1, 1),
+            ("keep_bottom", 0, 1, 1),
+        ];
+        for (label, split_count, dropped_count, output_pages) in cases {
+            let decision = decision(label);
+            let counts = single_counts(&decision);
+            assert_eq!(
+                counts,
+                DecisionCounts {
+                    split_count,
+                    dropped_count,
+                    output_pages,
+                },
+                "variant {label}"
+            );
+            assert_eq!(counts.split_count, usize::from(decision.should_split()));
+            assert_eq!(counts.output_pages, decision.output_page_count());
+        }
+    }
+
+    #[test]
+    fn decision_counts_mixed_half_keep_and_drop_page() {
+        let decisions = [
+            decision("keep_single"),
+            decision("split_spread"),
+            decision("keep_left"),
+            decision("keep_right"),
+            decision("drop_page"),
+            decision("split_vertical"),
+            decision("keep_top"),
+            decision("keep_bottom"),
+        ];
+        let counts = DecisionCounts::from_decisions(decisions.iter());
+        assert_eq!(
+            counts,
+            DecisionCounts {
+                split_count: 2,
+                dropped_count: 5,
+                output_pages: 9,
+            }
+        );
+    }
+
+    #[test]
+    fn decision_counts_boundaries_empty_and_all_dropped() {
+        assert_eq!(
+            DecisionCounts::from_decisions(std::iter::empty()),
+            DecisionCounts::default()
+        );
+
+        let all_dropped = [
+            decision("drop_page"),
+            decision("drop_page"),
+            decision("keep_left"),
+            decision("keep_bottom"),
+        ];
+        assert_eq!(
+            DecisionCounts::from_decisions(all_dropped.iter()),
+            DecisionCounts {
+                split_count: 0,
+                dropped_count: 4,
+                output_pages: 2,
+            }
+        );
+    }
+
+    #[test]
+    fn page_detection_decision_counts_uses_only_active_decision() {
+        let make = |page_number, decision: SplitDecision| PageDetection {
+            page_number,
+            aspect_ratio: 1.5,
+            auto_decision: SplitDecision::SplitSpread(SplitReason::AspectRatioOnly),
+            decision,
+            manual_override: None,
+            whole_page_blank: false,
+            left_half_blank: false,
+            right_half_blank: false,
+            top_half_blank: false,
+            bottom_half_blank: false,
+            split_frac: None,
+        };
+        let detections = vec![
+            make(1, decision("keep_single")),
+            make(2, decision("keep_right")),
+            make(3, decision("drop_page")),
+        ];
+        assert_eq!(
+            PageDetection::decision_counts(&detections),
+            DecisionCounts {
+                split_count: 0,
+                dropped_count: 2,
+                output_pages: 2,
+            }
+        );
     }
 }
