@@ -4,7 +4,8 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::time::Duration;
 
 use hayro::RenderCache;
 use hayro::hayro_syntax::Pdf;
@@ -15,6 +16,7 @@ use crate::cancel::check_cancel;
 use crate::clean::super_res::SuperResBackend;
 use crate::geometry::{PdfRect, Rotation};
 use crate::ocr::render::rgba_premul_to_rgb_on_white;
+use crate::panic_guard::{WorkerPanic, catch_worker_panic, resume_worker_panic};
 use crate::render_session::{page_at, parse_pdf_for_render, render_page_scaled};
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
@@ -443,141 +445,123 @@ fn apply_layer2_pages_serial(
     let (render_tx, render_rx) =
         mpsc::sync_channel::<(usize, Result<(Layer2PageRequest, PageRaster)>)>(0);
     let pdf_bytes = Arc::new(pdf_bytes);
-    let renderer = std::thread::Builder::new()
-        .name("pdfukei-layer2-renderer".to_string())
-        .spawn(move || {
-            let pdf =
-                match parse_pdf_for_render(pdf_bytes, "split PDF with hayro for Layer 2 whitening")
-                {
-                    Ok(pdf) => pdf,
-                    Err(err) => {
-                        if let Some((slot_pos, _)) = requests.first() {
-                            let _ = render_tx.send((*slot_pos, Err(err)));
-                        }
-                        return;
-                    }
-                };
-            let session = Layer2PageSession::new(&pdf);
-            for (slot_pos, request) in requests {
-                let result = session
-                    .render_page(&request)
-                    .map(|raster| (request, raster));
-                if render_tx.send((slot_pos, result)).is_err() {
-                    break;
-                }
-            }
-        })
-        .map_err(|e| {
-            PdfukeiError::CleanEncode(format!("Failed to start Layer 2 renderer worker: {e}"))
-        })?;
+    let cancel = job.cancel;
 
-    // Dedicated encoder worker: serial JPEG/CCITT encoding of page N overlaps
-    // with rendering of page N+1 and filtering of page N.
-    let (encode_tx, encode_rx) = mpsc::sync_channel::<(usize, PreparedLayer2Page)>(1);
-    let (result_tx, result_rx) = mpsc::channel::<(usize, Result<Layer2ProcessedPage>)>();
-    let encoder = match std::thread::Builder::new()
-        .name("pdfukei-layer2-encoder".to_string())
-        .spawn(move || {
-            while let Ok((slot_pos, prepared)) = encode_rx.recv() {
-                let result = encode_prepared_layer2_page(prepared);
-                if result_tx.send((slot_pos, result)).is_err() {
-                    break;
-                }
-            }
-        }) {
-        Ok(encoder) => encoder,
-        Err(err) => {
-            drop(render_rx);
-            let _ = renderer.join();
-            return Err(PdfukeiError::CleanEncode(format!(
-                "Failed to start Layer 2 encoder worker: {err}"
-            )));
-        }
-    };
-
-    let pipeline_outcome: Result<()> = (|| -> Result<()> {
-        check_cancel(job.cancel)?;
-        for _ in 0..request_count {
-            check_cancel(job.cancel)?;
-            let (slot_pos, render_result) = render_rx.recv().map_err(|_| {
-                PdfukeiError::CleanEncode(
-                    "Layer 2 renderer worker stopped unexpectedly".to_string(),
-                )
+    // Scoped threads: if the main thread returns early or unwinds, the local
+    // channel endpoints are dropped (closing both channels) before the scope
+    // joins the workers, so no handle is detached and no worker blocks forever.
+    let (pipeline_outcome, collect_outcome) = std::thread::scope(|scope| {
+        let renderer = std::thread::Builder::new()
+            .name("pdfukei-layer2-renderer".to_string())
+            .spawn_scoped(scope, move || {
+                run_serial_renderer(cancel, requests, pdf_bytes, render_tx)
+            })
+            .map_err(|e| {
+                PdfukeiError::CleanEncode(format!("Failed to start Layer 2 renderer worker: {e}"))
             })?;
-            let (request, raster) = render_result?;
-            check_cancel(job.cancel)?;
-            let prepared = prepare_rendered_page(raster, worker_ctx, &request)?;
-            check_cancel(job.cancel)?;
-            encode_tx.send((slot_pos, prepared)).map_err(|_| {
-                PdfukeiError::CleanEncode("Layer 2 encoder worker stopped unexpectedly".to_string())
-            })?;
-            while let Ok((pos, result)) = result_rx.try_recv() {
-                pending.insert(pos, result);
-            }
-            flush_serial_layer2_slots(
-                doc,
-                output_layout,
-                &ordered_page_ids,
-                resolved_dewarp,
-                job.cancel,
-                job.on_page,
-                total_raster_pages,
-                &slots,
-                &mut pending,
-                &mut dto_pages,
-                &mut warnings,
-                &mut any_replaced,
-                &mut processed_raster_pages,
-                &mut next_slot,
-            )?;
-        }
-        Ok(())
-    })();
 
-    drop(encode_tx);
-    drop(render_rx);
-
-    let collect_outcome: Result<()> = if pipeline_outcome.is_ok() {
-        (|| -> Result<()> {
-            for (pos, result) in result_rx {
-                pending.insert(pos, result);
-            }
-            flush_serial_layer2_slots(
-                doc,
-                output_layout,
-                &ordered_page_ids,
-                resolved_dewarp,
-                job.cancel,
-                job.on_page,
-                total_raster_pages,
-                &slots,
-                &mut pending,
-                &mut dto_pages,
-                &mut warnings,
-                &mut any_replaced,
-                &mut processed_raster_pages,
-                &mut next_slot,
-            )?;
-            if next_slot != slots.len() {
+        // Dedicated encoder worker: serial JPEG/CCITT encoding of page N overlaps
+        // with rendering of page N+1 and filtering of page N.
+        let (encode_tx, encode_rx) = mpsc::sync_channel::<(usize, PreparedLayer2Page)>(1);
+        let (result_tx, result_rx) = mpsc::channel::<(usize, Result<Layer2ProcessedPage>)>();
+        let encoder = match std::thread::Builder::new()
+            .name("pdfukei-layer2-encoder".to_string())
+            .spawn_scoped(scope, move || {
+                run_serial_encoder(cancel, encode_rx, result_tx)
+            }) {
+            Ok(encoder) => encoder,
+            Err(err) => {
+                // Close the renderer channel and join it before reporting the
+                // spawn failure, matching the previous cleanup order.
+                drop(render_rx);
+                let _ = renderer.join();
                 return Err(PdfukeiError::CleanEncode(format!(
-                    "Layer 2 pipeline committed {next_slot} of {} pages",
-                    slots.len()
+                    "Failed to start Layer 2 encoder worker: {err}"
                 )));
             }
-            Ok(())
-        })()
-    } else {
-        Ok(())
-    };
+        };
 
-    match renderer.join() {
-        Ok(()) => {}
-        Err(payload) => std::panic::resume_unwind(payload),
-    }
-    match encoder.join() {
-        Ok(()) => {}
-        Err(payload) => std::panic::resume_unwind(payload),
-    }
+        let pipeline_outcome: Result<()> = (|| -> Result<()> {
+            check_cancel(job.cancel)?;
+            for _ in 0..request_count {
+                check_cancel(job.cancel)?;
+                let (slot_pos, render_result) = render_rx.recv().map_err(|_| {
+                    PdfukeiError::CleanEncode(
+                        "Layer 2 renderer worker stopped unexpectedly".to_string(),
+                    )
+                })?;
+                let (request, raster) = render_result?;
+                check_cancel(job.cancel)?;
+                let prepared = prepare_rendered_page(raster, worker_ctx, &request)?;
+                check_cancel(job.cancel)?;
+                encode_tx.send((slot_pos, prepared)).map_err(|_| {
+                    PdfukeiError::CleanEncode(
+                        "Layer 2 encoder worker stopped unexpectedly".to_string(),
+                    )
+                })?;
+                while let Ok((pos, result)) = result_rx.try_recv() {
+                    pending.insert(pos, result);
+                }
+                flush_serial_layer2_slots(
+                    doc,
+                    output_layout,
+                    &ordered_page_ids,
+                    resolved_dewarp,
+                    job.cancel,
+                    job.on_page,
+                    total_raster_pages,
+                    &slots,
+                    &mut pending,
+                    &mut dto_pages,
+                    &mut warnings,
+                    &mut any_replaced,
+                    &mut processed_raster_pages,
+                    &mut next_slot,
+                )?;
+            }
+            Ok(())
+        })();
+
+        drop(encode_tx);
+        drop(render_rx);
+
+        let collect_outcome: Result<()> = if pipeline_outcome.is_ok() {
+            (|| -> Result<()> {
+                for (pos, result) in result_rx {
+                    pending.insert(pos, result);
+                }
+                flush_serial_layer2_slots(
+                    doc,
+                    output_layout,
+                    &ordered_page_ids,
+                    resolved_dewarp,
+                    job.cancel,
+                    job.on_page,
+                    total_raster_pages,
+                    &slots,
+                    &mut pending,
+                    &mut dto_pages,
+                    &mut warnings,
+                    &mut any_replaced,
+                    &mut processed_raster_pages,
+                    &mut next_slot,
+                )?;
+                if next_slot != slots.len() {
+                    return Err(PdfukeiError::CleanEncode(format!(
+                        "Layer 2 pipeline committed {next_slot} of {} pages",
+                        slots.len()
+                    )));
+                }
+                Ok(())
+            })()
+        } else {
+            Ok(())
+        };
+
+        join_worker(renderer);
+        join_worker(encoder);
+        Ok::<_, PdfukeiError>((pipeline_outcome, collect_outcome))
+    })?;
     pipeline_outcome?;
     collect_outcome?;
 
@@ -596,6 +580,162 @@ fn apply_layer2_pages_serial(
         },
         warnings,
     })
+}
+
+fn run_serial_renderer(
+    cancel: Option<&AtomicBool>,
+    requests: Vec<(usize, Layer2PageRequest)>,
+    pdf_bytes: Arc<Vec<u8>>,
+    render_tx: mpsc::SyncSender<(usize, Result<(Layer2PageRequest, PageRaster)>)>,
+) -> std::result::Result<(), WorkerPanic> {
+    catch_worker_panic(|| {
+        if let Err(err) = check_cancel(cancel) {
+            if let Some((slot_pos, _)) = requests.first() {
+                let _ = render_tx.send((*slot_pos, Err(err)));
+            }
+            return;
+        }
+        let pdf =
+            match parse_pdf_for_render(pdf_bytes, "split PDF with hayro for Layer 2 whitening") {
+                Ok(pdf) => pdf,
+                Err(err) => {
+                    if let Some((slot_pos, _)) = requests.first() {
+                        let _ = render_tx.send((*slot_pos, Err(err)));
+                    }
+                    return;
+                }
+            };
+        let session = Layer2PageSession::new(&pdf);
+        for (slot_pos, request) in requests {
+            if let Err(err) = check_cancel(cancel) {
+                let _ = render_tx.send((slot_pos, Err(err)));
+                break;
+            }
+            let result = session
+                .render_page(&request)
+                .map(|raster| (request, raster));
+            if let Err(err) = check_cancel(cancel) {
+                let _ = render_tx.send((slot_pos, Err(err)));
+                break;
+            }
+            if render_tx.send((slot_pos, result)).is_err() {
+                break;
+            }
+        }
+    })
+}
+
+fn run_serial_encoder(
+    cancel: Option<&AtomicBool>,
+    encode_rx: mpsc::Receiver<(usize, PreparedLayer2Page)>,
+    result_tx: mpsc::Sender<(usize, Result<Layer2ProcessedPage>)>,
+) -> std::result::Result<(), WorkerPanic> {
+    catch_worker_panic(|| {
+        while let Ok((slot_pos, prepared)) = encode_rx.recv() {
+            if let Err(err) = check_cancel(cancel) {
+                let _ = result_tx.send((slot_pos, Err(err)));
+                break;
+            }
+            let result = encode_prepared_layer2_page(prepared);
+            if result_tx.send((slot_pos, result)).is_err() {
+                break;
+            }
+        }
+    })
+}
+
+/// Join a worker that wraps its body in [`catch_worker_panic`], re-throwing any
+/// captured panic on this thread with the worker's original panic location.
+fn join_worker<T>(
+    handle: std::thread::ScopedJoinHandle<'_, std::result::Result<T, WorkerPanic>>,
+) -> T {
+    match handle.join() {
+        Ok(Ok(value)) => value,
+        Ok(Err(worker_panic)) => resume_worker_panic(worker_panic),
+        Err(payload) => std::panic::resume_unwind(payload),
+    }
+}
+
+/// Credit-based backpressure for the parallel super-resolution pipeline.
+///
+/// Each dispatched raster page consumes one credit, returned only when the
+/// main thread commits that page in slot order. Outstanding in-flight work,
+/// channel messages, and the main thread's `pending` reorder buffer therefore
+/// stay bounded by the credit limit.
+struct Layer2ParallelGate {
+    aborted: AtomicBool,
+    credits_available: Mutex<usize>,
+    credit_cv: Condvar,
+}
+
+impl Layer2ParallelGate {
+    fn new(credits: usize) -> Self {
+        Self {
+            aborted: AtomicBool::new(false),
+            credits_available: Mutex::new(credits),
+            credit_cv: Condvar::new(),
+        }
+    }
+
+    fn abort(&self) {
+        self.aborted.store(true, Ordering::Relaxed);
+        // Wake a producer blocked on credit acquisition so it can observe abort.
+        self.credit_cv.notify_all();
+    }
+
+    fn is_aborted(&self) -> bool {
+        self.aborted.load(Ordering::Relaxed)
+    }
+
+    /// Wait for one credit. Returns `false` when abort or cancellation was
+    /// observed, in which case no credit is consumed.
+    fn acquire_credit(&self, cancel: Option<&AtomicBool>) -> bool {
+        let mut available = self
+            .credits_available
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        loop {
+            if self.is_aborted() || check_cancel(cancel).is_err() {
+                return false;
+            }
+            if *available > 0 {
+                *available -= 1;
+                return true;
+            }
+            let (guard, _) = self
+                .credit_cv
+                .wait_timeout(available, Duration::from_millis(5))
+                .unwrap_or_else(|e| e.into_inner());
+            available = guard;
+        }
+    }
+
+    fn release_credit(&self) {
+        let mut available = self
+            .credits_available
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *available += 1;
+        self.credit_cv.notify_one();
+    }
+}
+
+/// Ensure the main thread signals abort and wakes any credit waiter on every
+/// exit path (early return or unwind), so the scope can join all workers.
+struct AbortOnDrop<'a>(&'a Layer2ParallelGate);
+
+impl Drop for AbortOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+fn layer2_parallel_credit_limit(workers: usize) -> usize {
+    workers + 1
+}
+
+fn worker_panic_recorded(slot: &Mutex<Option<WorkerPanic>>) -> bool {
+    slot.lock().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -757,6 +897,10 @@ fn apply_layer2_pages_parallel(
     let mut pending: BTreeMap<usize, Layer2ProcessedPage> = BTreeMap::new();
     let worker_ctx = job.worker_context();
 
+    let credit_limit = layer2_parallel_credit_limit(workers);
+    let gate = Layer2ParallelGate::new(credit_limit);
+    let worker_panic: Mutex<Option<WorkerPanic>> = Mutex::new(None);
+
     let flush_ready = |doc: &mut Document,
                        output_layout: &mut [OutputPageLayout],
                        dto_pages: &mut Vec<CleanPageDto>,
@@ -798,28 +942,33 @@ fn apply_layer2_pages_parallel(
                     let resolved = resolved_dewarp.get(&layout.output_page_number);
                     dto_pages.push(processed_page_dto(layout, resolved, &processed));
                     *next_slot += 1;
+                    gate.release_credit();
                 }
             }
         }
         Ok(())
     };
 
-    let aborted = AtomicBool::new(false);
     let outcome: Result<()> = std::thread::scope(|scope| {
         let (work_tx, work_rx) = mpsc::sync_channel::<(usize, Layer2PageRequest, PageRaster)>(1);
         let shared_rx = Arc::new(Mutex::new(work_rx));
-        let (res_tx, res_rx) = mpsc::channel::<(usize, Result<Layer2ProcessedPage>)>();
+        let (res_tx, res_rx) =
+            mpsc::sync_channel::<(usize, Result<Layer2ProcessedPage>)>(credit_limit);
 
         let prod_res_tx = res_tx.clone();
-        let prod_aborted = &aborted;
+        let prod_gate = &gate;
+        let prod_cancel = worker_ctx.cancel;
         scope.spawn(move || {
+            if check_cancel(prod_cancel).is_err() {
+                return;
+            }
             let pdf =
                 match parse_pdf_for_render(pdf_bytes, "split PDF with hayro for Layer 2 whitening")
                 {
                     Ok(pdf) => pdf,
                     Err(err) => {
                         if let Some((slot_pos, _)) = raster_queue.first() {
-                            prod_aborted.store(true, Ordering::Relaxed);
+                            prod_gate.abort();
                             let _ = prod_res_tx.send((*slot_pos, Err(err)));
                         }
                         return;
@@ -827,18 +976,25 @@ fn apply_layer2_pages_parallel(
                 };
             let session = Layer2PageSession::new(&pdf);
             for (slot_pos, req) in raster_queue {
-                if prod_aborted.load(Ordering::Relaxed) || check_cancel(worker_ctx.cancel).is_err()
-                {
+                if prod_gate.is_aborted() || check_cancel(prod_cancel).is_err() {
+                    break;
+                }
+                if !prod_gate.acquire_credit(prod_cancel) {
+                    break;
+                }
+                if prod_gate.is_aborted() || check_cancel(prod_cancel).is_err() {
+                    prod_gate.release_credit();
                     break;
                 }
                 match session.render_page(&req) {
                     Ok(raster) => {
                         if work_tx.send((slot_pos, req, raster)).is_err() {
+                            prod_gate.release_credit();
                             break;
                         }
                     }
                     Err(err) => {
-                        prod_aborted.store(true, Ordering::Relaxed);
+                        prod_gate.abort();
                         let _ = prod_res_tx.send((slot_pos, Err(err)));
                         break;
                     }
@@ -849,31 +1005,45 @@ fn apply_layer2_pages_parallel(
         for _ in 0..workers {
             let rx = Arc::clone(&shared_rx);
             let tx = res_tx.clone();
-            let worker_aborted = &aborted;
+            let worker_gate = &gate;
+            let panic_slot = &worker_panic;
+            let worker_cancel = worker_ctx.cancel;
             scope.spawn(move || {
-                loop {
-                    // Release the mutex immediately after receiving so inference runs in parallel.
-                    let next = {
-                        let guard = rx.lock().unwrap_or_else(|e| e.into_inner());
-                        guard.recv()
-                    };
-                    let Ok((slot_pos, req, raster)) = next else {
-                        break;
-                    };
-                    if worker_aborted.load(Ordering::Relaxed) {
-                        break;
+                let caught = catch_worker_panic(|| {
+                    loop {
+                        if worker_gate.is_aborted() {
+                            break;
+                        }
+                        // Release the mutex immediately after receiving so inference runs in parallel.
+                        let next = {
+                            let guard = rx.lock().unwrap_or_else(|e| e.into_inner());
+                            guard.recv()
+                        };
+                        let Ok((slot_pos, req, raster)) = next else {
+                            break;
+                        };
+                        if worker_gate.is_aborted() {
+                            break;
+                        }
+                        if let Err(err) = check_cancel(worker_cancel) {
+                            worker_gate.abort();
+                            let _ = tx.send((slot_pos, Err(err)));
+                            break;
+                        }
+                        let res = process_rendered_page(raster, worker_ctx, &req);
+                        if res.is_err() {
+                            worker_gate.abort();
+                        }
+                        if tx.send((slot_pos, res)).is_err() {
+                            break;
+                        }
                     }
-                    if let Err(err) = check_cancel(worker_ctx.cancel) {
-                        worker_aborted.store(true, Ordering::Relaxed);
-                        let _ = tx.send((slot_pos, Err(err)));
-                        break;
-                    }
-                    let res = process_rendered_page(raster, worker_ctx, &req);
-                    if res.is_err() {
-                        worker_aborted.store(true, Ordering::Relaxed);
-                    }
-                    if tx.send((slot_pos, res)).is_err() {
-                        break;
+                });
+                if let Err(worker_panic) = caught {
+                    worker_gate.abort();
+                    let mut slot = panic_slot.lock().unwrap_or_else(|e| e.into_inner());
+                    if slot.is_none() {
+                        *slot = Some(worker_panic);
                     }
                 }
             });
@@ -883,16 +1053,22 @@ fn apply_layer2_pages_parallel(
         drop(shared_rx);
         drop(res_tx);
 
+        // On any early return or unwind, abort wakes the credit-blocked producer
+        // and dropping `res_rx` unblocks worker sends on the bounded result channel.
+        let _abort_guard = AbortOnDrop(&gate);
         let mut completed_raster_pages = 0usize;
         while let Ok((slot_pos, res)) = res_rx.recv() {
+            if worker_panic_recorded(&worker_panic) {
+                break;
+            }
             if let Err(err) = check_cancel(job.cancel) {
-                aborted.store(true, Ordering::Relaxed);
+                gate.abort();
                 return Err(err);
             }
             let processed = match res {
                 Ok(processed) => processed,
                 Err(err) => {
-                    aborted.store(true, Ordering::Relaxed);
+                    gate.abort();
                     return Err(err);
                 }
             };
@@ -910,9 +1086,12 @@ fn apply_layer2_pages_parallel(
                 &mut next_slot,
                 &mut pending,
             ) {
-                aborted.store(true, Ordering::Relaxed);
+                gate.abort();
                 return Err(err);
             }
+        }
+        if worker_panic_recorded(&worker_panic) {
+            return Ok(());
         }
 
         check_cancel(job.cancel)?;
@@ -931,6 +1110,9 @@ fn apply_layer2_pages_parallel(
             &mut pending,
         )
     });
+    if let Some(panic) = worker_panic.into_inner().unwrap_or_else(|e| e.into_inner()) {
+        resume_worker_panic(panic);
+    }
     outcome?;
 
     if any_replaced {
@@ -1303,9 +1485,10 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+    use std::time::Instant;
 
-    use crate::test_support::{PageSpec, single_page_document};
+    use crate::test_support::{PageSpec, document_with_pages, single_page_document};
 
     fn session_test_doc() -> Document {
         single_page_document(
@@ -1660,5 +1843,458 @@ mod tests {
         apply_super_res_to_page(&mut raster, &clean, &backend, None).unwrap();
         assert_eq!(*backend.owned_calls.lock().unwrap(), 1);
         assert_eq!((raster.width, raster.height, raster.rgb.len()), (8, 8, 192));
+    }
+
+    fn upscale_copy(rgb: &[u8], width: usize, height: usize) -> (Vec<u8>, usize, usize) {
+        let out_w = width * 2;
+        let out_h = height * 2;
+        let mut out = vec![0u8; out_w * out_h * 3];
+        for y in 0..height {
+            for x in 0..width {
+                let src = (y * width + x) * 3;
+                for dy in 0..2 {
+                    for dx in 0..2 {
+                        let dst = ((y * 2 + dy) * out_w + (x * 2 + dx)) * 3;
+                        out[dst..dst + 3].copy_from_slice(&rgb[src..src + 3]);
+                    }
+                }
+            }
+        }
+        (out, out_w, out_h)
+    }
+
+    fn multipage_doc(pages: usize, first_page_black: bool) -> Document {
+        let specs = (0..pages)
+            .map(|page| {
+                let gray = if first_page_black && page == 0 {
+                    "0"
+                } else {
+                    "0.9"
+                };
+                PageSpec::new(72, 72)
+                    .media_box(vec![0.into(), 0.0.into(), 72.0.into(), 72.0.into()])
+                    .content(format!("q {gray} g 0 0 72 72 re f Q\n").into_bytes())
+                    .empty_resources()
+            })
+            .collect();
+        document_with_pages("1.5", specs)
+    }
+
+    fn multipage_layouts(pages: usize) -> Vec<OutputPageLayout> {
+        (0..pages)
+            .map(|page| OutputPageLayout {
+                output_page_number: page + 1,
+                source_input_page: page + 1,
+                crop_box: PdfRect::new(0.0, 0.0, 72.0, 72.0),
+                rotation: Rotation::Deg0,
+            })
+            .collect()
+    }
+
+    fn raster_plan_for(doc: &Document, pages: usize) -> Layer2RasterPlan {
+        Layer2RasterPlan {
+            ordered_page_ids: doc.get_pages().into_values().collect(),
+            skip_reasons: vec![None; pages],
+            total_raster_pages: pages,
+        }
+    }
+
+    fn prepared_page_for_encode(value: u8) -> PreparedLayer2Page {
+        PreparedLayer2Page {
+            disp_w: 2.0,
+            disp_h: 2.0,
+            dewarp_status: None,
+            skew_deg: 0.0,
+            content_box: None,
+            color_class: ColorClass::Gray,
+            effective_mode: CleanMode::Gray,
+            ink_black_point: None,
+            ink_applied: None,
+            figure_protected_ratio: None,
+            encode_input: Layer2EncodeInput::JpegGray {
+                gray: vec![value; 4],
+                width: 2,
+                height: 2,
+            },
+        }
+    }
+
+    #[test]
+    fn serial_renderer_returns_cancelled_before_parsing() {
+        let cancel = AtomicBool::new(true);
+        let (render_tx, render_rx) = mpsc::sync_channel(1);
+        let plan = Layer2RenderPlan::compute(72.0, None, 72.0, false);
+        let requests = vec![(0usize, session_test_request(0, plan))];
+        // Valid-looking request but invalid PDF bytes: if parsing ran, the
+        // worker would report a parse error instead of CleanCancelled.
+        let result = run_serial_renderer(
+            Some(&cancel),
+            requests,
+            Arc::new(b"not a pdf".to_vec()),
+            render_tx,
+        );
+        assert!(result.is_ok());
+        let (slot_pos, outcome) = render_rx.recv().unwrap();
+        assert_eq!(slot_pos, 0);
+        match outcome {
+            Err(PdfukeiError::CleanCancelled) => {}
+            _ => panic!("renderer must stop with CleanCancelled before parsing"),
+        }
+    }
+
+    #[test]
+    fn serial_encoder_checks_cancel_before_encoding_next_page() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (encode_tx, encode_rx) = mpsc::sync_channel(1);
+        let (result_tx, result_rx) = mpsc::channel();
+        let worker_cancel = Arc::clone(&cancel);
+        let encoder = std::thread::spawn(move || {
+            run_serial_encoder(Some(worker_cancel.as_ref()), encode_rx, result_tx)
+        });
+
+        encode_tx.send((0, prepared_page_for_encode(128))).unwrap();
+        let (slot_pos, first) = result_rx.recv().unwrap();
+        assert_eq!(slot_pos, 0);
+        assert!(first.is_ok(), "first page encodes normally");
+
+        cancel.store(true, Ordering::Relaxed);
+        encode_tx.send((1, prepared_page_for_encode(64))).unwrap();
+        let (slot_pos, second) = result_rx.recv().unwrap();
+        assert_eq!(slot_pos, 1);
+        match second {
+            Err(PdfukeiError::CleanCancelled) => {}
+            _ => panic!("encoder must not encode the next page after cancellation"),
+        }
+
+        drop(encode_tx);
+        assert!(encoder.join().unwrap().is_ok());
+    }
+
+    struct CancelOnFirstSuperRes {
+        cancel: Arc<AtomicBool>,
+        calls: AtomicUsize,
+    }
+
+    impl SuperResBackend for CancelOnFirstSuperRes {
+        fn upscale_2x_rgb(
+            &self,
+            rgb: &[u8],
+            width: usize,
+            height: usize,
+            _protect_figures: bool,
+        ) -> Result<(Vec<u8>, usize, usize)> {
+            if self.calls.fetch_add(1, Ordering::Relaxed) == 0 {
+                self.cancel.store(true, Ordering::Relaxed);
+            }
+            Ok(upscale_copy(rgb, width, height))
+        }
+    }
+
+    #[test]
+    fn serial_pipeline_stops_on_cancellation_and_returns_clean_cancelled() {
+        let pages = 3;
+        let mut doc = multipage_doc(pages, false);
+        let mut layouts = multipage_layouts(pages);
+        let plan = raster_plan_for(&doc, pages);
+        let indices: Vec<usize> = (0..pages).collect();
+        let single_kept = vec![true; pages];
+        let clean = CleanOptions {
+            dpi: 72.0,
+            super_res: true,
+            ..Default::default()
+        };
+        let resolved = BTreeMap::new();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let backend = CancelOnFirstSuperRes {
+            cancel: Arc::clone(&cancel),
+            calls: AtomicUsize::new(0),
+        };
+        let job = Layer2Job {
+            indices: &indices,
+            clean: &clean,
+            single_kept: &single_kept,
+            resolved_dewarp: &resolved,
+            cancel: Some(cancel.as_ref()),
+            super_res_backend: Some(&backend),
+            use_super_res_render_budget: true,
+            on_page: None,
+            speculative: false,
+        };
+        let err = apply_layer2_pages_serial(&mut doc, &mut layouts, plan, &job).unwrap_err();
+        assert!(matches!(err, PdfukeiError::CleanCancelled), "{err:?}");
+        assert_eq!(backend.calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn join_worker_rethrows_worker_panic_with_original_location() {
+        let err = crate::panic_guard::catch_panic(|| {
+            std::thread::scope(|scope| {
+                let handle = scope.spawn(|| -> std::result::Result<(), WorkerPanic> {
+                    catch_worker_panic(|| panic!("serial worker boom"))
+                });
+                join_worker(handle);
+            });
+        })
+        .unwrap_err();
+        let PdfukeiError::Panic { message, location } = &err else {
+            panic!("expected PdfukeiError::Panic, got {err:?}")
+        };
+        assert_eq!(message, "serial worker boom");
+        let location = location
+            .as_deref()
+            .expect("join_worker must preserve the worker panic location");
+        assert!(location.contains("apply.rs"), "{location}");
+    }
+
+    #[test]
+    fn serial_main_panic_closes_channels_and_joins_workers() {
+        let pages = 2;
+        let mut doc = multipage_doc(pages, false);
+        let mut layouts = multipage_layouts(pages);
+        let plan = raster_plan_for(&doc, pages);
+        let indices: Vec<usize> = (0..pages).collect();
+        let single_kept = vec![true; pages];
+        let clean = CleanOptions {
+            dpi: 72.0,
+            super_res: true,
+            ..Default::default()
+        };
+        let resolved = BTreeMap::new();
+        let err = crate::panic_guard::catch_panic(|| {
+            let job = Layer2Job {
+                indices: &indices,
+                clean: &clean,
+                single_kept: &single_kept,
+                resolved_dewarp: &resolved,
+                cancel: None,
+                super_res_backend: Some(&PanicSuperRes),
+                use_super_res_render_budget: true,
+                on_page: None,
+                speculative: false,
+            };
+            apply_layer2_pages_serial(&mut doc, &mut layouts, plan, &job)
+        })
+        .unwrap_err();
+        let PdfukeiError::Panic { message, location } = &err else {
+            panic!("expected PdfukeiError::Panic, got {err:?}")
+        };
+        assert_eq!(message, "super-res backend must not be called");
+        let location = location
+            .as_deref()
+            .expect("the main-thread panic keeps its own location");
+        assert!(location.contains("apply.rs"), "{location}");
+    }
+
+    struct BlockingFirstPageSuperRes {
+        state: Mutex<BlockingState>,
+        cv: Condvar,
+    }
+
+    struct BlockingState {
+        calls: usize,
+        released: bool,
+    }
+
+    impl BlockingFirstPageSuperRes {
+        fn new() -> Self {
+            Self {
+                state: Mutex::new(BlockingState {
+                    calls: 0,
+                    released: false,
+                }),
+                cv: Condvar::new(),
+            }
+        }
+    }
+
+    impl SuperResBackend for BlockingFirstPageSuperRes {
+        fn upscale_2x_rgb(
+            &self,
+            rgb: &[u8],
+            width: usize,
+            height: usize,
+            _protect_figures: bool,
+        ) -> Result<(Vec<u8>, usize, usize)> {
+            let is_blocking_page = rgb.len() >= 3 && rgb[0] == 0 && rgb[1] == 0 && rgb[2] == 0;
+            let mut state = self.state.lock().unwrap();
+            state.calls += 1;
+            self.cv.notify_all();
+            while is_blocking_page && !state.released {
+                state = self.cv.wait(state).unwrap();
+            }
+            drop(state);
+            Ok(upscale_copy(rgb, width, height))
+        }
+    }
+
+    #[test]
+    fn parallel_super_res_credit_bounds_in_flight_and_commits_in_order() {
+        let pages = 4;
+        let workers = 2;
+        let credit_limit = layer2_parallel_credit_limit(workers);
+        assert_eq!(credit_limit, workers + 1);
+        let mut doc = multipage_doc(pages, true);
+        let mut layouts = multipage_layouts(pages);
+        let plan = raster_plan_for(&doc, pages);
+        let indices: Vec<usize> = (0..pages).collect();
+        let single_kept = vec![true; pages];
+        let clean = CleanOptions {
+            dpi: 72.0,
+            super_res: true,
+            ..Default::default()
+        };
+        let resolved = BTreeMap::new();
+        let backend = BlockingFirstPageSuperRes::new();
+        let progress = Mutex::new(Vec::new());
+
+        let report = std::thread::scope(|scope| {
+            let backend_ref = &backend;
+            let progress_ref = &progress;
+            let doc_ref = &mut doc;
+            let layouts_ref = &mut layouts;
+            let handle = scope.spawn(move || {
+                let on_page = |done: usize, total: usize| {
+                    progress_ref.lock().unwrap().push((done, total));
+                };
+                let job = Layer2Job {
+                    indices: &indices,
+                    clean: &clean,
+                    single_kept: &single_kept,
+                    resolved_dewarp: &resolved,
+                    cancel: None,
+                    super_res_backend: Some(backend_ref),
+                    use_super_res_render_budget: true,
+                    on_page: Some(&on_page),
+                    speculative: false,
+                };
+                apply_layer2_pages_parallel(doc_ref, layouts_ref, plan, &job, workers)
+            });
+
+            {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                let mut state = backend.state.lock().unwrap();
+                while state.calls < credit_limit {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    assert!(
+                        !remaining.is_zero(),
+                        "timed out waiting for credit-bounded pages; calls={}",
+                        state.calls
+                    );
+                    let (guard, _) = backend.cv.wait_timeout(state, remaining).unwrap();
+                    state = guard;
+                }
+                assert_eq!(state.calls, credit_limit);
+
+                // While page 0 is blocked, no fourth page may be dispatched.
+                let quiet_until = Instant::now() + Duration::from_millis(200);
+                loop {
+                    let remaining = quiet_until.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        break;
+                    }
+                    let (guard, _) = backend.cv.wait_timeout(state, remaining).unwrap();
+                    state = guard;
+                    if state.calls > credit_limit {
+                        break;
+                    }
+                }
+                assert_eq!(
+                    state.calls, credit_limit,
+                    "outstanding pages must stay within the credit limit while page 0 is uncommitted"
+                );
+                state.released = true;
+                backend.cv.notify_all();
+            }
+
+            handle.join().unwrap().unwrap()
+        });
+
+        assert_eq!(backend.state.lock().unwrap().calls, pages);
+        assert_eq!(
+            *progress.lock().unwrap(),
+            vec![(1, 4), (2, 4), (3, 4), (4, 4)]
+        );
+        assert_eq!(report.summary.pages.len(), pages);
+        let committed: Vec<usize> = report
+            .summary
+            .pages
+            .iter()
+            .map(|page| page.output_page_number)
+            .collect();
+        assert_eq!(committed, vec![1, 2, 3, 4]);
+    }
+
+    struct PanicOnceSuperRes {
+        panicked: AtomicBool,
+        calls: AtomicUsize,
+    }
+
+    impl SuperResBackend for PanicOnceSuperRes {
+        fn upscale_2x_rgb(
+            &self,
+            rgb: &[u8],
+            width: usize,
+            height: usize,
+            _protect_figures: bool,
+        ) -> Result<(Vec<u8>, usize, usize)> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            if self
+                .panicked
+                .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+            {
+                panic!("parallel super-res worker boom");
+            }
+            Ok(upscale_copy(rgb, width, height))
+        }
+    }
+
+    #[test]
+    fn parallel_super_res_worker_panic_aborts_remaining_pages_with_location() {
+        let pages = 8;
+        let workers = 2;
+        let mut doc = multipage_doc(pages, false);
+        let mut layouts = multipage_layouts(pages);
+        let plan = raster_plan_for(&doc, pages);
+        let indices: Vec<usize> = (0..pages).collect();
+        let single_kept = vec![true; pages];
+        let clean = CleanOptions {
+            dpi: 72.0,
+            super_res: true,
+            ..Default::default()
+        };
+        let resolved = BTreeMap::new();
+        let backend = PanicOnceSuperRes {
+            panicked: AtomicBool::new(false),
+            calls: AtomicUsize::new(0),
+        };
+        let err = crate::panic_guard::catch_panic(|| {
+            let job = Layer2Job {
+                indices: &indices,
+                clean: &clean,
+                single_kept: &single_kept,
+                resolved_dewarp: &resolved,
+                cancel: None,
+                super_res_backend: Some(&backend),
+                use_super_res_render_budget: true,
+                on_page: None,
+                speculative: false,
+            };
+            apply_layer2_pages_parallel(&mut doc, &mut layouts, plan, &job, workers)
+        })
+        .unwrap_err();
+        let PdfukeiError::Panic { message, location } = &err else {
+            panic!("expected PdfukeiError::Panic, got {err:?}")
+        };
+        assert_eq!(message, "parallel super-res worker boom");
+        let location = location
+            .as_deref()
+            .expect("parallel worker panic must keep its original location");
+        assert!(location.contains("apply.rs"), "{location}");
+        let calls = backend.calls.load(Ordering::Relaxed);
+        assert!(
+            calls < pages,
+            "worker panic must abort remaining pages instead of completing all {pages}; calls={calls}"
+        );
     }
 }
