@@ -1250,7 +1250,7 @@ fn prepare_layer2_page_encoding(
     } else {
         target_dpi
     };
-    // `doc-restoration 0.4.1` defaults to `BackgroundPolicy::WhitenPaper`; skip `whiten_rgb_*`
+    // `doc-restoration 0.4.3` defaults to `BackgroundPolicy::WhitenPaper`; skip `whiten_rgb_*`
     // when super-resolution is active to prevent double whitening.
     let effective_whiten = clean.whiten && !clean.super_res;
     let enhancement_active = clean.enhance_text && clean.enhance_strength > 0.0;

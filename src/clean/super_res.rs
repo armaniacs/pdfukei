@@ -42,7 +42,7 @@ pub trait SuperResBackend: Send + Sync {
     }
 }
 
-/// Production backend delegating directly to `doc-restoration = "=0.4.1"`.
+/// Production backend delegating directly to `doc-restoration = "=0.4.3"`.
 pub struct DocRestorationBackend {
     restorer: Arc<Restorer>,
     spec: ModelSpec,
