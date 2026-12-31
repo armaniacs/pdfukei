@@ -74,7 +74,7 @@ impl FigureProtectionMap {
 
     /// Construct a map directly from normalized grid values (used in unit tests and custom estimators).
     pub fn from_grid(grid_w: usize, grid_h: usize, values: Vec<f32>) -> Self {
-        if grid_w == 0 || grid_h == 0 || values.len() != grid_w * grid_h {
+        if grid_w == 0 || grid_h == 0 || grid_w.checked_mul(grid_h) != Some(values.len()) {
             return Self::empty();
         }
         let clamped: Vec<f32> = values.into_iter().map(|v| v.clamp(0.0, 1.0)).collect();
@@ -151,7 +151,7 @@ impl FigureProtectionMap {
         }
         let mw = self.grid_w;
         let mh = self.grid_h;
-        let x = (0..width)
+        let x: Vec<(usize, usize, f32)> = (0..width)
             .map(|x| {
                 let fx = if width <= 1 {
                     0.0
@@ -163,7 +163,7 @@ impl FigureProtectionMap {
                 (x0, (x0 + 1).min(mw - 1), (fx - x0 as f64) as f32)
             })
             .collect();
-        let y = (0..height)
+        let y: Vec<(usize, usize, f32)> = (0..height)
             .map(|y| {
                 let fy = if height <= 1 {
                     0.0
@@ -175,11 +175,22 @@ impl FigureProtectionMap {
                 (y0, (y0 + 1).min(mh - 1), (fy - y0 as f64) as f32)
             })
             .collect();
-        ProtectionSamplingTable { x, y }
+        debug_assert_eq!(x.len(), width);
+        debug_assert_eq!(y.len(), height);
+        ProtectionSamplingTable {
+            width,
+            height,
+            x,
+            y,
+        }
     }
 
     /// Sample using precomputed [`ProtectionSamplingTable`] weights, replaying the
     /// exact f32 operations of [`FigureProtectionMap::sample_bilinear`].
+    ///
+    /// Tables that are empty, built for a different page size, or whose axis /
+    /// value lengths are inconsistent with the map grid fall back to `0.0`
+    /// instead of panicking on out-of-bounds indexing.
     #[inline(always)]
     pub(crate) fn sample_bilinear_with(
         &self,
@@ -191,8 +202,31 @@ impl FigureProtectionMap {
             return 0.0;
         }
         let mw = self.grid_w;
-        let (x0, x1, tx) = table.x[x];
-        let (y0, y1, ty) = table.y[y];
+        let mh = self.grid_h;
+        if table.width == 0
+            || table.height == 0
+            || x >= table.width
+            || y >= table.height
+            || table.x.len() != table.width
+            || table.y.len() != table.height
+        {
+            return 0.0;
+        }
+        let Some(&(x0, x1, tx)) = table.x.get(x) else {
+            return 0.0;
+        };
+        let Some(&(y0, y1, ty)) = table.y.get(y) else {
+            return 0.0;
+        };
+        if x0 >= mw || x1 >= mw || y0 >= mh || y1 >= mh {
+            return 0.0;
+        }
+        let Some(expected) = mw.checked_mul(mh) else {
+            return 0.0;
+        };
+        if self.values.len() < expected {
+            return 0.0;
+        }
         let top = self.values[y0 * mw + x0] * (1.0 - tx) + self.values[y0 * mw + x1] * tx;
         let bot = self.values[y1 * mw + x0] * (1.0 - tx) + self.values[y1 * mw + x1] * tx;
         top * (1.0 - ty) + bot * ty
@@ -202,6 +236,8 @@ impl FigureProtectionMap {
 /// Per-axis bilinear weights for [`FigureProtectionMap`] sampling.
 #[derive(Default)]
 pub(crate) struct ProtectionSamplingTable {
+    width: usize,
+    height: usize,
     x: Vec<(usize, usize, f32)>,
     y: Vec<(usize, usize, f32)>,
 }
@@ -760,6 +796,52 @@ mod tests {
         assert_eq!(map.sample_bilinear(0, 0, 100, 100), 0.0);
         assert_eq!(map.sample_bilinear(99, 99, 100, 100), 1.0);
         assert!((map.sample_bilinear(50, 50, 100, 100) - 0.5).abs() < 0.05);
+    }
+
+    #[test]
+    fn sampling_table_falls_back_on_default_short_and_inconsistent_tables() {
+        let map = FigureProtectionMap::from_grid(2, 2, vec![0.0, 1.0, 0.0, 1.0]);
+
+        // Default table (width/height 0, empty axes) must not index out of bounds.
+        let default_table = ProtectionSamplingTable::default();
+        assert_eq!(map.sample_bilinear_with(&default_table, 0, 0), 0.0);
+        assert_eq!(map.sample_bilinear_with(&default_table, 5, 7), 0.0);
+
+        // Table built for a smaller page than the queried pixel.
+        let small_table = map.sampling_table(4, 4);
+        assert_eq!(map.sample_bilinear_with(&small_table, 4, 0), 0.0);
+        assert_eq!(map.sample_bilinear_with(&small_table, 0, 4), 0.0);
+        assert_eq!(map.sample_bilinear_with(&small_table, 99, 99), 0.0);
+        // In-range lookup on the valid table still works.
+        assert!(map.sample_bilinear_with(&small_table, 3, 3) > 0.0);
+
+        // Declared dimensions larger than the stored axis vectors.
+        let short_axes = ProtectionSamplingTable {
+            width: 4,
+            height: 4,
+            x: small_table.x[..2].to_vec(),
+            y: small_table.y[..2].to_vec(),
+        };
+        assert_eq!(map.sample_bilinear_with(&short_axes, 3, 3), 0.0);
+
+        // Axis entry whose grid indices exceed the map grid.
+        let bad_entry = ProtectionSamplingTable {
+            width: 2,
+            height: 2,
+            x: vec![(0, 0, 0.0), (5, 5, 0.0)],
+            y: vec![(0, 0, 0.0), (0, 0, 0.0)],
+        };
+        assert_eq!(map.sample_bilinear_with(&bad_entry, 1, 0), 0.0);
+
+        // Map whose values buffer is shorter than grid_w * grid_h.
+        let truncated_map = FigureProtectionMap {
+            grid_w: 2,
+            grid_h: 2,
+            values: vec![0.5],
+            protected_ratio: 0.0,
+        };
+        let valid_table = map.sampling_table(4, 4);
+        assert_eq!(truncated_map.sample_bilinear_with(&valid_table, 3, 3), 0.0);
     }
 
     #[test]

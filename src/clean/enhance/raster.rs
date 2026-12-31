@@ -10,6 +10,15 @@ pub(super) fn clamp_u8(v: f64) -> u8 {
     v.round().clamp(0.0, 255.0) as u8
 }
 
+/// Checked byte length `width * height * 3` of an RGB buffer.
+///
+/// Returns `None` when the multiplication overflows `usize` so callers can
+/// converge on their existing no-op / default-value path without panicking.
+#[inline]
+pub(super) fn checked_rgb_len(width: usize, height: usize) -> Option<usize> {
+    width.checked_mul(height).and_then(|n| n.checked_mul(3))
+}
+
 /// Rec.601 luminance re-exported from `detector::image` (single definition,
 /// shared without a detector → clean back-reference).
 pub(crate) use crate::detector::luma_rgb;
@@ -288,10 +297,20 @@ pub(crate) fn estimate_illumination_map(
     width: usize,
     height: usize,
 ) -> (Vec<f32>, usize, usize) {
+    let default_map = || (vec![255.0], 1, 1);
+    let Some(expected) = checked_rgb_len(width, height) else {
+        return default_map();
+    };
+    if width == 0 || height == 0 || rgb.len() < expected {
+        return default_map();
+    }
     let w8 = width.div_ceil(8).max(1);
     let h8 = height.div_ceil(8).max(1);
-    let mut sums = vec![0.0f64; w8 * h8];
-    let mut counts = vec![0u32; w8 * h8];
+    let Some(map_len) = w8.checked_mul(h8) else {
+        return default_map();
+    };
+    let mut sums = vec![0.0f64; map_len];
+    let mut counts = vec![0u32; map_len];
     // Parallelize per 8x8 bucket; each bucket still accumulates its own pixels
     // in row-major order, so every f64 sum is bit-identical to the serial loop.
     if width > 0 && height > 0 {
@@ -658,6 +677,50 @@ mod tests {
         MIN_SUPER_RES_INPUT_DPI, NATIVE_DPI_CAP_THRESHOLD, clamp_long_side_to_pixels,
         effective_super_res_input_dpi, effective_target_dpi,
     };
+
+    #[test]
+    fn checked_rgb_len_reports_exact_len_and_none_on_overflow() {
+        assert_eq!(checked_rgb_len(4, 4), Some(48));
+        assert_eq!(checked_rgb_len(1, 1), Some(3));
+        assert_eq!(checked_rgb_len(0, 4), Some(0));
+        assert_eq!(checked_rgb_len(4, 0), Some(0));
+        assert_eq!(checked_rgb_len(usize::MAX, 2), None);
+        assert_eq!(checked_rgb_len(2, usize::MAX), None);
+        let third_overflow = usize::MAX / 3 + 1;
+        assert_eq!(checked_rgb_len(third_overflow, 1), None);
+        assert_eq!(checked_rgb_len(usize::MAX, usize::MAX), None);
+    }
+
+    #[test]
+    fn estimate_illumination_map_falls_back_on_short_zero_and_overflow_inputs() {
+        // Short buffer for positive dimensions: default background map.
+        assert_eq!(
+            estimate_illumination_map(&[0u8; 10], 4, 4),
+            (vec![255.0], 1, 1)
+        );
+        // Zero dimensions keep the legacy default background.
+        assert_eq!(estimate_illumination_map(&[], 0, 0), (vec![255.0], 1, 1));
+        assert_eq!(estimate_illumination_map(&[], 0, 4), (vec![255.0], 1, 1));
+        assert_eq!(
+            estimate_illumination_map(&[0u8; 9], 4, 0),
+            (vec![255.0], 1, 1)
+        );
+        // Overflowing dimension products must not panic (debug overflow checks).
+        assert_eq!(
+            estimate_illumination_map(&[], usize::MAX, 2),
+            (vec![255.0], 1, 1)
+        );
+        assert_eq!(
+            estimate_illumination_map(&[], usize::MAX, usize::MAX),
+            (vec![255.0], 1, 1)
+        );
+        // Normal input still produces a populated map.
+        let rgb = vec![255u8; 4 * 4 * 3];
+        let (map, w8, h8) = estimate_illumination_map(&rgb, 4, 4);
+        assert_eq!((w8, h8), (1, 1));
+        assert_eq!(map.len(), 1);
+        assert_eq!(map[0], 255.0);
+    }
 
     #[test]
     fn luma_rgb_matches_rec601_for_extremes_midtones_gray_and_color() {

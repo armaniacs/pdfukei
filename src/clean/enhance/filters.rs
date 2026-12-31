@@ -4,8 +4,8 @@
 use rayon::prelude::*;
 
 use super::raster::{
-    BackgroundSampleAxes, clamp_u8, estimate_illumination_map, for_each_component_4, luma_rgb,
-    sample_background_bilinear,
+    BackgroundSampleAxes, checked_rgb_len, clamp_u8, estimate_illumination_map,
+    for_each_component_4, luma_rgb, sample_background_bilinear,
 };
 use super::{
     COLOR_RATIO_THRESHOLD, ENHANCE_DARK_GAIN, ENHANCE_DETAIL_LARGE_WEIGHT,
@@ -423,7 +423,13 @@ const MIN_PAPER_CANDIDATE_FRACTION: f64 = 0.10;
 
 /// Fraction of pixels that look like paper (bright and near-achromatic).
 pub(super) fn paper_candidate_fraction(rgb: &[u8], width: usize, height: usize) -> f64 {
-    let total = (width * height).min(rgb.len() / 3);
+    let Some(expected) = checked_rgb_len(width, height) else {
+        return 0.0;
+    };
+    if expected == 0 || rgb.len() < expected {
+        return 0.0;
+    }
+    let total = width * height;
     if total == 0 {
         return 0.0;
     }
@@ -464,7 +470,10 @@ pub(super) fn whiten_rgb_impl(
     strength: f64,
     protection: Option<&FigureProtectionMap>,
 ) {
-    if width == 0 || height == 0 {
+    let Some(expected) = checked_rgb_len(width, height) else {
+        return;
+    };
+    if width == 0 || height == 0 || rgb.len() < expected {
         return;
     }
     if paper_candidate_fraction(rgb, width, height) < MIN_PAPER_CANDIDATE_FRACTION {
@@ -477,7 +486,7 @@ pub(super) fn whiten_rgb_impl(
     let active_map = protection.filter(|m| !m.is_empty());
     let map_table = active_map.map(|m| m.sampling_table(width, height));
     let protection = active_map.zip(map_table.as_ref());
-    let rows = &mut rgb[..width * height * 3];
+    let rows = &mut rgb[..expected];
     rows.par_chunks_mut(width * 3)
         .enumerate()
         .for_each(|(y, row)| {
@@ -593,12 +602,15 @@ pub(crate) fn whiten_and_darken_ink_rgb_in_place_with_protection(
 
 /// Estimate illumination and normalize every pixel's luminance to `[0, 255]`.
 pub(super) fn normalize_illumination_luma(rgb: &[u8], width: usize, height: usize) -> Vec<f32> {
+    let Some(expected) = checked_rgb_len(width, height) else {
+        return Vec::new();
+    };
+    if width == 0 || height == 0 || rgb.len() < expected {
+        return Vec::new();
+    }
     let (background, w8, h8) = estimate_illumination_map(rgb, width, height);
     let background_axes = BackgroundSampleAxes::new(width, height, w8, h8);
     let mut y_norm = vec![0.0f32; width * height];
-    if width == 0 {
-        return y_norm;
-    }
     y_norm
         .par_chunks_mut(width)
         .enumerate()
@@ -761,12 +773,19 @@ pub(super) fn apply_darken_ink_tone_pass(
     white_point: f64,
     active_map: Option<&FigureProtectionMap>,
 ) {
-    if width == 0 || height == 0 {
+    let Some(expected) = checked_rgb_len(width, height) else {
+        return;
+    };
+    if width == 0 || height == 0 || rgb.len() < expected {
+        return;
+    }
+    let pixels = width * height;
+    if y_norm.len() < pixels || local_mean.is_some_and(|mean| mean.len() < pixels) {
         return;
     }
     let map_table = active_map.map(|m| m.sampling_table(width, height));
     let protection = active_map.zip(map_table.as_ref());
-    let rows = &mut rgb[..width * height * 3];
+    let rows = &mut rgb[..expected];
     rows.par_chunks_mut(width * 3)
         .enumerate()
         .for_each(|(y, row)| {
@@ -826,7 +845,10 @@ pub(super) fn darken_ink_rgb_impl(
         black_point: 0,
         applied: false,
     };
-    if width == 0 || height == 0 || rgb.len() < width * height * 3 {
+    let Some(expected) = checked_rgb_len(width, height) else {
+        return no_op;
+    };
+    if width == 0 || height == 0 || rgb.len() < expected {
         return no_op;
     }
     let active_map = protection.filter(|m| !m.is_empty());
@@ -913,11 +935,10 @@ pub(super) fn enhance_text_rgb_impl(
     dark_gain_scale: f64,
     protection: Option<&FigureProtectionMap>,
 ) {
-    if width == 0
-        || height == 0
-        || rgb.len() < width.saturating_mul(height).saturating_mul(3)
-        || !strength.is_finite()
-        || strength <= 0.0
+    let Some(expected) = checked_rgb_len(width, height) else {
+        return;
+    };
+    if width == 0 || height == 0 || rgb.len() < expected || !strength.is_finite() || strength <= 0.0
     {
         return;
     }
@@ -955,7 +976,7 @@ pub(super) fn enhance_text_rgb_impl(
     let s = strength.clamp(0.0, 1.0);
     let dark_gain = ENHANCE_DARK_GAIN * s * dark_gain_scale.clamp(0.0, 1.0);
     let light_gain = ENHANCE_LIGHT_GAIN * s;
-    let rows = &mut rgb[..width * height * 3];
+    let rows = &mut rgb[..expected];
     rows.par_chunks_mut(width * 3)
         .enumerate()
         .for_each(|(y, row)| {
@@ -1051,6 +1072,165 @@ mod tests {
         assert_eq!(rgb_to_luma(&[0, 0, 0, 255, 255, 255]), vec![0, 255]);
         assert_eq!(rgb_to_luma(&[128, 128, 128]), vec![128]);
         assert_eq!(rgb_to_luma(&[255, 0, 0]), vec![76]);
+    }
+
+    #[test]
+    fn layer2_filter_entries_are_noop_on_short_zero_and_overflow_inputs() {
+        let short_rgb = vec![200u8; 10]; // 4x4 needs 48 bytes
+        let original = short_rgb.clone();
+
+        let mut rgb = short_rgb.clone();
+        whiten_rgb_impl(&mut rgb, 4, 4, 1.0, None);
+        assert_eq!(rgb, original);
+        let mut rgb = short_rgb.clone();
+        whiten_rgb_impl(&mut rgb, usize::MAX, 2, 1.0, None);
+        assert_eq!(rgb, original);
+        let mut rgb = short_rgb.clone();
+        whiten_rgb_impl(&mut rgb, 0, 4, 1.0, None);
+        assert_eq!(rgb, original);
+
+        let mut rgb = short_rgb.clone();
+        let outcome = darken_ink_rgb_impl(&mut rgb, 4, 4, true, 1.0, 1.0, None, false);
+        assert_eq!((outcome.black_point, outcome.applied), (0, false));
+        assert_eq!(rgb, original);
+        let mut rgb = short_rgb.clone();
+        let outcome = darken_ink_rgb_impl(&mut rgb, usize::MAX, 2, false, 0.0, 1.0, None, false);
+        assert_eq!((outcome.black_point, outcome.applied), (0, false));
+        assert_eq!(rgb, original);
+
+        let mut rgb = short_rgb.clone();
+        apply_darken_ink_tone_pass(
+            &mut rgb,
+            4,
+            4,
+            &[128.0; 16],
+            None,
+            160,
+            1.0,
+            1.0,
+            false,
+            252.0,
+            None,
+        );
+        assert_eq!(rgb, original);
+        let mut rgb = short_rgb.clone();
+        apply_darken_ink_tone_pass(
+            &mut rgb,
+            usize::MAX,
+            2,
+            &[128.0; 16],
+            None,
+            160,
+            1.0,
+            1.0,
+            false,
+            252.0,
+            None,
+        );
+        assert_eq!(rgb, original);
+        let mut rgb = short_rgb.clone();
+        apply_darken_ink_tone_pass(
+            &mut rgb,
+            0,
+            4,
+            &[128.0; 16],
+            None,
+            160,
+            1.0,
+            1.0,
+            false,
+            252.0,
+            None,
+        );
+        assert_eq!(rgb, original);
+
+        // Full RGB buffer but short y_norm / local_mean must also no-op.
+        let mut rgb = vec![128u8; 4 * 4 * 3];
+        let original = rgb.clone();
+        apply_darken_ink_tone_pass(
+            &mut rgb,
+            4,
+            4,
+            &[128.0; 4],
+            None,
+            160,
+            1.0,
+            1.0,
+            false,
+            252.0,
+            None,
+        );
+        assert_eq!(rgb, original);
+        let y_norm = vec![128.0f32; 16];
+        let local_mean = vec![128.0f32; 10];
+        apply_darken_ink_tone_pass(
+            &mut rgb,
+            4,
+            4,
+            &y_norm,
+            Some(&local_mean),
+            160,
+            1.0,
+            1.0,
+            false,
+            252.0,
+            None,
+        );
+        assert_eq!(rgb, original);
+
+        // Enhance-text early return on short / overflow inputs.
+        let mut enh = short_rgb.clone();
+        enhance_text_rgb_impl(&mut enh, 4, 4, 1.0, 1.0, None);
+        assert_eq!(enh, short_rgb);
+        let mut enh = short_rgb.clone();
+        enhance_text_rgb_impl(&mut enh, usize::MAX, 2, 1.0, 1.0, None);
+        assert_eq!(enh, short_rgb);
+    }
+
+    #[test]
+    fn reference_entries_return_defaults_for_degenerate_inputs() {
+        assert!(normalize_illumination_luma(&[255u8; 10], 4, 4).is_empty());
+        assert!(normalize_illumination_luma(&[], 0, 0).is_empty());
+        assert!(normalize_illumination_luma(&[], 0, 4).is_empty());
+        assert!(normalize_illumination_luma(&[], 4, 0).is_empty());
+        assert!(normalize_illumination_luma(&[], usize::MAX, 2).is_empty());
+        assert!(normalize_illumination_luma(&[], usize::MAX, usize::MAX).is_empty());
+
+        assert_eq!(paper_candidate_fraction(&[255u8; 10], 4, 4), 0.0);
+        assert_eq!(paper_candidate_fraction(&[], 0, 0), 0.0);
+        assert_eq!(paper_candidate_fraction(&[], 0, 4), 0.0);
+        assert_eq!(paper_candidate_fraction(&[], usize::MAX, 2), 0.0);
+        assert_eq!(paper_candidate_fraction(&[], usize::MAX, usize::MAX), 0.0);
+    }
+
+    #[test]
+    fn normal_inputs_keep_expected_outputs() {
+        // Normal 2x2 paper: paper candidate fraction and luma normalization stay exact.
+        let paper = vec![240u8; 2 * 2 * 3];
+        assert!((paper_candidate_fraction(&paper, 2, 2) - 1.0).abs() < 1e-9);
+        let y = normalize_illumination_luma(&paper, 2, 2);
+        assert_eq!(y.len(), 4);
+        assert!(y.iter().all(|&v| (v - 255.0).abs() < 1e-6));
+
+        // Normal whitening of a uniform light-gray page keeps pixels identical to
+        // the pre-guard output (pure white after the soft tone curve).
+        let mut rgb = vec![240u8; 4 * 4 * 3];
+        whiten_rgb_impl(&mut rgb, 4, 4, 1.0, None);
+        assert!(rgb.iter().all(|&v| v == 255));
+
+        // Normal ink pass on a full buffer completes and reports applied.
+        let mut rgb = vec![240u8; 4 * 4 * 3];
+        let outcome = darken_ink_rgb_impl(&mut rgb, 4, 4, false, 0.0, 1.0, None, false);
+        assert!(outcome.applied);
+        assert_eq!(rgb.len(), 4 * 4 * 3);
+
+        // Empty protection map behaves like no protection.
+        let empty_map = crate::clean::protect::FigureProtectionMap::empty();
+        let mut protected = vec![240u8; 4 * 4 * 3];
+        whiten_rgb_impl(&mut protected, 4, 4, 1.0, Some(&empty_map));
+        let mut plain = vec![240u8; 4 * 4 * 3];
+        whiten_rgb_impl(&mut plain, 4, 4, 1.0, None);
+        assert_eq!(protected, plain);
     }
 
     #[test]
