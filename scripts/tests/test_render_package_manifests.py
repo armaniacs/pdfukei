@@ -259,7 +259,7 @@ class TestReleaseWorkflowWiring(unittest.TestCase):
         )
 
         release_text = RELEASE_YML.read_text(encoding="utf-8")
-        release_macos = _extract_job_block(release_text, "build-macos")
+        release_macos = _extract_job_block(release_text, "build-macos-arm64")
         self.assertRegex(
             release_macos,
             r'(?m)^\s+PDFUKEI_REQUIRE_APPLE_INTELLIGENCE:\s*["\']?1["\']?\s*$',

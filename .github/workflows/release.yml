@@ -21,6 +21,8 @@ jobs:
   build-macos-arm64:
     name: Build macOS arm64 CLI & .app Bundle
     runs-on: macos-latest
+    env:
+      PDFUKEI_REQUIRE_APPLE_INTELLIGENCE: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -48,8 +50,6 @@ jobs:
   build-macos-x86_64:
     name: Build macOS x86_64 CLI
     runs-on: macos-latest
-    env:
-      PDFUKEI_REQUIRE_APPLE_INTELLIGENCE: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
