@@ -10,7 +10,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 use crate::cancel::check_cancel;
 use crate::detector::{MAX_ANALYSIS_DIM_PX, rgba_premul_to_grayscale_on_white};
 use crate::geometry::{PdfRect, Rotation};
-use crate::pdf_obj::deref_object;
+use crate::pdf_obj::{MAX_DECOMPRESSED_BYTES, decode_stream_with_limit_detailed, deref_object};
 use crate::render_session::{page_at, parse_pdf_for_render, render_page_scaled, render_scale_for};
 use crate::splitter::OutputPageLayout;
 use crate::{PdfukeiError, Result};
@@ -32,8 +32,6 @@ use super::{
 pub(crate) type Affine2D = [f64; 6];
 
 pub(crate) const ANALYSIS_DPI: f32 = 150.0;
-/// Upper bound for a single decompressed page content stream (memory/DoS guard).
-const MAX_DECOMPRESSED_PAGE_BYTES: usize = 512 * 1024 * 1024;
 
 /// Compose two PDF row-vector affine transforms: apply `m1` first, then `m2`.
 pub(crate) fn affine_mul(m1: Affine2D, m2: Affine2D) -> Affine2D {
@@ -556,26 +554,23 @@ fn collect_page_content_bytes(doc: &Document, page_dict: &Dictionary) -> Result<
 }
 
 fn decode_stream(stream: &Stream) -> Result<Vec<u8>> {
-    decode_stream_with_limit(stream, MAX_DECOMPRESSED_PAGE_BYTES)
+    decode_page_stream_with_limit(stream, MAX_DECOMPRESSED_BYTES)
 }
 
-fn decode_stream_with_limit(stream: &Stream, max_bytes: usize) -> Result<Vec<u8>> {
-    if stream.dict.has(b"Filter") {
-        stream
-            .decompressed_content_with_limit(max_bytes)
-            .map_err(|e| {
-                PdfukeiError::PdfStructure(format!(
-                    "Failed to decode page stream (limit {max_bytes} bytes): {e}"
-                ))
-            })
-    } else {
-        if stream.content.len() > max_bytes {
-            return Err(PdfukeiError::PdfStructure(format!(
-                "Page content stream exceeds limit ({max_bytes} bytes)"
-            )));
+fn decode_page_stream_with_limit(stream: &Stream, max_bytes: usize) -> Result<Vec<u8>> {
+    decode_stream_with_limit_detailed(stream, max_bytes).map_err(|e| {
+        if e.is_unfiltered_over_limit() {
+            PdfukeiError::PdfStructure(format!(
+                "Page content stream exceeds limit ({} bytes)",
+                e.limit()
+            ))
+        } else {
+            PdfukeiError::PdfStructure(format!(
+                "Failed to decode page stream (limit {} bytes): {e}",
+                e.limit()
+            ))
         }
-        Ok(stream.content.clone())
-    }
+    })
 }
 
 /// Explicit `/Group` handling when a page dictionary is rewritten.
@@ -796,12 +791,47 @@ mod tests {
     fn decode_stream_with_limit_rejects_expansion_beyond_limit() {
         let mut stream = Stream::new(lopdf::Dictionary::new(), vec![0u8; 128]);
         stream.compress().unwrap();
-        assert!(decode_stream_with_limit(&stream, 64).is_err());
-        assert_eq!(decode_stream_with_limit(&stream, 128).unwrap().len(), 128);
+        let err = decode_page_stream_with_limit(&stream, 64).unwrap_err();
+        assert!(matches!(err, PdfukeiError::PdfStructure(_)));
+        let msg = err.to_string();
+        assert!(
+            msg.contains("Failed to decode page stream (limit 64 bytes): "),
+            "unexpected message: {msg}"
+        );
+        assert_eq!(
+            decode_page_stream_with_limit(&stream, 128).unwrap().len(),
+            128
+        );
 
         let raw = Stream::new(lopdf::Dictionary::new(), vec![1u8; 32]);
-        assert!(decode_stream_with_limit(&raw, 16).is_err());
-        assert_eq!(decode_stream_with_limit(&raw, 32).unwrap().len(), 32);
+        let err = decode_page_stream_with_limit(&raw, 16).unwrap_err();
+        assert!(matches!(err, PdfukeiError::PdfStructure(_)));
+        let msg = err.to_string();
+        assert!(
+            msg.contains("Page content stream exceeds limit (16 bytes)"),
+            "unexpected message: {msg}"
+        );
+        assert!(!msg.contains(": couldn't decompress stream"), "{msg}");
+        assert_eq!(decode_page_stream_with_limit(&raw, 32).unwrap().len(), 32);
+    }
+
+    #[test]
+    fn collect_page_content_bytes_preserves_filtered_decode_error_wording() {
+        let mut doc = Document::new();
+        let mut dict = Dictionary::new();
+        dict.set("Filter", Object::Name(b"UnknownFilter".to_vec()));
+        let stream = Stream::new(dict, vec![0, 1, 2, 3]);
+        let stream_id = doc.add_object(Object::Stream(stream));
+        let mut page = Dictionary::new();
+        page.set("Contents", Object::Reference(stream_id));
+
+        let err = collect_page_content_bytes(&doc, &page).unwrap_err();
+        assert!(matches!(err, PdfukeiError::PdfStructure(_)));
+        let msg = err.to_string();
+        assert!(
+            msg.contains("Failed to decode page stream (limit 536870912 bytes): "),
+            "unexpected message: {msg}"
+        );
     }
 
     #[test]

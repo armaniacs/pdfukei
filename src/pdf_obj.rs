@@ -20,19 +20,72 @@ use crate::geometry::PdfRect;
 /// crate-wide decompression cap.
 pub(crate) const MAX_DECOMPRESSED_BYTES: usize = 512 * 1024 * 1024;
 
+/// Failure from [`decode_stream_with_limit_detailed`].
+///
+/// Retains the underlying lopdf error and whether the rejection came from an
+/// unfiltered stream exceeding the limit, so callers can keep their existing
+/// error wording while sharing the single bounded decode implementation.
+#[derive(Debug)]
+pub(crate) struct StreamDecodeError {
+    limit: usize,
+    unfiltered_over_limit: bool,
+    source: lopdf::Error,
+}
+
+impl StreamDecodeError {
+    pub(crate) fn limit(&self) -> usize {
+        self.limit
+    }
+
+    /// True when the stream had no `/Filter` and was rejected because its raw
+    /// content exceeded the limit.
+    pub(crate) fn is_unfiltered_over_limit(&self) -> bool {
+        self.unfiltered_over_limit
+    }
+}
+
+impl std::fmt::Display for StreamDecodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.source.fmt(f)
+    }
+}
+
+/// Decode a PDF stream with an explicit maximum output size, keeping the
+/// underlying error details for caller-specific mapping.
+///
+/// Both filtered (including decompression bombs) and unfiltered streams are
+/// bounded here through lopdf's `decompressed_content_with_limit`.
+pub(crate) fn decode_stream_with_limit_detailed(
+    stream: &Stream,
+    max_bytes: usize,
+) -> std::result::Result<Vec<u8>, StreamDecodeError> {
+    let unfiltered = !stream.dict.has(b"Filter");
+    stream
+        .decompressed_content_with_limit(max_bytes)
+        .map_err(|source| {
+            let limit_exceeded = matches!(
+                &source,
+                lopdf::Error::Decompress(lopdf::DecompressError::MemoryLimitExceeded { .. })
+            );
+            StreamDecodeError {
+                limit: max_bytes,
+                unfiltered_over_limit: unfiltered && limit_exceeded,
+                source,
+            }
+        })
+}
+
 /// Decode a PDF stream with an explicit maximum output size.
 ///
 /// Both filtered (including decompression bombs) and unfiltered streams are
 /// rejected with a structured [`PdfukeiError::PdfStructure`] whose message
 /// names the limit when the decoded output would exceed `max_bytes`.
 pub(crate) fn decode_stream_with_limit(stream: &Stream, max_bytes: usize) -> Result<Vec<u8>> {
-    stream
-        .decompressed_content_with_limit(max_bytes)
-        .map_err(|e| {
-            PdfukeiError::PdfStructure(format!(
-                "Failed to decode PDF stream (limit {max_bytes} bytes): {e}"
-            ))
-        })
+    decode_stream_with_limit_detailed(stream, max_bytes).map_err(|e| {
+        PdfukeiError::PdfStructure(format!(
+            "Failed to decode PDF stream (limit {max_bytes} bytes): {e}"
+        ))
+    })
 }
 
 /// Strictly resolve a possibly-indirect object reference.

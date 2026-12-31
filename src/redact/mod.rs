@@ -33,7 +33,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
 use crate::cancel::check_cancel;
 use crate::geometry::PdfRect;
-use crate::pdf_obj::MAX_DECOMPRESSED_BYTES;
+use crate::pdf_obj::{MAX_DECOMPRESSED_BYTES, decode_stream_with_limit_detailed};
 use crate::{PdfukeiError, Result};
 
 pub(crate) use cleanup::reachable_objects;
@@ -64,6 +64,19 @@ fn redact_message(error: PdfukeiError) -> String {
         PdfukeiError::Redact(message) => message,
         other => other.to_string(),
     }
+}
+
+fn decode_page_content_with_limit(
+    stream: &Stream,
+    page_number: usize,
+    max_bytes: usize,
+) -> Result<Vec<u8>> {
+    decode_stream_with_limit_detailed(stream, max_bytes).map_err(|e| {
+        err(
+            page_number,
+            format!("cannot decode page content (limit {max_bytes} bytes): {e}"),
+        )
+    })
 }
 
 /// Redact hidden-side image data for every left-only/right-only page target.
@@ -198,14 +211,8 @@ fn load_redaction_context(doc: &Document, target: &RedactPageTarget) -> Result<R
         .as_stream()
         .map_err(|e| err(page_number, format!("content stream invalid: {e}")))?
         .clone();
-    let content_bytes = content_stream
-        .decompressed_content_with_limit(MAX_DECOMPRESSED_BYTES)
-        .map_err(|e| {
-            err(
-                page_number,
-                format!("cannot decode page content (limit {MAX_DECOMPRESSED_BYTES} bytes): {e}"),
-            )
-        })?;
+    let content_bytes =
+        decode_page_content_with_limit(&content_stream, page_number, MAX_DECOMPRESSED_BYTES)?;
     let content = Content::decode(&content_bytes)
         .map_err(|e| err(page_number, format!("cannot parse page content: {e}")))?;
 
@@ -668,6 +675,32 @@ mod tests {
             }),
         });
         assert!(page_content_needs_rewrite(&[cropped]));
+    }
+
+    #[test]
+    fn decode_page_content_preserves_page_limit_error_wording() {
+        let raw = Stream::new(Dictionary::new(), vec![0u8; 64]);
+        assert_eq!(
+            decode_page_content_with_limit(&raw, 4, 64).unwrap().len(),
+            64
+        );
+        let err = decode_page_content_with_limit(&raw, 4, 63).unwrap_err();
+        assert!(matches!(err, PdfukeiError::Redact(_)));
+        let msg = err.to_string();
+        assert!(
+            msg.contains("page 4: cannot decode page content (limit 63 bytes): "),
+            "unexpected message: {msg}"
+        );
+
+        let mut dict = Dictionary::new();
+        dict.set("Filter", Object::Name(b"UnknownFilter".to_vec()));
+        let corrupt = Stream::new(dict, vec![0, 1, 2, 3]);
+        let err = decode_page_content_with_limit(&corrupt, 5, MAX_DECOMPRESSED_BYTES).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("page 5: cannot decode page content (limit 536870912 bytes): "),
+            "unexpected message: {msg}"
+        );
     }
 
     #[test]
