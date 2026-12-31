@@ -7,7 +7,8 @@ use clap::{Parser, ValueEnum};
 
 use crate::ai::AiProvider;
 use crate::clean::{
-    MarginMode, PageCleanOverride, parse_clean_mode_pages, parse_content_boxes, parse_rotate_pages,
+    CleanOptions, MarginMode, PageCleanOverride, parse_clean_mode_pages, parse_content_boxes,
+    parse_rotate_pages,
 };
 use crate::detector::{DirectionMode, PageOverride, SplitAxisMode, VerticalOrder};
 use crate::ocr::{DEFAULT_ENGINE_ID, DEFAULT_OCR_DPI, DEFAULT_OCR_MIN_SCORE, OcrOptions};
@@ -624,27 +625,34 @@ impl Cli {
 
     /// Apply document-level clean settings to `opts`.
     fn apply_clean_settings(&self, opts: &mut SplitOptions) -> Result<()> {
-        opts.clean.auto_rotate = self.auto_rotate;
-        opts.clean.adaptive_gutter = self.adaptive_gutter;
-        opts.clean.rotate_pages = parse_rotate_pages(&self.rotate_pages)?;
-        opts.clean.deskew = self.clean || self.deskew;
-        opts.clean.crop_border = self.clean || self.crop_border;
-        opts.clean.unify_margins = self.clean || self.unify_margins;
-        opts.clean.margin_mode = self.margin_mode.into();
-        opts.clean.whiten = self.whiten;
-        opts.clean.whiten_strength = self.whiten_strength;
-        opts.clean.darken_ink = self.darken_ink;
-        opts.clean.ink_strength = self.ink_strength;
-        opts.clean.enhance_text = self.enhance_text;
-        opts.clean.enhance_strength = self.enhance_strength;
-        opts.clean.super_res = self.super_res;
-        opts.clean.super_res_model_dir = self.super_res_model_dir.clone();
-        opts.clean.protect_figures = !self.no_protect_figures;
-        opts.clean.mode = self.clean_mode.into();
-        opts.clean.dpi = self.clean_dpi;
-        opts.clean.despeckle = self.despeckle;
-        opts.clean.dewarp = self.dewarp;
-        opts.clean.dewarp_depth = self.dewarp_depth;
+        // Evaluate fallible parsing first so error precedence stays unchanged,
+        // then build the whole struct literal so adding a field to
+        // `CleanOptions` is a compile error here instead of a silent drop.
+        let rotate_pages = parse_rotate_pages(&self.rotate_pages)?;
+        opts.clean = CleanOptions {
+            auto_rotate: self.auto_rotate,
+            adaptive_gutter: self.adaptive_gutter,
+            deskew: self.clean || self.deskew,
+            crop_border: self.clean || self.crop_border,
+            unify_margins: self.clean || self.unify_margins,
+            margin_mode: self.margin_mode.into(),
+            whiten: self.whiten,
+            whiten_strength: self.whiten_strength,
+            darken_ink: self.darken_ink,
+            ink_strength: self.ink_strength,
+            enhance_text: self.enhance_text,
+            enhance_strength: self.enhance_strength,
+            protect_figures: !self.no_protect_figures,
+            despeckle: self.despeckle,
+            mode: self.clean_mode.into(),
+            dpi: self.clean_dpi,
+            dewarp: self.dewarp,
+            dewarp_depth: self.dewarp_depth,
+            super_res: self.super_res,
+            super_res_model_dir: self.super_res_model_dir.clone(),
+            rotate_pages,
+            page_overrides: BTreeMap::new(),
+        };
         Ok(())
     }
 
