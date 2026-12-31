@@ -317,3 +317,50 @@ fn single_table_exposes_stable_code_and_text_for_every_variant() {
         assert_eq!(decision.reason_text(), expected_text);
     }
 }
+
+#[test]
+fn meta_exposes_single_source_values_matching_each_accessor() {
+    let action_code_by_label = [
+        ("KEEP", "keep"),
+        ("SPLIT", "split"),
+        ("LEFT", "left"),
+        ("RIGHT", "right"),
+        ("DROP", "drop"),
+        ("SPLITV", "split_tb"),
+        ("TOP", "top"),
+        ("BOTTOM", "bottom"),
+    ];
+
+    for (decision, expected_log) in all_cases() {
+        let meta = decision.meta();
+        let rest = expected_log.strip_prefix("Page    7: ").unwrap();
+        let (label_field, rest) = rest.split_at(6);
+        let expected_label = label_field.trim_end();
+        let expected_detail = rest
+            .strip_prefix("(ratio=1.67, ")
+            .unwrap()
+            .strip_suffix(')')
+            .unwrap();
+
+        let expected_code = action_code_by_label
+            .iter()
+            .find(|(label, _)| *label == expected_label)
+            .map(|(_, code)| *code)
+            .unwrap();
+
+        assert_eq!(meta.action_code, expected_code);
+        assert_eq!(meta.action_label, expected_label);
+        assert_eq!(meta.log_detail, expected_detail);
+        assert_eq!(decision.action_code(), meta.action_code);
+        assert_eq!(decision.action_label(), meta.action_label);
+        assert_eq!(decision.log_detail(), meta.log_detail);
+    }
+
+    for (decision, expected_code, expected_text) in code_and_text_cases() {
+        let meta = decision.meta();
+        assert_eq!(meta.reason_code, expected_code);
+        assert_eq!(meta.reason_text, expected_text);
+        assert_eq!(decision.reason_code(), meta.reason_code);
+        assert_eq!(decision.reason_text(), meta.reason_text);
+    }
+}

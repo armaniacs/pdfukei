@@ -70,6 +70,16 @@ pub enum SplitDecision {
     KeepBottomOnly(HalfKeepReason),
 }
 
+/// Metadata for a single [`SplitDecision`] variant/reason combination.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecisionMeta {
+    pub action_code: &'static str,
+    pub action_label: &'static str,
+    pub reason_code: &'static str,
+    pub log_detail: String,
+    pub reason_text: String,
+}
+
 impl SplitDecision {
     /// Return `true` when this decision splits the page into two single pages.
     pub fn should_split(&self) -> bool {
@@ -107,235 +117,260 @@ impl SplitDecision {
         }
     }
 
+    /// Single-source metadata for every decision/reason combination.
+    ///
+    /// All public display/reason accessors below delegate to this one
+    /// exhaustive table so a new variant or reason fails to compile until its
+    /// metadata is defined exactly once.
+    pub fn meta(&self) -> DecisionMeta {
+        match self {
+            Self::KeepSingle(KeepReason::AspectRatioBelowThreshold) => DecisionMeta {
+                action_code: "keep",
+                action_label: "KEEP",
+                reason_code: "keep_ratio",
+                log_detail: "below threshold".to_string(),
+                reason_text: "単ページ維持（アスペクト比がしきい値未満）".to_string(),
+            },
+            Self::KeepSingle(KeepReason::SplitDisabled) => DecisionMeta {
+                action_code: "keep",
+                action_label: "KEEP",
+                reason_code: "keep_no_split",
+                log_detail: "split disabled".to_string(),
+                reason_text: "単ページ維持（分割無効指定）".to_string(),
+            },
+            Self::KeepSingle(KeepReason::BlankPage { page_stddev }) => DecisionMeta {
+                action_code: "keep",
+                action_label: "KEEP",
+                reason_code: "keep_blank",
+                log_detail: format!("blank page: stddev={page_stddev:.2}"),
+                reason_text: format!("単ページ維持（白紙判定: 全体σ={page_stddev:.1}）"),
+            },
+            Self::KeepSingle(KeepReason::ContentAcrossCenter {
+                min_col_stddev,
+                page_stddev,
+            }) => DecisionMeta {
+                action_code: "keep",
+                action_label: "KEEP",
+                reason_code: "keep_figure",
+                log_detail: format!(
+                    "content across center: min_col_stddev={min_col_stddev:.2}, page_stddev={page_stddev:.2}"
+                ),
+                reason_text: format!(
+                    "横長図表として維持（中央に描画あり: 最小列σ={min_col_stddev:.1}, 全体σ={page_stddev:.1}）"
+                ),
+            },
+            Self::KeepSingle(KeepReason::AnswerSheetGrid {
+                empty_cells,
+                empty_area_pct,
+                crossing_lines,
+            }) => DecisionMeta {
+                action_code: "keep",
+                action_label: "KEEP",
+                reason_code: "keep_answer_sheet",
+                log_detail: format!(
+                    "answer sheet/grid detected: empty_cells={empty_cells} ({empty_area_pct:.1}%), crossing={crossing_lines}"
+                ),
+                reason_text: format!(
+                    "解答用紙・グリッド構造を検出（空枠={empty_cells}個・{empty_area_pct:.1}%, 中央横断={crossing_lines}）"
+                ),
+            },
+            Self::KeepSingle(KeepReason::NarrowGapNotGutter {
+                contiguous_cols,
+                required_cols,
+            }) => DecisionMeta {
+                action_code: "keep",
+                action_label: "KEEP",
+                reason_code: "keep_narrow_gap",
+                log_detail: format!("narrow center gap: {contiguous_cols}px < {required_cols}px"),
+                reason_text: format!(
+                    "単ページ維持（中央の白隙間が狭いためノド対象外: {contiguous_cols}px < {required_cols}px）"
+                ),
+            },
+            Self::KeepSingle(KeepReason::ManualOverride) => DecisionMeta {
+                action_code: "keep",
+                action_label: "KEEP",
+                reason_code: "keep_manual",
+                log_detail: "manual override".to_string(),
+                reason_text: "手動指定により単ページ維持".to_string(),
+            },
+            Self::KeepSingle(KeepReason::RenderError { message }) => DecisionMeta {
+                action_code: "keep",
+                action_label: "KEEP",
+                reason_code: "keep_error",
+                log_detail: format!("visual render failed: {message}"),
+                reason_text: format!("単ページ維持（レンダリング失敗: {message}）"),
+            },
+            Self::SplitSpread(SplitReason::AspectRatioOnly) => DecisionMeta {
+                action_code: "split",
+                action_label: "SPLIT",
+                reason_code: "split_ratio",
+                log_detail: "visual check skipped".to_string(),
+                reason_text: "見開き分割（アスペクト比判定のみ）".to_string(),
+            },
+            Self::SplitSpread(SplitReason::VisualGutter {
+                min_col_stddev,
+                page_stddev,
+            }) => DecisionMeta {
+                action_code: "split",
+                action_label: "SPLIT",
+                reason_code: "split_gutter",
+                log_detail: format!(
+                    "gutter detected: min_col_stddev={min_col_stddev:.2}, page_stddev={page_stddev:.2}"
+                ),
+                reason_text: format!(
+                    "見開き分割（ノド検出: 最小列σ={min_col_stddev:.1}, 全体σ={page_stddev:.1}）"
+                ),
+            },
+            Self::SplitSpread(SplitReason::ManualOverride) => DecisionMeta {
+                action_code: "split",
+                action_label: "SPLIT",
+                reason_code: "split_manual",
+                log_detail: "manual override".to_string(),
+                reason_text: "手動指定により2分割".to_string(),
+            },
+            Self::KeepLeftOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
+                DecisionMeta {
+                    action_code: "left",
+                    action_label: "LEFT",
+                    reason_code: "left_blank_right",
+                    log_detail: format!("right half nearly blank: stddev={blank_half_stddev:.2}"),
+                    reason_text: format!(
+                        "左ページのみ出力（右半分がほぼ白紙: σ={blank_half_stddev:.1}）"
+                    ),
+                }
+            }
+            Self::KeepLeftOnly(HalfKeepReason::ManualOverride) => DecisionMeta {
+                action_code: "left",
+                action_label: "LEFT",
+                reason_code: "left_manual",
+                log_detail: "manual override: drop right".to_string(),
+                reason_text: "手動指定により左半分のみ出力（右半分を削除）".to_string(),
+            },
+            Self::KeepRightOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
+                DecisionMeta {
+                    action_code: "right",
+                    action_label: "RIGHT",
+                    reason_code: "right_blank_left",
+                    log_detail: format!("left half nearly blank: stddev={blank_half_stddev:.2}"),
+                    reason_text: format!(
+                        "右ページのみ出力（左半分がほぼ白紙: σ={blank_half_stddev:.1}）"
+                    ),
+                }
+            }
+            Self::KeepRightOnly(HalfKeepReason::ManualOverride) => DecisionMeta {
+                action_code: "right",
+                action_label: "RIGHT",
+                reason_code: "right_manual",
+                log_detail: "manual override: drop left".to_string(),
+                reason_text: "手動指定により右半分のみ出力（左半分を削除）".to_string(),
+            },
+            Self::DropPage(DropReason::BlankPage { page_stddev }) => DecisionMeta {
+                action_code: "drop",
+                action_label: "DROP",
+                reason_code: "drop_blank",
+                log_detail: format!("nearly blank page: stddev={page_stddev:.2}"),
+                reason_text: format!("ほぼ白紙のためページ削除（全体σ={page_stddev:.1}）"),
+            },
+            Self::DropPage(DropReason::ManualOverride) => DecisionMeta {
+                action_code: "drop",
+                action_label: "DROP",
+                reason_code: "drop_manual",
+                log_detail: "manual override".to_string(),
+                reason_text: "手動指定によりページ削除".to_string(),
+            },
+            Self::SplitVerticalSpread(SplitReason::AspectRatioOnly) => DecisionMeta {
+                action_code: "split_tb",
+                action_label: "SPLITV",
+                reason_code: "split_tb_ratio",
+                log_detail: "visual check skipped".to_string(),
+                reason_text: "上下見開き分割（アスペクト比判定のみ）".to_string(),
+            },
+            Self::SplitVerticalSpread(SplitReason::VisualGutter {
+                min_col_stddev,
+                page_stddev,
+            }) => DecisionMeta {
+                action_code: "split_tb",
+                action_label: "SPLITV",
+                reason_code: "split_tb_gutter",
+                log_detail: format!(
+                    "horizontal gutter detected: min_row_stddev={min_col_stddev:.2}, page_stddev={page_stddev:.2}"
+                ),
+                reason_text: format!(
+                    "上下見開き分割（水平ノド検出: 最小行σ={min_col_stddev:.1}, 全体σ={page_stddev:.1}）"
+                ),
+            },
+            Self::SplitVerticalSpread(SplitReason::ManualOverride) => DecisionMeta {
+                action_code: "split_tb",
+                action_label: "SPLITV",
+                reason_code: "split_tb_manual",
+                log_detail: "manual override".to_string(),
+                reason_text: "手動指定により上下2分割".to_string(),
+            },
+            Self::KeepTopOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
+                DecisionMeta {
+                    action_code: "top",
+                    action_label: "TOP",
+                    reason_code: "top_blank_bottom",
+                    log_detail: format!("bottom half nearly blank: stddev={blank_half_stddev:.2}"),
+                    reason_text: format!(
+                        "上ページのみ出力（下半分がほぼ白紙: σ={blank_half_stddev:.1}）"
+                    ),
+                }
+            }
+            Self::KeepTopOnly(HalfKeepReason::ManualOverride) => DecisionMeta {
+                action_code: "top",
+                action_label: "TOP",
+                reason_code: "top_manual",
+                log_detail: "manual override: drop bottom".to_string(),
+                reason_text: "手動指定により上半分のみ出力（下半分を削除）".to_string(),
+            },
+            Self::KeepBottomOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
+                DecisionMeta {
+                    action_code: "bottom",
+                    action_label: "BOTTOM",
+                    reason_code: "bottom_blank_top",
+                    log_detail: format!("top half nearly blank: stddev={blank_half_stddev:.2}"),
+                    reason_text: format!(
+                        "下ページのみ出力（上半分がほぼ白紙: σ={blank_half_stddev:.1}）"
+                    ),
+                }
+            }
+            Self::KeepBottomOnly(HalfKeepReason::ManualOverride) => DecisionMeta {
+                action_code: "bottom",
+                action_label: "BOTTOM",
+                reason_code: "bottom_manual",
+                log_detail: "manual override: drop top".to_string(),
+                reason_text: "手動指定により下半分のみ出力（上半分を削除）".to_string(),
+            },
+        }
+    }
+
     /// Machine-readable action code (`"split"`, `"keep"`, `"left"`, `"right"`, or `"drop"`).
     pub fn action_code(&self) -> &'static str {
-        match self {
-            Self::SplitSpread(_) => "split",
-            Self::KeepSingle(_) => "keep",
-            Self::KeepLeftOnly(_) => "left",
-            Self::KeepRightOnly(_) => "right",
-            Self::DropPage(_) => "drop",
-            Self::SplitVerticalSpread(_) => "split_tb",
-            Self::KeepTopOnly(_) => "top",
-            Self::KeepBottomOnly(_) => "bottom",
-        }
+        self.meta().action_code
     }
 
     /// Fixed-width English action label used in CLI log lines (single source).
     pub fn action_label(&self) -> &'static str {
-        match self {
-            Self::SplitSpread(_) => "SPLIT",
-            Self::KeepSingle(_) => "KEEP",
-            Self::KeepLeftOnly(_) => "LEFT",
-            Self::KeepRightOnly(_) => "RIGHT",
-            Self::DropPage(_) => "DROP",
-            Self::SplitVerticalSpread(_) => "SPLITV",
-            Self::KeepTopOnly(_) => "TOP",
-            Self::KeepBottomOnly(_) => "BOTTOM",
-        }
+        self.meta().action_label
     }
 
     /// Variable detail fragment of the CLI log line (single source; the page
     /// number and aspect ratio prefix is composed by `PageDetection::format_log`).
     pub fn log_detail(&self) -> String {
-        match self {
-            Self::KeepSingle(KeepReason::AspectRatioBelowThreshold) => {
-                "below threshold".to_string()
-            }
-            Self::KeepSingle(KeepReason::SplitDisabled) => "split disabled".to_string(),
-            Self::KeepSingle(KeepReason::BlankPage { page_stddev }) => {
-                format!("blank page: stddev={page_stddev:.2}")
-            }
-            Self::KeepSingle(KeepReason::ContentAcrossCenter {
-                min_col_stddev,
-                page_stddev,
-            }) => format!(
-                "content across center: min_col_stddev={min_col_stddev:.2}, page_stddev={page_stddev:.2}"
-            ),
-            Self::KeepSingle(KeepReason::AnswerSheetGrid {
-                empty_cells,
-                empty_area_pct,
-                crossing_lines,
-            }) => format!(
-                "answer sheet/grid detected: empty_cells={empty_cells} ({empty_area_pct:.1}%), crossing={crossing_lines}"
-            ),
-            Self::KeepSingle(KeepReason::NarrowGapNotGutter {
-                contiguous_cols,
-                required_cols,
-            }) => format!("narrow center gap: {contiguous_cols}px < {required_cols}px"),
-            Self::KeepSingle(KeepReason::ManualOverride) => "manual override".to_string(),
-            Self::KeepSingle(KeepReason::RenderError { message }) => {
-                format!("visual render failed: {message}")
-            }
-            Self::SplitSpread(SplitReason::AspectRatioOnly) => "visual check skipped".to_string(),
-            Self::SplitSpread(SplitReason::VisualGutter {
-                min_col_stddev,
-                page_stddev,
-            }) => format!(
-                "gutter detected: min_col_stddev={min_col_stddev:.2}, page_stddev={page_stddev:.2}"
-            ),
-            Self::SplitSpread(SplitReason::ManualOverride) => "manual override".to_string(),
-            Self::KeepLeftOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
-                format!("right half nearly blank: stddev={blank_half_stddev:.2}")
-            }
-            Self::KeepLeftOnly(HalfKeepReason::ManualOverride) => {
-                "manual override: drop right".to_string()
-            }
-            Self::KeepRightOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
-                format!("left half nearly blank: stddev={blank_half_stddev:.2}")
-            }
-            Self::KeepRightOnly(HalfKeepReason::ManualOverride) => {
-                "manual override: drop left".to_string()
-            }
-            Self::DropPage(DropReason::BlankPage { page_stddev }) => {
-                format!("nearly blank page: stddev={page_stddev:.2}")
-            }
-            Self::DropPage(DropReason::ManualOverride) => "manual override".to_string(),
-            Self::SplitVerticalSpread(SplitReason::AspectRatioOnly) => {
-                "visual check skipped".to_string()
-            }
-            Self::SplitVerticalSpread(SplitReason::VisualGutter {
-                min_col_stddev,
-                page_stddev,
-            }) => format!(
-                "horizontal gutter detected: min_row_stddev={min_col_stddev:.2}, page_stddev={page_stddev:.2}"
-            ),
-            Self::SplitVerticalSpread(SplitReason::ManualOverride) => "manual override".to_string(),
-            Self::KeepTopOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
-                format!("bottom half nearly blank: stddev={blank_half_stddev:.2}")
-            }
-            Self::KeepTopOnly(HalfKeepReason::ManualOverride) => {
-                "manual override: drop bottom".to_string()
-            }
-            Self::KeepBottomOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
-                format!("top half nearly blank: stddev={blank_half_stddev:.2}")
-            }
-            Self::KeepBottomOnly(HalfKeepReason::ManualOverride) => {
-                "manual override: drop top".to_string()
-            }
-        }
+        self.meta().log_detail
     }
 
     /// Stable machine-readable reason code (single source shared by the GUI
     /// preview, the JSON inspection contract, and agents).
     pub fn reason_code(&self) -> &'static str {
-        match self {
-            Self::KeepSingle(KeepReason::AspectRatioBelowThreshold) => "keep_ratio",
-            Self::KeepSingle(KeepReason::SplitDisabled) => "keep_no_split",
-            Self::KeepSingle(KeepReason::BlankPage { .. }) => "keep_blank",
-            Self::KeepSingle(KeepReason::ContentAcrossCenter { .. }) => "keep_figure",
-            Self::KeepSingle(KeepReason::AnswerSheetGrid { .. }) => "keep_answer_sheet",
-            Self::KeepSingle(KeepReason::NarrowGapNotGutter { .. }) => "keep_narrow_gap",
-            Self::KeepSingle(KeepReason::ManualOverride) => "keep_manual",
-            Self::KeepSingle(KeepReason::RenderError { .. }) => "keep_error",
-            Self::SplitSpread(SplitReason::AspectRatioOnly) => "split_ratio",
-            Self::SplitSpread(SplitReason::VisualGutter { .. }) => "split_gutter",
-            Self::SplitSpread(SplitReason::ManualOverride) => "split_manual",
-            Self::KeepLeftOnly(HalfKeepReason::OtherHalfBlank { .. }) => "left_blank_right",
-            Self::KeepLeftOnly(HalfKeepReason::ManualOverride) => "left_manual",
-            Self::KeepRightOnly(HalfKeepReason::OtherHalfBlank { .. }) => "right_blank_left",
-            Self::KeepRightOnly(HalfKeepReason::ManualOverride) => "right_manual",
-            Self::DropPage(DropReason::BlankPage { .. }) => "drop_blank",
-            Self::DropPage(DropReason::ManualOverride) => "drop_manual",
-            Self::SplitVerticalSpread(SplitReason::AspectRatioOnly) => "split_tb_ratio",
-            Self::SplitVerticalSpread(SplitReason::VisualGutter { .. }) => "split_tb_gutter",
-            Self::SplitVerticalSpread(SplitReason::ManualOverride) => "split_tb_manual",
-            Self::KeepTopOnly(HalfKeepReason::OtherHalfBlank { .. }) => "top_blank_bottom",
-            Self::KeepTopOnly(HalfKeepReason::ManualOverride) => "top_manual",
-            Self::KeepBottomOnly(HalfKeepReason::OtherHalfBlank { .. }) => "bottom_blank_top",
-            Self::KeepBottomOnly(HalfKeepReason::ManualOverride) => "bottom_manual",
-        }
+        self.meta().reason_code
     }
 
     /// Human-readable Japanese explanation (single source shared by the GUI
     /// preview and the JSON inspection contract).
     pub fn reason_text(&self) -> String {
-        match self {
-            Self::KeepSingle(KeepReason::AspectRatioBelowThreshold) => {
-                "単ページ維持（アスペクト比がしきい値未満）".to_string()
-            }
-            Self::KeepSingle(KeepReason::SplitDisabled) => {
-                "単ページ維持（分割無効指定）".to_string()
-            }
-            Self::KeepSingle(KeepReason::BlankPage { page_stddev }) => {
-                format!("単ページ維持（白紙判定: 全体σ={page_stddev:.1}）")
-            }
-            Self::KeepSingle(KeepReason::ContentAcrossCenter {
-                min_col_stddev,
-                page_stddev,
-            }) => format!(
-                "横長図表として維持（中央に描画あり: 最小列σ={min_col_stddev:.1}, 全体σ={page_stddev:.1}）"
-            ),
-            Self::KeepSingle(KeepReason::AnswerSheetGrid {
-                empty_cells,
-                empty_area_pct,
-                crossing_lines,
-            }) => format!(
-                "解答用紙・グリッド構造を検出（空枠={empty_cells}個・{empty_area_pct:.1}%, 中央横断={crossing_lines}）"
-            ),
-            Self::KeepSingle(KeepReason::NarrowGapNotGutter {
-                contiguous_cols,
-                required_cols,
-            }) => format!(
-                "単ページ維持（中央の白隙間が狭いためノド対象外: {contiguous_cols}px < {required_cols}px）"
-            ),
-            Self::KeepSingle(KeepReason::ManualOverride) => {
-                "手動指定により単ページ維持".to_string()
-            }
-            Self::KeepSingle(KeepReason::RenderError { message }) => {
-                format!("単ページ維持（レンダリング失敗: {message}）")
-            }
-            Self::SplitSpread(SplitReason::AspectRatioOnly) => {
-                "見開き分割（アスペクト比判定のみ）".to_string()
-            }
-            Self::SplitSpread(SplitReason::VisualGutter {
-                min_col_stddev,
-                page_stddev,
-            }) => format!(
-                "見開き分割（ノド検出: 最小列σ={min_col_stddev:.1}, 全体σ={page_stddev:.1}）"
-            ),
-            Self::SplitSpread(SplitReason::ManualOverride) => "手動指定により2分割".to_string(),
-            Self::KeepLeftOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
-                format!("左ページのみ出力（右半分がほぼ白紙: σ={blank_half_stddev:.1}）")
-            }
-            Self::KeepLeftOnly(HalfKeepReason::ManualOverride) => {
-                "手動指定により左半分のみ出力（右半分を削除）".to_string()
-            }
-            Self::KeepRightOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
-                format!("右ページのみ出力（左半分がほぼ白紙: σ={blank_half_stddev:.1}）")
-            }
-            Self::KeepRightOnly(HalfKeepReason::ManualOverride) => {
-                "手動指定により右半分のみ出力（左半分を削除）".to_string()
-            }
-            Self::DropPage(DropReason::BlankPage { page_stddev }) => {
-                format!("ほぼ白紙のためページ削除（全体σ={page_stddev:.1}）")
-            }
-            Self::DropPage(DropReason::ManualOverride) => "手動指定によりページ削除".to_string(),
-            Self::SplitVerticalSpread(SplitReason::AspectRatioOnly) => {
-                "上下見開き分割（アスペクト比判定のみ）".to_string()
-            }
-            Self::SplitVerticalSpread(SplitReason::VisualGutter {
-                min_col_stddev,
-                page_stddev,
-            }) => format!(
-                "上下見開き分割（水平ノド検出: 最小行σ={min_col_stddev:.1}, 全体σ={page_stddev:.1}）"
-            ),
-            Self::SplitVerticalSpread(SplitReason::ManualOverride) => {
-                "手動指定により上下2分割".to_string()
-            }
-            Self::KeepTopOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
-                format!("上ページのみ出力（下半分がほぼ白紙: σ={blank_half_stddev:.1}）")
-            }
-            Self::KeepTopOnly(HalfKeepReason::ManualOverride) => {
-                "手動指定により上半分のみ出力（下半分を削除）".to_string()
-            }
-            Self::KeepBottomOnly(HalfKeepReason::OtherHalfBlank { blank_half_stddev }) => {
-                format!("下ページのみ出力（上半分がほぼ白紙: σ={blank_half_stddev:.1}）")
-            }
-            Self::KeepBottomOnly(HalfKeepReason::ManualOverride) => {
-                "手動指定により下半分のみ出力（上半分を削除）".to_string()
-            }
-        }
+        self.meta().reason_text
     }
 }
 

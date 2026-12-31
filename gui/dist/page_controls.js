@@ -34,29 +34,29 @@ import {
   recalcInspectionCounts,
 } from "./queue.js";
 import { afterPreviewSlots, inferAxis, overlayState, overrideChoices } from "./split_controls.js";
+import {
+  PAGE_ACTION_CODES,
+  PAGE_ACTION_META,
+  PAGE_STATUS_FALLBACK,
+  PAGE_STATUS_ORDER,
+} from "./page_actions.js";
 
 export { selectedOutputPageForState };
 
-export const VERDICT_STATUS = new Map([
-  ["drop", ["verdict-status is-drop", "ページ削除"]],
-  ["left", ["verdict-status is-split", "左のみ出力（右削除）"]],
-  ["right", ["verdict-status is-split", "右のみ出力（左削除）"]],
-  ["top", ["verdict-status is-split", "上のみ出力（下削除）"]],
-  ["bottom", ["verdict-status is-split", "下のみ出力（上削除）"]],
-  ["split_tb", ["verdict-status is-split", "上下2分割対象"]],
-  ["split", ["verdict-status is-split", "2分割対象"]],
-]);
+export const VERDICT_STATUS = new Map(
+  PAGE_STATUS_ORDER.filter((action) => PAGE_ACTION_META[action].statusText != null).map(
+    (action) => [
+      action,
+      [PAGE_ACTION_META[action].statusClass, PAGE_ACTION_META[action].statusText],
+    ]
+  )
+);
 
-export const MANUAL_OVERRIDE_REASONS = {
-  split: "手動指定により2分割",
-  split_tb: "手動指定により上下2分割",
-  keep: "手動指定により単ページ維持",
-  left: "手動指定により左半分のみ出力（右半分を削除）",
-  right: "手動指定により右半分のみ出力（左半分を削除）",
-  top: "手動指定により上半分のみ出力（下半分を削除）",
-  bottom: "手動指定により下半分のみ出力（上半分を削除）",
-  drop: "手動指定によりページ削除",
-};
+export const MANUAL_OVERRIDE_REASONS = Object.fromEntries(
+  PAGE_ACTION_CODES.filter((action) => PAGE_ACTION_META[action].manualReason != null).map(
+    (action) => [action, PAGE_ACTION_META[action].manualReason]
+  )
+);
 
 export function pageAxisKeyFor(selectedPath, pageNumber) {
   return `${selectedPath}::${pageNumber}`;
@@ -74,8 +74,8 @@ export function inferPageAxis(pageInfo, globalSplitAxis, storedAxis) {
 export function verdictDisplayModel(pageInfo) {
   const action = pageInfo.action;
   const [statusClass, statusText] = VERDICT_STATUS.get(action) ?? [
-    "verdict-status is-keep",
-    "単ページ維持",
+    PAGE_STATUS_FALLBACK.statusClass,
+    PAGE_STATUS_FALLBACK.statusText,
   ];
 
   let reasonText;

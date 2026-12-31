@@ -311,16 +311,19 @@ const EXPECTED_LOG_KINDS = {
  */
 function rustActionCodes(source) {
   const fn = stripRustComments(source).match(
-    /pub fn action_code\(&self\) -> &'static str \{([\s\S]*?)\n    \}/
+    /pub fn meta\(&self\) -> DecisionMeta \{([\s\S]*?)\n    \}/
   );
-  assert.ok(fn, "missing action_code in src/detector/decision.rs");
+  assert.ok(fn, "missing meta() in src/detector/decision.rs");
   assert.doesNotMatch(
     fn[1],
     /_\s*=>/,
-    "action_code() must not use a `_ =>` wildcard arm; Rust exhaustiveness then guarantees every SplitDecision variant has an explicit code"
+    "meta() must not use a `_ =>` wildcard arm; Rust exhaustiveness then guarantees every SplitDecision variant has an explicit code"
   );
-  const arms = rustMatchArms(fn[1], "action_code()");
-  return arms.map(([, , value]) => value);
+  const codes = [
+    ...fn[1].matchAll(/action_code:\s*"(\w+)"/g),
+  ].map((match) => match[1]);
+  assert.ok(codes.length > 0, "no action_code fields found in meta()");
+  return codes;
 }
 
 test("JS log coloring covers every detector action code from the Rust source", () => {
