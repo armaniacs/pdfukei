@@ -140,6 +140,43 @@ struct EncodedLayer2Page {
     figure_protected_ratio: Option<f64>,
 }
 
+/// Self-contained encoder input produced after the parallel filter stage.
+/// Sending this to the encoder worker lets JPEG/CCITT encoding overlap with
+/// rendering and filtering of the next page on the main pipeline.
+enum Layer2EncodeInput {
+    JpegGray {
+        gray: Vec<u8>,
+        width: u32,
+        height: u32,
+    },
+    JpegRgb {
+        rgb: Vec<u8>,
+        width: u32,
+        height: u32,
+    },
+    Ccitt {
+        dark: Vec<bool>,
+        width: u32,
+        height: u32,
+    },
+}
+
+/// Page prepared by render → dewarp/Layer 1/super-res → pixel filters, with
+/// metadata retained until the encoder returns.
+struct PreparedLayer2Page {
+    disp_w: f64,
+    disp_h: f64,
+    dewarp_status: Option<DewarpStatus>,
+    skew_deg: f64,
+    content_box: Option<[f64; 4]>,
+    color_class: ColorClass,
+    effective_mode: CleanMode,
+    ink_black_point: Option<u8>,
+    ink_applied: Option<bool>,
+    figure_protected_ratio: Option<f64>,
+    encode_input: Layer2EncodeInput,
+}
+
 /// One hayro render session over the serialized split PDF, reused across pages.
 struct Layer2PageSession<'a> {
     pdf: &'a Pdf,
@@ -181,8 +218,7 @@ impl<'a> Layer2PageSession<'a> {
         })
     }
 
-    /// Render and process one output page through
-    /// render → RGB → dewarp → post-dewarp Layer 1 → super-res → encode.
+    #[cfg(test)]
     fn process_page(
         &self,
         job: &Layer2Job<'_>,
@@ -195,10 +231,21 @@ impl<'a> Layer2PageSession<'a> {
 
 /// Pure CPU/inference half of one Layer 2 page (shared by serial and parallel paths).
 fn process_rendered_page(
-    mut raster: PageRaster,
+    raster: PageRaster,
     ctx: Layer2WorkerContext<'_>,
     request: &Layer2PageRequest,
 ) -> Result<Layer2ProcessedPage> {
+    let prepared = prepare_rendered_page(raster, ctx, request)?;
+    encode_prepared_layer2_page(prepared)
+}
+
+/// Render-side transforms and parallel pixel filters for one page, leaving
+/// only the serial image encoding for [`encode_prepared_layer2_page`].
+fn prepare_rendered_page(
+    mut raster: PageRaster,
+    ctx: Layer2WorkerContext<'_>,
+    request: &Layer2PageRequest,
+) -> Result<PreparedLayer2Page> {
     let resolved = ctx.resolved_dewarp.get(&request.out_num);
     let dewarp_applied = resolved.is_some_and(ResolvedPageDewarp::has_applied_mesh);
     let dewarp_status = apply_dewarp_to_rgb(
@@ -232,20 +279,60 @@ fn process_rendered_page(
     {
         apply_super_res_to_page(&mut raster, ctx.clean, backend, ctx.cancel)?;
     }
-    let encoded = encode_layer2_page(
-        &mut raster,
+    prepare_layer2_page_encoding(
+        raster,
         ctx.clean,
         request.out_num,
         request.render_plan.target_dpi,
-    )?;
-
-    Ok(Layer2ProcessedPage {
-        disp_w: raster.disp_w,
-        disp_h: raster.disp_h,
         dewarp_status,
         skew_deg,
         content_box,
-        encoded,
+    )
+}
+
+/// Serialize a prepared page into the final compressed image stream. Runs on
+/// the dedicated encoder worker in the serial pipeline.
+fn encode_prepared_layer2_page(prepared: PreparedLayer2Page) -> Result<Layer2ProcessedPage> {
+    let PreparedLayer2Page {
+        disp_w,
+        disp_h,
+        dewarp_status,
+        skew_deg,
+        content_box,
+        color_class,
+        effective_mode,
+        ink_black_point,
+        ink_applied,
+        figure_protected_ratio,
+        encode_input,
+    } = prepared;
+    let encoded = match encode_input {
+        Layer2EncodeInput::JpegGray {
+            gray,
+            width,
+            height,
+        } => encode_jpeg_gray(&gray, width, height)?,
+        Layer2EncodeInput::JpegRgb { rgb, width, height } => encode_jpeg_rgb(&rgb, width, height)?,
+        Layer2EncodeInput::Ccitt {
+            dark,
+            width,
+            height,
+        } => encode_ccitt_g4(&dark, width, height)?,
+    };
+    Ok(Layer2ProcessedPage {
+        disp_w,
+        disp_h,
+        dewarp_status,
+        skew_deg,
+        content_box,
+        encoded: EncodedLayer2Page {
+            encoded,
+            effective_mode,
+            color_class,
+            ink_black_point,
+            ink_applied,
+            figure_protected_ratio,
+        },
     })
 }
 
@@ -278,6 +365,7 @@ fn apply_layer2_pages_serial(
     let clean = job.clean;
     let single_kept = job.single_kept;
     let resolved_dewarp = job.resolved_dewarp;
+    let worker_ctx = job.worker_context();
     let mut dto_pages = Vec::with_capacity(indices.len());
     let mut warnings = Vec::new();
     let unified_canvas = if clean.is_layer1_enabled() && clean.unify_margins {
@@ -292,36 +380,24 @@ fn apply_layer2_pages_serial(
         None
     };
 
-    let reachable_before = crate::redact::reachable_objects(doc);
-
-    let mut pdf_bytes = Vec::new();
-    doc.save_to(&mut pdf_bytes).map_err(|e| {
-        PdfukeiError::VisualRender(format!(
-            "Failed to serialize split PDF for Layer 2 whitening: {e}"
-        ))
-    })?;
-    let pdf = parse_pdf_for_render(
-        Arc::new(pdf_bytes),
-        "split PDF with hayro for Layer 2 whitening",
-    )?;
-    let session = Layer2PageSession::new(&pdf);
-    let mut any_replaced = false;
-    let mut processed_raster_pages = 0usize;
-
-    for (&idx, &skip) in indices.iter().zip(skip_reasons.iter()) {
+    // Build the ordered page plan up front so DTO/commit/progress order stays
+    // slot-ordered even while JPEG encoding runs asynchronously.
+    let mut slots = Vec::with_capacity(indices.len());
+    let mut requests = Vec::with_capacity(total_raster_pages);
+    for (slot_pos, (&idx, &skip)) in indices.iter().zip(skip_reasons.iter()).enumerate() {
         check_cancel(job.cancel)?;
-        let layout = &mut output_layout[idx];
+        let layout = &output_layout[idx];
         let out_num = layout.output_page_number;
         let page_id = ordered_page_ids[idx];
         let resolved = resolved_dewarp.get(&out_num);
         let dewarp_applied = resolved.is_some_and(ResolvedPageDewarp::has_applied_mesh);
 
         if let Some(reason) = skip {
-            push_skipped_layer2_dto(&mut dto_pages, &mut warnings, layout, reason, resolved);
+            slots.push(ParallelSlot::Skipped { idx, reason });
             continue;
         }
         if !dewarp_applied && !clean.page_needs_layer2_without_dewarp(out_num) {
-            push_pass_through_layer2_dto(&mut dto_pages, layout, resolved);
+            slots.push(ParallelSlot::PassThrough { idx });
             continue;
         }
 
@@ -334,8 +410,8 @@ fn apply_layer2_pages_serial(
             max_side_pt,
             job.use_super_res_render_budget,
         );
-        let processed = session.process_page(
-            job,
+        requests.push((
+            slot_pos,
             Layer2PageRequest {
                 idx,
                 out_num,
@@ -344,28 +420,166 @@ fn apply_layer2_pages_serial(
                 render_plan,
                 unified_canvas,
             },
-        )?;
-
-        check_cancel(job.cancel)?;
-        replace_page_with_image(
-            doc,
-            page_id,
-            processed.disp_w,
-            processed.disp_h,
-            &processed.encoded.encoded,
-        )?;
-        update_layout_after_replace(layout, processed.disp_w, processed.disp_h);
-        any_replaced = true;
-        processed_raster_pages += 1;
-        if let Some(cb) = job.on_page {
-            cb(processed_raster_pages, total_raster_pages);
-        }
-
-        dto_pages.push(processed_page_dto(layout, resolved, &processed));
+        ));
+        slots.push(ParallelSlot::Raster { idx });
     }
 
-    drop(session);
-    drop(pdf);
+    let reachable_before = crate::redact::reachable_objects(doc);
+
+    let mut pdf_bytes = Vec::new();
+    doc.save_to(&mut pdf_bytes).map_err(|e| {
+        PdfukeiError::VisualRender(format!(
+            "Failed to serialize split PDF for Layer 2 whitening: {e}"
+        ))
+    })?;
+    let mut any_replaced = false;
+    let mut processed_raster_pages = 0usize;
+    let mut next_slot = 0usize;
+    let mut pending: BTreeMap<usize, Result<Layer2ProcessedPage>> = BTreeMap::new();
+
+    // Dedicated renderer worker: hayro rendering of page N+1 overlaps with
+    // parallel pixel filtering of page N on the main worker.
+    let request_count = requests.len();
+    let (render_tx, render_rx) =
+        mpsc::sync_channel::<(usize, Result<(Layer2PageRequest, PageRaster)>)>(0);
+    let pdf_bytes = Arc::new(pdf_bytes);
+    let renderer = std::thread::Builder::new()
+        .name("pdfukei-layer2-renderer".to_string())
+        .spawn(move || {
+            let pdf =
+                match parse_pdf_for_render(pdf_bytes, "split PDF with hayro for Layer 2 whitening")
+                {
+                    Ok(pdf) => pdf,
+                    Err(err) => {
+                        if let Some((slot_pos, _)) = requests.first() {
+                            let _ = render_tx.send((*slot_pos, Err(err)));
+                        }
+                        return;
+                    }
+                };
+            let session = Layer2PageSession::new(&pdf);
+            for (slot_pos, request) in requests {
+                let result = session
+                    .render_page(&request)
+                    .map(|raster| (request, raster));
+                if render_tx.send((slot_pos, result)).is_err() {
+                    break;
+                }
+            }
+        })
+        .map_err(|e| {
+            PdfukeiError::CleanEncode(format!("Failed to start Layer 2 renderer worker: {e}"))
+        })?;
+
+    // Dedicated encoder worker: serial JPEG/CCITT encoding of page N overlaps
+    // with rendering of page N+1 and filtering of page N.
+    let (encode_tx, encode_rx) = mpsc::sync_channel::<(usize, PreparedLayer2Page)>(1);
+    let (result_tx, result_rx) = mpsc::channel::<(usize, Result<Layer2ProcessedPage>)>();
+    let encoder = match std::thread::Builder::new()
+        .name("pdfukei-layer2-encoder".to_string())
+        .spawn(move || {
+            while let Ok((slot_pos, prepared)) = encode_rx.recv() {
+                let result = encode_prepared_layer2_page(prepared);
+                if result_tx.send((slot_pos, result)).is_err() {
+                    break;
+                }
+            }
+        }) {
+        Ok(encoder) => encoder,
+        Err(err) => {
+            drop(render_rx);
+            let _ = renderer.join();
+            return Err(PdfukeiError::CleanEncode(format!(
+                "Failed to start Layer 2 encoder worker: {err}"
+            )));
+        }
+    };
+
+    let pipeline_outcome: Result<()> = (|| -> Result<()> {
+        check_cancel(job.cancel)?;
+        for _ in 0..request_count {
+            check_cancel(job.cancel)?;
+            let (slot_pos, render_result) = render_rx.recv().map_err(|_| {
+                PdfukeiError::CleanEncode(
+                    "Layer 2 renderer worker stopped unexpectedly".to_string(),
+                )
+            })?;
+            let (request, raster) = render_result?;
+            check_cancel(job.cancel)?;
+            let prepared = prepare_rendered_page(raster, worker_ctx, &request)?;
+            check_cancel(job.cancel)?;
+            encode_tx.send((slot_pos, prepared)).map_err(|_| {
+                PdfukeiError::CleanEncode("Layer 2 encoder worker stopped unexpectedly".to_string())
+            })?;
+            while let Ok((pos, result)) = result_rx.try_recv() {
+                pending.insert(pos, result);
+            }
+            flush_serial_layer2_slots(
+                doc,
+                output_layout,
+                &ordered_page_ids,
+                resolved_dewarp,
+                job.cancel,
+                job.on_page,
+                total_raster_pages,
+                &slots,
+                &mut pending,
+                &mut dto_pages,
+                &mut warnings,
+                &mut any_replaced,
+                &mut processed_raster_pages,
+                &mut next_slot,
+            )?;
+        }
+        Ok(())
+    })();
+
+    drop(encode_tx);
+    drop(render_rx);
+
+    let collect_outcome: Result<()> = if pipeline_outcome.is_ok() {
+        (|| -> Result<()> {
+            for (pos, result) in result_rx {
+                pending.insert(pos, result);
+            }
+            flush_serial_layer2_slots(
+                doc,
+                output_layout,
+                &ordered_page_ids,
+                resolved_dewarp,
+                job.cancel,
+                job.on_page,
+                total_raster_pages,
+                &slots,
+                &mut pending,
+                &mut dto_pages,
+                &mut warnings,
+                &mut any_replaced,
+                &mut processed_raster_pages,
+                &mut next_slot,
+            )?;
+            if next_slot != slots.len() {
+                return Err(PdfukeiError::CleanEncode(format!(
+                    "Layer 2 pipeline committed {next_slot} of {} pages",
+                    slots.len()
+                )));
+            }
+            Ok(())
+        })()
+    } else {
+        Ok(())
+    };
+
+    match renderer.join() {
+        Ok(()) => {}
+        Err(payload) => std::panic::resume_unwind(payload),
+    }
+    match encoder.join() {
+        Ok(()) => {}
+        Err(payload) => std::panic::resume_unwind(payload),
+    }
+    pipeline_outcome?;
+    collect_outcome?;
 
     if any_replaced {
         let reachable_after = crate::redact::reachable_objects(doc);
@@ -382,6 +596,67 @@ fn apply_layer2_pages_serial(
         },
         warnings,
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn flush_serial_layer2_slots(
+    doc: &mut Document,
+    output_layout: &mut [OutputPageLayout],
+    ordered_page_ids: &[lopdf::ObjectId],
+    resolved_dewarp: &BTreeMap<usize, ResolvedPageDewarp>,
+    cancel: Option<&AtomicBool>,
+    on_page: Option<&dyn Fn(usize, usize)>,
+    total_raster_pages: usize,
+    slots: &[ParallelSlot],
+    pending: &mut BTreeMap<usize, Result<Layer2ProcessedPage>>,
+    dto_pages: &mut Vec<CleanPageDto>,
+    warnings: &mut Vec<String>,
+    any_replaced: &mut bool,
+    processed_raster_pages: &mut usize,
+    next_slot: &mut usize,
+) -> Result<()> {
+    while *next_slot < slots.len() {
+        match &slots[*next_slot] {
+            ParallelSlot::Skipped { idx, reason } => {
+                let layout = &output_layout[*idx];
+                let resolved = resolved_dewarp.get(&layout.output_page_number);
+                push_skipped_layer2_dto(dto_pages, warnings, layout, *reason, resolved);
+                *next_slot += 1;
+            }
+            ParallelSlot::PassThrough { idx } => {
+                let layout = &output_layout[*idx];
+                let resolved = resolved_dewarp.get(&layout.output_page_number);
+                push_pass_through_layer2_dto(dto_pages, layout, resolved);
+                *next_slot += 1;
+            }
+            ParallelSlot::Raster { idx } => {
+                let Some(result) = pending.remove(next_slot) else {
+                    break;
+                };
+                check_cancel(cancel)?;
+                let processed = result?;
+                let page_id = ordered_page_ids[*idx];
+                replace_page_with_image(
+                    doc,
+                    page_id,
+                    processed.disp_w,
+                    processed.disp_h,
+                    &processed.encoded.encoded,
+                )?;
+                let layout = &mut output_layout[*idx];
+                update_layout_after_replace(layout, processed.disp_w, processed.disp_h);
+                *any_replaced = true;
+                *processed_raster_pages += 1;
+                if let Some(cb) = on_page {
+                    cb(*processed_raster_pages, total_raster_pages);
+                }
+                let resolved = resolved_dewarp.get(&layout.output_page_number);
+                dto_pages.push(processed_page_dto(layout, resolved, &processed));
+                *next_slot += 1;
+            }
+        }
+    }
+    Ok(())
 }
 
 enum ParallelSlot {
@@ -771,31 +1046,17 @@ fn apply_super_res_to_page(
     Ok(())
 }
 
-fn encode_layer2_page(
-    page: &mut PageRaster,
+fn prepare_layer2_page_encoding(
+    mut raster: PageRaster,
     clean: &CleanOptions,
     out_num: usize,
     target_dpi: f64,
-) -> Result<EncodedLayer2Page> {
-    encode_layer2_page_rgb(
-        &mut page.rgb,
-        page.width,
-        page.height,
-        clean,
-        out_num,
-        target_dpi,
-    )
-}
-
-/// Encode one rendered RGB page buffer through the Layer 2 filter pipeline.
-fn encode_layer2_page_rgb(
-    rgb: &mut [u8],
-    width: u32,
-    height: u32,
-    clean: &CleanOptions,
-    out_num: usize,
-    target_dpi: f64,
-) -> Result<EncodedLayer2Page> {
+    dewarp_status: Option<DewarpStatus>,
+    skew_deg: f64,
+    content_box: Option<[f64; 4]>,
+) -> Result<PreparedLayer2Page> {
+    let width = raster.width;
+    let height = raster.height;
     let w = width as usize;
     let h = height as usize;
     let effective_dpi = if clean.super_res {
@@ -807,8 +1068,9 @@ fn encode_layer2_page_rgb(
     // when super-resolution is active to prevent double whitening.
     let effective_whiten = clean.whiten && !clean.super_res;
     let enhancement_active = clean.enhance_text && clean.enhance_strength > 0.0;
+    let mut rgb = std::mem::take(&mut raster.rgb);
     let protection = build_protection_map(
-        rgb,
+        &rgb,
         w,
         h,
         clean,
@@ -818,7 +1080,7 @@ fn encode_layer2_page_rgb(
     );
     let protect = protection.as_ref();
     let ink_outcome = apply_whiten_and_ink_filters(
-        rgb,
+        &mut rgb,
         w,
         h,
         clean,
@@ -826,21 +1088,56 @@ fn encode_layer2_page_rgb(
         enhancement_active,
         protect,
     );
-    apply_enhance_and_despeckle_filters(rgb, w, h, clean, effective_dpi, protect, ink_outcome);
+    apply_enhance_and_despeckle_filters(&mut rgb, w, h, clean, effective_dpi, protect, ink_outcome);
 
-    let color_class = classify_color(rgb);
+    let color_class = classify_color(&rgb);
     let mode = effective_mode_for_page(clean, out_num);
-    let (encoded, effective_mode) =
-        encode_page_image(rgb, width, height, color_class, mode, effective_dpi)?;
-    Ok(EncodedLayer2Page {
-        encoded,
-        effective_mode,
+    let (encode_input, effective_mode) = match mode {
+        CleanMode::Auto => match color_class {
+            ColorClass::Gray => (
+                Layer2EncodeInput::JpegGray {
+                    gray: rgb_to_luma(&rgb),
+                    width,
+                    height,
+                },
+                CleanMode::Gray,
+            ),
+            ColorClass::Color => (
+                Layer2EncodeInput::JpegRgb { rgb, width, height },
+                CleanMode::Auto,
+            ),
+        },
+        CleanMode::Gray => (
+            Layer2EncodeInput::JpegGray {
+                gray: rgb_to_luma(&rgb),
+                width,
+                height,
+            },
+            CleanMode::Gray,
+        ),
+        CleanMode::Mono => (
+            Layer2EncodeInput::Ccitt {
+                dark: sauvola_dark_mask(&rgb, w, h, effective_dpi),
+                width,
+                height,
+            },
+            CleanMode::Mono,
+        ),
+    };
+    Ok(PreparedLayer2Page {
+        disp_w: raster.disp_w,
+        disp_h: raster.disp_h,
+        dewarp_status,
+        skew_deg,
+        content_box,
         color_class,
+        effective_mode,
         ink_black_point: ink_outcome.map(|o| o.black_point),
         ink_applied: ink_outcome.map(|o| o.applied),
         figure_protected_ratio: protection
             .as_ref()
             .map(|m| (m.protected_ratio() * 10_000.0).round() / 10_000.0),
+        encode_input,
     })
 }
 
@@ -962,6 +1259,7 @@ pub(super) fn apply_enhance_and_despeckle_filters(
     }
 }
 
+#[cfg(test)]
 pub(super) fn encode_page_image(
     rgb: &[u8],
     width: u32,

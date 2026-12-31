@@ -2,7 +2,7 @@ use super::grid::{PixelRegion, analyze_grid_structure, has_structured_ink_compon
 use super::{BLANK_PAGE_STDDEV_THRESHOLD, KeepReason, RegionBlankness, SplitDecision, SplitReason};
 
 /// Rec.601 luminance `0.299 R + 0.587 G + 0.114 B` in `f64`.
-#[inline]
+#[inline(always)]
 pub(crate) fn luma_rgb(r: f64, g: f64, b: f64) -> f64 {
     0.299 * r + 0.587 * g + 0.114 * b
 }

@@ -3,6 +3,9 @@
 
 use std::collections::VecDeque;
 
+use rayon::prelude::*;
+
+#[inline(always)]
 pub(super) fn clamp_u8(v: f64) -> u8 {
     v.round().clamp(0.0, 255.0) as u8
 }
@@ -289,19 +292,30 @@ pub(crate) fn estimate_illumination_map(
     let h8 = height.div_ceil(8).max(1);
     let mut sums = vec![0.0f64; w8 * h8];
     let mut counts = vec![0u32; w8 * h8];
-    for y in 0..height {
-        let by = y / 8;
-        for x in 0..width {
-            let bx = x / 8;
-            let idx = (y * width + x) * 3;
-            let luma = luma_rgb(
-                f64::from(rgb[idx]),
-                f64::from(rgb[idx + 1]),
-                f64::from(rgb[idx + 2]),
-            );
-            sums[by * w8 + bx] += luma;
-            counts[by * w8 + bx] += 1;
-        }
+    // Parallelize per 8x8 bucket; each bucket still accumulates its own pixels
+    // in row-major order, so every f64 sum is bit-identical to the serial loop.
+    if width > 0 && height > 0 {
+        sums.par_iter_mut()
+            .zip(counts.par_iter_mut())
+            .enumerate()
+            .for_each(|(bucket, (sum, count))| {
+                let by = bucket / w8;
+                let bx = bucket % w8;
+                let y_end = ((by + 1) * 8).min(height);
+                let x_end = ((bx + 1) * 8).min(width);
+                for y in (by * 8)..y_end {
+                    for x in (bx * 8)..x_end {
+                        let idx = (y * width + x) * 3;
+                        let luma = luma_rgb(
+                            f64::from(rgb[idx]),
+                            f64::from(rgb[idx + 1]),
+                            f64::from(rgb[idx + 2]),
+                        );
+                        *sum += luma;
+                        *count += 1;
+                    }
+                }
+            });
     }
     let luma8: Vec<f32> = sums
         .iter()
@@ -563,6 +577,7 @@ pub(crate) fn sliding_extreme_1d(src: &[f32], radius: usize, take_max: bool) -> 
 }
 
 /// Bilinear interpolation of the 1/8-scale map at full-resolution pixel `(x, y)`.
+#[cfg(test)]
 pub(crate) fn sample_bilinear(map: &[f32], w8: usize, h8: usize, x: usize, y: usize) -> f64 {
     if w8 == 0 || h8 == 0 || map.is_empty() {
         return 255.0;
@@ -575,6 +590,57 @@ pub(crate) fn sample_bilinear(map: &[f32], w8: usize, h8: usize, x: usize, y: us
     let y1 = (y0 + 1).min(h8 - 1);
     let tx = fx - x0 as f64;
     let ty = fy - y0 as f64;
+    let v00 = f64::from(map[y0 * w8 + x0]);
+    let v10 = f64::from(map[y0 * w8 + x1]);
+    let v01 = f64::from(map[y1 * w8 + x0]);
+    let v11 = f64::from(map[y1 * w8 + x1]);
+    let top = v00 * (1.0 - tx) + v10 * tx;
+    let bottom = v01 * (1.0 - tx) + v11 * tx;
+    top * (1.0 - ty) + bottom * ty
+}
+
+/// Precomputed per-axis bilinear weights for the 1/8-scale illumination map.
+/// Replaying [`sample_bilinear`] with these tables executes the identical f64
+/// expressions and yields bit-identical values without per-pixel division.
+pub(super) struct BackgroundSampleAxes {
+    x: Vec<(usize, usize, f64)>,
+    y: Vec<(usize, usize, f64)>,
+}
+
+impl BackgroundSampleAxes {
+    pub(super) fn new(width: usize, height: usize, w8: usize, h8: usize) -> Self {
+        let x = (0..width)
+            .map(|x| {
+                let fx = ((x as f64 + 0.5) / 8.0 - 0.5).clamp(0.0, w8.saturating_sub(1) as f64);
+                let x0 = fx.floor() as usize;
+                (x0, (x0 + 1).min(w8.saturating_sub(1)), fx - x0 as f64)
+            })
+            .collect();
+        let y = (0..height)
+            .map(|y| {
+                let fy = ((y as f64 + 0.5) / 8.0 - 0.5).clamp(0.0, h8.saturating_sub(1) as f64);
+                let y0 = fy.floor() as usize;
+                (y0, (y0 + 1).min(h8.saturating_sub(1)), fy - y0 as f64)
+            })
+            .collect();
+        Self { x, y }
+    }
+}
+
+#[inline(always)]
+pub(super) fn sample_background_bilinear(
+    map: &[f32],
+    w8: usize,
+    h8: usize,
+    axes: &BackgroundSampleAxes,
+    x: usize,
+    y: usize,
+) -> f64 {
+    if w8 == 0 || h8 == 0 || map.is_empty() {
+        return 255.0;
+    }
+    let (x0, x1, tx) = axes.x[x];
+    let (y0, y1, ty) = axes.y[y];
     let v00 = f64::from(map[y0 * w8 + x0]);
     let v10 = f64::from(map[y0 * w8 + x1]);
     let v01 = f64::from(map[y1 * w8 + x0]);
@@ -860,5 +926,34 @@ mod tests {
     fn max_analysis_dim_constant_matches_legacy_2048_cap() {
         assert_eq!(MAX_ANALYSIS_DIM_PX, 2048.0);
         assert_eq!(MAX_ANALYSIS_DIM_PX as f32, 2048.0f32);
+    }
+
+    #[test]
+    fn background_sampling_axes_match_legacy_bilinear_bit_for_bit() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        for (w8, h8) in [(1usize, 1usize), (2, 3), (3, 5), (7, 9)] {
+            let map: Vec<f32> = (0..w8 * h8)
+                .map(|_| {
+                    seed = seed
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    ((seed >> 40) % 4096) as f32 / 16.0
+                })
+                .collect();
+            for (width, height) in [(1usize, 1usize), (7, 5), (8, 8), (9, 13), (64, 48)] {
+                let axes = BackgroundSampleAxes::new(width, height, w8, h8);
+                for y in 0..height {
+                    for x in 0..width {
+                        let legacy = sample_bilinear(&map, w8, h8, x, y);
+                        let fast = sample_background_bilinear(&map, w8, h8, &axes, x, y);
+                        assert_eq!(
+                            fast.to_bits(),
+                            legacy.to_bits(),
+                            "w8={w8} h8={h8} width={width} height={height} x={x} y={y}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

@@ -5,6 +5,8 @@
 //! sustained color graphics from text strokes, thin black-and-white line art,
 //! thin colored text, and paper grain. Apache-2.0 clean-room (`std` only).
 
+use rayon::prelude::*;
+
 use crate::clean::enhance::raster::for_each_component_8;
 
 /// Target physical resolution (DPI) for multiscale low-pass downscaling.
@@ -136,6 +138,72 @@ impl FigureProtectionMap {
         let bot = self.values[y1 * mw + x0] * (1.0 - tx) + self.values[y1 * mw + x1] * tx;
         top * (1.0 - ty) + bot * ty
     }
+
+    /// Precompute per-axis bilinear sampling weights for a page of `width x height`.
+    pub(crate) fn sampling_table(&self, width: usize, height: usize) -> ProtectionSamplingTable {
+        if self.grid_w == 0
+            || self.grid_h == 0
+            || self.values.is_empty()
+            || width == 0
+            || height == 0
+        {
+            return ProtectionSamplingTable::default();
+        }
+        let mw = self.grid_w;
+        let mh = self.grid_h;
+        let x = (0..width)
+            .map(|x| {
+                let fx = if width <= 1 {
+                    0.0
+                } else {
+                    (x as f64 + 0.5) * mw as f64 / width as f64 - 0.5
+                }
+                .clamp(0.0, (mw - 1) as f64);
+                let x0 = fx.floor() as usize;
+                (x0, (x0 + 1).min(mw - 1), (fx - x0 as f64) as f32)
+            })
+            .collect();
+        let y = (0..height)
+            .map(|y| {
+                let fy = if height <= 1 {
+                    0.0
+                } else {
+                    (y as f64 + 0.5) * mh as f64 / height as f64 - 0.5
+                }
+                .clamp(0.0, (mh - 1) as f64);
+                let y0 = fy.floor() as usize;
+                (y0, (y0 + 1).min(mh - 1), (fy - y0 as f64) as f32)
+            })
+            .collect();
+        ProtectionSamplingTable { x, y }
+    }
+
+    /// Sample using precomputed [`ProtectionSamplingTable`] weights, replaying the
+    /// exact f32 operations of [`FigureProtectionMap::sample_bilinear`].
+    #[inline(always)]
+    pub(crate) fn sample_bilinear_with(
+        &self,
+        table: &ProtectionSamplingTable,
+        x: usize,
+        y: usize,
+    ) -> f32 {
+        if self.grid_w == 0 || self.grid_h == 0 || self.values.is_empty() {
+            return 0.0;
+        }
+        let mw = self.grid_w;
+        let (x0, x1, tx) = table.x[x];
+        let (y0, y1, ty) = table.y[y];
+        let top = self.values[y0 * mw + x0] * (1.0 - tx) + self.values[y0 * mw + x1] * tx;
+        let bot = self.values[y1 * mw + x0] * (1.0 - tx) + self.values[y1 * mw + x1] * tx;
+        top * (1.0 - ty) + bot * ty
+    }
+}
+
+/// Per-axis bilinear weights for [`FigureProtectionMap`] sampling.
+#[derive(Default)]
+pub(crate) struct ProtectionSamplingTable {
+    x: Vec<(usize, usize, f32)>,
+    y: Vec<(usize, usize, f32)>,
 }
 
 /// Pluggable boundary for estimating continuous figure/photo protection maps.
@@ -187,16 +255,15 @@ impl FigureProtectionEstimator for SignalFigureProtectionEstimator {
             downscale_row_strip(&rgb[..expected], width, height, dw, dh);
 
         let mut tiles = vec![TileScore::default(); gw * gh];
-        for ty in 0..gh {
+        tiles.par_iter_mut().enumerate().for_each(|(ti, slot)| {
+            let ty = ti / gw;
+            let tx = ti % gw;
             let y0 = ty * tile_px;
             let y1 = (y0 + tile_px).min(dh);
-            for tx in 0..gw {
-                let x0 = tx * tile_px;
-                let x1 = (x0 + tile_px).min(dw);
-                tiles[ty * gw + tx] =
-                    score_tile(&ds_luma, &ds_chroma, dw, dh, x0, y0, x1, y1, paper_mode);
-            }
-        }
+            let x0 = tx * tile_px;
+            let x1 = (x0 + tile_px).min(dw);
+            *slot = score_tile(&ds_luma, &ds_chroma, dw, dh, x0, y0, x1, y1, paper_mode);
+        });
 
         suppress_border_vignette_gray_fill(&mut tiles, gw, gh);
         let mut raw: Vec<f32> = tiles
@@ -693,6 +760,36 @@ mod tests {
         assert_eq!(map.sample_bilinear(0, 0, 100, 100), 0.0);
         assert_eq!(map.sample_bilinear(99, 99, 100, 100), 1.0);
         assert!((map.sample_bilinear(50, 50, 100, 100) - 0.5).abs() < 0.05);
+    }
+
+    #[test]
+    fn sampling_table_matches_legacy_bilinear_bit_for_bit() {
+        let mut seed = 0x1234_5678_9abc_def0u64;
+        for (gw, gh) in [(1usize, 1usize), (2, 2), (5, 3), (17, 11)] {
+            let values: Vec<f32> = (0..gw * gh)
+                .map(|_| {
+                    seed = seed
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    ((seed >> 40) % 1000) as f32 / 1000.0
+                })
+                .collect();
+            let map = FigureProtectionMap::from_grid(gw, gh, values);
+            for (width, height) in [(1usize, 1usize), (2, 3), (7, 5), (40, 33), (120, 80)] {
+                let table = map.sampling_table(width, height);
+                for y in 0..height {
+                    for x in 0..width {
+                        let legacy = map.sample_bilinear(x, y, width, height);
+                        let fast = map.sample_bilinear_with(&table, x, y);
+                        assert_eq!(
+                            fast.to_bits(),
+                            legacy.to_bits(),
+                            "grid={gw}x{gh} width={width} height={height} x={x} y={y}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
