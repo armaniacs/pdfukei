@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.7] - 2026-12-31
+
+### Fixed
+- 公式 macOS arm64 配布バイナリ（CLI / `.app`）で `src/ai/apple_bridge.swift` が macOS 26 SDK 非対応の `GenerationOptions(samplingMode:)` でコンパイル失敗し、Apple Intelligence バックエンドがサイレントに stub 化されていた不具合を `GenerationOptions(sampling: .greedy)` へ修正した。あわせて `build.rs` と macOS CI / リリースワークフローに `PDFUKEI_REQUIRE_APPLE_INTELLIGENCE=1` 厳格ゲートおよびガードテストを追加し、今後の SDK 破壊をサイレント通過させないようにした（未設定時・Intel Mac・Linux・Windows のフォールバック挙動は維持、PR #206）
+
+### Changed
+- リリースワークフロー（`.github/workflows/release.yml`）の macOS ビルドを `build-macos-arm64` と `build-macos-x86_64` の 2 並列ジョブに分割し、macOS arm64・Windows およびローカル `Makefile`（`build` / `release` / `install`）を統一ワークスペースビルド（`-p pdfukei -p pdfukei-gui` / `--workspace`）化して 138/147 クレートの二重コンパイルを解消した。あわせて `scripts/build-macos-app.sh` に `--skip-build` を追加し、タグ push で毎回ミスしていた `Swatinem/rust-cache@v2` を `release.yml` から撤去した（`[profile.release]` の `lto = "thin"` / `codegen-units = 1`・`ci.yml`・全 8 リリースアセット契約は維持、ローカル `make release` 実測 -36.6%、PR #207）
+
 ## [0.10.6] - 2026-12-31
 
 ### Changed
