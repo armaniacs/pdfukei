@@ -13,12 +13,10 @@ use pdfukei::ocr::session::RebuildingOcrBackend;
 use pdfukei::ocr::{
     ModelDownloadProgress, OcrBackend, OcrDocumentResult, OcrOptions, build_backend_with_progress,
 };
-use pdfukei::output_policy::{
-    RenamedReservation, ensure_writable_output, file_name_of, resolve_batch_output_path,
-};
-use pdfukei::pdf_text::{TextEmbedMode, TextLayerPage, extract_document_text, page_text_presence};
+use pdfukei::output_policy::{ensure_writable_output, file_name_of, resolve_batch_output_path};
+use pdfukei::pdf_text::{TextLayerPage, extract_document_text, page_text_presence};
 use pdfukei::pipeline::{
-    commit_document_with_sidecar, metadata_pages, resolve_output_path, resolve_rename_decision,
+    finalize_output_with_reservation, metadata_pages, resolve_output_path, resolve_rename_decision,
     split_pdf_file_with_ocr_and_super_res, suggest_metadata_for_pages,
 };
 use pdfukei::preview::inspect_pdf_file;
@@ -252,23 +250,21 @@ fn run_single(
             &doc,
             &mut used_names,
         )?;
-        // Release the reservation if the write never happens (Err or panic);
-        // commit keeps it only after a successful save. One file runs here,
-        // so the ghost hazard is theoretical — the lifecycle is kept uniform
-        // with the batch path.
-        let reservation = RenamedReservation::acquire(renamed, &output_path, &mut used_names);
-        let sidecar = embed_and_save(
+        // Shared reservation/save/commit protocol: the reservation is released
+        // on Err or panic and kept only after a successful save.
+        let sidecar = finalize_output_with_reservation(
+            renamed,
+            &mut used_names,
             input,
             &output_path,
             &mut doc,
             &report,
             ocr_result.as_ref(),
             metadata.as_ref(),
-            cli.force_ocr,
+            pdfukei::pdf_text::TextEmbedMode::from(cli.force_ocr),
             cli.ocr_sidecar.as_deref(),
             cli.force,
         )?;
-        reservation.commit();
         Ok(RunOutcome {
             report,
             ocr_result,
@@ -380,7 +376,7 @@ fn embedded_text_of_input(input: &Path) -> Result<Vec<String>> {
 /// `--apply-rename` can redirect the file name. `base_output` is the default
 /// output path (single-run resolved path or batch per-file path). Returns the
 /// suggestion, the resolved path, and whether that path is a rename
-/// reservation (see [`RenamedReservation`] for the reservation lifecycle).
+/// reservation (the shared finalize in `pdfukei::pipeline` brackets it).
 #[allow(clippy::type_complexity)]
 fn resolve_real_output(
     cli: &Cli,
@@ -644,23 +640,22 @@ fn run_batch(
                 &doc,
                 &mut used_names,
             )?;
-            // Release the reservation if the write never happens (Err or
-            // panic); commit keeps it only after a successful save. Without
-            // this, one failed file would haunt later same-suggestion files
-            // with needless `_2` suffixes.
-            let reservation = RenamedReservation::acquire(renamed, &output_path, &mut used_names);
-            let sidecar = embed_and_save(
+            // Shared reservation/save/commit protocol: the reservation is
+            // released on Err or panic so one failed file does not haunt
+            // later same-suggestion files with needless `_2` suffixes.
+            let sidecar = finalize_output_with_reservation(
+                renamed,
+                &mut used_names,
                 input,
                 &output_path,
                 &mut doc,
                 &report,
                 ocr_res.as_ref(),
                 metadata.as_ref(),
-                cli.force_ocr,
+                pdfukei::pdf_text::TextEmbedMode::from(cli.force_ocr),
                 cli.ocr_sidecar.as_deref(),
                 cli.force,
             )?;
-            reservation.commit();
             Ok(BatchWorkOutcome::Run(RunOutcome {
                 report,
                 ocr_result: ocr_res,
@@ -714,34 +709,6 @@ fn split_and_extract_ocr(
         None,
     )?;
     Ok((prepared.doc, prepared.report, prepared.ocr))
-}
-
-/// Embed the OCR text layer and AI metadata (when present), atomically save
-/// the document, and optionally publish structured OCR sidecars.
-#[allow(clippy::too_many_arguments)]
-fn embed_and_save(
-    input: &Path,
-    output_path: &Path,
-    doc: &mut lopdf::Document,
-    report: &SplitReport,
-    ocr_result: Option<&OcrDocumentResult>,
-    metadata: Option<&MetadataSuggestion>,
-    force_ocr: bool,
-    sidecar_dir: Option<&Path>,
-    force: bool,
-) -> Result<Option<pdfukei::ocr::SidecarPaths>> {
-    let sidecar = commit_document_with_sidecar(
-        input,
-        output_path,
-        doc,
-        report,
-        ocr_result,
-        metadata,
-        TextEmbedMode::from(force_ocr),
-        sidecar_dir,
-        force,
-    )?;
-    Ok(sidecar)
 }
 
 /// Best-effort embedded-text presence and clean report for dry-run display:

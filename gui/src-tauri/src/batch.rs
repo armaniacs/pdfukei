@@ -29,11 +29,10 @@ use pdfukei::ai::MetadataSuggestion;
 use pdfukei::ocr::measurement::OcrMeasurement;
 use pdfukei::ocr::{ModelDownloadProgress, OcrDocumentResult, OcrOptions, SidecarPaths};
 use pdfukei::output_policy::{
-    RenamedReservation, ensure_writable_output, file_name_of, find_duplicate_input,
-    resolve_batch_output_path,
+    ensure_writable_output, file_name_of, find_duplicate_input, resolve_batch_output_path,
 };
 use pdfukei::pipeline::{
-    RenameAction, commit_document_with_sidecar, metadata_pages, resolve_output_path,
+    RenameAction, finalize_output_with_reservation, metadata_pages, resolve_output_path,
     resolve_rename_decision, suggest_metadata_for_pages,
 };
 use pdfukei::speculative::{SpeculativeKey, SpeculativeManager, SpeculativeResult};
@@ -894,12 +893,13 @@ impl SingleFileContext<'_> {
     /// Save stage: emits the `save` progress event and atomically commits the
     /// PDF and optional OCR sidecars.
     ///
-    /// The write is bracketed by a [`RenamedReservation`] with the same shape
-    /// as the CLI batch (src/main.rs): the reservation is committed only after
-    /// a successful save and released on drop otherwise, so a failed write —
-    /// or a panic unwinding through the batch containment — never leaves a
-    /// ghost rename that forces a needless `_2` suffix onto later
-    /// same-suggestion files.
+    /// The write goes through the shared
+    /// [`pdfukei::pipeline::finalize_output_with_reservation`] protocol with
+    /// the same shape as the CLI: the reservation is committed only after a
+    /// successful save and released on drop otherwise, so a failed write — or
+    /// a panic unwinding through the batch containment — never leaves a ghost
+    /// rename that forces a needless `_2` suffix onto later same-suggestion
+    /// files.
     fn commit(
         &mut self,
         prepared: &PreparedFile,
@@ -917,12 +917,9 @@ impl SingleFileContext<'_> {
             BatchStage::Save,
             format!("出力PDFを保存しています: {}", self.file_name),
         );
-        let reservation = RenamedReservation::acquire(
+        let outcome = finalize_output_with_reservation(
             metadata.is_some_and(|m| m.renamed),
-            final_output,
             self.used_names,
-        );
-        let outcome = commit_document_with_sidecar(
             self.input_path,
             final_output,
             doc,
@@ -938,17 +935,10 @@ impl SingleFileContext<'_> {
             self.force,
         );
         match outcome {
-            Ok(paths) => {
-                // The file exists under this name now: keep the reservation.
-                reservation.commit();
-                Ok(paths)
-            }
-            Err(err) => {
-                // The write never happened: release the name so later files
-                // in the batch are not haunted by a ghost `_2` suffix.
-                drop(reservation);
-                Err(format!("{:#}", format_gui_error(err)))
-            }
+            Ok(paths) => Ok(paths),
+            // The shared finalize releases the reservation on error, so later
+            // files in the batch are not haunted by a ghost `_2` suffix.
+            Err(err) => Err(format!("{:#}", format_gui_error(err))),
         }
     }
 }

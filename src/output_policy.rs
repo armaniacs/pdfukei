@@ -258,10 +258,10 @@ pub fn resolve_renamed_output(
 /// the insert normalization) and leaves every other reservation untouched.
 ///
 /// Responsibility split: this module owns the reservation lifecycle (insert
-/// at resolve time, release here); each frontend owns the write and brackets
-/// it the same way — the CLI batch loop around `embed_and_save`, and the GUI
-/// batch inside its save stage (`SingleFileContext::commit`). Both commit the
-/// reservation after a successful save and release it on drop when the write
+/// at resolve time, release here); each frontend owns the write and calls the
+/// shared `pipeline::finalize_output_with_reservation` bracket — the CLI
+/// single/batch paths and the GUI batch save stage all use it. It commits the
+/// reservation after a successful save and releases it on drop when the write
 /// never happens (any `Err`, or a panic unwinding through the panic
 /// containment).
 pub struct RenamedReservation<'a> {

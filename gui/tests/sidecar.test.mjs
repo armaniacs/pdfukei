@@ -54,7 +54,7 @@ test("buildBatchOcrParams forwards sidecar only when OCR is enabled", () => {
 
 test("backend accepts sidecar on OCR options and shares core commit path", () => {
   assert.match(backendRs, /struct GuiOcrOptions \{[\s\S]*?sidecar: bool,/);
-  assert.match(batchRs, /commit_document_with_sidecar\(/);
+  assert.match(batchRs, /finalize_output_with_reservation\(/);
   assert.match(batchRs, /gui_sidecar_output_dir\(/);
   assert.match(batchRs, /validate_sidecar_output\(/);
 });

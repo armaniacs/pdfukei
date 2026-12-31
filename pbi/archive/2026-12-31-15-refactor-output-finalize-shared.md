@@ -52,11 +52,11 @@ Scenario: 保存中の panic でも予約が残らない
 ```
 
 ## 受け入れ基準
-- [ ] 予約取得（`RenamedReservation::acquire`）→ 保存（`commit_document_with_sidecar`）→ 成功時 `commit`／失敗時 drop によるロールバックを 1 つの共有 finalize 関数（例: `pipeline::finalize_output_with_reservation`）に集約する。`src/output_policy.rs:260-266` の責任分離コメントも実態に合わせて更新する
-- [ ] CLI 単体（`src/main.rs:410-422`）・CLI バッチ（`src/main.rs:802-814`）・GUI バッチ（`gui/src-tauri/src/batch.rs:920-953`）の 3 箇所が同じ共有 finalize 関数を呼び、各箇所に acquire/commit/drop の手書きブロックを残さない
-- [ ] 出力名・`_2` 連番・エラー文言（CLI の anyhow 連鎖／GUI の `format_gui_error` ラップ）・失敗時の既存ファイル復元・サイドカー staging/commit・進捗イベント順序・キャンセル挙動は不変。`TextEmbedMode` の決定（`force_ocr`）は現行どおり呼び出し側が渡す
-- [ ] 予約成功・保存失敗ロールバック・panic ロールバック・連番 `_2` の振る舞いを自動テストで固定し、CLI 3 経路のうち少なくとも単体とバッチ、GUI バッチの既存回帰テスト（`src/main.rs:1236-1318`、`gui/src-tauri/src/tests.rs:3593-3750`）を無変更または強化済みで通す
-- [ ] GUI の split フック共有化（`gui/src-tauri/src/batch.rs:663-766` と `src/pipeline.rs:102-155` の入口統合）は対象外とし、触らない。GUI の失敗時キャッシュ復元（`batch.rs:1137-1203` の 4 分岐）も挙動を変えず、commit 失敗時に予約解放と復元が順序どおり走ることを維持する
+- [x] 予約取得（`RenamedReservation::acquire`）→ 保存（`commit_document_with_sidecar`）→ 成功時 `commit`／失敗時 drop によるロールバックを 1 つの共有 finalize 関数（例: `pipeline::finalize_output_with_reservation`）に集約する。`src/output_policy.rs:260-266` の責任分離コメントも実態に合わせて更新する
+- [x] CLI 単体（`src/main.rs:410-422`）・CLI バッチ（`src/main.rs:802-814`）・GUI バッチ（`gui/src-tauri/src/batch.rs:920-953`）の 3 箇所が同じ共有 finalize 関数を呼び、各箇所に acquire/commit/drop の手書きブロックを残さない
+- [x] 出力名・`_2` 連番・エラー文言（CLI の anyhow 連鎖／GUI の `format_gui_error` ラップ）・失敗時の既存ファイル復元・サイドカー staging/commit・進捗イベント順序・キャンセル挙動は不変。`TextEmbedMode` の決定（`force_ocr`）は現行どおり呼び出し側が渡す
+- [x] 予約成功・保存失敗ロールバック・panic ロールバック・連番 `_2` の振る舞いを自動テストで固定し、CLI 3 経路のうち少なくとも単体とバッチ、GUI バッチの既存回帰テスト（`src/main.rs:1236-1318`、`gui/src-tauri/src/tests.rs:3593-3750`）を無変更または強化済みで通す
+- [x] GUI の split フック共有化（`gui/src-tauri/src/batch.rs:663-766` と `src/pipeline.rs:102-155` の入口統合）は対象外とし、触らない。GUI の失敗時キャッシュ復元（`batch.rs:1137-1203` の 4 分岐）も挙動を変えず、commit 失敗時に予約解放と復元が順序どおり走ることを維持する
 - [ ] 既存テストの削減・緩和なし。GUI バックエンドを変更するため `RUSTC_WRAPPER="" make ci` と `make e2e-app` が全緑（実施前後のテスト件数を記録）
 
 ## テスト戦略
@@ -113,9 +113,9 @@ sed -n '260,305p' src/output_policy.rs
 - テストで `catch_unwind` を使う場合、`AssertUnwindSafe` とロック・panic hook の扱いに注意する。既存の `OutputBackup` 復元テスト（`src/pipeline.rs:424`）の手法を再利用する
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする（予約成功／失敗ロールバック／panic ロールバック／`_2` 連番）
-- [ ] 受け入れ基準の全項目を満たす
-- [ ] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
-- [ ] 負の検証（共有 finalize の commit/drop を外すとテストが FAIL → 復元後 PASS）を記録
+- [x] 全 BDD シナリオが自動テストとして実装されパスする（予約成功／失敗ロールバック／panic ロールバック／`_2` 連番）
+- [x] 受け入れ基準の全項目を満たす
+- [x] 既存テストの削減・緩和がないことを確認（実施前後のテスト件数を記録）
+- [x] 負の検証（共有 finalize の commit/drop を外すとテストが FAIL → 復元後 PASS）を記録
 - [ ] `RUSTC_WRAPPER="" make ci` 全緑・`make e2e-app` 全緑
 - [ ] コードレビュー完了
