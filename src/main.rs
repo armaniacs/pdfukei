@@ -6,7 +6,9 @@ use clap::Parser;
 use pdfukei::ai::openai_compat::{AiNetworkEvent, NetworkReporter};
 use pdfukei::ai::{AiProvider, MetadataSuggestion, OpenAiCompatRequest, SuggestionRequest};
 use pdfukei::clean::CleanReport;
-use pdfukei::clean::super_res::{DocRestorationBackend, SuperResBackend, resolve_cached_backend};
+use pdfukei::clean::super_res::{
+    RebuildingSuperResBackend, SuperResBackend, resolve_cached_backend,
+};
 use pdfukei::cli::{AiRequest, Cli};
 use pdfukei::ocr::measurement::OcrMeasurement;
 use pdfukei::ocr::session::RebuildingOcrBackend;
@@ -78,7 +80,7 @@ fn download_progress_reporter(label: &'static str) -> impl Fn(&ModelDownloadProg
 /// Build the super-resolution backend (fail-fast), printing download progress to stderr.
 fn resolve_super_res_reporting_downloads(
     explicit_dir: Option<&Path>,
-) -> Result<std::sync::Arc<DocRestorationBackend>> {
+) -> Result<std::sync::Arc<RebuildingSuperResBackend>> {
     let report = download_progress_reporter("super-resolution model");
     Ok(resolve_cached_backend(explicit_dir, Some(&report))?)
 }

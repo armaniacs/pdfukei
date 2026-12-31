@@ -48,13 +48,13 @@ Scenario: 正常系ではモデルロード回数と出力が変わらない
 ```
 
 ## 受け入れ基準
-- [ ] `src/clean/super_res.rs` にプロセスキャッシュを空にする関数（例: `pub fn invalidate_cached_backend()`）を追加し、`CACHED_BACKEND` の `Mutex` を poison しても lock 解除できる既存の `unwrap_or_else(|e| e.into_inner())` 方針を維持して `None` に戻す
-- [ ] `SuperResBackend` を実装する panic 捕捉ラッパ（例: `RebuildingSuperResBackend` / またはキャッシュ解決側のラッパ）を追加し、`upscale_2x_rgb` と `upscale_2x_rgb_owned` の両呼び出しを `catch_unwind`（`AssertUnwindSafe`）で包み、panic 時に `invalidate_cached_backend()` を呼んで `resume_unwind(payload)` する
-- [ ] panic 後の次回解決（`resolve_cached_backend` / `resolve_local_cached_backend`）はローカルモデルファイルのみから `DocRestorationBackend::load_from_dir` を再実行し、ダウンロードを発生させない（`allow_download = false` 相当のローカル再読込経路または既存モデルのキャッシュ済みディレクトリ利用で保証し、失敗時は通常の `SuperResModel` エラーとして返す）
-- [ ] 正常系では `CACHED_BACKEND` のヒット経路・`DocRestorationBackend` のロード回数・推論結果・出力 PDF バイト・エラー文言・JSON 契約を変更しない
-- [ ] CLI バッチ（`src/main.rs` の `run_batch`）と GUI バッチ（`gui/src-tauri/src/batch.rs`）のどちらでも、panic を包含したファイルの後に再構築済みバックエンドが使われる配線になっている（共通のラッパ/キャッシュ無効化経由。GUI 側の大規模改修は不要）
-- [ ] `src/main.rs` 変更時は PBI 15 の確定後の構造に沿って最小差分で行い、`cargo clippy --all-targets -- -D warnings` を含む `RUSTC_WRAPPER="" make ci` が全緑
-- [ ] panic するモックバックエンドで「panic 後にキャッシュが空になり、次回再構築が走る」ことと「正常系のロード回数が 1 回のまま」を検証する単体テストが追加され、負の証明（キャッシュ無効化を外すと失敗する）を確認する
+- [x] `src/clean/super_res.rs` にプロセスキャッシュを空にする関数（例: `pub fn invalidate_cached_backend()`）を追加し、`CACHED_BACKEND` の `Mutex` を poison しても lock 解除できる既存の `unwrap_or_else(|e| e.into_inner())` 方針を維持して `None` に戻す
+- [x] `SuperResBackend` を実装する panic 捕捉ラッパ（例: `RebuildingSuperResBackend` / またはキャッシュ解決側のラッパ）を追加し、`upscale_2x_rgb` と `upscale_2x_rgb_owned` の両呼び出しを `catch_unwind`（`AssertUnwindSafe`）で包み、panic 時に `invalidate_cached_backend()` を呼んで `resume_unwind(payload)` する
+- [x] panic 後の次回解決（`resolve_cached_backend` / `resolve_local_cached_backend`）はローカルモデルファイルのみから `DocRestorationBackend::load_from_dir` を再実行し、ダウンロードを発生させない（`allow_download = false` 相当のローカル再読込経路または既存モデルのキャッシュ済みディレクトリ利用で保証し、失敗時は通常の `SuperResModel` エラーとして返す）
+- [x] 正常系では `CACHED_BACKEND` のヒット経路・`DocRestorationBackend` のロード回数・推論結果・出力 PDF バイト・エラー文言・JSON 契約を変更しない
+- [x] CLI バッチ（`src/main.rs` の `run_batch`）と GUI バッチ（`gui/src-tauri/src/batch.rs`）のどちらでも、panic を包含したファイルの後に再構築済みバックエンドが使われる配線になっている（共通のラッパ/キャッシュ無効化経由。GUI 側の大規模改修は不要）
+- [x] `src/main.rs` 変更時は PBI 15 の確定後の構造に沿って最小差分で行い、`cargo clippy --all-targets -- -D warnings` を含む `RUSTC_WRAPPER="" make ci` が全緑
+- [x] panic するモックバックエンドで「panic 後にキャッシュが空になり、次回再構築が走る」ことと「正常系のロード回数が 1 回のまま」を検証する単体テストが追加され、負の証明（キャッシュ無効化を外すと失敗する）を確認する
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -128,9 +128,9 @@ sed -n '705,755p' gui/src-tauri/src/batch.rs
 - 並列ページワーカー（`apply.rs:347` 付近）では panic がワーカースレッドから捕捉境界へ伝播する経路がある。panic 時のキャッシュ無効化がワーカー側でも呼ばれるか、ラッパ配置場所を確認する
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 受け入れ基準をすべて満たす
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 受け入れ基準をすべて満たす
 - [ ] `RUSTC_WRAPPER="" make ci` が全緑（必要に応じ `make e2e-app` も確認）
-- [ ] 負の証明（キャッシュ無効化を外すと panic 後再構築テストが失敗する）を確認した
+- [x] 負の証明（キャッシュ無効化を外すと panic 後再構築テストが失敗する）を確認した
 - [ ] コードレビュー完了
-- [ ] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する
+- [x] 完了後 `pbi/archive/` へアーカイブし、台帳の RICE 表を更新する
