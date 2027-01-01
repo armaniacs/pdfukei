@@ -248,6 +248,10 @@ pub(crate) fn try_for_each_component_8<E>(
 
 /// Visit every 4-connected component in row-major start order using LIFO DFS
 /// with the legacy left/right/up/down push order.
+///
+/// Only the despeckle parity tests use this legacy scanner now that
+/// `despeckle_rgb_in_place` labels runs with union-find.
+#[cfg(test)]
 pub(crate) fn for_each_component_4(
     width: usize,
     height: usize,

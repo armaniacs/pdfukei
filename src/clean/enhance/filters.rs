@@ -4,8 +4,8 @@
 use rayon::prelude::*;
 
 use super::raster::{
-    BackgroundSampleAxes, checked_rgb_len, clamp_u8, estimate_illumination_map,
-    for_each_component_4, luma_rgb, sample_background_bilinear,
+    BackgroundSampleAxes, checked_rgb_len, clamp_u8, estimate_illumination_map, luma_rgb,
+    sample_background_bilinear,
 };
 use super::{
     COLOR_RATIO_THRESHOLD, ENHANCE_DARK_GAIN, ENHANCE_DETAIL_LARGE_WEIGHT,
@@ -152,40 +152,7 @@ pub(crate) fn despeckle_rgb_in_place(rgb: &mut [u8], width: usize, height: usize
     let max_dim = (3.0 * scale).round() as usize;
     let ring = ((8.0 * scale).round() as usize).max(4);
 
-    let mut to_remove: Vec<usize> = Vec::new();
-    for_each_component_4(
-        width,
-        height,
-        |idx| dark[idx],
-        |bounds, component| {
-            let bw = bounds.width();
-            let bh = bounds.height();
-            if bw > max_dim || bh > max_dim {
-                return;
-            }
-            let (min_x, min_y, max_x, max_y) =
-                (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y);
-            let rx0 = min_x.saturating_sub(ring);
-            let rx1 = (max_x + ring).min(width - 1);
-            let ry0 = min_y.saturating_sub(ring);
-            let ry1 = (max_y + ring).min(height - 1);
-            let mut isolated = true;
-            'ring: for ry in ry0..=ry1 {
-                for rx in rx0..=rx1 {
-                    if rx >= min_x && rx <= max_x && ry >= min_y && ry <= max_y {
-                        continue;
-                    }
-                    if dark[ry * width + rx] {
-                        isolated = false;
-                        break 'ring;
-                    }
-                }
-            }
-            if isolated {
-                to_remove.extend_from_slice(component);
-            }
-        },
-    );
+    let to_remove = isolated_small_component_indices(&dark, width, height, max_dim, ring);
     for idx in to_remove {
         dark[idx] = false;
         let base = idx * 3;
@@ -193,6 +160,155 @@ pub(crate) fn despeckle_rgb_in_place(rgb: &mut [u8], width: usize, height: usize
         rgb[base + 1] = 255;
         rgb[base + 2] = 255;
     }
+}
+
+/// Pixel indices of every 4-connected dark component whose bounding box fits
+/// `max_dim` in both dimensions and whose surrounding ring contains no other
+/// dark pixel of the *original* mask.
+///
+/// Replaces the legacy per-pixel DFS with run-length union-find labeling:
+/// every maximal horizontal run of dark pixels becomes a node, runs overlapping
+/// the previous row merge, and each component's decision depends only on its
+/// own bounds plus the original mask, so the removal set matches the legacy
+/// row-major DFS scan exactly (the paint below is order-free).
+fn isolated_small_component_indices(
+    dark: &[bool],
+    width: usize,
+    height: usize,
+    max_dim: usize,
+    ring: usize,
+) -> Vec<usize> {
+    // Union-find over run labels with union-by-min so canonical roots stay in
+    // row-major discovery order.
+    struct Dsu {
+        parent: Vec<u32>,
+    }
+    impl Dsu {
+        fn new_label(&mut self) -> u32 {
+            let fresh = self.parent.len() as u32;
+            self.parent.push(fresh);
+            fresh
+        }
+        fn find(&mut self, mut label: u32) -> u32 {
+            while self.parent[label as usize] != label {
+                let grandparent = self.parent[self.parent[label as usize] as usize];
+                self.parent[label as usize] = grandparent;
+                label = grandparent;
+            }
+            label
+        }
+        /// Merge two roots; the smaller label stays canonical.
+        fn union(&mut self, a: u32, b: u32) -> u32 {
+            if a == b {
+                return a;
+            }
+            if a < b {
+                self.parent[b as usize] = a;
+                a
+            } else {
+                self.parent[a as usize] = b;
+                b
+            }
+        }
+    }
+
+    let mut dsu = Dsu { parent: Vec::new() };
+    // Maximal horizontal runs of the previous/current row: (x0, x1, label),
+    // sorted by `x0` because runs are discovered left to right.
+    let mut prev_runs: Vec<(usize, usize, u32)> = Vec::new();
+    let mut curr_runs: Vec<(usize, usize, u32)> = Vec::new();
+    // Every run of the page: (y, x0, x1, label). Rewritten to the canonical
+    // root once labeling finishes.
+    let mut all_runs: Vec<(usize, usize, usize, u32)> = Vec::new();
+
+    for y in 0..height {
+        curr_runs.clear();
+        let row = y * width;
+        let mut x = 0usize;
+        let mut prev_pos = 0usize;
+        while x < width {
+            if !dark[row + x] {
+                x += 1;
+                continue;
+            }
+            let x0 = x;
+            while x < width && dark[row + x] {
+                x += 1;
+            }
+            let x1 = x - 1;
+            // Runs that ended before this one starts cannot overlap any later
+            // run of this row either, so they are skipped permanently.
+            while prev_pos < prev_runs.len() && prev_runs[prev_pos].1 < x0 {
+                prev_pos += 1;
+            }
+            let mut root: Option<u32> = None;
+            let mut scan = prev_pos;
+            while scan < prev_runs.len() && prev_runs[scan].0 <= x1 {
+                let prev_root = dsu.find(prev_runs[scan].2);
+                root = Some(match root {
+                    None => prev_root,
+                    Some(existing) => dsu.union(existing, prev_root),
+                });
+                scan += 1;
+            }
+            let label = root.unwrap_or_else(|| dsu.new_label());
+            curr_runs.push((x0, x1, label));
+            all_runs.push((y, x0, x1, label));
+        }
+        std::mem::swap(&mut prev_runs, &mut curr_runs);
+    }
+
+    // Per-canonical-root bounds, then order-free isolation verdicts.
+    let label_count = dsu.parent.len();
+    let mut bounds = vec![(usize::MAX, usize::MAX, 0usize, 0usize); label_count];
+    for &mut (y, x0, x1, ref mut label) in all_runs.iter_mut() {
+        let root = dsu.find(*label);
+        *label = root;
+        let entry = &mut bounds[root as usize];
+        entry.0 = entry.0.min(x0);
+        entry.1 = entry.1.min(y);
+        entry.2 = entry.2.max(x1);
+        entry.3 = entry.3.max(y);
+    }
+    // The isolation verdict depends only on the component's own bounds and the
+    // original mask, so the parallel evaluation yields the same removal set as
+    // the legacy row-major DFS visit order.
+    let isolated: Vec<bool> = (0..label_count)
+        .into_par_iter()
+        .map(|label| {
+            if dsu.parent[label] != label as u32 {
+                return false;
+            }
+            let (min_x, min_y, max_x, max_y) = bounds[label];
+            if max_x - min_x + 1 > max_dim || max_y - min_y + 1 > max_dim {
+                return false;
+            }
+            let rx0 = min_x.saturating_sub(ring);
+            let rx1 = (max_x + ring).min(width - 1);
+            let ry0 = min_y.saturating_sub(ring);
+            let ry1 = (max_y + ring).min(height - 1);
+            for ry in ry0..=ry1 {
+                let row = ry * width;
+                for rx in rx0..=rx1 {
+                    if rx >= min_x && rx <= max_x && ry >= min_y && ry <= max_y {
+                        continue;
+                    }
+                    if dark[row + rx] {
+                        return false;
+                    }
+                }
+            }
+            true
+        })
+        .collect();
+
+    let mut to_remove: Vec<usize> = Vec::new();
+    for &(y, x0, x1, label) in &all_runs {
+        if isolated[label as usize] {
+            to_remove.extend(y * width + x0..=y * width + x1);
+        }
+    }
+    to_remove
 }
 
 /// Convert RGB8 to luminance (`0.299 R + 0.587 G + 0.114 B`).
@@ -1254,6 +1370,112 @@ mod tests {
                 assert_eq!(got_a, want_a, "pair a {width}x{height} r{radius_a}");
                 assert_eq!(got_b, want_b, "pair b {width}x{height} r{radius_b}");
             }
+        }
+    }
+
+    /// Legacy DFS-based despeckle reference (the original decision logic) used
+    /// to prove the run-length union-find rewrite removes exactly the same
+    /// pixels.
+    fn despeckle_legacy_reference(
+        rgb: &[u8],
+        width: usize,
+        height: usize,
+        target_dpi: f64,
+    ) -> Vec<u8> {
+        use crate::clean::enhance::raster::for_each_component_4;
+
+        let mut out = rgb.to_vec();
+        let dark = sauvola_dark_mask(rgb, width, height, target_dpi);
+        let scale = (target_dpi / 300.0).max(0.5);
+        let max_dim = (3.0 * scale).round() as usize;
+        let ring = ((8.0 * scale).round() as usize).max(4);
+        let mut to_remove: Vec<usize> = Vec::new();
+        for_each_component_4(
+            width,
+            height,
+            |idx| dark[idx],
+            |bounds, component| {
+                let bw = bounds.width();
+                let bh = bounds.height();
+                if bw > max_dim || bh > max_dim {
+                    return;
+                }
+                let (min_x, min_y, max_x, max_y) =
+                    (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y);
+                let rx0 = min_x.saturating_sub(ring);
+                let rx1 = (max_x + ring).min(width - 1);
+                let ry0 = min_y.saturating_sub(ring);
+                let ry1 = (max_y + ring).min(height - 1);
+                let mut isolated = true;
+                'ring: for ry in ry0..=ry1 {
+                    for rx in rx0..=rx1 {
+                        if rx >= min_x && rx <= max_x && ry >= min_y && ry <= max_y {
+                            continue;
+                        }
+                        if dark[ry * width + rx] {
+                            isolated = false;
+                            break 'ring;
+                        }
+                    }
+                }
+                if isolated {
+                    to_remove.extend_from_slice(component);
+                }
+            },
+        );
+        for idx in to_remove {
+            let base = idx * 3;
+            out[base] = 255;
+            out[base + 1] = 255;
+            out[base + 2] = 255;
+        }
+        out
+    }
+
+    /// Paper-white buffer with deterministic isolated specks and short strokes.
+    fn speckled_rgb(width: usize, height: usize, seed: u64) -> Vec<u8> {
+        let mut rgb = vec![245u8; width * height * 3];
+        let mut state = seed | 1;
+        for y in 0..height {
+            for x in 0..width {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let roll = (state >> 33) % 100;
+                let idx = (y * width + x) * 3;
+                if roll < 6 {
+                    rgb[idx] = 20;
+                    rgb[idx + 1] = 20;
+                    rgb[idx + 2] = 20;
+                } else if roll < 8 && x + 3 < width {
+                    for dx in 0..3 {
+                        let j = idx + dx * 3;
+                        rgb[j] = 25;
+                        rgb[j + 1] = 25;
+                        rgb[j + 2] = 25;
+                    }
+                }
+            }
+        }
+        rgb
+    }
+
+    #[test]
+    fn despeckle_matches_legacy_dfs_reference() {
+        for (width, height, seed, dpi) in [
+            (64usize, 48usize, 1u64, 300.0f64),
+            (130, 70, 2, 300.0),
+            (33, 90, 3, 150.0),
+            (71, 71, 4, 600.0),
+        ] {
+            let rgb = speckled_rgb(width, height, seed);
+            let mut got = rgb.clone();
+            despeckle_rgb_in_place(&mut got, width, height, dpi);
+            let want = despeckle_legacy_reference(&rgb, width, height, dpi);
+            assert_eq!(
+                got, want,
+                "despeckle mismatch {width}x{height} seed {seed} dpi {dpi}"
+            );
         }
     }
 
