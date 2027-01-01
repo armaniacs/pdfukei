@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.1] - 2027-01-01
+
+### Changed
+- Layer 2 清書のパイプラインと画素フィルタをさらに並列化・融合し、固定合成データセットの交互 5 ラウンド計測（v0.11.0 比）で `--despeckle` 16p `1.519 → 1.232s`（1.233x）、`--darken-ink` 16p `1.561 → 1.314s`（1.188x）、薄墨 16p の `--despeckle` `1.456 → 1.248s`（1.168x）・`--whiten` `2.167 → 1.881s`（1.152x）・`--enhance-text` `3.379 → 3.013s`（1.122x）・`--darken-ink` `3.000 → 2.720s`（1.103x）、`--whiten` 16p `1.883 → 1.646s`（1.144x）、`--enhance-text` 16p `2.904 → 2.603s`（1.116x）へ短縮した。主な変更は Layer 2 エンコーダの 2 ワーカー化・レンダリング 2 ページ先読み・box mean 2 半径の融合とキャッシュブロック転置・despeckle 連結成分の run-length union-find 化・図版保護 downscale の出力行バンド並列化。出力 PDF は v0.11.0 とバイト完全一致（31 ケース parity 一致、OCR JSON 契約 3 ケースを含む）。ピーク RSS 増は最大 +134 MiB（`--enhance-text` 16p、split / despeckle は微減）、split / OCR / super-res は変更対象外で同等。詳細は `docs/release-metrics/v0.11.1.md` を参照
+
 ## [0.11.0] - 2027-01-01
 
 ### Changed

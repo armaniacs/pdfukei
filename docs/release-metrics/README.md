@@ -64,5 +64,6 @@ python3 scripts/benchmark-ocr-release.py \
 - [v0.10.1.md](v0.10.1.md) / [JSON](v0.10.1.json): v0.10.0 → v0.10.1（`doc-restoration 0.2.0 → 0.3.0`・依存更新）の既定 `--ocr` 退行確認と `--super-res` 比較
 - [v0.10.6.md](v0.10.6.md) / [JSON](v0.10.6.json): v0.10.4 / v0.10.5 / v0.10.6（`lto = "thin"` + `cgu = 1`・`orono-tiny` 遅延ストリーミング/並列度最適化・`--super-res` 有界 2 並列）の合成多ページ PDF 比較と出力一致確認
 - [v0.11.0.md](v0.11.0.md) / [JSON](v0.11.0.json): v0.10.7 → v0.11.0（Layer 2 清書の並列パイプライン化・`orono-tiny` warmup 省略＋ページ並列度 5・依存更新）の合成 3 サンプル比較。CER 完全一致、OCR で 1.19〜1.32x、ピーク RSS +164〜199 MiB
+- [v0.11.1.md](v0.11.1.md) / [JSON](v0.11.1.json): v0.11.0 → v0.11.1（perf round 2: Layer 2 パイプライン・フィルタ最適化）の交互 5 ラウンド比較（`tools/perf/bench.py` 系・上記 OCR 基準計測とは別手法）。フィルタ系 1.10〜1.23x、parity 31/31、ΔRSS 最大 +134 MiB
 
 `scripts/benchmark-ocr-release.py` が出力する Markdown をそのまま置きます。先頭にデータセットの由来（ローカル / 合成 / 公開 URL）と、前回リリースとの比較に関する補足を必要なら追記してください。
