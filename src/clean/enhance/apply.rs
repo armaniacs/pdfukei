@@ -618,10 +618,12 @@ fn apply_layer2_pages_serial(
     let mut pending: BTreeMap<usize, Result<Layer2ProcessedPage>> = BTreeMap::new();
 
     // Dedicated renderer worker: hayro rendering of page N+1 overlaps with
-    // parallel pixel filtering of page N on the main worker.
+    // parallel pixel filtering of page N on the main worker. A buffered
+    // channel (depth 1) lets the renderer run one page further ahead so a
+    // slow page's render does not stall the filter stage's next recv.
     let request_count = requests.len();
     let (render_tx, render_rx) =
-        mpsc::sync_channel::<(usize, Result<(Layer2PageRequest, PageRaster)>)>(0);
+        mpsc::sync_channel::<(usize, Result<(Layer2PageRequest, PageRaster)>)>(1);
     let cancel = job.cancel;
 
     // Scoped threads: if the main thread returns early or unwinds, the local
