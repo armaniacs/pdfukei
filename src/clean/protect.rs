@@ -261,7 +261,13 @@ impl FigureProtectionEstimator for SignalFigureProtectionEstimator {
     }
 }
 
-/// Single-pass box-average downscale using one L1-resident row-strip accumulator.
+/// Single-pass box-average downscale using one L1-resident row-strip
+/// accumulator per output row band.
+///
+/// Source rows are partitioned by their `dy = (y * dh) / h` mapping, so each
+/// output row band accumulates exactly the pixels the serial reference fed it
+/// in the same order. Bands write disjoint `ds_*` rows in parallel and merge
+/// integer histograms afterward, keeping the result bit-identical.
 fn downscale_row_strip(
     rgb: &[u8],
     w: usize,
@@ -270,73 +276,68 @@ fn downscale_row_strip(
     dh: usize,
 ) -> (Vec<u8>, Vec<u8>, i32) {
     let x_map: Vec<usize> = (0..w).map(|x| (x * dw) / w).collect();
-    let mut r_row = vec![0u32; dw];
-    let mut g_row = vec![0u32; dw];
-    let mut b_row = vec![0u32; dw];
-    let mut c_row = vec![0u16; dw];
     let mut ds_luma = vec![255u8; dw * dh];
     let mut ds_chroma = vec![0u8; dw * dh];
+    // Degenerate sizes keep the legacy result: an empty histogram yields
+    // `paper_mode = 254` and untouched (white/achromatic) output rows.
+    if dw == 0 || dh == 0 {
+        return (ds_luma, ds_chroma, 254);
+    }
+
+    let hists: Vec<[u32; 256]> = ds_luma
+        .par_chunks_mut(dw)
+        .zip(ds_chroma.par_chunks_mut(dw))
+        .enumerate()
+        .map_init(
+            || {
+                (
+                    vec![0u32; dw],
+                    vec![0u32; dw],
+                    vec![0u32; dw],
+                    vec![0u16; dw],
+                    [0u32; 256],
+                )
+            },
+            |(r_row, g_row, b_row, c_row, hist), (dy, (luma_band, chroma_band))| {
+                let y0 = (dy * h) / dh;
+                let y1 = ((dy + 1) * h) / dh;
+                if y0 < y1 {
+                    for y in y0..y1 {
+                        let row_src = &rgb[y * w * 3..(y + 1) * w * 3];
+                        for (px, &dx) in row_src.as_chunks::<3>().0.iter().zip(x_map.iter()) {
+                            r_row[dx] += u32::from(px[0]);
+                            g_row[dx] += u32::from(px[1]);
+                            b_row[dx] += u32::from(px[2]);
+                            c_row[dx] += 1;
+                        }
+                    }
+                    for dx in 0..dw {
+                        let c = u32::from(c_row[dx]).max(1);
+                        let r = (r_row[dx] / c) as u8;
+                        let g = (g_row[dx] / c) as u8;
+                        let b = (b_row[dx] / c) as u8;
+                        let y = ((77 * u32::from(r) + 150 * u32::from(g) + 29 * u32::from(b) + 128)
+                            >> 8) as u8;
+                        luma_band[dx] = y;
+                        chroma_band[dx] = r.max(g).max(b) - r.min(g).min(b);
+                        hist[usize::from(y)] += 1;
+                        r_row[dx] = 0;
+                        g_row[dx] = 0;
+                        b_row[dx] = 0;
+                        c_row[dx] = 0;
+                    }
+                }
+                *hist
+            },
+        )
+        .collect();
+
     let mut hist = [0u32; 256];
-
-    let flush = |dy: usize,
-                 r_row: &mut [u32],
-                 g_row: &mut [u32],
-                 b_row: &mut [u32],
-                 c_row: &mut [u16],
-                 ds_luma: &mut [u8],
-                 ds_chroma: &mut [u8],
-                 hist: &mut [u32; 256]| {
-        let base = dy * dw;
-        for dx in 0..dw {
-            let c = u32::from(c_row[dx]).max(1);
-            let r = (r_row[dx] / c) as u8;
-            let g = (g_row[dx] / c) as u8;
-            let b = (b_row[dx] / c) as u8;
-            let y = ((77 * u32::from(r) + 150 * u32::from(g) + 29 * u32::from(b) + 128) >> 8) as u8;
-            ds_luma[base + dx] = y;
-            ds_chroma[base + dx] = r.max(g).max(b) - r.min(g).min(b);
-            hist[usize::from(y)] += 1;
-            r_row[dx] = 0;
-            g_row[dx] = 0;
-            b_row[dx] = 0;
-            c_row[dx] = 0;
-        }
-    };
-
-    let mut cur_dy = 0usize;
-    for y in 0..h {
-        let dy = (y * dh) / h;
-        if dy != cur_dy {
-            flush(
-                cur_dy,
-                &mut r_row,
-                &mut g_row,
-                &mut b_row,
-                &mut c_row,
-                &mut ds_luma,
-                &mut ds_chroma,
-                &mut hist,
-            );
-            cur_dy = dy;
-        }
-        let row_src = &rgb[y * w * 3..(y + 1) * w * 3];
-        for (px, &dx) in row_src.as_chunks::<3>().0.iter().zip(x_map.iter()) {
-            r_row[dx] += u32::from(px[0]);
-            g_row[dx] += u32::from(px[1]);
-            b_row[dx] += u32::from(px[2]);
-            c_row[dx] += 1;
+    for local in &hists {
+        for (total, &count) in hist.iter_mut().zip(local.iter()) {
+            *total += count;
         }
     }
-    flush(
-        cur_dy,
-        &mut r_row,
-        &mut g_row,
-        &mut b_row,
-        &mut c_row,
-        &mut ds_luma,
-        &mut ds_chroma,
-        &mut hist,
-    );
 
     let mut paper_mode = 254i32;
     let mut best_cnt = 0u32;
