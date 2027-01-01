@@ -40,10 +40,10 @@
 <div class="hero-actions">
 <a href="https://github.com/armaniacs/pdfukei/releases/latest" class="btn-primary">最新版をダウンロード</a>
 <a href="guide.html" class="btn-secondary">利用ガイドを見る</a>
-<a href="updates.html" class="btn-secondary">v0.10.0 の新機能</a>
+<a href="updates.html" class="btn-secondary">v0.11.0 の新機能</a>
 </div>
 <div class="stage-showcase"><div class="mac-frame">
-<img src="assets/shot-compare.png" alt="pdfukei v0.10.0 の Before / 比較 / After スライダー画面。左にくすんでぼやけたスキャン、右に白地化と2x超解像でくっきりした文字を重ねて比較" width="2360" height="1560" fetchpriority="high" />
+<img src="assets/shot-compare.png" alt="pdfukei v0.11.0 の Before / 比較 / After スライダー画面。左にくすんでぼやけたスキャン、右に白地化と2x超解像でくっきりした文字を重ねて比較" width="2360" height="1560" fetchpriority="high" />
 </div></div>
 </div></section>
 <section id="problems" class="band band-surface"><div class="band-inner">
@@ -53,7 +53,7 @@
 <p>見開きのページだけを左右（または上下）に無劣化で切り分けます。縦書きは右から、横書きは左からと出力順も自動判定し、ズームや実寸表示で裁断位置を確認できます。</p>
 </div>
 <figure class="shot-figure">
-<img src="assets/shot-spread.png" alt="pdfukei v0.10.0 の縦書き見開き分割プレビュー。左右の裁断線・出力順バッジ・ズームバーを表示" loading="lazy" width="2360" height="1560" />
+<img src="assets/shot-spread.png" alt="pdfukei v0.11.0 の縦書き見開き分割プレビュー。左右の裁断線・出力順バッジ・ズームバーを表示" loading="lazy" width="2360" height="1560" />
 </figure>
 </div>
 <div class="feature-row reverse"><div class="feature-copy">
@@ -90,35 +90,35 @@
 </div>
 </div></section>
 <section id="whats-new" class="band"><div class="band-inner">
-<h2>v0.10.0 の新機能 — 2x 超解像と比較スライダー</h2>
-<p class="band-intro">v0.9.9 から、2x 超解像＋紙地白化、清書前後を重ねて見比べる比較スライダー、投機実行の ON/OFF 切替、モデルの明示取得と進捗表示が加わりました。すべて必要なときだけ使うオプトインで、既定の無劣化分割と既存の清書・OCR契約は変わりません。</p>
+<h2>v0.11.0 の新機能 — 清書と OCR の高速化、堅牢性の改善</h2>
+<p class="band-intro">v0.10.0 から、Layer 2 清書を 2.3〜3.6 倍に高速化し、OCR の起動固定費とページ並列度を見直しました。新しい CLI オプションはなく、既定の無劣化分割・既存の清書契約・CLI/JSON の既存キーは変わりません。</p>
 <div class="principles-grid">
 <div class="principle">
-<h3>2x 超解像＋紙地白化</h3>
-<p><code>--super-res</code> で、物理ページサイズを維持したまま純Rustの <code>doc-restoration</code> による 2x 超解像と印刷向け紙地白化を適用します。写真・図版保護や <code>--whiten</code> 併用時の二重白化回避にも対応します。</p>
+<h3>Layer 2 清書の高速化</h3>
+<p>画素カーネルの並列化、双一次補間の事前計算テーブル化、レンダリング・フィルタ・エンコードの 3 段パイプライン化により、16p の <code>--whiten</code> が 8.32 → 2.29 秒（3.64x）、<code>--enhance-text</code> が 11.81 → 3.61 秒（3.27x）、<code>--despeckle</code> が 4.13 → 1.79 秒（2.31x）になりました。出力 PDF の SHA-256 は完全一致です。</p>
 </div>
 <div class="principle">
-<h3>Before / 比較 / After スライダー</h3>
-<p>選択中出力ページの清書前と清書後を1枚のステージに重ね、中央のスライダーをドラッグまたはキーボード操作して左右に開示できます。比較中は閲覧専用で、ズーム・高解像度差し替えはそのまま使えます。</p>
+<h3>OCR の高速化</h3>
+<p><code>orono-tiny</code> の起動時 warmup を省略し、8 コア以上では前景 OCR のページ並列度を 5 へ引き上げました。1p の固定費が 1.54 → 1.28 秒、16p が 11.24 → 9.20 秒（-18.1%）、32p が 22.80 → 19.31 秒（-15.3%）になり、出力 PDF は完全一致です。</p>
 </div>
 <div class="principle">
-<h3>超解像モデルの取得と進捗</h3>
-<p>GUI の「超解像モデルを取得」ボタンで事前にモデルを準備でき、取得中は状態と進捗バーを表示します。プレビュー初回の自動取得も進捗付きで動作し、オフラインや失敗時は日本語で理由を表示します。</p>
+<h3>超解像と依存更新</h3>
+<p><code>doc-restoration</code> を <code>=0.4.3</code>、<code>orono-tiny</code> を <code>=0.2.9</code> に更新し、公式 2x モデルの manifest・SHA-256 は不変です。v0.10.6 の有界 2 並列化と thin LTO により、16p 超解像は 1.55x 高速化し、バイナリも約 20% 縮小しています。</p>
 </div>
 <div class="principle">
-<h3>投機実行の ON/OFF</h3>
-<p>「清書詳細設定」の「画像処理を投機的にバックグラウンドで実行する」（既定 ON）を切り替えられます。設定変更から約10秒操作がない場合に分割・清書・取得済みモデルのローカル OCR（ローカルモデルがある場合は超解像も）を裏側で先読みし、完了済みなら即保存・実行中なら途中合流して待ち時間をさらに短くします。外部通信や未取得モデルのダウンロードは行いません。</p>
+<h3>バッチの停止と panic 隔離</h3>
+<p>GUI の一括分割に停止ボタンを追加し、二重実行を拒否します。CLI 単一・バッチ・dry-run と GUI バッチは 1 ファイルの panic を隔離して後続へ継続し、バッチ JSON の <code>panicked</code> / <code>panic_location</code> で機械可読に確認できます。</p>
 </div>
 <div class="principle">
-<h3>既存の清書・OCR・AI を継続</h3>
-<p>黒枠・傾き・余白の無劣化 Layer 1、白地化・文字濃度・明瞭化の Layer 2、上下2分割、湾曲補正とメッシュ編集、OCR sidecar、AI メタデータ支援はそのまま利用できます。</p>
+<h3>堅牢性と安全性</h3>
+<p>EPIPE の誤報告、rename 予約リーク、panic 後の OCR/超解像バックエンド再利用、Layer 2 ワーカーのキャンセルと panic 伝播、巨大 MediaBox による abort、AI 通信ログの肥大化を修正しました。</p>
 </div>
 <div class="principle">
-<h3>堅牢性と安全性の改善</h3>
-<p>v0.9.10 で <code>--redact-hidden</code> と Layer 2 併用時の非表示側データ漏れを修正しました。ローカルモデル可用性検証の厳格化、GUI とコアの設定境界整理、湾曲補正トレースの段階分割も行っています。</p>
+<h3>v0.10.0 の機能を継続</h3>
+<p>2x 超解像＋紙地白化、Before / 比較 / After スライダー、投機実行の ON/OFF、モデル取得と進捗表示、湾曲補正、OCR sidecar、AI メタデータ支援はそのまま利用できます。</p>
 </div>
 </div>
-<p class="cta-note"><a href="updates.html">v0.9.9 からの変更点をすべて見る（更新情報）</a></p>
+<p class="cta-note"><a href="updates.html">v0.10.0 からの変更点をすべて見る（更新情報）</a></p>
 </div></section>
 <section id="steps" class="band band-surface"><div class="band-inner">
 <h2>使い方は3ステップ</h2>

@@ -4,8 +4,8 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="color-scheme" content="light dark" />
-<meta name="description" content="What's new in pdfukei v0.10.0: 2x super-resolution with paper whitening, the GUI Before / Compare / After slider, speculative execution ON/OFF, explicit model provisioning with progress, and the v0.9.10 fix." />
-<title>pdfukei | What's new in v0.10.0 (changes since v0.9.9)</title>
+<meta name="description" content="What's new in pdfukei v0.11.0: faster Layer 2 cleanup and OCR, a faster super-resolution pipeline, stability fixes from v0.10.1 through v0.10.7, doc-restoration 0.4.3 and dependency updates, and GUI batch stop." />
+<title>pdfukei | What's new in v0.11.0 (changes since v0.10.0)</title>
 <link rel="icon" type="image/png" href="../assets/icon.png" />
 <link rel="stylesheet" href="../styles.css" />
 </head>
@@ -39,134 +39,98 @@
 <ul>
 <li><a href="#summary">1. Key points at a glance</a>
 </li>
-<li><a href="#super-res">2. 2x super-resolution and paper whitening</a>
+<li><a href="#performance">2. Measured speedups</a>
 </li>
-<li><a href="#super-res-gui">3. GUI super-resolution settings, model provisioning, and speculative execution</a>
+<li><a href="#safety">3. Stability and safety fixes</a>
 </li>
-<li><a href="#gui-compare">4. Before / Compare / After slider</a>
+<li><a href="#gui">4. GUI and usability changes</a>
 </li>
-<li><a href="#safety">5. Existing features and the v0.9.10 fix</a>
-</li>
-<li><a href="#cli-options">6. New CLI options</a>
-</li>
-<li><a href="#compatibility">7. Compatibility and notes</a>
+<li><a href="#compatibility">5. Dependency updates and compatibility</a>
 </li>
 </ul></aside>
 <article class="guide-article">
-<h1>What's new in v0.10.0: changes since v0.9.9</h1>
-<p class="guide-lead">This article covers everything changed between v0.9.9 on 2026-12-20, v0.9.10 on 2026-12-21, and v0.10.0 on 2026-12-26. The default lossless split is unchanged. Opt-in features were added for 2x super-resolution with paper whitening, a before/after comparison slider, explicit model provisioning with progress, and a speculative-execution ON/OFF switch.</p>
+<h1>What's new in v0.11.0: changes since v0.10.0</h1>
+<p class="guide-lead">This article covers everything changed between v0.10.0 on 2026-12-26 and v0.11.0 on 2027-01-01. There are no new CLI options; the default lossless split, existing cleanup contracts, and existing CLI/JSON keys are preserved. The release focuses on large speedups for Layer 2 cleanup and OCR, robustness against malformed input, and updates to dependencies and the super-resolution model metadata.</p>
 
 <section id="summary" class="guide-section">
 <h2>1. Key points at a glance</h2>
-<p>The main themes of v0.10.0 are <strong>2x super-resolution that makes scanned text crisper</strong>, <strong>a comparison slider for inspecting before and after cleanup at the same position</strong>, <strong>explicit model provisioning with progress</strong>, and <strong>a speculative-execution ON/OFF switch</strong>. v0.9.10 fixed hidden-side data leaks when <code>--redact-hidden</code> was combined with Layer 2.</p>
+<p>The centerpiece of v0.11.0 is <strong>making Layer 2 scan-cleanup filters 2.3 to 3.6 times faster</strong>, <strong>removing OCR startup overhead and raising page concurrency</strong>, and <strong>improving robustness so one broken file cannot take down a whole batch</strong>. It also includes all dependency updates, build optimizations, and bug fixes from v0.10.1 through v0.10.7.</p>
 
 <div class="spec-table-wrap"><table class="spec-table"><thead><tr>
 <th>Area</th>
-<th>Added or improved since v0.9.9</th>
+<th>Added or improved since v0.10.0</th>
 </tr></thead><tbody>
-<tr><td>2x super-resolution (Layer 2)</td><td><code>--super-res</code> / <code>--super-res-model-dir</code> applies 2x super-resolution and printer-friendly paper whitening with pure-Rust <code>doc-restoration = "=0.2.0"</code> (<code>MIT OR Apache-2.0</code>) and the official <code>text-first-2x-t128-v0.1.0</code> model (about 567 KB), keeping physical page dimensions</td></tr>
-<tr><td>GUI cleanup and model provisioning</td><td>The 「超解像で文字をくっきりさせる（2x・背景白化）」 toggle, a duration note, the 「超解像モデルを取得」 button, status text, and an inline progress bar. Automatic first-use acquisition during preview is kept and now reports progress; offline and failure cases show Japanese errors</td></tr>
-<tr><td>Comparison slider</td><td>The preview toolbar now has Before / Compare / After. Before and after views of the selected output page are overlaid on one stage and revealed with the drag or keyboard slider. Compare mode is read-only while zoom and high-resolution replacement keep working</td></tr>
-<tr><td>Speculative execution</td><td>Added 「画像処理を投機的にバックグラウンドで実行する」 (ON by default). About 10 seconds after a settings change with no interaction, local splitting and cleanup are pre-computed. Missing model downloads and external communication never run speculatively</td></tr>
-<tr><td>v0.9.10 fix</td><td>When <code>--redact-hidden</code> was combined with Layer 2, pages with a non-default <code>/UserUnit</code> skipped Layer 2 but also skipped Step 2 redaction, leaving hidden-side image data. Per-page cleanup and redaction decisions now share a single plan</td></tr>
-<tr><td>Quality and safety</td><td>Local model availability checks now match resolver rules, GUI-only settings are separated from the core clean-option schema, the speculative scheduler was extracted into a DOM-free module, and the dewarp trace implementation was split by stage</td></tr>
+<tr><td>Faster Layer 2 cleanup</td><td>Pixel kernels are parallelized across rows, columns, and buckets, bilinear sampling uses precomputed lookup tables, and the non-super-res path is a three-stage render, filter, and encode pipeline. On 16 pages, <code>--whiten</code> drops from 8.32 to 2.29 s (3.64×), <code>--darken-ink</code> from 6.00 to 1.98 s (3.04×), <code>--enhance-text</code> from 11.81 to 3.61 s (3.27×), and <code>--despeckle</code> from 4.13 to 1.79 s (2.31×). Output PDF SHA-256 hashes match v0.10.7 exactly</td></tr>
+<tr><td>Faster OCR</td><td><code>orono-tiny</code> no longer runs the startup warmup, and foreground OCR raises page concurrency from 3 to 5 on machines with 8 or more logical cores. On 1 page the fixed cost drops from 1.54 to 1.28 s (-17%); 16 pages drop from 11.24 to 9.20 s (-18.1%) and 32 pages from 22.80 to 19.31 s (-15.3%). Output PDF SHA-256 hashes match exactly</td></tr>
+<tr><td>Faster skew detection</td><td>Projection-variance evaluation in <code>--clean</code> is parallelized across angles, cutting 16-page <code>--clean</code> from 1.80 to 1.23 s (-32%) while preserving tie breaking and output</td></tr>
+<tr><td>Super-resolution and dependencies</td><td><code>doc-restoration</code> moves to the exact pin <code>=0.4.3</code>; the official 2x model manifest, filename, and SHA-256 are unchanged. <code>orono-tiny</code> stays at <code>=0.2.9</code>, and semver-compatible updates include <code>serde_json</code>, <code>thiserror</code>, and Tauri crates. Since v0.10.6, the bounded 2-worker <code>--super-res</code> pipeline and thin LTO reduce 16-page super-resolution from 55.157 to 35.490 s (1.55×) and shrink the CLI binary by 20.3%</td></tr>
+<tr><td>Robustness and safety</td><td>Panic containment now covers CLI single, batch, dry-run, and GUI batch paths, with <code>panicked</code> and <code>panic_location</code> exposed in batch JSON. Fixes cover EPIPE misreporting, leaked rename reservations, OCR/super-resolution backend reuse after a panic, Layer 2 worker cancellation and panic propagation, aborts on huge MediaBox values, and AI communication log growth</td></tr>
+<tr><td>GUI and usability</td><td>Batch splitting gains a stop button and <code>cancel_batch</code>, and starting a batch twice is rejected. Fixes cover double super-resolution inference in the comparison Before view, the dark-side gain disappearing when <code>--darken-ink</code> and <code>--enhance-text</code> are combined, and preview generation and cache races</td></tr>
 </tbody></table></div>
 
-<p class="cta-note">When no new option is specified, output stays the same as before. The default lossless crop split, transparent-text OCR, existing cleanup contracts, and existing CLI/JSON keys are preserved.</p>
+<p class="cta-note">No new options were added. The default lossless crop split, transparent-text OCR, existing cleanup contracts, existing CLI keys, and output PDFs are preserved.</p>
 
-<pre class="cmd-block"><code># Try 2x super-resolution with paper whitening from the CLI
-pdfukei --clean --super-res scan.pdf -o scan_super_res.pdf</code></pre>
+<pre class="cmd-block"><code># Try the faster Layer 2 cleanup from the CLI
+pdfukei --clean --whiten 16p.pdf -o out.pdf</code></pre>
 </section>
 
-<section id="super-res" class="guide-section">
-<h2>2. 2x super-resolution and paper whitening (Layer 2)</h2>
-<p>This opt-in Layer 2 pass upsamples scanned text and makes the paper background easier to read in print. Like the existing split, cleanup, and OCR pipeline, it runs only when enabled.</p>
-<ul>
-<li><strong>CLI</strong>: enable with <code>--super-res</code> and optionally point at a model directory with <code>--super-res-model-dir &lt;DIR&gt;</code>. The physical page <code>MediaBox</code> size and dimensions in points are preserved. The input target DPI is planned from <code>--clean-dpi</code> divided by 2, a native DPI × 1.15 cap, and a 2100 px long-side cap. The 2x output stays within 4200 px on the long side.</li>
-<li><strong>Model</strong>: uses the independently published crate <code>doc-restoration = "=0.2.0"</code> (exact pin, default pure-Rust <code>tract</code> feature only, <code>MIT OR Apache-2.0</code>) and the official text-first 2x model <code>text-first-2x-t128-v0.1.0</code> (ONNX, about 567 KB). Paper whitening is on by default, and combining it with <code>--whiten</code> avoids double whitening.</li>
-<li><strong>Photo and figure protection</strong>: the default 「写真・図を保護する」 setting also applies when super-resolution is on, and <code>--no-protect-figures</code> turns it off. With super-resolution the protection region switches to the full page. Because <code>--clean-mode mono</code> ends in 1-bit encoding and loses tonal gradation, <code>auto</code> or <code>gray</code> is recommended for pages with photos.</li>
-<li><strong>Four-tier model resolution</strong>: (1) explicit <code>--super-res-model-dir</code> (directly or under <code>doc-restoration/</code>; invalid paths fail immediately without fallback), (2) the <code>PDFUKEI_SUPER_RES_MODEL_DIR</code> environment variable (equally strict), (3) the bundled <code>restoration-models/doc-restoration</code> beside the executable, and (4) the OS cache <code>restoration-models/doc-restoration</code> (downloads the official asset and verifies its SHA-256).</li>
-<li><strong>Offline and verification</strong>: set <code>PDFUKEI_SUPER_RES_OFFLINE=1</code> to disable automatic downloads. Explicit directories and the cache both reject empty files, SHA-256 or <code>SHA256SUMS</code> mismatches, and manifests that point outside the model directory. Validation runs before processing, including under <code>--dry-run</code>. <code>PDFUKEI_SUPER_RES_MODEL_BASE_URL</code> can point at a mirror.</li>
-<li><strong>Distribution</strong>: macOS <code>.app</code> bundles and Windows GUI packages include the model, so the GUI works offline from the first run. CLI archives and the crates.io tarball do not bundle the model. For CLI use, either let the first run fetch it into the OS cache, or provide a model with <code>--super-res-model-dir</code> or the environment variable.</li>
-<li><strong>Compatibility</strong>: existing <code>CleanSummaryDto</code> / <code>CleanPageDto</code> / <code>--dry-run --format json</code> keys are unchanged, and output bytes remain identical when the feature is not enabled.</li>
-</ul>
-</section>
+<section id="performance" class="guide-section">
+<h2>2. Measured speedups</h2>
+<p>Interleaved measurements on Apple M1 (8 cores) / 16 GiB / release build with fixed synthetic 16-page and 32-page datasets. Treat the numbers as relative comparisons on the same machine. For every configuration, output PDF SHA-256 hashes (plus OCR text and confidence) match v0.10.7.</p>
 
-<section id="super-res-gui" class="guide-section">
-<h2>3. GUI super-resolution settings, model provisioning, and speculative execution</h2>
-<h3>Super-resolution toggle and After preview</h3>
-<ul>
-<li>A new top-level 「超解像で文字をくっきりさせる（2x・背景白化）」 checkbox (default OFF) appears under 「スキャン清書」. A note directly below warns that 超解像処理は時間がかかります (super-resolution processing takes time).</li>
-<li>The After preview renders only the displayed target page on demand. Subsequent pages reuse the process-cached model without reloading. Batch runs report <code>stage: "model"</code> for the initial model acquisition and <code>stage: "processing"</code> per page, and failures return Japanese errors without leaving partial outputs.</li>
-<li>「写真・図を保護する」 stays linked when super-resolution is on. Changes to cleanup toggles, strength sliders, and the protection toggle flow to the After preview and speculative execution.</li>
-</ul>
+<div class="spec-table-wrap"><table class="spec-table"><thead><tr>
+<th>Workload (16p)</th>
+<th>v0.10.7</th>
+<th>v0.11.0</th>
+<th>Speedup / reduction</th>
+</tr></thead><tbody>
+<tr><td><code>--clean</code></td><td>1.804 s</td><td>1.23 s</td><td>-32%</td></tr>
+<tr><td><code>--whiten</code></td><td>8.319 s</td><td>2.285 s</td><td>3.64×</td></tr>
+<tr><td><code>--darken-ink</code></td><td>5.999 s</td><td>1.976 s</td><td>3.04×</td></tr>
+<tr><td><code>--enhance-text</code></td><td>11.813 s</td><td>3.613 s</td><td>3.27×</td></tr>
+<tr><td><code>--despeckle</code></td><td>4.128 s</td><td>1.790 s</td><td>2.31×</td></tr>
+<tr><td><code>--enhance-text</code> (faded 16p)</td><td>11.760 s</td><td>3.684 s</td><td>3.19×</td></tr>
+<tr><td>OCR 1p</td><td>1.54 s</td><td>1.28 s</td><td>-17%</td></tr>
+<tr><td>OCR 16p</td><td>11.037 s</td><td>9.20 s</td><td>1.20×</td></tr>
+<tr><td>OCR 32p</td><td>22.023 s</td><td>19.31 s</td><td>1.14×</td></tr>
+</tbody></table></div>
 
-<h3>「超解像モデルを取得」 and progress display</h3>
 <ul>
-<li>A 「超解像モデルを取得」 button, status text (<code>role="status"</code> / <code>aria-live="polite"</code>), and an inline progress bar sit beside the toggle. Clicking the button runs the Tauri command <code>provision_super_res_model</code>, which resolves, verifies, and warms up the model.</li>
-<li>During acquisition, <code>pdfukei://super-res-model-progress</code> events show 「超解像モデルを取得中」 with the file name, byte count, and percentage. On completion the UI shows 「超解像モデルの準備が完了しました」; offline or failure cases show a Japanese error reason and log it.</li>
-<li>Automatic first-use model acquisition during preview is retained, and both the After preview and comparison preview paths emit the same progress events. Cache hits stay silent.</li>
-</ul>
-
-<h3>Speculative execution ON/OFF</h3>
-<ul>
-<li>「清書詳細設定」 now includes 「画像処理を投機的にバックグラウンドで実行する」 (ON by default). When enabled, about 10 seconds after a settings change with no interaction, local splitting and cleanup (super-resolution when its model is available locally, plus local OCR when its model is already available) are pre-computed and cached.</li>
-<li>When disabled, no speculative job is scheduled and any running job is cancelled. Changing settings, page overrides, or removing a file from the queue cancels the job immediately and reschedules after the ~10-second debounce.</li>
-<li>External communication (OpenAI-compatible APIs and downloads of missing OCR or super-resolution models) is never speculated, and no files are created in the output folder before you press 「分割を実行」 (Split).</li>
-<li>In saved GUI settings JSON, the legacy <code>options.clean.speculativeBackground</code> is migrated automatically to top-level <code>guiPreferences.speculativeBackground</code>. No manual setting change is needed.</li>
-</ul>
-</section>
-
-<section id="gui-compare" class="guide-section">
-<h2>4. Before / Compare / After slider</h2>
-<ul>
-<li><strong>Three modes</strong>: the preview toolbar toggle now offers <code>Before</code>, <code>比較</code> (Compare), and <code>After</code> (default Before). Before editing and the After two-card view, card selection, and read-only overlays work as before.</li>
-<li><strong>Comparison stage</strong>: the selected output page's before view (Layer 2 whitening, ink darkening, text enhancement, despeckle, and output mode disabled; split, rotation, dewarp, and Layer 1 geometry shared) is overlaid with its after view on one stage. Before appears on the left and After on the right, with a center divider and round handle plus Before / After badges.</li>
-<li><strong>Slider controls</strong>: the initial position is 50%. Drag the full-stage native range input (0–100%) or use the keyboard (arrow keys, PageUp / PageDown, Home, End). Values are clamped to 0–100; <code>null</code>, empty strings, <code>NaN</code>, and <code>Infinity</code> fall back to 50. The handle shows a focus ring when focused.</li>
-<li><strong>Split pages</strong>: the Output page selector chooses which side is compared. Changing it refetches the pair while keeping the slider position.</li>
-<li><strong>Position persistence</strong>: the comparison position is kept across page, output-page, mode, and cleanup setting changes within the same file, and resets to 50% on selecting a new file or clearing. It is not saved to localStorage.</li>
-<li><strong>Read-only guard</strong>: compare mode hides split lines, drop masks, content-box handles, and dewarp handles, and disables the hand tool and Space temporary panning. Zoom buttons (fit, actual size, 25–400%), wheel scrolling, and high-resolution replacement remain available.</li>
-<li><strong>Automatic switch</strong>: changing cleanup options or strength sliders in the sidebar (or resetting cleanup) automatically switches to Compare. If already in Compare, the mode stays and the comparison pair updates.</li>
-<li><strong>Cache and request coordination</strong>: the comparison cache key includes path, input page, output page, cleanup signature, and resolution bucket. High-resolution upgrades debounce for 180 ms and update both Before and After images; stale responses are discarded when page, output page, mode, or options changed during a request. Comparison render failures are logged and fall back to the existing preview error state.</li>
-<li><strong>No CLI impact</strong>: comparison is GUI-only; there are no new CLI options and no changes to existing JSON contracts.</li>
+<li><strong>Peak RSS</strong>: Layer 2 <code>--enhance-text</code> rises from 773 to 833 MiB (+60 MiB), while <code>--despeckle</code> drops slightly from 754 to 728 MiB. OCR raises concurrency to 5 on 8+ cores, so 16 pages go from 924 to 1085 MiB and 32 pages from 958 to 1109 MiB. This memory increase was accepted in exchange for the speedup.</li>
+<li><strong>Optimizations through v0.10.6</strong>: thin LTO with <code>codegen-units = 1</code> shrinks the CLI by 20.3% and GUI by 20.8%; <code>orono-tiny</code> uses lazy streaming supply with a memory budget; and the bounded 2-worker <code>--super-res</code> pipeline brings 16-page super-resolution to 35.490 s (1.55× vs v0.10.5). See the <a href="ocr-performance.html">OCR performance page</a> for the full history.</li>
 </ul>
 </section>
 
 <section id="safety" class="guide-section">
-<h2>5. Existing features and the v0.9.10 fix</h2>
+<h2>3. Stability and safety fixes</h2>
 <ul>
-<li><strong>v0.9.10 fix</strong>: when <code>--redact-hidden</code> was combined with Layer 2 (for example <code>--whiten</code>), a page with a non-default <code>/UserUnit</code> skipped Layer 2 but also skipped Step 2 redaction, leaving hidden-side image data. Per-page cleanup and redaction decisions are now centralized in a single plan in <code>src/clean/plan.rs</code>, unifying skip reasons and replacement decisions across Layer 1, Layer 2, dewarp estimation, splitting, and previews.</li>
-<li><strong>Stricter model availability</strong>: local model availability checks now follow the same rules as resolution. Invalid explicit or environment directories never fall back to lower tiers, and empty files, SHA-256 mismatches, or invalid manifests are not treated as available. This prevents speculative execution and previews from assuming a model that is not actually usable.</li>
-<li><strong>GUI/core option boundary</strong>: the GUI-only speculative setting is separated from <code>CLEAN_OPTION_FIELDS</code> and <code>state.options.clean</code> so it is never sent in backend cleanup DTOs. Rust DTOs reject unknown fields, and tests lock the JS/Rust cleanup field sets together.</li>
-<li><strong>Internal organization</strong>: the speculative 10-second debounce, cancel, and enable/disable state machine moved to <code>gui/dist/speculative_scheduler.js</code> with behavioral tests, and the automatic dewarp estimator <code>src/clean/dewarp/trace.rs</code> was split into stage modules. Public APIs, thresholds, output meshes, and CLI/JSON contracts are unchanged.</li>
-<li><strong>Existing features continue</strong>: scan cleanup (Layer 1 / Layer 2), top-bottom splitting, dewarping with GUI mesh editing, preview zoom/pan, OCR sidecars, AI metadata assistance, and <code>--redact-hidden</code> from v0.9.7–v0.9.9 all remain available. See the <a href="guide.html">User Guide</a> and <a href="cli.html#options">CLI option reference</a> for details.</li>
+<li><strong>Batch panic containment</strong>: if a third-party crate panics while parsing an untrusted PDF, CLI batch, dry-run, and GUI batch record only that file as failed and continue processing the rest. Batch JSON emits <code>panicked</code> and <code>panic_location</code> only when panic failures occur; zero panics keeps the previous key set.</li>
+<li><strong>EPIPE and reservations</strong>: a broken pipe when the stdout reader exits early is no longer misreported as a parsing panic. Failed or panicking <code>--apply-rename</code> writes release the reserved name so later files do not get unnecessary <code>_2</code> suffixes.</li>
+<li><strong>Rebuilding backends after panic</strong>: after a contained panic, the CLI batch OCR and super-resolution (<code>--super-res</code>) backends invalidate their process cache and rebuild from the local model on the next use (never falling back to downloads).</li>
+<li><strong>Layer 2 workers</strong>: cancellation is propagated to the serial renderer and encoder, worker panic locations are carried into the error, and parallel <code>--super-res</code> adds credit-based backpressure and immediate abort on worker panic. Pixel filters and the figure-protection sampling table validate lengths, multiplications, and indices at entry.</li>
+<li><strong>Input, output, and log defenses</strong>: huge or non-finite MediaBox values no longer abort on pixmap allocation; long-side caps (preview 2400px, analysis 2048px, OCR 4096px, Layer 2 4200px) and explicit errors prevent it. Compressed streams share a 512 MiB cap, and every <code>--ocr-sidecar</code> path enforces the output-equals-input guard. AI communication logs get an 8 MiB per-file cap, atomic trimming with corrupt-line quarantine, and bounded tail reads for oversized files.</li>
+<li><strong>GUI failure handling</strong>: third-party panics in single-file IPC return Japanese error text plus location, and commit failures restore the speculative cache and rename reservations. Preview generation management and LRU cache limits were fixed, along with double super-resolution inference in the comparison Before view.</li>
 </ul>
 </section>
 
-<section id="cli-options" class="guide-section">
-<h2>6. New CLI options</h2>
-<p>These CLI options were added since v0.9.9. The comparison slider and model provisioning button are GUI-only and add no CLI options. See the <a href="cli.html#options">CLI option reference</a> for exact types, defaults, and interactions of existing options.</p>
-<div class="spec-table-wrap"><table class="spec-table"><thead><tr>
-<th>Area</th>
-<th>Option</th>
-<th>Summary</th>
-</tr></thead><tbody>
-<tr><td rowspan="2">2x super-resolution (Layer 2)</td><td><code>--super-res</code></td><td>Applies 2x super-resolution and printer-friendly paper whitening while preserving physical page dimensions (default OFF; <code>doc-restoration = "=0.2.0"</code> with the official <code>text-first-2x-t128-v0.1.0</code> model)</td></tr>
-<tr><td><code>--super-res-model-dir &lt;DIR&gt;</code></td><td>Explicit directory containing <code>doc-restoration-2x-textfirst-t128-v0.1.0.onnx</code> (directly or under <code>doc-restoration/</code>; invalid paths fail immediately without fallback)</td></tr>
-</tbody></table></div>
-<p><code>PDFUKEI_SUPER_RES_MODEL_DIR</code> (model directory), <code>PDFUKEI_SUPER_RES_OFFLINE</code> (disable automatic downloads), and <code>PDFUKEI_SUPER_RES_MODEL_BASE_URL</code> (download mirror) are also available. Options from v0.9.9 and earlier are unchanged.</p>
+<section id="gui" class="guide-section">
+<h2>4. GUI and usability changes</h2>
+<ul>
+<li><strong>Stop a running batch</strong>: the stop button interrupts a batch. The current file is recorded with the existing cancellation error, untouched files are skipped, and finished results are kept. The label reads 「停止しました: 成功 X / 失敗 Y」 (stopped: X succeeded / Y failed).</li>
+<li><strong>Reject double runs</strong>: calling <code>process_batch</code> while a batch is running fails with 「別のバッチ処理が実行中です」 (another batch is already running) without overwriting the stop flag or the other run.</li>
+<li><strong>Cleanup UI and fixes</strong>: the per-page override bar is collapsed by default under a details element. The bug where <code>--enhance-text</code> dark-side gain collapsed to zero when <code>--darken-ink</code> was not applied is fixed. Single-file AI proposals now honor per-page cleanup overrides, and the OCR measurement report excludes model download and backend initialization from elapsed time.</li>
+<li><strong>Other improvements</strong>: local model availability checks follow resolver rules, GUI batch progress stages use an enum, and the log panel caps DOM nodes at the latest 2,000 lines while bulk appends record <code>recentErrors</code> through the shared recorder.</li>
+</ul>
 </section>
 
 <section id="compatibility" class="guide-section">
-<h2>7. Compatibility and notes</h2>
+<h2>5. Dependency updates and compatibility</h2>
 <ul>
-<li><strong>Default behavior is unchanged</strong>: when no new option is specified, splitting, transparent-text OCR, existing cleanup contracts, and output PDF bytes stay the same. The comparison slider is GUI-only and existing CLI arguments and JSON contracts are unchanged.</li>
-<li><strong>Super-resolution time and models</strong>: super-resolution takes time depending on page count, resolution, and device performance. GUI packages bundle the ~567 KB model, but CLI archives and the crates.io tarball do not. For first-time CLI use, allow the automatic OS-cache download or provide a model with <code>--super-res-model-dir</code> / <code>PDFUKEI_SUPER_RES_MODEL_DIR</code>. For offline use, place the model ahead of time and set <code>PDFUKEI_SUPER_RES_OFFLINE=1</code>.</li>
-<li><strong>Check super-resolution output</strong>: 2x super-resolution and paper whitening are inference-based processing. Inspect the output PDF and adjust <code>--no-protect-figures</code> or <code>--clean-mode</code> as needed. Because <code>--clean-mode mono</code> loses tonal gradation, <code>auto</code> / <code>gray</code> is recommended for pages with photos.</li>
-<li><strong>Compare mode limits</strong>: compare mode is read-only, so split lines, drop masks, content-box handles, dewarp handles, and hand-tool panning are unavailable there. Edit in Before and select cards in After. The comparison position is kept for the session only and resets to 50% on a new file or clearing.</li>
-<li><strong>GUI settings migration</strong>: legacy <code>options.clean.speculativeBackground</code> in saved settings JSON is migrated automatically to <code>guiPreferences.speculativeBackground</code>. Other existing settings JSON keeps backward compatibility through default fill-in.</li>
-<li><strong>OCR and AI are beta</strong>: always review recognition results and proposals. External AI communication happens only when an OpenAI-compatible provider is explicitly selected, and API keys are never saved.</li>
-<li><strong>How to get it</strong>: install from <a href="https://github.com/armaniacs/pdfukei/releases/latest">GitHub Releases</a>, Homebrew, Scoop, or <code>cargo install pdfukei</code>. See the <a href="guide.html">User Guide</a> and the <a href="cli.html">CLI page</a> for usage.</li>
+<li><strong>Dependencies</strong>: <code>doc-restoration = "=0.4.3"</code> (profile feature, 1x BilinearMap fast path, despeckle plane reuse, max-filter optimization), <code>orono-tiny = "=0.2.9"</code>, <code>serde_json</code> 1.0.158, <code>thiserror</code> 2.0.28, <code>syn</code> 3.0.15, <code>bitflags</code> 2.13.4, and Tauri patch updates. <code>tract-onnx</code> stays single-version at 0.23.11, <code>serde_json</code> keeps <code>preserve_order</code> disabled, and the project remains pure Rust.</li>
+<li><strong>Models</strong>: the official 2x model <code>text-first-2x-t128-v0.1.0</code> (about 567 KB) keeps the same filename, SHA-256, and manifest as v0.10.0. No model re-download or re-pinning is needed.</li>
+<li><strong>CLI/JSON contracts</strong>: there are no new CLI options. Default splitting, OCR, and cleanup outputs stay the same; batch JSON keys <code>panicked</code> and <code>panic_location</code> added in v0.10.3 appear only when panics cause failures.</li>
+<li><strong>Public Rust API changes</strong>: v0.10.3 removed the output_policy compatibility re-exports from <code>pdfukei::cli</code> in favor of <code>pdfukei::output_policy</code>; v0.10.4 made some preview and OCR functions private; v0.11.0 added the <code>build_local_speculative</code> field to <code>EngineDescriptor</code>, changed the <code>is_locally_ready</code> parameter, and changed the return types of <code>resolve_cached_backend</code> and <code>resolve_local_cached_backend</code>. External callers need to migrate (CLI and GUI behavior is unaffected).</li>
+<li><strong>How to get it</strong>: install from <a href="https://github.com/armaniacs/pdfukei/releases/latest">GitHub Releases</a>, Homebrew, Scoop, or <code>cargo install pdfukei</code>. See the <a href="guide.html">User Guide</a> and the <a href="cli.html">CLI page</a> for usage. v0.10.0 features (2x super-resolution, comparison slider, speculative execution) remain available.</li>
 </ul>
 </section>
 </article></div>

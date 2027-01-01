@@ -4,8 +4,8 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="color-scheme" content="light dark" />
-<meta name="description" content="pdfukei v0.10.0 の更新情報。2x 超解像＋紙地白化、GUI の Before / 比較 / After スライダー、投機実行の ON/OFF、超解像モデルの明示取得と進捗表示、v0.9.10 の修正をまとめて解説します。" />
-<title>pdfukei | v0.10.0 更新情報（v0.9.9 からの変更点）</title>
+<meta name="description" content="pdfukei v0.11.0 の更新情報。Layer 2 清書と OCR・超解像の高速化、v0.10.1〜v0.10.7 の安定性修正、doc-restoration 0.4.3 と依存更新、GUI の一括停止などをまとめます。" />
+<title>pdfukei | v0.11.0 更新情報（v0.10.0 からの変更点）</title>
 <link rel="icon" type="image/png" href="assets/icon.png" />
 <link rel="stylesheet" href="styles.css" />
 </head>
@@ -39,134 +39,98 @@
 <ul>
 <li><a href="#summary">1. まず押さえるポイント</a>
 </li>
-<li><a href="#super-res">2. 2x 超解像＋紙地白化</a>
+<li><a href="#performance">2. 高速化の実測</a>
 </li>
-<li><a href="#super-res-gui">3. GUI の超解像設定・モデル取得・投機実行</a>
+<li><a href="#safety">3. 安定性・安全性の修正</a>
 </li>
-<li><a href="#gui-compare">4. Before / 比較 / After スライダー比較</a>
+<li><a href="#gui">4. GUI と操作性の変更</a>
 </li>
-<li><a href="#safety">5. 既存機能と v0.9.10 の修正</a>
-</li>
-<li><a href="#cli-options">6. 追加された CLI オプション一覧</a>
-</li>
-<li><a href="#compatibility">7. 互換性と注意点</a>
+<li><a href="#compatibility">5. 依存更新と互換性</a>
 </li>
 </ul></aside>
 <article class="guide-article">
-<h1>v0.10.0 更新情報: v0.9.9 から何が変わったか</h1>
-<p class="guide-lead">2026-12-20 の v0.9.9 から、2026-12-21 の v0.9.10、2026-12-26 の v0.10.0 までの変更をまとめます。既定の無劣化分割は変えず、必要なときだけ使うオプトインの「2x 超解像＋紙地白化」「清書前後の比較スライダー」「モデルの明示取得と進捗表示」「投機実行の ON/OFF」が加わりました。</p>
+<h1>v0.11.0 更新情報: v0.10.0 から何が変わったか</h1>
+<p class="guide-lead">2026-12-26 の v0.10.0 から、2027-01-01 の v0.11.0 までの変更をまとめます。新しい CLI オプションはなく、既定の無劣化分割・既存の清書契約・CLI/JSON の既存キーは維持しています。Layer 2 清書と OCR の大きな高速化、異常入力に対する堅牢性の改善、依存クレートと超解像モデルの更新が中心です。</p>
 
 <section id="summary" class="guide-section">
 <h2>1. まず押さえるポイント</h2>
-<p>v0.10.0 の中心は、<strong>スキャン画像を 2x に高解像度化して文字をくっきりさせる超解像</strong>、<strong>清書前後を同じ位置で見比べる比較スライダー</strong>、<strong>モデル取得の明示実行と進捗表示</strong>、<strong>投機実行の ON/OFF 切替</strong>です。v0.9.10 では <code>--redact-hidden</code> と Layer 2 を併用したときの非表示側データ漏れを修正しました。</p>
+<p>v0.11.0 の中心は、<strong>スキャン清書の Layer 2 フィルタを 2.3〜3.6 倍に高速化したこと</strong>、<strong>OCR の起動固定費とページ並列度を見直したこと</strong>、そして<strong>1 ファイルの異常でバッチ全体を失わない堅牢性の改善</strong>です。v0.10.1〜v0.10.7 の依存更新・ビルド最適化・不具合修正もすべて含みます。</p>
 
 <div class="spec-table-wrap"><table class="spec-table"><thead><tr>
 <th>分類</th>
-<th>v0.9.9 から追加・改善されたこと</th>
+<th>v0.10.0 から改善されたこと</th>
 </tr></thead><tbody>
-<tr><td>2x 超解像（Layer 2）</td><td><code>--super-res</code> / <code>--super-res-model-dir</code> による 2x 超解像＋印刷向け紙地白化。純 Rust の <code>doc-restoration = "=0.2.0"</code>（<code>MIT OR Apache-2.0</code>）と公式モデル <code>text-first-2x-t128-v0.1.0</code>（約 567 KB）を使用し、物理ページ寸法を維持します</td></tr>
-<tr><td>GUI 清書・モデル取得</td><td>「超解像で文字をくっきりさせる（2x・背景白化）」トグル、所要時間の注意書き、「超解像モデルを取得」ボタン、状態表示とインライン進捗バー。プレビュー初回の自動取得は維持しつつ進捗を表示し、失敗・オフラインは日本語エラー</td></tr>
-<tr><td>比較スライダー</td><td>プレビュー上部を Before / 比較 / After の 3 択に拡張。選択中出力ページの清書前後を 1 枚のステージに重ね、ドラッグまたはキーボードでスライダーを操作できます。比較中は閲覧専用、ズームと高解像度差し替えは継続</td></tr>
-<tr><td>投機実行</td><td>「画像処理を投機的にバックグラウンドで実行する」（既定 ON）を追加。設定変更から約 10 秒操作がない場合にローカルな分割・清書を先読みし、未取得モデルのダウンロードや外部通信は投機実行しません</td></tr>
-<tr><td>v0.9.10 の修正</td><td><code>--redact-hidden</code> と Layer 2 併用時、非既定 <code>/UserUnit</code> のページで Step 2 redaction が省略され非表示側画像が残る問題を修正。ページ単位の清書・redaction 判定を単一計画へ集約しました</td></tr>
-<tr><td>品質・安全性</td><td>モデルのローカル可用性判定を解決規則と統一、GUI 専用設定とコア清書オプションの境界を明確化、投機実行スケジューラを DOM 非依存モジュールへ抽出、湾曲補正トレースを段階別モジュールへ分割しました</td></tr>
+<tr><td>Layer 2 清書の高速化</td><td>画素カーネルを行・列・バケット並列化し、双一次補間を事前計算テーブル化、非 super-res 経路をレンダリング・フィルタ・エンコードの 3 段パイプライン化しました。16p の実測で <code>--whiten</code> 8.32 → 2.29 秒（3.64x）、<code>--darken-ink</code> 6.00 → 1.98 秒（3.04x）、<code>--enhance-text</code> 11.81 → 3.61 秒（3.27x）、<code>--despeckle</code> 4.13 → 1.79 秒（2.31x）。出力 PDF の SHA-256 は v0.10.7 と完全一致です</td></tr>
+<tr><td>OCR の高速化</td><td><code>orono-tiny</code> の起動時 warmup を省略し、8 論理コア以上では前景 OCR のページ並列度を 3 から 5 へ引き上げました。1p の固定費 1.54 → 1.28 秒（-17%）、16p 11.24 → 9.20 秒（-18.1%）、32p 22.80 → 19.31 秒（-15.3%）。出力 PDF の SHA-256 は完全一致です</td></tr>
+<tr><td>傾き検出の高速化</td><td><code>--clean</code> の投影分散評価を角度並列化し、16p を 1.80 → 1.23 秒（-32%）へ短縮しました（同点時の先勝ち順序と出力は不変）</td></tr>
+<tr><td>超解像と依存更新</td><td><code>doc-restoration</code> を exact pin <code>=0.4.3</code> へ更新し、公式 2x モデルの manifest・ファイル名・SHA-256 は不変です。<code>orono-tiny</code> は <code>=0.2.9</code>、<code>serde_json</code>・<code>thiserror</code>・Tauri 系などの semver 互換依存も更新しました。v0.10.6 では <code>--super-res</code> の有界 2 並列パイプラインと thin LTO により、16p 超解像 55.157 → 35.490 秒（1.55x）、CLI バイナリ -20.3% を達成しています</td></tr>
+<tr><td>堅牢性・安全性</td><td>CLI 単一・バッチ・dry-run と GUI バッチに panic 閉じ込めを適用し、JSON から <code>panicked</code> / <code>panic_location</code> を確認できるようにしました。EPIPE の誤報告、rename 予約のリーク、panic 後の OCR/超解像バックエンド再利用、Layer 2 ワーカーのキャンセル・panic 伝播、巨大 MediaBox の abort、AI 通信ログの肥大化を修正しました</td></tr>
+<tr><td>GUI と操作性</td><td>一括分割に停止ボタンと <code>cancel_batch</code> を追加し、実行中の二重開始を拒否します。比較プレビュー Before 側の超解像二重推論、<code>--darken-ink</code> と <code>--enhance-text</code> 併用時の暗側ゲイン消失、プレビュー世代・キャッシュの競合も修正しました</td></tr>
 </tbody></table></div>
 
-<p class="cta-note">新オプションを指定しない場合の出力は従来どおりです。既定の無劣化クロップ分割、透明テキスト OCR、既存の清書契約、CLI・JSON の既存キーは維持されています。</p>
+<p class="cta-note">新オプションの追加はありません。既定の無劣化クロップ分割、透明テキスト OCR、既存の清書契約、CLI の既存キーと出力 PDF は維持されています。</p>
 
-<pre class="cmd-block"><code># 2x 超解像＋紙地白化を CLI で試す
-pdfukei --clean --super-res scan.pdf -o scan_super_res.pdf</code></pre>
+<pre class="cmd-block"><code># 高速化した Layer 2 清書を CLI で試す
+pdfukei --clean --whiten 16p.pdf -o out.pdf</code></pre>
 </section>
 
-<section id="super-res" class="guide-section">
-<h2>2. 2x 超解像＋紙地白化（Layer 2）</h2>
-<p>スキャンした文字を高解像度化し、印刷時に読みやすい紙地へ整えるオプトインの Layer 2 処理です。既存の分割・清書・OCR パイプラインと同じく、指定したときだけ適用されます。</p>
-<ul>
-<li><strong>CLI</strong>: <code>--super-res</code> で有効化し、<code>--super-res-model-dir &lt;DIR&gt;</code> でモデルディレクトリを明示できます。物理ページの <code>MediaBox</code> サイズと寸法（pt）は維持し、入力目標 DPI は <code>--clean-dpi</code> の 1/2・ネイティブ DPI × 1.15 上限・長辺 2100px 上限で計画します。2x の出力は長辺 4200px 以内に収まります。</li>
-<li><strong>モデル</strong>: 独立公開クレート <code>doc-restoration = "=0.2.0"</code>（exact pin、既定の純 Rust <code>tract</code> feature のみ、<code>MIT OR Apache-2.0</code>）と、公式 2x 文字優先モデル <code>text-first-2x-t128-v0.1.0</code>（ONNX、約 567 KB）を使います。モデルの白地化は既定で有効で、<code>--whiten</code> と併用しても二重に白地化しません。</li>
-<li><strong>写真・図版保護</strong>: 既定の「写真・図を保護する」は超解像オン時にも効き、<code>--no-protect-figures</code> で無効化できます。超解像時は保護範囲がページ全体へ切り替わります。<code>--clean-mode mono</code> は最終 1-bit 符号化で階調が失われるため、写真混在ページは <code>auto</code> / <code>gray</code> を推奨します。</li>
-<li><strong>モデル解決の 4 段階</strong>: (1) 明示 <code>--super-res-model-dir</code>（直接配置または <code>doc-restoration/</code> 配下。不正ならフォールバックせず即エラー）、(2) 環境変数 <code>PDFUKEI_SUPER_RES_MODEL_DIR</code>（同様に厳格）、(3) 実行ファイル隣接の同梱 <code>restoration-models/doc-restoration</code>、(4) OS キャッシュ <code>restoration-models/doc-restoration</code>（公式アセットを自動取得して SHA-256 検証）。</li>
-<li><strong>オフライン・検証</strong>: <code>PDFUKEI_SUPER_RES_OFFLINE=1</code> で自動ダウンロードを無効化できます。明示ディレクトリ・キャッシュとも、空ファイルや SHA-256・<code>SHA256SUMS</code> 不整合、ディレクトリ外を指すマニフェストは拒否し、処理前（<code>--dry-run</code> を含む）に検証します。ミラー用に <code>PDFUKEI_SUPER_RES_MODEL_BASE_URL</code> も利用できます。</li>
-<li><strong>配布形態</strong>: macOS <code>.app</code> バンドルと Windows GUI パッケージにはモデルを同梱するため、GUI はオフラインでも初回から利用できます。CLI アーカイブと crates.io の tarball にはモデルを同梱しません。CLI で使う場合は初回取得（OS キャッシュへ保存）、<code>--super-res-model-dir</code>、または環境変数でモデルを指定してください。</li>
-<li><strong>互換性</strong>: 既存の <code>CleanSummaryDto</code> / <code>CleanPageDto</code> / <code>--dry-run --format json</code> の既存キーは変わりません。未指定時の出力バイト列も不変です。</li>
-</ul>
-</section>
+<section id="performance" class="guide-section">
+<h2>2. 高速化の実測</h2>
+<p>Apple M1（8 コア）/ 16 GiB / release ビルド、固定合成データセット（16 ページ・32 ページ）での交互計測です。数値は同じマシン上の相対比較として読んでください。すべての構成で出力 PDF の SHA-256（OCR はテキスト・信頼度も）が v0.10.7 と一致しています。</p>
 
-<section id="super-res-gui" class="guide-section">
-<h2>3. GUI の超解像設定・モデル取得・投機実行</h2>
-<h3>超解像のトグルと After プレビュー</h3>
-<ul>
-<li>サイドバー「スキャン清書」のトップレベルに「超解像で文字をくっきりさせる（2x・背景白化）」（既定 OFF）を追加しました。直下に「超解像処理は時間がかかります」と断り書きを表示します。</li>
-<li>After プレビューは表示中の対象ページだけをその場で描画し、2 ページ目以降はプロセス内キャッシュでモデルを再ロードせず応答します。バッチ実行では、初回モデル取得時の <code>stage: "model"</code> とページ単位の <code>stage: "processing"</code> 進捗を通知し、不備時は日本語エラーで途中出力を残しません。</li>
-<li>「写真・図を保護する」は超解像オン時にも連動します。清書トグルや強さスライダー、保護トグルの変更は After プレビューと投機実行に反映されます。</li>
-</ul>
+<div class="spec-table-wrap"><table class="spec-table"><thead><tr>
+<th>処理（16p）</th>
+<th>v0.10.7</th>
+<th>v0.11.0</th>
+<th>倍率・削減</th>
+</tr></thead><tbody>
+<tr><td><code>--clean</code></td><td>1.804 秒</td><td>1.23 秒</td><td>-32%</td></tr>
+<tr><td><code>--whiten</code></td><td>8.319 秒</td><td>2.285 秒</td><td>3.64x</td></tr>
+<tr><td><code>--darken-ink</code></td><td>5.999 秒</td><td>1.976 秒</td><td>3.04x</td></tr>
+<tr><td><code>--enhance-text</code></td><td>11.813 秒</td><td>3.613 秒</td><td>3.27x</td></tr>
+<tr><td><code>--despeckle</code></td><td>4.128 秒</td><td>1.790 秒</td><td>2.31x</td></tr>
+<tr><td><code>--enhance-text</code>（薄墨 16p）</td><td>11.760 秒</td><td>3.684 秒</td><td>3.19x</td></tr>
+<tr><td>OCR 1p</td><td>1.54 秒</td><td>1.28 秒</td><td>-17%</td></tr>
+<tr><td>OCR 16p</td><td>11.037 秒</td><td>9.20 秒</td><td>1.20x</td></tr>
+<tr><td>OCR 32p</td><td>22.023 秒</td><td>19.31 秒</td><td>1.14x</td></tr>
+</tbody></table></div>
 
-<h3>「超解像モデルを取得」と進捗表示</h3>
 <ul>
-<li>トグル付近に「超解像モデルを取得」ボタン、状態表示（<code>role="status"</code> / <code>aria-live="polite"</code>）、インライン進捗バーを追加しました。押すと Tauri コマンド <code>provision_super_res_model</code> がモデルの解決・検証・ウォームアップを行います。</li>
-<li>取得中は <code>pdfukei://super-res-model-progress</code> イベントで「超解像モデルを取得中」とファイル名・バイト数・パーセントを表示します。完了時は「超解像モデルの準備が完了しました」、オフラインや失敗時は日本語のエラー理由を表示し、ログにも記録します。</li>
-<li>プレビュー初回の未取得モデル自動取得は従来どおり維持し、After プレビューと比較プレビューの描画経路からも同じ進捗イベントを送出します。キャッシュヒット時は進捗を出しません。</li>
-</ul>
-
-<h3>投機実行（バックグラウンド先読み）の ON/OFF</h3>
-<ul>
-<li>「清書詳細設定」に「画像処理を投機的にバックグラウンドで実行する」（既定 ON）を追加しました。ON のときは設定変更から約 10 秒操作がない場合に、ローカルな分割・清書（ローカルにモデルがある場合の超解像、およびモデルが取得済みのローカル OCR）を先読みしてキャッシュします。</li>
-<li>OFF のときは先読みをスケジュールせず、実行中の先読みジョブもキャンセルします。設定変更・ページ上書き・キューからの削除では即座にキャンセルし、約 10 秒のデバウンス後に再実行します。</li>
-<li>外部通信（OpenAI 互換 API や未取得 OCR／超解像モデルのダウンロード）は投機実行しません。「分割を実行」を押す前は出力先フォルダにファイルを作成しません。</li>
-<li>GUI 設定 JSON では、旧 <code>options.clean.speculativeBackground</code> をトップレベルの <code>guiPreferences.speculativeBackground</code> へ自動移行して読み込みます。手動での設定変更は不要です。</li>
-</ul>
-</section>
-
-<section id="gui-compare" class="guide-section">
-<h2>4. Before / 比較 / After スライダー比較</h2>
-<ul>
-<li><strong>3 モード</strong>: プレビュー上部の表示切替を <code>Before</code> / <code>比較</code> / <code>After</code> の 3 択にしました（既定は Before）。Before の編集機能と After の 2 ページカード・カード選択・読み取り専用オーバーレイは従来どおりです。</li>
-<li><strong>比較ステージ</strong>: 選択中出力ページの清書前（Layer 2 の白地化・文字濃化・文字明瞭化・デスペックル・出力モードを OFF にし、分割・回転・湾曲・Layer 1 の形状は共通）と清書後を 1 枚のステージに重ねます。左に Before、右に After を表示し、中央の仕切りと丸いつまみ、Before / After バッジを表示します。</li>
-<li><strong>スライダー操作</strong>: 初期位置は 50% です。ステージ全面のネイティブ range（0〜100%）をドラッグするか、キーボードの ←→ / PageUp / PageDown / Home / End で操作します。値は 0〜100 にクランプし、<code>null</code>・空文字・<code>NaN</code>・<code>Infinity</code> は 50 にフォールバックします。フォーカス時はつまみにフォーカスリングを表示します。</li>
-<li><strong>2 分割ページ</strong>: 「出力ページ」セレクタで選んだ面を比較します。選択変更で比較ペアを再取得し、スライダー位置は維持します。</li>
-<li><strong>位置の保持</strong>: 比較位置は同一ファイル内のページ切替・出力ページ切替・モード切替・清書設定変更で保持し、新規ファイル選択やクリアで 50% に戻します。localStorage には保存しません。</li>
-<li><strong>閲覧専用ガード</strong>: 比較中は分割線・削除マスク・版面枠・湾曲ハンドルを非表示にし、手のひらツールと Space 一時パンを無効化します。ズームボタン（フィット・実寸・25〜400%）、ホイールスクロール、高解像度差し替えはそのまま利用できます。</li>
-<li><strong>自動切替</strong>: サイドバーで清書オプションや強さスライダーを変更する（または清書を初期化する）と、比較モードへ自動で切り替わります。既に比較モードの場合はモードを変えずに比較ペアを更新します。</li>
-<li><strong>キャッシュと競合制御</strong>: 比較キャッシュキーはパス・入力ページ・出力ページ・清書署名・解像度バケットを含みます。高解像度差し替えは 180ms デバウンスで Before / After 両画像を更新し、取得中にページ・出力ページ・モード・オプションが変わった場合は古い応答を破棄します。比較描画に失敗した場合はエラーをログして既存のプレビュー失敗表示へフォールバックします。</li>
-<li><strong>CLI への影響なし</strong>: 比較スライダーは GUI 専用で、新しい CLI オプションや既存 JSON 契約の変更はありません。</li>
+<li><strong>ピーク RSS</strong>: Layer 2 は <code>--enhance-text</code> で 773 → 833 MiB（+60 MiB）と増えますが、<code>--despeckle</code> は 754 → 728 MiB と微減です。OCR は 8 コア以上で並列度を 5 に上げたため、16p で 924 → 1085 MiB、32p で 958 → 1109 MiB になります。速度改善と引き換えに許容したメモリ増です。</li>
+<li><strong>v0.10.6 までの最適化</strong>: thin LTO と <code>codegen-units = 1</code> で CLI -20.3%・GUI -20.8%、<code>orono-tiny</code> の遅延ストリーミング供給とメモリ予算、<code>--super-res</code> の有界 2 並列パイプラインにより、16p 超解像は 35.490 秒（v0.10.5 比 1.55x）になりました。OCR の詳しい推移は<a href="ocr-performance.html">OCR 性能ページ</a>を参照してください。</li>
 </ul>
 </section>
 
 <section id="safety" class="guide-section">
-<h2>5. 既存機能と v0.9.10 の修正</h2>
+<h2>3. 安定性・安全性の修正</h2>
 <ul>
-<li><strong>v0.9.10 の修正</strong>: <code>--redact-hidden</code> と Layer 2（<code>--whiten</code> 等）を併用したとき、非既定の <code>/UserUnit</code> を持つページは Layer 2 がスキップされるにもかかわらず Step 2 redaction を省略し、非表示側の画像データが残ることがありました。ページ単位の清書・redaction 判定を <code>src/clean/plan.rs</code> の単一計画へ集約し、Layer 1 / Layer 2・湾曲推定・分割・プレビューのスキップ理由と置換判定を統一しました。</li>
-<li><strong>モデル可用性の厳格化</strong>: ローカルモデルの可用性判定を解決処理と同じ規則へ統一しました。明示ディレクトリや環境変数ディレクトリが不正なときに下位層へフォールバックせず、空ファイル・SHA-256 不一致・不正なマニフェストを「利用可能」と誤判定しません。投機実行やプレビューが存在しないモデルを前提に走るのを防ぎます。</li>
-<li><strong>GUI とコアの設定境界</strong>: GUI 専用の投機実行設定を <code>CLEAN_OPTION_FIELDS</code> と <code>state.options.clean</code> から分離し、バックエンドの清書 DTO へ送らないようにしました。Rust 側 DTO は未知フィールドを拒否し、JS と Rust の清書フィールド一致をテストで固定しています。</li>
-<li><strong>内部整理</strong>: 投機実行の 10 秒デバウンス・キャンセル・有効/無効切替を <code>gui/dist/speculative_scheduler.js</code> へ抽出して振る舞いテストを追加し、湾曲補正の自動推定 <code>src/clean/dewarp/trace.rs</code> を段階別モジュールへ分割しました。公開 API・閾値・出力メッシュ・CLI/JSON 契約は不変です。</li>
-<li><strong>継続する既存機能</strong>: v0.9.7〜v0.9.9 で追加されたスキャン清書（Layer 1 / Layer 2）、上下 2 分割、湾曲補正と GUI メッシュ編集、プレビューのズーム・パン、OCR sidecar、AI メタデータ支援、<code>--redact-hidden</code> はそのまま利用できます。詳細は<a href="guide.html">利用ガイド</a>と<a href="cli.html#options">CLI オプション一覧</a>を参照してください。</li>
+<li><strong>バッチの panic 隔離</strong>: 信頼できない PDF の解析中に第三者のクレートが panic しても、CLI バッチ・dry-run・GUI バッチは当該ファイルだけを失敗として記録し、後続ファイルの処理を継続します。バッチ JSON には panic 失敗時のみ <code>panicked</code> と発生位置 <code>panic_location</code> を出力します（panic が 0 件なら従来と同じキー構成）。</li>
+<li><strong>EPIPE と予約の取り扱い</strong>: 標準出力の読み手が先に終了したときの Broken pipe を解析 panic と誤報告しないようにしました。<code>--apply-rename</code> の書き込み失敗・panic で予約名を解放し、後続ファイルに不要な <code>_2</code> 接尾辞が付く問題も修正しました。</li>
+<li><strong>panic 後のバックエンド再構築</strong>: CLI バッチの OCR と超解像（<code>--super-res</code>）は、panic 包囲を通過した後にプロセスキャッシュを無効化し、次回利用時にローカルモデルから再構築します（ダウンロードへのフォールバックなし）。</li>
+<li><strong>Layer 2 ワーカー</strong>: 直列レンダラー・エンコーダーへキャンセルを伝播し、worker panic の発生位置をエラーへ引き継ぎ、並列 <code>--super-res</code> には credit 制バックプレッシャと即時中断を追加しました。画素フィルタと図版保護テーブルの入口には長さ・乗算・添字ガードを追加しています。</li>
+<li><strong>入力・出力・ログの防御</strong>: 巨大・非有限の MediaBox による pixmap 確保 abort を長辺上限（preview 2400px・解析 2048px・OCR 4096px・Layer 2 4200px）と明示エラーで防止しました。圧縮ストリームは共通の 512MiB 上限で保護し、<code>--ocr-sidecar</code> の全経路で出力先 == 入力ガードを適用しました。AI 通信ログは 1 ファイル 8MiB 上限・破損行隔離付きの原子 trim と、肥大化ファイルの末尾有界読み取りを導入しました。</li>
+<li><strong>GUI の失敗処理</strong>: 単一ファイル系 IPC の第三者 panic を日本語エラー＋発生位置へ整形し、保存 commit 失敗時に投機キャッシュと rename 予約を復元します。プレビューの世代管理・LRU キャッシュ上限と、比較プレビュー Before 側での超解像二重推論も修正しました。</li>
 </ul>
 </section>
 
-<section id="cli-options" class="guide-section">
-<h2>6. 追加された CLI オプション一覧</h2>
-<p>v0.9.9 以降に追加された CLI オプションです。比較スライダーやモデル取得ボタンなどは GUI 専用で、新しい CLI オプションはありません。既存オプションの型・初期値・組み合わせは<a href="cli.html#options">CLI オプション一覧</a>を参照してください。</p>
-<div class="spec-table-wrap"><table class="spec-table"><thead><tr>
-<th>分類</th>
-<th>オプション</th>
-<th>概要</th>
-</tr></thead><tbody>
-<tr><td rowspan="2">2x 超解像（Layer 2）</td><td><code>--super-res</code></td><td>物理ページ寸法を維持したまま 2x 超解像＋印刷向け紙地白化を適用（既定 OFF、<code>doc-restoration = "=0.2.0"</code>・公式モデル <code>text-first-2x-t128-v0.1.0</code>）</td></tr>
-<tr><td><code>--super-res-model-dir &lt;DIR&gt;</code></td><td><code>doc-restoration-2x-textfirst-t128-v0.1.0.onnx</code> 入りディレクトリを明示指定（直接または <code>doc-restoration/</code> 配下。不正時はフォールバックせず即エラー）</td></tr>
-</tbody></table></div>
-<p><code>PDFUKEI_SUPER_RES_MODEL_DIR</code>（モデルディレクトリ）、<code>PDFUKEI_SUPER_RES_OFFLINE</code>（自動取得の無効化）、<code>PDFUKEI_SUPER_RES_MODEL_BASE_URL</code>（取得元ミラー）も利用できます。v0.9.9 以前のオプションは変更ありません。</p>
+<section id="gui" class="guide-section">
+<h2>4. GUI と操作性の変更</h2>
+<ul>
+<li><strong>一括分割の停止</strong>: バッチ実行中に停止ボタンで中断できます。進行中のファイルは既存のキャンセルエラーとして記録され、未着手のファイルは処理されず、完了済みの結果は保持されます。停止ラベルは「停止しました: 成功 X / 失敗 Y」です。</li>
+<li><strong>二重実行の拒否</strong>: バッチ実行中に <code>process_batch</code> が再度呼ばれた場合は「別のバッチ処理が実行中です」エラーで拒否し、停止フラグや他方の実行を上書きしません。</li>
+<li><strong>清書の表示と不具合修正</strong>: ページ別の個別設定バーを既定で折りたたみ、<code>--darken-ink</code> 未適用時に <code>--enhance-text</code> の暗側ゲインが 0 に潰れる不具合を修正しました。単一ファイル AI 提案はページ別清書上書きを反映し、OCR 計測レポートの elapsed からモデル取得・初期化時間を除外しています。</li>
+<li><strong>その他の改善</strong>: モデルローカル可用性判定を解決規則と統一し、GUI バッチの進捗 stage を enum 化、ログ DOM の上限（直近 2,000 行）と一括追加時の <code>recentErrors</code> 記録を整備しました。</li>
+</ul>
 </section>
 
 <section id="compatibility" class="guide-section">
-<h2>7. 互換性と注意点</h2>
+<h2>5. 依存更新と互換性</h2>
 <ul>
-<li><strong>既定動作は不変</strong>: 新オプションを指定しない場合の分割・透明テキスト OCR・既存の清書契約・出力 PDF バイト列は従来どおりです。比較スライダーは GUI 専用で、既存 CLI 引数・JSON 契約は変わりません。</li>
-<li><strong>超解像の時間とモデル</strong>: 超解像処理はページ数・解像度・端末性能により時間がかかります。GUI パッケージには約 567 KB のモデルを同梱しますが、CLI アーカイブと crates.io の tarball には含まれません。CLI 初回利用時は OS キャッシュへの自動取得、または <code>--super-res-model-dir</code> / <code>PDFUKEI_SUPER_RES_MODEL_DIR</code> でモデルを指定してください。オフラインではモデルを事前配置し <code>PDFUKEI_SUPER_RES_OFFLINE=1</code> を設定します。</li>
-<li><strong>超解像の画質確認</strong>: 2x 超解像と紙地白化は推論による加工です。出力 PDF を確認し、必要に応じて <code>--no-protect-figures</code> や <code>--clean-mode</code> を調整してください。<code>--clean-mode mono</code> は階調が失われるため写真混在ページは <code>auto</code> / <code>gray</code> を推奨します。</li>
-<li><strong>比較モードの制約</strong>: 比較中は閲覧専用のため分割線・削除マスク・版面枠・湾曲ハンドル・手のひらパンを操作できません。編集は Before、2 ページカードの選択は After で行います。比較位置はセッション中のみ保持し、新規ファイル選択やクリアで 50% に戻ります。</li>
-<li><strong>GUI 設定の移行</strong>: 旧設定 JSON の <code>options.clean.speculativeBackground</code> は <code>guiPreferences.speculativeBackground</code> へ自動移行されます。その他の既存設定 JSON も既定値補完で後方互換を維持します。</li>
-<li><strong>OCR・AI はベータ</strong>: 認識結果や提案内容を必ず確認してください。AI の外部通信は OpenAI 互換プロバイダを明示したときのみで、API キーは保存しません。</li>
-<li><strong>入手方法</strong>: <a href="https://github.com/armaniacs/pdfukei/releases/latest">GitHub Releases</a>、Homebrew、Scoop、<code>cargo install pdfukei</code> から導入できます。使い方は<a href="guide.html">利用ガイド</a>、コマンドは<a href="cli.html">CLI ページ</a>を参照してください。</li>
+<li><strong>依存クレート</strong>: <code>doc-restoration = "=0.4.3"</code>（profile feature・1x BilinearMap fast path・despeckle プレーン再利用・max filter 最適化）、<code>orono-tiny = "=0.2.9"</code>、<code>serde_json</code> 1.0.158、<code>thiserror</code> 2.0.28、<code>syn</code> 3.0.15、<code>bitflags</code> 2.13.4、Tauri 系のパッチ更新を取り込みました。<code>tract-onnx</code> 0.23.11 単一、<code>serde_json</code> の <code>preserve_order</code> 無効、純 Rust は維持されています。</li>
+<li><strong>モデル</strong>: 公式 2x モデル <code>text-first-2x-t128-v0.1.0</code>（約 567 KB）のファイル名・SHA-256・manifest は v0.10.0 から変わっていません。モデルの再取得や再ピンは不要です。</li>
+<li><strong>CLI/JSON 契約</strong>: 新しい CLI オプションはありません。既定の分割・OCR・清書の出力は従来どおりで、v0.10.3 で追加したバッチ JSON の <code>panicked</code> / <code>panic_location</code> は panic 由来の失敗があるときだけ現れます。</li>
+<li><strong>公開 Rust API の変更</strong>: v0.10.3 で <code>pdfukei::cli</code> に残っていた output_policy 互換 re-export を撤去し <code>pdfukei::output_policy</code> に統一、v0.10.4 で preview / ocr の一部関数を非公開化、v0.11.0 で <code>EngineDescriptor</code> に <code>build_local_speculative</code> を追加し <code>is_locally_ready</code> の引数と <code>resolve_cached_backend</code> / <code>resolve_local_cached_backend</code> の戻り値型を変更しました。外部クレートから直接呼んでいる場合は移行が必要です（CLI/GUI の動作は変わりません）。</li>
+<li><strong>入手方法</strong>: <a href="https://github.com/armaniacs/pdfukei/releases/latest">GitHub Releases</a>、Homebrew、Scoop、<code>cargo install pdfukei</code> から導入できます。使い方は<a href="guide.html">利用ガイド</a>、コマンドは<a href="cli.html">CLI ページ</a>を参照してください。v0.10.0 の機能（2x 超解像、比較スライダー、投機実行）はそのまま利用できます。</li>
 </ul>
 </section>
 </article></div>

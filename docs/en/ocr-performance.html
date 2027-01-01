@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="color-scheme" content="light dark" />
-<meta name="description" content="How on-device OCR speed in pdfukei changed from v0.9.4 to v0.10.0, plus how GUI speculative execution (background pre-computation) cuts perceived wait time after clicking Run." />
+<meta name="description" content="How on-device OCR speed in pdfukei changed from v0.9.4 to v0.11.0, plus how GUI speculative execution (background pre-computation) cuts perceived wait time after clicking Run." />
 <title>pdfukei | OCR performance history</title>
 <link rel="icon" type="image/png" href="../assets/icon.png" />
 <link rel="stylesheet" href="../styles.css" />
@@ -52,7 +52,7 @@
 </ul></aside>
 <article class="guide-article">
 <h1>Why OCR speed changed</h1>
-<p class="guide-lead">Even with the same PDF, processing time can rise or fall when the engine, inference implementation, or page scheduling changes. Measurements on 2026-12-16 and 2026-12-26 show OCR on 9 pages (16 output pages) dropping from 50.1 s in v0.9.5 to 9.2 s in v0.10.0. In the GUI, speculative execution pre-computes splitting, cleanup, and local OCR in the background while you inspect the preview—cutting perceived wait time after clicking Run even further.</p>
+<p class="guide-lead">Even with the same PDF, processing time can rise or fall when the engine, inference implementation, or page scheduling changes. Measurements on 2026-12-16 and 2026-12-26 show OCR on 9 pages (16 output pages) dropping from 50.1 s in v0.9.5 to 9.2 s in v0.10.0. In the GUI, speculative execution pre-computes splitting, cleanup, and local OCR in the background while you inspect the preview—cutting perceived wait time after clicking Run even further. On 2027-01-01, v0.11.0 skipped startup warmup and raised foreground page concurrency to 5 on 8+ cores, cutting the fixed synthetic 16-page run from 11.037 s in v0.10.7 to 9.20 s (1.20×).</p>
 
 <div class="perf-metrics-grid" role="list" aria-label="Key measurement results">
 <div class="perf-metric" role="listitem">
@@ -347,6 +347,13 @@
 <span class="perf-version-date">2026-12-31</span>
 </div>
 <p><strong>Lazy streaming page supply, concurrency tuning, thin LTO, and bounded 2-worker super-resolution.</strong> Three empirically validated optimizations shipped: (1) root <code>[profile.release]</code> enables <code>lto = "thin"</code> and <code>codegen-units = 1</code>, shrinking the CLI binary from 53.4 to 42.6 MiB (−20.3%) and the GUI binary from 67.4 to 53.4 MiB (−20.8%); (2) <code>orono-tiny</code> switches from eager full-document buffering to lazy <code>sync_channel(0)</code> streaming with foreground <code>concurrency = 3</code> (<code>3 × 352 MiB</code> budget) and background speculative throttling (<code>concurrency = 1, detector_threads = min(avail, 2)</code>); (3) multi-page <code>--super-res</code> adopts a bounded 2-worker pipeline (<code>threads: 0</code>, owned-buffer handoff). On the synthetic multi-page dataset (5 interleaved rounds, <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.6.md">v0.10.6 record</a>), 1-page OCR ran in <strong>1.742 s</strong> (1.03× vs v0.10.5), 16-page OCR in <strong>7.481 s at 851.9 MiB</strong> (1.21×, RSS −21.2%), 32-page OCR in <strong>15.773 s at 1009.3 MiB</strong> (1.33×, RSS −36.8%), and 16-page <code>--super-res</code> in <strong>35.490 s at 1555.2 MiB</strong> (1.55× vs v0.10.5, 2.08× vs v0.10.4), with exact parity on OCR line counts, confidence, CER, and embedded super-resolution image SHA-256 hashes.</p>
+</li>
+<li class="perf-version">
+<div class="perf-version-head">
+<h3 class="perf-version-tag">v0.11.0</h3>
+<span class="perf-version-date">2027-01-01</span>
+</div>
+<p><strong>Skipping startup warmup and raising foreground page concurrency to 5.</strong> With the default <code>plan_cache_capacity</code> of 0, only the generic plan is used, so the upstream <code>warmup()</code> test detection once plus recognition eight times is never reused; the <code>orono-tiny</code> backend therefore skips startup warmup. The 1-page fixed cost drops from 1.54 to 1.28 s (−17%). On machines with 8 or more logical cores, foreground OCR page concurrency also rises from 3 to 5 (5 × 352 MiB memory budget). Interleaved measurements on the fixed synthetic dataset give <strong>11.037 → 9.20 s for 16 pages</strong> (1.20×, −18.1%) and <strong>22.023 → 19.31 s for 32 pages</strong> (1.14×, −15.3%). Peak RSS is 924 → 1085 MiB for 16 pages and 958 → 1109 MiB for 32 pages. Output PDF SHA-256, line counts, and mean confidence match v0.10.7 exactly. The same v0.11.0 release also includes <code>doc-restoration</code> 0.4.3 for super-resolution and 2.3–3.6× faster Layer 2 cleanup (see <a href="updates.html">Updates</a>).</p>
 </li>
 </ol>
 </section>

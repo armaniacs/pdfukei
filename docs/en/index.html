@@ -40,10 +40,10 @@
 <div class="hero-actions">
 <a href="https://github.com/armaniacs/pdfukei/releases/latest" class="btn-primary">Download the latest release</a>
 <a href="guide.html" class="btn-secondary">Read the user guide</a>
-<a href="updates.html" class="btn-secondary">What's new in v0.10.0</a>
+<a href="updates.html" class="btn-secondary">What's new in v0.11.0</a>
 </div>
 <div class="stage-showcase"><div class="mac-frame">
-<img src="../assets/shot-compare.png" alt="pdfukei v0.10.0 Before / Compare / After slider overlaying a dim, soft scan on the left and a whitened, crisp 2x super-resolved page on the right" width="2360" height="1560" fetchpriority="high" />
+<img src="../assets/shot-compare.png" alt="pdfukei v0.11.0 Before / Compare / After slider overlaying a dim, soft scan on the left and a whitened, crisp 2x super-resolved page on the right" width="2360" height="1560" fetchpriority="high" />
 </div></div>
 </div></section>
 <section id="problems" class="band band-surface"><div class="band-inner">
@@ -53,7 +53,7 @@
 <p>Only spreads are split—left/right or top/bottom—without recompressing images. Reading order is detected automatically (right-to-left for vertical Japanese text, left-to-right for horizontal text), and you can check trim lines at full zoom.</p>
 </div>
 <figure class="shot-figure">
-<img src="../assets/shot-spread.png" alt="pdfukei v0.10.0 preview of a vertical two-page spread with split line, output order badges, and zoom bar" loading="lazy" width="2360" height="1560" />
+<img src="../assets/shot-spread.png" alt="pdfukei v0.11.0 preview of a vertical two-page spread with split line, output order badges, and zoom bar" loading="lazy" width="2360" height="1560" />
 </figure>
 </div>
 <div class="feature-row reverse"><div class="feature-copy">
@@ -90,35 +90,35 @@
 </div>
 </div></section>
 <section id="whats-new" class="band"><div class="band-inner">
-<h2>New in v0.10.0: 2x super-resolution and the comparison slider</h2>
-<p class="band-intro">Since v0.9.9, pdfukei has added 2x super-resolution with paper whitening, a comparison slider that overlays before and after cleanup, a speculative-execution ON/OFF switch, and explicit model provisioning with progress. Every feature is opt-in, and the default lossless split plus existing cleanup and OCR contracts are unchanged.</p>
+<h2>New in v0.11.0: faster cleanup and OCR, stronger robustness</h2>
+<p class="band-intro">Since v0.10.0, Layer 2 cleanup became 2.3 to 3.6 times faster, and OCR startup overhead and page concurrency were retuned. There are no new CLI options; the default lossless split, existing cleanup contracts, and existing CLI/JSON keys are unchanged.</p>
 <div class="principles-grid">
 <div class="principle">
-<h3>2x super-resolution and paper whitening</h3>
-<p><code>--super-res</code> applies pure-Rust <code>doc-restoration</code> 2x super-resolution and printer-friendly paper whitening while preserving physical page dimensions. Photo/figure protection and avoidance of double whitening with <code>--whiten</code> are included.</p>
+<h3>Faster Layer 2 cleanup</h3>
+<p>Parallel pixel kernels, precomputed bilinear lookup tables, and a three-stage render, filter, and encode pipeline cut 16-page <code>--whiten</code> from 8.32 to 2.29 s (3.64×), <code>--enhance-text</code> from 11.81 to 3.61 s (3.27×), and <code>--despeckle</code> from 4.13 to 1.79 s (2.31×). Output PDF SHA-256 hashes match exactly.</p>
 </div>
 <div class="principle">
-<h3>Before / Compare / After slider</h3>
-<p>Overlay the before and after views of the selected output page on one stage, then drag the center slider or use the keyboard to reveal each side. Compare mode is read-only, while zoom and high-resolution replacement keep working.</p>
+<h3>Faster OCR</h3>
+<p><code>orono-tiny</code> skips its startup warmup, and foreground OCR raises page concurrency to 5 on 8+ cores. The 1-page fixed cost drops from 1.54 to 1.28 s, 16 pages from 11.24 to 9.20 s (-18.1%), and 32 pages from 22.80 to 19.31 s (-15.3%), with identical output PDFs.</p>
 </div>
 <div class="principle">
-<h3>Super-resolution model provisioning</h3>
-<p>The GUI button 「超解像モデルを取得」 (Get super-resolution model) prepares the model in advance and shows status with a progress bar. First-use automatic model acquisition during preview also reports progress, with Japanese error messages for offline or failure cases.</p>
+<h3>Super-resolution and dependencies</h3>
+<p><code>doc-restoration</code> moves to <code>=0.4.3</code> and <code>orono-tiny</code> to <code>=0.2.9</code>; the official 2x model manifest and SHA-256 are unchanged. Since v0.10.6, the bounded 2-worker pipeline and thin LTO make 16-page super-resolution 1.55× faster and shrink the binaries by about 20%.</p>
 </div>
 <div class="principle">
-<h3>Speculative execution ON/OFF</h3>
-<p>Toggle 「画像処理を投機的にバックグラウンドで実行する」 (Background speculative execution, ON by default) under Detailed cleanup settings. About 10 seconds after a settings change with no interaction, splitting, cleanup, local OCR (when models are downloaded), and super-resolution (when its model is local) are pre-computed in the background so Run saves immediately or joins in progress. External communication and missing-model downloads never run speculatively.</p>
+<h3>Batch stop and panic containment</h3>
+<p>The GUI batch gets a stop button and rejects double runs. CLI single, batch, and dry-run plus GUI batch contain per-file panics and continue, exposing <code>panicked</code> and <code>panic_location</code> in batch JSON for machine-readable diagnostics.</p>
 </div>
 <div class="principle">
-<h3>Existing cleanup, OCR, and AI remain</h3>
-<p>Lossless Layer 1 borders/skew/margins, Layer 2 whitening/ink darkening/text enhancement, top-bottom splitting, dewarping with mesh editing, OCR sidecars, and AI metadata assistance all stay available.</p>
+<h3>Robustness and safety</h3>
+<p>Fixes cover EPIPE misreporting, leaked rename reservations, OCR and super-resolution backend reuse after a panic, Layer 2 worker cancellation and panic propagation, aborts on huge MediaBox values, and AI communication log growth.</p>
 </div>
 <div class="principle">
-<h3>Robustness and safety improvements</h3>
-<p>v0.9.10 fixed hidden-side data leaks when <code>--redact-hidden</code> was combined with Layer 2 on pages with a non-default <code>/UserUnit</code>. Local model availability checks are stricter, the GUI/core option boundary is explicit, and the dewarp trace implementation is split by stage.</p>
+<h3>v0.10.0 features remain</h3>
+<p>2x super-resolution with paper whitening, the Before / Compare / After slider, speculative execution ON/OFF, model provisioning with progress, dewarping, OCR sidecars, and AI metadata assistance all stay available.</p>
 </div>
 </div>
-<p class="cta-note"><a href="updates.html">Read every change since v0.9.9 (Updates)</a></p>
+<p class="cta-note"><a href="updates.html">Read every change since v0.10.0 (Updates)</a></p>
 </div></section>
 <section id="steps" class="band band-surface"><div class="band-inner">
 <h2>Three steps</h2>

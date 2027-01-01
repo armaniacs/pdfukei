@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="color-scheme" content="light dark" />
-<meta name="description" content="pdfukei のオンデバイス OCR 速度が v0.9.4 から v0.10.0 までにどう変わったか、さらに GUI の投機実行（バックグラウンド先読み）で実行ボタン押下後の体感待ち時間がどう短縮されたかを実測とともに解説します。" />
+<meta name="description" content="pdfukei のオンデバイス OCR 速度が v0.9.4 から v0.11.0 までにどう変わったか、さらに GUI の投機実行（バックグラウンド先読み）で実行ボタン押下後の体感待ち時間がどう短縮されたかを実測とともに解説します。" />
 <title>pdfukei | OCR 性能の変遷</title>
 <link rel="icon" type="image/png" href="assets/icon.png" />
 <link rel="stylesheet" href="styles.css" />
@@ -52,7 +52,7 @@
 </ul></aside>
 <article class="guide-article">
 <h1>OCR の速度はなぜ変わったか</h1>
-<p class="guide-lead">同じ PDF でも、エンジンや推論の仕組み、ページの処理方法が変われば処理時間は大きく上下します。2026-12-16 と 2026-12-26 の実測で、9 ページ（16 出力ページ）の OCR は v0.9.5 の 50.1 秒から v0.10.0 の 9.2 秒へ短縮されました。さらに GUI では、プレビュー確認中に裏側で分割・清書・ローカル OCR を先読みする「投機実行」により、「分割を実行」を押してからの体感待ち時間がさらに短くなっています。</p>
+<p class="guide-lead">同じ PDF でも、エンジンや推論の仕組み、ページの処理方法が変われば処理時間は大きく上下します。2026-12-16 と 2026-12-26 の実測で、9 ページ（16 出力ページ）の OCR は v0.9.5 の 50.1 秒から v0.10.0 の 9.2 秒へ短縮されました。さらに GUI では、プレビュー確認中に裏側で分割・清書・ローカル OCR を先読みする「投機実行」により、「分割を実行」を押してからの体感待ち時間がさらに短くなっています。2027-01-01 の v0.11.0 では起動時 warmup の省略と 8 コア以上での前景ページ並列度 5 への引き上げにより、固定合成データセットの 16 ページが v0.10.7 の 11.037 秒から 9.20 秒（1.20x）へ短縮されました。</p>
 
 <div class="perf-metrics-grid" role="list" aria-label="主要な計測結果">
 <div class="perf-metric" role="listitem">
@@ -347,6 +347,13 @@
 <span class="perf-version-date">2026-12-31</span>
 </div>
 <p><strong>遅延ストリーミング供給・並列度チューニング・thin LTO・超解像 2 並列化。</strong>実測で効果が確認された 3 つの最適化を採用しました: (1) ルート <code>[profile.release]</code> に <code>lto = "thin"</code> と <code>codegen-units = 1</code> を設定し、CLI バイナリ 53.4 → 42.6 MiB（−20.3%）・GUI 53.4 MiB（−20.8%）へ縮小、(2) <code>orono-tiny</code> への供給を全ページ一括保持から <code>sync_channel(0)</code> 遅延ストリーミングへ切り替え、前景 <code>concurrency = 3</code>（<code>3 × 352 MiB</code> 予算）・投機実行 <code>concurrency = 1, detector_threads = min(avail, 2)</code> を適用、(3) <code>--super-res</code> に有界 2 並列パイプライン（<code>threads: 0</code>・所有バッファ受け渡し）を導入。合成多ページ PDF（交互 5 ラウンド、<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.6.md">v0.10.6 計測記録</a>）では、OCR 1p が <strong>1.742 秒</strong>（v0.10.5 比 1.03x）、16p が <strong>7.481 秒・851.9 MiB</strong>（同 1.21x、RSS −21.2%）、32p が <strong>15.773 秒・1009.3 MiB</strong>（同 1.33x、RSS −36.8%）、<code>--super-res</code> 16p が <strong>35.490 秒・1555.2 MiB</strong>（v0.10.5 比 1.55x、v0.10.4 比 2.08x）となり、全出力で検出行数・信頼度・CER および超解像画像ストリーム SHA-256 が完全一致しました。</p>
+</li>
+<li class="perf-version">
+<div class="perf-version-head">
+<h3 class="perf-version-tag">v0.11.0</h3>
+<span class="perf-version-date">2027-01-01</span>
+</div>
+<p><strong>起動 warmup の省略と前景ページ並列度 5 への引き上げ。</strong><code>plan_cache_capacity</code> 既定 0 では汎用プランのみで上流 <code>warmup()</code> のダミー検出 1 回＋認識 8 回が再利用されないため、<code>orono-tiny</code> バックエンドの起動時 warmup を省略しました。1p の固定費が 1.54 → 1.28 秒（−17%）になります。あわせて 8 論理コア以上では前景 OCR のページ並列度を 3 から 5（メモリ予算 5 × 352 MiB）へ引き上げ、固定合成データセットの交互計測で 16p <strong>11.037 → 9.20 秒（1.20x, −18.1%）</strong>・32p <strong>22.023 → 19.31 秒（1.14x, −15.3%）</strong>となりました。ピーク RSS は 16p 924 → 1085 MiB、32p 958 → 1109 MiB です。出力 PDF の SHA-256・行数・平均信頼度は v0.10.7 と完全一致しています。同じ v0.11.0 には <code>doc-restoration</code> 0.4.3（超解像）と Layer 2 清書 2.3〜3.6 倍高速化も含まれます（<a href="updates.html">更新情報</a>を参照）。</p>
 </li>
 </ol>
 </section>
