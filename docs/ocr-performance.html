@@ -52,7 +52,7 @@
 </ul></aside>
 <article class="guide-article">
 <h1>OCR の速度はなぜ変わったか</h1>
-<p class="guide-lead">同じ PDF でも、エンジンや推論の仕組み、ページの処理方法が変われば処理時間は大きく上下します。2026-12-16 と 2026-12-26 の実測で、9 ページ（16 出力ページ）の OCR は v0.9.5 の 50.1 秒から v0.10.0 の 9.2 秒へ短縮されました。さらに GUI では、プレビュー確認中に裏側で分割・清書・ローカル OCR を先読みする「投機実行」により、「分割を実行」を押してからの体感待ち時間がさらに短くなっています。2027-01-01 の v0.11.0 では起動時 warmup の省略と 8 コア以上での前景ページ並列度 5 への引き上げにより、固定合成データセットの 16 ページが v0.10.7 の 11.037 秒から 9.20 秒（1.20x）へ短縮されました。</p>
+<p class="guide-lead">同じ PDF でも、エンジンや推論の仕組み、ページの処理方法が変われば処理時間は大きく上下します。2026-12-16 と 2026-12-26 の実測で、9 ページ（16 出力ページ）の OCR は v0.9.5 の 50.1 秒から v0.10.0 の 9.2 秒へ短縮されました。さらに GUI では、プレビュー確認中に裏側で分割・清書・ローカル OCR を先読みする「投機実行」により、「分割を実行」を押してからの体感待ち時間がさらに短くなっています。2027-01-01 の v0.11.0 では起動時 warmup の省略と 8 コア以上での前景ページ並列度 5 への引き上げにより、固定合成データセットの 16 ページが v0.10.7 の 11.037 秒から 9.20 秒（1.20x）へ短縮されました。同日の v0.11.1 は OCR 自体を変更していませんが、計装と <code>sample</code> により 1 実行あたり約 290ms の固定費（tract の最適化パス約 150ms＋モデル読み込み約 140ms）を分解し、次回の改善候補としています（<a href="#fixed-cost">2 節の固定費の内訳</a>）。</p>
 
 <div class="perf-metrics-grid" role="list" aria-label="主要な計測結果">
 <div class="perf-metric" role="listitem">
@@ -80,7 +80,7 @@
 <ul>
 <li><strong>モデルと推論の仕組み</strong>: PP-OCRv6 <code>medium</code> は検出・認識モデルを合わせて約 139MB、orono-tiny は 4 ファイル合計約 22MB です。pdfukei はどちらも純 Rust の推論で動かしますが、モデルの大きさ、計算グラフ、内部の並列化が異なります。</li>
 <li><strong>画像の大きさとページ数</strong>: OCR は出力ページを 250 DPI（上限 4096px）でラスタライズしてから推論します。解像度を上げると小さな文字を拾いやすくなる一方、画素と推論時間が増えます。ページ数が多い文書では 1 ページあたりの推論が全体を支配し、ページ数が少ない文書では起動やモデル読み込みの固定費が目立ちます。</li>
-<li><strong>固定費と 1 ページ単価</strong>: プロセス起動、モデルの読み込み、ウォームアップ、推論計画（plan）の構築は、文書ごとに 1 回かかります。1 ページだけの文書ではこの固定費が大きく、v0.9.6 のように固定費が増える変更は遅く見えます。逆にページ数が多い文書では、1 ページの処理時間と並列化が効いてきます。</li>
+<li><strong>固定費と 1 ページ単価</strong>: プロセス起動、モデルの読み込み、ウォームアップ、推論計画（plan）の構築は、文書ごとに 1 回かかります。1 ページだけの文書ではこの固定費が大きく、v0.9.6 のように固定費が増える変更は遅く見えます。逆にページ数が多い文書では、1 ページの処理時間と並列化が効いてきます。v0.11.1 の計測では、<code>orono-tiny</code> の 1 実行あたり固定費は約 290ms（tract の最適化パス約 150ms＋モデル読み込み・グラフ構築約 140ms）で、1 ページ実行（約 1.25 秒）の 2 割強を占めました。16 ページでは並列度 5 で 1 ページあたり約 413ms まで償却されます。</li>
 <li><strong>メモリとの引き換え</strong>: 固定形状の推論 plan をキャッシュしたり、複数ページを同時に処理したりすると速くなりますが、ピーク RSS は増えやすくなります。精度を上げるための高解像度化や検出設定も、速度と引き換えの選択です。</li>
 </ul>
 <p>そのため「どのバージョンが速いか」は文書の大きさで逆転し得ます。下の実測でも、v0.9.6 は 9 ページでは v0.9.5 より速い一方、1 ページでは遅くなっています。また、このページのベンチマークは CLI の純粋な計算時間を測っていますが、GUI では確認操作の裏で計算を重ねる投機実行が働くため、体感の待ち時間はさらに短くなります（<a href="#speculative">4 節</a>）。</p>
@@ -273,6 +273,22 @@
 </div>
 
 <p>データセットは個人情報や著作権を含み得るためリポジトリに含めていません。正解テキストを用意していないので CER（文字誤り率）は測っていません。行数や平均信頼度はエンジンごとに意味が異なるため、ここでは速度とメモリだけを比較しています。生データは <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.0.md">v0.10.0 の計測記録</a>・<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 の計測記録</a>・<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 の計測記録</a>・<a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/2026-12-16-v0.9.5-v0.9.6-main.md">v0.9.5・v0.9.6 の計測記録</a>（GitHub）にあります。</p>
+<h3 id="fixed-cost">固定費の内訳（v0.11.1 計測）</h3>
+<p>v0.11.1 は OCR の実装を変更していませんが、計装バイナリ（一時的な区間計測）と macOS <code>sample</code>（1ms 間隔・3 回）で、<code>--ocr --direction ltr</code>・モデルキャッシュ温もり・既定エンジン <code>orono-tiny</code> の固定費を分解しました。出力は v0.11.0 と完全一致のままです。</p>
+<div class="spec-table-wrap"><table class="spec-table"><thead><tr>
+<th>区間</th>
+<th>ocr-1p（分割後 2 ページ）</th>
+<th>ocr-16p</th>
+</tr></thead><tbody>
+<tr><td>モデル解決＋ハッシュ検証</td><td>22.3ms</td><td>12.0ms</td></tr>
+<tr><td>セッション構築（<code>OronoOcr::from_dir</code>）</td><td>287.3ms</td><td>299.2ms</td></tr>
+<tr><td><code>recognize_page_stream</code>（全ページ）</td><td>786ms</td><td>6.61 秒（16 ページ）</td></tr>
+</tbody></table></div>
+<ul>
+<li><strong>約 290ms が 1 実行ごとの固定費</strong>: セッション構築の内訳は tract <code>OptimizerSession</code> の最適化パス約 150ms＋モデル読み込み・グラフ構築約 140ms です。1 ページ実行（約 1.25 秒）の 2 割強を占め、16 ページでは並列度 5 で 1 ページあたり約 413ms まで償却されます。</li>
+<li><strong>pp_ocrv6 との比較</strong>（<code>--ocr-engine pp-ocrv6</code>）: モデル解決＋ハッシュ 92ms、セッション構築 48ms、warmup（初回プラン構築）152ms、推論 2.15〜2.40 秒/ページ。<code>orono-tiny</code> はセッション構築が約 6 倍重い代わりに、推論は約 5 倍速い構成です。</li>
+<li><strong>推論本体の並列構成</strong>: detector 4 スレッド＋recognizer 8 ワーカー（rayon）。固定費の削減は次回の改善候補（tract 最適化パスの削減・モデル読み込みの mmap 化・GUI/デーモンでのセッション再利用）です。</li>
+</ul>
 </section>
 
 <section id="history" class="guide-section">
@@ -360,7 +376,7 @@
 <h3 class="perf-version-tag">v0.11.1</h3>
 <span class="perf-version-date">2027-01-01</span>
 </div>
-<p><strong>OCR は変更なし（固定費の内訳を計測）。</strong>v0.11.1 は Layer 2 清書の高速化が中心で、OCR の速度は変わりません。あわせて計装と <code>sample</code> により OCR 1 実行の固定費を分解し、約 290ms（tract の最適化パス約 150ms＋モデル読み込み約 140ms）であることを確認しました。1 ページ実行（約 1.25 秒）の 2 割強に相当し、16 ページでは並列度 5 で償却されます。この固定費の削減は次回の改善候補です。</p>
+<p><strong>OCR は変更なし（固定費の内訳を計測）。</strong>v0.11.1 は Layer 2 清書の高速化が中心で、OCR の速度は変わりません。計装と <code>sample</code> により 1 実行あたり約 290ms（tract の最適化パス約 150ms＋モデル読み込み約 140ms）の固定費を分解し、<a href="#fixed-cost">固定費の内訳</a>に記録しました。1 ページ実行（約 1.25 秒）の 2 割強に相当し、16 ページでは並列度 5 で約 413ms/ページまで償却されます。pp_ocrv6 との比較では、セッション構築は <code>orono-tiny</code> が約 6 倍重い一方で推論は約 5 倍速いことが分かりました。固定費の削減（tract 最適化パスの削減・モデル読み込みの mmap 化・GUI/デーモンでのセッション再利用）は次回の改善候補です。</p>
 </li>
 </ol>
 </section>
@@ -434,6 +450,11 @@
 <td>プレビュー確認中に分割・清書・ローカル OCR を先読みし、「分割を実行」押下後の体感待ち時間を大幅に短縮（完了済みなら即保存、実行中なら途中合流）</td>
 <td>最大 2 ファイル・推定 256 MiB のキャッシュとバックグラウンド CPU（論理コア数の半分上限）を使用（詳細設定から OFF 可能）</td>
 </tr>
+<tr>
+<th scope="row">固定費の分解とセッション再利用（v0.11.1 計測）</th>
+<td><code>orono-tiny</code> の 1 実行あたり固定費は約 290ms（tract の最適化パス約 150ms＋モデル読み込み約 140ms）。ページ数が多い文書では並列度 5 で 16 ページ約 413ms/ページまで償却される</td>
+<td>1 ページ実行では固定費が処理時間の 2 割強を占める。さらに減らすには tract 最適化パスの削減・モデル読み込みの mmap 化・GUI/デーモンでのセッション再利用が必要（次回の改善候補）</td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -442,9 +463,9 @@
 
 <section id="tracking" class="guide-section">
 <h2>6. これからの追跡方法</h2>
-<p>このページの実スキャン数値は 2026-12-26 時点、合成多ページ PDF による v0.10.4〜v0.10.6 の比較数値は 2026-12-31 時点のスナップショットです。今後のリリースでは、前回リリースと今回リリースの release バイナリを同じ固定 PDF・同じマシンで測り、結果を <code>docs/release-metrics/</code> に Markdown と JSON で残す運用にしています。計測スクリプトは分割のみと OCR 有効の両方を測り、OCR のエンジン・モデル・行数・平均信頼度を記録します。正解テキストを用意したデータセットでは CER も記録し、速度だけでなく精度の退行も追えるようにします。</p>
+<p>このページの実スキャン数値は 2026-12-26 時点、合成多ページ PDF による v0.10.4〜v0.10.6 の比較数値は 2026-12-31 時点のスナップショットです。v0.11.1 の固定費内訳は 2027-01-01 時点の計測です。今後のリリースでは、前回リリースと今回リリースの release バイナリを同じ固定 PDF・同じマシンで測り、結果を <code>docs/release-metrics/</code> に Markdown と JSON で残す運用にしています。計測スクリプトは分割のみと OCR 有効の両方を測り、OCR のエンジン・モデル・行数・平均信頼度を記録します。正解テキストを用意したデータセットでは CER も記録し、速度だけでなく精度の退行も追えるようにします。</p>
 <p>既定エンジンの切り替えが速さに与えた影響と、同じエンジン内の最適化の影響を分けて見たいときは、CLI の <code>--ocr-engine</code> と <code>--ocr-model</code> を固定して比較します。数値はホストの負荷や熱状態でも揺れるため、絶対値よりも、同じ手順で測った新旧の差分と出力の一致を重視します。</p>
-<p><a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/README.md">計測手順と記録の一覧（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.6.md">v0.10.6 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.1.md">v0.10.1 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.0.md">v0.10.0 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/scripts/benchmark-ocr-release.py">計測スクリプト（GitHub）</a></p>
+<p><a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/README.md">計測手順と記録の一覧（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.11.1.md">v0.11.1 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.6.md">v0.10.6 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.1.md">v0.10.1 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.0.md">v0.10.0 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 計測記録（GitHub）</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/scripts/benchmark-ocr-release.py">計測スクリプト（GitHub）</a></p>
 </section>
 </article></div>
 <footer class="site-footer">
