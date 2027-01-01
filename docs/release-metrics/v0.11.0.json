@@ -1,0 +1,362 @@
+{
+  "environment": {
+    "generated_at": "2027-01-01T07:48:29+00:00",
+    "git_commit": "5e45eb0f700c3f82a91db75a521eba212ab26145",
+    "git_dirty": false,
+    "platform": "Darwin",
+    "machine": "arm64",
+    "platform_release": "27.2.0",
+    "cpu": "Apple M1",
+    "memory_gib": 16.0
+  },
+  "repeat": 5,
+  "ocr_args": [
+    "--direction",
+    "ltr"
+  ],
+  "binaries": {
+    "v0.10.7": {
+      "version": "pdfukei 0.10.7",
+      "sha256": "3a6ec83b3385d405d7423481efb2304c95e8d55a7d0ddc85de1a77c4faa1204e"
+    },
+    "v0.11.0": {
+      "version": "pdfukei 0.11.0",
+      "sha256": "42a98e736f6b847fd03619a7e0da14dd32078a82e5ae992448f85a41bd8cde56"
+    }
+  },
+  "samples": {
+    "synth_single_dense.pdf": {
+      "sha256": "1bcd99c166bca2b15ce2f30c16ca726e53721addb33ea49a74413927b0c6f498"
+    },
+    "synth_spread_16p.pdf": {
+      "sha256": "82d433b0faccd4f14565a192e7a4c0376f8a301c87c723aab35724fd022fc9fb"
+    },
+    "synth_large_32p.pdf": {
+      "sha256": "bd8667fc2c8d8438c46c23114a44e540ec3a2b6803c5fee0d21ec6cdd45d5918"
+    }
+  },
+  "results": {
+    "v0.10.7": {
+      "synth_single_dense.pdf": {
+        "split": {
+          "runs_seconds": [
+            0.10021391697227955,
+            0.10091854201164097,
+            0.09994137496687472,
+            0.10107666696421802,
+            0.10087095806375146
+          ],
+          "median_seconds": 0.10087095806375146,
+          "min_seconds": 0.09994137496687472,
+          "max_seconds": 0.10107666696421802,
+          "runs_peak_rss_bytes": [
+            105644032,
+            105709568,
+            105725952,
+            105676800,
+            105676800
+          ],
+          "peak_rss_mib_median": 100.78125
+        },
+        "ocr": {
+          "runs_seconds": [
+            1.5575322919758037,
+            1.5189407910220325,
+            1.515794500010088,
+            1.5206466669915244,
+            1.5175840420415625
+          ],
+          "median_seconds": 1.5189407910220325,
+          "min_seconds": 1.515794500010088,
+          "max_seconds": 1.5575322919758037,
+          "runs_peak_rss_bytes": [
+            451624960,
+            451035136,
+            452444160,
+            451280896,
+            450232320
+          ],
+          "peak_rss_mib_median": 430.375,
+          "ocr": {
+            "engine": "orono-tiny",
+            "model": "tiny",
+            "model_source": "cache",
+            "input_pages": 1,
+            "output_pages": 1,
+            "lines": 36,
+            "recognized_chars": 1245,
+            "mean_confidence": 0.9963217212094201,
+            "cer": 0.05461847389558233
+          }
+        }
+      },
+      "synth_spread_16p.pdf": {
+        "split": {
+          "runs_seconds": [
+            0.2867243749788031,
+            0.28605058300308883,
+            0.2800834170775488,
+            0.3005342499818653,
+            0.29539695801213384
+          ],
+          "median_seconds": 0.2867243749788031,
+          "min_seconds": 0.2800834170775488,
+          "max_seconds": 0.3005342499818653,
+          "runs_peak_rss_bytes": [
+            803323904,
+            769638400,
+            808910848,
+            754991104,
+            763543552
+          ],
+          "peak_rss_mib_median": 733.984375
+        },
+        "ocr": {
+          "runs_seconds": [
+            10.413081915932707,
+            10.143394749960862,
+            10.251201207982376,
+            10.314122040988877,
+            10.321495249983855
+          ],
+          "median_seconds": 10.314122040988877,
+          "min_seconds": 10.143394749960862,
+          "max_seconds": 10.413081915932707,
+          "runs_peak_rss_bytes": [
+            949075968,
+            944553984,
+            964231168,
+            967507968,
+            996081664
+          ],
+          "peak_rss_mib_median": 919.5625,
+          "ocr": {
+            "engine": "orono-tiny",
+            "model": "tiny",
+            "model_source": "cache",
+            "input_pages": 8,
+            "output_pages": 16,
+            "lines": 576,
+            "recognized_chars": 20374,
+            "mean_confidence": 0.9960675801460942,
+            "cer": 0.05381935926997988
+          }
+        }
+      },
+      "synth_large_32p.pdf": {
+        "split": {
+          "runs_seconds": [
+            0.5451339998980984,
+            0.5310262920102105,
+            0.5610630420269445,
+            0.5575201669707894,
+            0.5728039999958128
+          ],
+          "median_seconds": 0.5575201669707894,
+          "min_seconds": 0.5310262920102105,
+          "max_seconds": 0.5728039999958128,
+          "runs_peak_rss_bytes": [
+            833994752,
+            810500096,
+            840515584,
+            834338816,
+            846168064
+          ],
+          "peak_rss_mib_median": 795.6875
+        },
+        "ocr": {
+          "runs_seconds": [
+            19.971554290968925,
+            20.575740917003714,
+            20.946681792032905,
+            21.312743250047788,
+            21.706498875049874
+          ],
+          "median_seconds": 20.946681792032905,
+          "min_seconds": 19.971554290968925,
+          "max_seconds": 21.706498875049874,
+          "runs_peak_rss_bytes": [
+            1027489792,
+            1000194048,
+            1009876992,
+            995573760,
+            969129984
+          ],
+          "peak_rss_mib_median": 953.859375,
+          "ocr": {
+            "engine": "orono-tiny",
+            "model": "tiny",
+            "model_source": "cache",
+            "input_pages": 16,
+            "output_pages": 32,
+            "lines": 1152,
+            "recognized_chars": 41077,
+            "mean_confidence": 0.9960218745076822,
+            "cer": 0.053376800311405216
+          }
+        }
+      }
+    },
+    "v0.11.0": {
+      "synth_single_dense.pdf": {
+        "split": {
+          "runs_seconds": [
+            0.10122633306309581,
+            0.10049733298365027,
+            0.10140312497969717,
+            0.1013442090479657,
+            0.10054866701830178
+          ],
+          "median_seconds": 0.10122633306309581,
+          "min_seconds": 0.10049733298365027,
+          "max_seconds": 0.10140312497969717,
+          "runs_peak_rss_bytes": [
+            105611264,
+            105611264,
+            105693184,
+            105611264,
+            105627648
+          ],
+          "peak_rss_mib_median": 100.71875
+        },
+        "ocr": {
+          "runs_seconds": [
+            1.278389708022587,
+            1.27969579200726,
+            1.2795128329889849,
+            1.2780822080094367,
+            1.2761947920080274
+          ],
+          "median_seconds": 1.278389708022587,
+          "min_seconds": 1.2761947920080274,
+          "max_seconds": 1.27969579200726,
+          "runs_peak_rss_bytes": [
+            451461120,
+            451624960,
+            450428928,
+            450527232,
+            451706880
+          ],
+          "peak_rss_mib_median": 430.546875,
+          "ocr": {
+            "engine": "orono-tiny",
+            "model": "tiny",
+            "model_source": "cache",
+            "input_pages": 1,
+            "output_pages": 1,
+            "lines": 36,
+            "recognized_chars": 1245,
+            "mean_confidence": 0.9963217212094201,
+            "cer": 0.05461847389558233
+          }
+        }
+      },
+      "synth_spread_16p.pdf": {
+        "split": {
+          "runs_seconds": [
+            0.2825887920334935,
+            0.30378020799253136,
+            0.2887233750661835,
+            0.29244941705837846,
+            0.29143891599960625
+          ],
+          "median_seconds": 0.29143891599960625,
+          "min_seconds": 0.2825887920334935,
+          "max_seconds": 0.30378020799253136,
+          "runs_peak_rss_bytes": [
+            763854848,
+            761348096,
+            718798848,
+            809304064,
+            769900544
+          ],
+          "peak_rss_mib_median": 728.46875
+        },
+        "ocr": {
+          "runs_seconds": [
+            7.980788458022289,
+            7.98935349995736,
+            11.360256499960087,
+            8.348057415918447,
+            7.9753920420771465
+          ],
+          "median_seconds": 7.98935349995736,
+          "min_seconds": 7.9753920420771465,
+          "max_seconds": 11.360256499960087,
+          "runs_peak_rss_bytes": [
+            1172930560,
+            1195933696,
+            1163362304,
+            1227374592,
+            1135722496
+          ],
+          "peak_rss_mib_median": 1118.59375,
+          "ocr": {
+            "engine": "orono-tiny",
+            "model": "tiny",
+            "model_source": "cache",
+            "input_pages": 8,
+            "output_pages": 16,
+            "lines": 576,
+            "recognized_chars": 20374,
+            "mean_confidence": 0.9960675801460942,
+            "cer": 0.05381935926997988
+          }
+        }
+      },
+      "synth_large_32p.pdf": {
+        "split": {
+          "runs_seconds": [
+            0.5573724999558181,
+            0.563771208981052,
+            0.551913500064984,
+            0.5510377079481259,
+            0.5530268339207396
+          ],
+          "median_seconds": 0.5530268339207396,
+          "min_seconds": 0.5510377079481259,
+          "max_seconds": 0.563771208981052,
+          "runs_peak_rss_bytes": [
+            801521664,
+            783040512,
+            759037952,
+            831291392,
+            798343168
+          ],
+          "peak_rss_mib_median": 761.359375
+        },
+        "ocr": {
+          "runs_seconds": [
+            15.819078999920748,
+            15.645326833007857,
+            15.838541958015412,
+            16.322587959002703,
+            16.435779666062444
+          ],
+          "median_seconds": 15.838541958015412,
+          "min_seconds": 15.645326833007857,
+          "max_seconds": 16.435779666062444,
+          "runs_peak_rss_bytes": [
+            1172914176,
+            1172291584,
+            1152614400,
+            1182121984,
+            1137655808
+          ],
+          "peak_rss_mib_median": 1117.984375,
+          "ocr": {
+            "engine": "orono-tiny",
+            "model": "tiny",
+            "model_source": "cache",
+            "input_pages": 16,
+            "output_pages": 32,
+            "lines": 1152,
+            "recognized_chars": 41077,
+            "mean_confidence": 0.9960218745076822,
+            "cer": 0.053376800311405216
+          }
+        }
+      }
+    }
+  }
+}
