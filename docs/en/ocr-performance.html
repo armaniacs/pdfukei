@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="color-scheme" content="light dark" />
-<meta name="description" content="How on-device OCR speed in pdfukei changed from v0.9.4 to v0.11.0, plus how GUI speculative execution (background pre-computation) cuts perceived wait time after clicking Run." />
+<meta name="description" content="How on-device OCR speed in pdfukei changed from v0.9.4 to v0.11.1, plus how GUI speculative execution (background pre-computation) cuts perceived wait time after clicking Run." />
 <title>pdfukei | OCR performance history</title>
 <link rel="icon" type="image/png" href="../assets/icon.png" />
 <link rel="stylesheet" href="../styles.css" />
@@ -354,6 +354,13 @@
 <span class="perf-version-date">2027-01-01</span>
 </div>
 <p><strong>Skipping startup warmup and raising foreground page concurrency to 5.</strong> With the default <code>plan_cache_capacity</code> of 0, only the generic plan is used, so the upstream <code>warmup()</code> test detection once plus recognition eight times is never reused; the <code>orono-tiny</code> backend therefore skips startup warmup. The 1-page fixed cost drops from 1.54 to 1.28 s (−17%). On machines with 8 or more logical cores, foreground OCR page concurrency also rises from 3 to 5 (5 × 352 MiB memory budget). Interleaved measurements on the fixed synthetic dataset give <strong>11.037 → 9.20 s for 16 pages</strong> (1.20×, −18.1%) and <strong>22.023 → 19.31 s for 32 pages</strong> (1.14×, −15.3%). Peak RSS is 924 → 1085 MiB for 16 pages and 958 → 1109 MiB for 32 pages. Output PDF SHA-256, line counts, and mean confidence match v0.10.7 exactly. The same v0.11.0 release also includes <code>doc-restoration</code> 0.4.3 for super-resolution and 2.3–3.6× faster Layer 2 cleanup (see <a href="updates.html">Updates</a>).</p>
+</li>
+<li class="perf-version">
+<div class="perf-version-head">
+<h3 class="perf-version-tag">v0.11.1</h3>
+<span class="perf-version-date">2027-01-01</span>
+</div>
+<p><strong>OCR unchanged (fixed cost profiled).</strong> v0.11.1 focuses on faster Layer 2 cleanup and leaves OCR speed unchanged. Instrumentation plus <code>sample</code> broke down the per-run fixed cost of OCR at about 290 ms (roughly 150 ms of tract optimizer passes plus 140 ms of model loading). That is more than a fifth of a 1-page run (about 1.25 s), and on 16 pages it is amortized at concurrency 5. Cutting this fixed cost is a candidate for the next round.</p>
 </li>
 </ol>
 </section>

@@ -4,8 +4,8 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="color-scheme" content="light dark" />
-<meta name="description" content="What's new in pdfukei v0.11.0: faster Layer 2 cleanup and OCR, a faster super-resolution pipeline, stability fixes from v0.10.1 through v0.10.7, doc-restoration 0.4.3 and dependency updates, and GUI batch stop." />
-<title>pdfukei | What's new in v0.11.0 (changes since v0.10.0)</title>
+<meta name="description" content="What's new in pdfukei v0.11.1: a second round of Layer 2 cleanup speedups (1.10 to 1.23x) and its measurement and verification method, plus the v0.11.0 cleanup and OCR speedups, stability fixes, and dependency updates." />
+<title>pdfukei | What's new in v0.11.1 (changes since v0.10.0)</title>
 <link rel="icon" type="image/png" href="../assets/icon.png" />
 <link rel="stylesheet" href="../styles.css" />
 </head>
@@ -37,23 +37,76 @@
 <aside class="guide-toc">
 <p class="guide-toc-title">Contents</p>
 <ul>
-<li><a href="#summary">1. Key points at a glance</a>
+<li><a href="#round2">v0.11.1: Second round of Layer 2 cleanup speedups</a>
 </li>
-<li><a href="#performance">2. Measured speedups</a>
+<li><a href="#method">v0.11.1: Measurement and verification method</a>
 </li>
-<li><a href="#safety">3. Stability and safety fixes</a>
+<li><a href="#summary">v0.11.0: Key points at a glance</a>
 </li>
-<li><a href="#gui">4. GUI and usability changes</a>
+<li><a href="#performance">v0.11.0: Measured speedups</a>
 </li>
-<li><a href="#compatibility">5. Dependency updates and compatibility</a>
+<li><a href="#safety">v0.11.0: Stability and safety fixes</a>
+</li>
+<li><a href="#gui">v0.11.0: GUI and usability changes</a>
+</li>
+<li><a href="#compatibility">v0.11.0: Dependency updates and compatibility</a>
 </li>
 </ul></aside>
 <article class="guide-article">
-<h1>What's new in v0.11.0: changes since v0.10.0</h1>
-<p class="guide-lead">This article covers everything changed between v0.10.0 on 2026-12-26 and v0.11.0 on 2027-01-01. There are no new CLI options; the default lossless split, existing cleanup contracts, and existing CLI/JSON keys are preserved. The release focuses on large speedups for Layer 2 cleanup and OCR, robustness against malformed input, and updates to dependencies and the super-resolution model metadata.</p>
+<h1>What's new in v0.11.1: changes since v0.10.0</h1>
+<p class="guide-lead">This article covers everything changed from v0.10.0 on 2026-12-26 through v0.11.0 and v0.11.1 on 2027-01-01. v0.11.1 brings a second round of Layer 2 cleanup speedups and a rebuilt measurement workflow; v0.11.0 focuses on large speedups for Layer 2 cleanup and OCR, robustness against malformed input, and updates to dependencies and the super-resolution model metadata. There are no new CLI options; the default lossless split, existing cleanup contracts, and existing CLI/JSON keys are preserved.</p>
+
+<section id="round2" class="guide-section">
+<h2>v0.11.1: second round of Layer 2 cleanup speedups</h2>
+<p>v0.11.1 (2027-01-01) stacks a second round of optimizations on the v0.11.0 cleanup pipeline. There are no new CLI options, and output PDFs are byte-identical to v0.11.0 (verified with 31 parity cases).</p>
+
+<div class="spec-table-wrap"><table class="spec-table"><thead><tr>
+<th>Workload (16p)</th>
+<th>v0.11.0</th>
+<th>v0.11.1</th>
+<th>Speedup</th>
+</tr></thead><tbody>
+<tr><td><code>--despeckle</code></td><td>1.519 s</td><td>1.232 s</td><td>1.233×</td></tr>
+<tr><td><code>--darken-ink</code></td><td>1.561 s</td><td>1.314 s</td><td>1.188×</td></tr>
+<tr><td><code>--despeckle</code> (faded 16p)</td><td>1.456 s</td><td>1.248 s</td><td>1.168×</td></tr>
+<tr><td><code>--whiten</code> (faded 16p)</td><td>2.167 s</td><td>1.881 s</td><td>1.152×</td></tr>
+<tr><td><code>--whiten</code></td><td>1.883 s</td><td>1.646 s</td><td>1.144×</td></tr>
+<tr><td><code>--enhance-text</code> (faded 16p)</td><td>3.379 s</td><td>3.013 s</td><td>1.122×</td></tr>
+<tr><td><code>--enhance-text</code></td><td>2.904 s</td><td>2.603 s</td><td>1.116×</td></tr>
+<tr><td><code>--darken-ink</code> (faded 16p)</td><td>3.000 s</td><td>2.720 s</td><td>1.103×</td></tr>
+</tbody></table></div>
+
+<ul>
+<li><strong>Peak RSS</strong>: up to +134 MiB (<code>--enhance-text</code> 16p, 845 → 979 MiB). <code>--despeckle</code> and split drop slightly. Split, OCR, and super-resolution are untouched and stay within ±1–2% measurement noise.</li>
+<li><strong>Five optimizations</strong>:
+  <ul>
+  <li><strong>Two encoder workers</strong>: JPEG and CCITT encoding runs on two threads.</li>
+  <li><strong>Two-page render lookahead</strong>: rendering of the next pages overlaps filter work.</li>
+  <li><strong>Fused two-radius box mean and cache-blocked transpose</strong>: the two blur radii of text enhancement share one prefix-sum pass, and the vertical transpose is tiled into 32×32 blocks for cache efficiency (f64 operation order is unchanged from v0.11.0).</li>
+  <li><strong>Run-length union-find despeckle</strong>: connected components are scanned as row runs with union-find, and isolation scoring is parallelized (the removed pixel set is identical to the previous DFS).</li>
+  <li><strong>Band-parallel figure-protection downscale</strong>: output row bands are processed in parallel, and histograms merge as integers from per-band locals.</li>
+  </ul>
+</li>
+<li><strong>Against v0.10.7 (for reference)</strong>: combined with the v0.11.0 three-stage pipeline (2.3–3.6×), 16-page <code>--whiten</code> goes from 8.32 s in v0.10.7 to 1.65 s (about 5×), <code>--enhance-text</code> from 11.81 to 2.60 s (about 4.5×), and <code>--despeckle</code> from 4.13 to 1.23 s (about 3.3×). These compare values across measurement sessions.</li>
+</ul>
+</section>
+
+<section id="method" class="guide-section">
+<h2>v0.11.1: measurement and verification method</h2>
+<p>So that "it got faster" can be reproduced by anyone, the measurement and verification workflow itself was rebuilt and shipped with the scripts under <code>tools/perf/</code>.</p>
+<ul>
+<li><strong>A deterministic synthetic dataset</strong>: six scan-like synthetic PDFs (1p, 16p spread, 32p, faded 16p, oversized 6p, color page) are generated deterministically (LCG random source, fixed timestamps and trailer <code>/ID</code>). Every file's SHA-256 is pinned, and <code>tools/perf/gen_dataset.py</code> regenerates the identical dataset.</li>
+<li><strong>Alternating five-round medians</strong>: one warm-up run is discarded, then baseline (v0.11.0) and candidate (v0.11.1) alternate for five measured rounds, taking the median. Each start waits for a quiet window (load average &lt; 5), and peak RSS comes from the child's <code>ru_maxrss</code>.</li>
+<li><strong>Parity fixed first</strong>: 31 cases (28 PDF byte-identity cases plus 3 OCR JSON contract cases) confirm that v0.11.0 and v0.11.1 outputs differ by not a single byte.</li>
+<li><strong>Bit-identity enforced by tests</strong>: for the parallel figure-protection downscale, a bit-identical test against the v0.11.0 serial implementation was added. The parity check caught mismatches in 7 cases and exposed two bugs before release: a histogram double-count when a worker-local state is reused across bands (non-deterministic output) and an off-by-one band boundary. Parallelization is not accepted without a test proving equivalence.</li>
+<li><strong>Separating noise from signal</strong>: when the unchanged split path first measured 0.90×, a focused 9-round re-measurement showed 0.997× (0.279 s vs 0.280 s), which was recorded as host noise.</li>
+<li><strong>Published results</strong>: numbers and dataset SHA-256 values are recorded in <code>docs/release-metrics/v0.11.1.md</code>. The scripts live in <code>tools/perf/</code> (<code>gen_dataset.py</code>, <code>bench.py</code>, <code>parity.py</code>) so the procedure can be rerun.</li>
+<li><strong>Note for next time</strong>: OCR fixed cost was profiled with instrumentation and <code>sample</code>, identifying about 290 ms per run (roughly 150 ms of tract optimizer passes plus 140 ms of model loading). It is left unchanged in v0.11.1 and is a candidate for the next round.</li>
+</ul>
+</section>
 
 <section id="summary" class="guide-section">
-<h2>1. Key points at a glance</h2>
+<h2>v0.11.0: key points at a glance</h2>
 <p>The centerpiece of v0.11.0 is <strong>making Layer 2 scan-cleanup filters 2.3 to 3.6 times faster</strong>, <strong>removing OCR startup overhead and raising page concurrency</strong>, and <strong>improving robustness so one broken file cannot take down a whole batch</strong>. It also includes all dependency updates, build optimizations, and bug fixes from v0.10.1 through v0.10.7.</p>
 
 <div class="spec-table-wrap"><table class="spec-table"><thead><tr>
@@ -75,7 +128,7 @@ pdfukei --clean --whiten 16p.pdf -o out.pdf</code></pre>
 </section>
 
 <section id="performance" class="guide-section">
-<h2>2. Measured speedups</h2>
+<h2>v0.11.0: measured speedups</h2>
 <p>Interleaved measurements on Apple M1 (8 cores) / 16 GiB / release build with fixed synthetic 16-page and 32-page datasets. Treat the numbers as relative comparisons on the same machine. For every configuration, output PDF SHA-256 hashes (plus OCR text and confidence) match v0.10.7.</p>
 
 <div class="spec-table-wrap"><table class="spec-table"><thead><tr>
@@ -102,7 +155,7 @@ pdfukei --clean --whiten 16p.pdf -o out.pdf</code></pre>
 </section>
 
 <section id="safety" class="guide-section">
-<h2>3. Stability and safety fixes</h2>
+<h2>v0.11.0: stability and safety fixes</h2>
 <ul>
 <li><strong>Batch panic containment</strong>: if a third-party crate panics while parsing an untrusted PDF, CLI batch, dry-run, and GUI batch record only that file as failed and continue processing the rest. Batch JSON emits <code>panicked</code> and <code>panic_location</code> only when panic failures occur; zero panics keeps the previous key set.</li>
 <li><strong>EPIPE and reservations</strong>: a broken pipe when the stdout reader exits early is no longer misreported as a parsing panic. Failed or panicking <code>--apply-rename</code> writes release the reserved name so later files do not get unnecessary <code>_2</code> suffixes.</li>
@@ -114,7 +167,7 @@ pdfukei --clean --whiten 16p.pdf -o out.pdf</code></pre>
 </section>
 
 <section id="gui" class="guide-section">
-<h2>4. GUI and usability changes</h2>
+<h2>v0.11.0: GUI and usability changes</h2>
 <ul>
 <li><strong>Stop a running batch</strong>: the stop button interrupts a batch. The current file is recorded with the existing cancellation error, untouched files are skipped, and finished results are kept. The label reads 「停止しました: 成功 X / 失敗 Y」 (stopped: X succeeded / Y failed).</li>
 <li><strong>Reject double runs</strong>: calling <code>process_batch</code> while a batch is running fails with 「別のバッチ処理が実行中です」 (another batch is already running) without overwriting the stop flag or the other run.</li>
@@ -124,7 +177,7 @@ pdfukei --clean --whiten 16p.pdf -o out.pdf</code></pre>
 </section>
 
 <section id="compatibility" class="guide-section">
-<h2>5. Dependency updates and compatibility</h2>
+<h2>v0.11.0: dependency updates and compatibility</h2>
 <ul>
 <li><strong>Dependencies</strong>: <code>doc-restoration = "=0.4.3"</code> (profile feature, 1x BilinearMap fast path, despeckle plane reuse, max-filter optimization), <code>orono-tiny = "=0.2.9"</code>, <code>serde_json</code> 1.0.158, <code>thiserror</code> 2.0.28, <code>syn</code> 3.0.15, <code>bitflags</code> 2.13.4, and Tauri patch updates. <code>tract-onnx</code> stays single-version at 0.23.11, <code>serde_json</code> keeps <code>preserve_order</code> disabled, and the project remains pure Rust.</li>
 <li><strong>Models</strong>: the official 2x model <code>text-first-2x-t128-v0.1.0</code> (about 567 KB) keeps the same filename, SHA-256, and manifest as v0.10.0. No model re-download or re-pinning is needed.</li>

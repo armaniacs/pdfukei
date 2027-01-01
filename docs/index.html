@@ -40,7 +40,7 @@
 <div class="hero-actions">
 <a href="https://github.com/armaniacs/pdfukei/releases/latest" class="btn-primary">最新版をダウンロード</a>
 <a href="guide.html" class="btn-secondary">利用ガイドを見る</a>
-<a href="updates.html" class="btn-secondary">v0.11.0 の新機能</a>
+<a href="updates.html" class="btn-secondary">v0.11.1 の新機能</a>
 </div>
 <div class="stage-showcase"><div class="mac-frame">
 <img src="assets/shot-compare.png" alt="pdfukei v0.11.0 の Before / 比較 / After スライダー画面。左にくすんでぼやけたスキャン、右に白地化と2x超解像でくっきりした文字を重ねて比較" width="2360" height="1560" fetchpriority="high" />
@@ -90,35 +90,35 @@
 </div>
 </div></section>
 <section id="whats-new" class="band"><div class="band-inner">
-<h2>v0.11.0 の新機能 — 清書と OCR の高速化、堅牢性の改善</h2>
-<p class="band-intro">v0.10.0 から、Layer 2 清書を 2.3〜3.6 倍に高速化し、OCR の起動固定費とページ並列度を見直しました。新しい CLI オプションはなく、既定の無劣化分割・既存の清書契約・CLI/JSON の既存キーは変わりません。</p>
+<h2>v0.11.1 の新機能 — 清書フィルタをさらに 1.10〜1.23 倍高速化</h2>
+<p class="band-intro">v0.11.0 の高速化に第 2 ラウンドの最適化を重ね、Layer 2 清書のフィルタ系処理をさらに 1.10〜1.23 倍速くしました。新しい CLI オプションはなく、出力 PDF は v0.11.0 とバイト完全一致（31 ケースの parity 検証済み）です。</p>
 <div class="principles-grid">
 <div class="principle">
-<h3>Layer 2 清書の高速化</h3>
-<p>画素カーネルの並列化、双一次補間の事前計算テーブル化、レンダリング・フィルタ・エンコードの 3 段パイプライン化により、16p の <code>--whiten</code> が 8.32 → 2.29 秒（3.64x）、<code>--enhance-text</code> が 11.81 → 3.61 秒（3.27x）、<code>--despeckle</code> が 4.13 → 1.79 秒（2.31x）になりました。出力 PDF の SHA-256 は完全一致です。</p>
+<h3>清書フィルタの第 2 ラウンド高速化</h3>
+<p>16p の実測（v0.11.0 比）で <code>--despeckle</code> が 1.52 → 1.23 秒（1.233x）、<code>--darken-ink</code> が 1.56 → 1.31 秒（1.188x）、<code>--whiten</code> が 1.88 → 1.65 秒（1.144x）、<code>--enhance-text</code> が 2.90 → 2.60 秒（1.116x）になりました。薄墨 16p でも 1.10〜1.17 倍です。ピーク RSS 増は最大 +134 MiB で、出力 PDF は完全一致です。</p>
 </div>
 <div class="principle">
-<h3>OCR の高速化</h3>
-<p><code>orono-tiny</code> の起動時 warmup を省略し、8 コア以上では前景 OCR のページ並列度を 5 へ引き上げました。1p の固定費が 1.54 → 1.28 秒、16p が 11.24 → 9.20 秒（-18.1%）、32p が 22.80 → 19.31 秒（-15.3%）になり、出力 PDF は完全一致です。</p>
+<h3>5 つの最適化</h3>
+<p>エンコーダの 2 ワーカー化、レンダリングの 2 ページ先読み、box mean 2 半径の融合とキャッシュブロック転置、despeckle の run-length union-find 化、図版保護 downscale の出力行バンド並列化を導入しました。</p>
 </div>
 <div class="principle">
-<h3>超解像と依存更新</h3>
-<p><code>doc-restoration</code> を <code>=0.4.3</code>、<code>orono-tiny</code> を <code>=0.2.9</code> に更新し、公式 2x モデルの manifest・SHA-256 は不変です。v0.10.6 の有界 2 並列化と thin LTO により、16p 超解像は 1.55x 高速化し、バイナリも約 20% 縮小しています。</p>
+<h3>ビット同一をテストで担保</h3>
+<p>31 ケースの parity 検証（v0.11.0 とバイト完全一致）に加え、並列化した処理にはシリアル実装を参照実装とするビット同一テストを追加しました。parity 検証が並列化の 2 件のバグ（出力が実行ごとに変わる非決定性とバンド境界のずれ）を公開前に検出しています。</p>
 </div>
 <div class="principle">
-<h3>バッチの停止と panic 隔離</h3>
-<p>GUI の一括分割に停止ボタンを追加し、二重実行を拒否します。CLI 単一・バッチ・dry-run と GUI バッチは 1 ファイルの panic を隔離して後続へ継続し、バッチ JSON の <code>panicked</code> / <code>panic_location</code> で機械可読に確認できます。</p>
+<h3>再現できる計測手法</h3>
+<p>決定的に生成する合成データセット 6 種（SHA-256 をピン留め）、ウォームアップ破棄の交互 5 ラウンド中央値、load &lt; 5 の静穏ゲート、<code>wait4</code> によるピーク RSS 計測。スクリプトは <code>tools/perf/</code> に同梱し、計測記録は <code>docs/release-metrics/v0.11.1.md</code> に公開しています。</p>
 </div>
 <div class="principle">
-<h3>堅牢性と安全性</h3>
-<p>EPIPE の誤報告、rename 予約リーク、panic 後の OCR/超解像バックエンド再利用、Layer 2 ワーカーのキャンセルと panic 伝播、巨大 MediaBox による abort、AI 通信ログの肥大化を修正しました。</p>
+<h3>v0.11.0 の高速化も含む</h3>
+<p>v0.10.7 の <code>--whiten</code> 16p は 8.32 秒で、v0.11.0 の 3 段パイプライン化と v0.11.1 の第 2 ラウンドを合わせて 1.65 秒（約 5 倍）になりました（計測セッションをまたぐ参考値）。</p>
 </div>
 <div class="principle">
 <h3>v0.10.0 の機能を継続</h3>
 <p>2x 超解像＋紙地白化、Before / 比較 / After スライダー、投機実行の ON/OFF、モデル取得と進捗表示、湾曲補正、OCR sidecar、AI メタデータ支援はそのまま利用できます。</p>
 </div>
 </div>
-<p class="cta-note"><a href="updates.html">v0.10.0 からの変更点をすべて見る（更新情報）</a></p>
+<p class="cta-note"><a href="updates.html">v0.11.1 の変更点と計測手法をすべて見る（更新情報）</a></p>
 </div></section>
 <section id="steps" class="band band-surface"><div class="band-inner">
 <h2>使い方は3ステップ</h2>

@@ -4,8 +4,8 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="color-scheme" content="light dark" />
-<meta name="description" content="pdfukei v0.11.0 の更新情報。Layer 2 清書と OCR・超解像の高速化、v0.10.1〜v0.10.7 の安定性修正、doc-restoration 0.4.3 と依存更新、GUI の一括停止などをまとめます。" />
-<title>pdfukei | v0.11.0 更新情報（v0.10.0 からの変更点）</title>
+<meta name="description" content="pdfukei v0.11.1 の更新情報。Layer 2 清書フィルタの第 2 ラウンド高速化（1.10〜1.23 倍）と計測・検証の手法、v0.11.0 の清書と OCR の高速化、安定性修正、依存更新をまとめます。" />
+<title>pdfukei | v0.11.1 更新情報（v0.10.0 からの変更点）</title>
 <link rel="icon" type="image/png" href="assets/icon.png" />
 <link rel="stylesheet" href="styles.css" />
 </head>
@@ -37,23 +37,76 @@
 <aside class="guide-toc">
 <p class="guide-toc-title">目次</p>
 <ul>
-<li><a href="#summary">1. まず押さえるポイント</a>
+<li><a href="#round2">v0.11.1: 清書フィルタの第 2 ラウンド高速化</a>
 </li>
-<li><a href="#performance">2. 高速化の実測</a>
+<li><a href="#method">v0.11.1: 計測と検証の手法</a>
 </li>
-<li><a href="#safety">3. 安定性・安全性の修正</a>
+<li><a href="#summary">v0.11.0: まず押さえるポイント</a>
 </li>
-<li><a href="#gui">4. GUI と操作性の変更</a>
+<li><a href="#performance">v0.11.0: 高速化の実測</a>
 </li>
-<li><a href="#compatibility">5. 依存更新と互換性</a>
+<li><a href="#safety">v0.11.0: 安定性・安全性の修正</a>
+</li>
+<li><a href="#gui">v0.11.0: GUI と操作性の変更</a>
+</li>
+<li><a href="#compatibility">v0.11.0: 依存更新と互換性</a>
 </li>
 </ul></aside>
 <article class="guide-article">
-<h1>v0.11.0 更新情報: v0.10.0 から何が変わったか</h1>
-<p class="guide-lead">2026-12-26 の v0.10.0 から、2027-01-01 の v0.11.0 までの変更をまとめます。新しい CLI オプションはなく、既定の無劣化分割・既存の清書契約・CLI/JSON の既存キーは維持しています。Layer 2 清書と OCR の大きな高速化、異常入力に対する堅牢性の改善、依存クレートと超解像モデルの更新が中心です。</p>
+<h1>v0.11.1 更新情報: v0.10.0 から何が変わったか</h1>
+<p class="guide-lead">2026-12-26 の v0.10.0 から、v0.11.0 と v0.11.1（2027-01-01）までの変更をまとめます。v0.11.1 は Layer 2 清書の第 2 ラウンド高速化と計測手法の整備、v0.11.0 は Layer 2 清書と OCR の大きな高速化、異常入力に対する堅牢性の改善、依存クレートと超解像モデルの更新が中心です。新しい CLI オプションはなく、既定の無劣化分割・既存の清書契約・CLI/JSON の既存キーは維持しています。</p>
+
+<section id="round2" class="guide-section">
+<h2>v0.11.1: 清書フィルタの第 2 ラウンド高速化</h2>
+<p>v0.11.1（2027-01-01）は、v0.11.0 の清書パイプラインに第 2 ラウンドの最適化を重ねたパフォーマンス更新です。新しい CLI オプションはなく、出力 PDF は v0.11.0 とバイト完全一致（31 ケースの parity 検証で確認）です。</p>
+
+<div class="spec-table-wrap"><table class="spec-table"><thead><tr>
+<th>処理（16p）</th>
+<th>v0.11.0</th>
+<th>v0.11.1</th>
+<th>倍率</th>
+</tr></thead><tbody>
+<tr><td><code>--despeckle</code></td><td>1.519 秒</td><td>1.232 秒</td><td>1.233x</td></tr>
+<tr><td><code>--darken-ink</code></td><td>1.561 秒</td><td>1.314 秒</td><td>1.188x</td></tr>
+<tr><td><code>--despeckle</code>（薄墨 16p）</td><td>1.456 秒</td><td>1.248 秒</td><td>1.168x</td></tr>
+<tr><td><code>--whiten</code>（薄墨 16p）</td><td>2.167 秒</td><td>1.881 秒</td><td>1.152x</td></tr>
+<tr><td><code>--whiten</code></td><td>1.883 秒</td><td>1.646 秒</td><td>1.144x</td></tr>
+<tr><td><code>--enhance-text</code>（薄墨 16p）</td><td>3.379 秒</td><td>3.013 秒</td><td>1.122x</td></tr>
+<tr><td><code>--enhance-text</code></td><td>2.904 秒</td><td>2.603 秒</td><td>1.116x</td></tr>
+<tr><td><code>--darken-ink</code>（薄墨 16p）</td><td>3.000 秒</td><td>2.720 秒</td><td>1.103x</td></tr>
+</tbody></table></div>
+
+<ul>
+<li><strong>ピーク RSS</strong>: 最大 +134 MiB（<code>--enhance-text</code> 16p、845 → 979 MiB）。<code>--despeckle</code> と split は微減です。split・OCR・超解像は変更対象外で、計測ノイズ（±1〜2%）の範囲で同等です。</li>
+<li><strong>5 つの最適化</strong>:
+  <ul>
+  <li><strong>エンコードの 2 ワーカー化</strong>: JPEG / CCITT エンコードを 2 スレッドで並列実行。</li>
+  <li><strong>レンダリングの 2 ページ先読み</strong>: 次ページ以降の描画をフィルタ処理と重ねる。</li>
+  <li><strong>box mean 2 半径の融合とキャッシュブロック転置</strong>: 文字明瞭化のぼかし 2 半径を 1 回のパスに融合し、縦パスの転置を 32×32 タイルにブロック化してキャッシュ効率を改善（f64 の演算順は v0.11.0 と同一）。</li>
+  <li><strong>despeckle の run-length union-find 化</strong>: 連結成分走査を行ラン単位の union-find に置き換え、分離判定を並列化（除去される画素集合は旧実装と同一）。</li>
+  <li><strong>図版保護 downscale のバンド並列化</strong>: 出力行バンド単位で並列化し、ヒストグラムはバンド局所から整数で統合。</li>
+  </ul>
+</li>
+<li><strong>v0.10.7 との比較（参考）</strong>: v0.11.0 の 3 段パイプライン化（2.3〜3.6 倍）と合わせると、<code>--whiten</code> 16p は v0.10.7 の 8.32 秒から 1.65 秒（約 5 倍）、<code>--enhance-text</code> は 11.81 秒から 2.60 秒（約 4.5 倍）、<code>--despeckle</code> は 4.13 秒から 1.23 秒（約 3.3 倍）になります（計測セッションをまたぐ参考値）。</li>
+</ul>
+</section>
+
+<section id="method" class="guide-section">
+<h2>v0.11.1: 計測と検証の手法</h2>
+<p>「速くなった」を誰でも再現できる形で示すため、計測と検証の手順そのものも作り直し、スクリプトごと <code>tools/perf/</code> に同梱しました。</p>
+<ul>
+<li><strong>決定的な合成データセット</strong>: スキャン風の合成 PDF 6 種（1p / 見開き 16p / 32p / 薄墨 16p / 大判 6p / カラーページ）をスクリプトで決定的に生成します（乱数は LCG、タイムスタンプと trailer <code>/ID</code> を固定）。全ファイルの SHA-256 をピン留めしており、<code>tools/perf/gen_dataset.py</code> で同じデータセットを再生成できます。</li>
+<li><strong>交互 5 ラウンドの中央値</strong>: ウォームアップ 1 回を捨て、baseline（v0.11.0）と candidate（v0.11.1）を交互に 5 ラウンド計測して中央値を採用します。計測開始は load average &lt; 5 の静穏ゲートで待ち、ピーク RSS は子プロセスの <code>ru_maxrss</code> を記録します。</li>
+<li><strong>出力の完全一致（parity）を先に固定</strong>: 31 ケース（PDF バイト完全一致 28 + OCR JSON 契約 3）で、v0.11.0 と v0.11.1 の出力が 1 バイトも変わらないことを確認しました。</li>
+<li><strong>並列化の「ビット同一」をテストで担保</strong>: 図版保護の downscale 並列化では、v0.11.0 のシリアル実装を参照実装としたビット同一テストを追加しました。parity 検証は 7 ケースの不一致を検出し、スレッド再利用時のヒストグラム二重加算（実行ごとに出力が変わる非決定性）とバンド境界のずれという 2 件のバグを公開前に修正しています。並列化は同値性のテストなしには採用しませんでした。</li>
+<li><strong>ノイズの切り分け</strong>: 変更のない split の初回計測で 0.90 倍と出た際は、9 ラウンドの集中再計測で 0.997 倍（0.279 秒 vs 0.280 秒）と確認し、ホストノイズと判定して記録しました。</li>
+<li><strong>計測結果の公開</strong>: 数値とデータセットの SHA-256 は <code>docs/release-metrics/v0.11.1.md</code> にまとめています。計測スクリプトは <code>tools/perf/</code>（<code>gen_dataset.py</code> / <code>bench.py</code> / <code>parity.py</code>）にあり、同じ手順を再実行できます。</li>
+<li><strong>次回への申し送り</strong>: OCR の固定費を計装と <code>sample</code> で分解し、1 実行あたり約 290ms（tract の最適化パス約 150ms＋モデル読み込み約 140ms）を特定しました。v0.11.1 では変更せず、次回の改善候補としています。</li>
+</ul>
+</section>
 
 <section id="summary" class="guide-section">
-<h2>1. まず押さえるポイント</h2>
+<h2>v0.11.0: まず押さえるポイント</h2>
 <p>v0.11.0 の中心は、<strong>スキャン清書の Layer 2 フィルタを 2.3〜3.6 倍に高速化したこと</strong>、<strong>OCR の起動固定費とページ並列度を見直したこと</strong>、そして<strong>1 ファイルの異常でバッチ全体を失わない堅牢性の改善</strong>です。v0.10.1〜v0.10.7 の依存更新・ビルド最適化・不具合修正もすべて含みます。</p>
 
 <div class="spec-table-wrap"><table class="spec-table"><thead><tr>
@@ -75,7 +128,7 @@ pdfukei --clean --whiten 16p.pdf -o out.pdf</code></pre>
 </section>
 
 <section id="performance" class="guide-section">
-<h2>2. 高速化の実測</h2>
+<h2>v0.11.0: 高速化の実測</h2>
 <p>Apple M1（8 コア）/ 16 GiB / release ビルド、固定合成データセット（16 ページ・32 ページ）での交互計測です。数値は同じマシン上の相対比較として読んでください。すべての構成で出力 PDF の SHA-256（OCR はテキスト・信頼度も）が v0.10.7 と一致しています。</p>
 
 <div class="spec-table-wrap"><table class="spec-table"><thead><tr>
@@ -102,7 +155,7 @@ pdfukei --clean --whiten 16p.pdf -o out.pdf</code></pre>
 </section>
 
 <section id="safety" class="guide-section">
-<h2>3. 安定性・安全性の修正</h2>
+<h2>v0.11.0: 安定性・安全性の修正</h2>
 <ul>
 <li><strong>バッチの panic 隔離</strong>: 信頼できない PDF の解析中に第三者のクレートが panic しても、CLI バッチ・dry-run・GUI バッチは当該ファイルだけを失敗として記録し、後続ファイルの処理を継続します。バッチ JSON には panic 失敗時のみ <code>panicked</code> と発生位置 <code>panic_location</code> を出力します（panic が 0 件なら従来と同じキー構成）。</li>
 <li><strong>EPIPE と予約の取り扱い</strong>: 標準出力の読み手が先に終了したときの Broken pipe を解析 panic と誤報告しないようにしました。<code>--apply-rename</code> の書き込み失敗・panic で予約名を解放し、後続ファイルに不要な <code>_2</code> 接尾辞が付く問題も修正しました。</li>
@@ -114,7 +167,7 @@ pdfukei --clean --whiten 16p.pdf -o out.pdf</code></pre>
 </section>
 
 <section id="gui" class="guide-section">
-<h2>4. GUI と操作性の変更</h2>
+<h2>v0.11.0: GUI と操作性の変更</h2>
 <ul>
 <li><strong>一括分割の停止</strong>: バッチ実行中に停止ボタンで中断できます。進行中のファイルは既存のキャンセルエラーとして記録され、未着手のファイルは処理されず、完了済みの結果は保持されます。停止ラベルは「停止しました: 成功 X / 失敗 Y」です。</li>
 <li><strong>二重実行の拒否</strong>: バッチ実行中に <code>process_batch</code> が再度呼ばれた場合は「別のバッチ処理が実行中です」エラーで拒否し、停止フラグや他方の実行を上書きしません。</li>
@@ -124,7 +177,7 @@ pdfukei --clean --whiten 16p.pdf -o out.pdf</code></pre>
 </section>
 
 <section id="compatibility" class="guide-section">
-<h2>5. 依存更新と互換性</h2>
+<h2>v0.11.0: 依存更新と互換性</h2>
 <ul>
 <li><strong>依存クレート</strong>: <code>doc-restoration = "=0.4.3"</code>（profile feature・1x BilinearMap fast path・despeckle プレーン再利用・max filter 最適化）、<code>orono-tiny = "=0.2.9"</code>、<code>serde_json</code> 1.0.158、<code>thiserror</code> 2.0.28、<code>syn</code> 3.0.15、<code>bitflags</code> 2.13.4、Tauri 系のパッチ更新を取り込みました。<code>tract-onnx</code> 0.23.11 単一、<code>serde_json</code> の <code>preserve_order</code> 無効、純 Rust は維持されています。</li>
 <li><strong>モデル</strong>: 公式 2x モデル <code>text-first-2x-t128-v0.1.0</code>（約 567 KB）のファイル名・SHA-256・manifest は v0.10.0 から変わっていません。モデルの再取得や再ピンは不要です。</li>
