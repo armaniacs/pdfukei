@@ -1,0 +1,96 @@
+{
+  "release": "v0.11.1",
+  "kind": "perf-round-2",
+  "measured_at": "2027-01-01T00:00:00+09:00",
+  "environment": {
+    "platform": "Darwin",
+    "machine": "arm64",
+    "cpu": "Apple M1",
+    "memory_gib": 16.0,
+    "profile": "release",
+    "cargo_env": "RUSTC_WRAPPER=\"\" CARGO_TARGET_DIR=<dedicated>"
+  },
+  "method": {
+    "bench": "tools/perf/bench.py: alternating 5-round median, 1 warm-up discarded, quiet gate load < 5, wait4 ru_maxrss",
+    "parity": "tools/perf/parity.py: 31 cases (28 PDF byte equality + 3 OCR JSON contract)",
+    "dataset": "tools/perf/gen_dataset.py: deterministic synthetic scan PDFs (LCG, fixed timestamps, fixed trailer /ID)"
+  },
+  "binaries": {
+    "v0.11.0": {
+      "source": "tag v0.11.0 (d49bc40)",
+      "sha256": "30428bace5c2a31ea5f13cb9529d613779e14790edf70fdd696af3f1f4a973a1",
+      "bytes": 45013520
+    },
+    "v0.11.1": {
+      "source": "perf/round2-v0.11.1 (cbac9de; code identical to v0.11.1)",
+      "sha256": "ca81f4d1045edcc70723ae11e3c8a5c50f952b7f5a81bc9871c1fbdf5c994e61",
+      "bytes": 45064960
+    }
+  },
+  "rebuild_note": "Original measurement binaries were lost during post-merge cleanup; rebuilt from identical sources gave dbe040af44a88fdf31a2b7143a212ec009658907ce866c763e3aaa759b3a22b4 (baseline) and 5be30edf8663e02a83cf31ac414bb245392f3932795d76fe01125ac7a7258860 (candidate), same byte sizes, and parity 31/31 was re-confirmed with them.",
+  "dataset": {
+    "synth_single_dense.pdf": {
+      "sha256": "88f598b8646ad13de91b3ea58a8e5c4d4fc05f3253a3ada05159c298f234c9cc",
+      "bytes": 471960
+    },
+    "synth_spread_16p.pdf": {
+      "sha256": "10fc42bd5705eb9407a6b953058ead7c2d504a394bcf0d24d7e7c69fb72e7de9",
+      "bytes": 6855039
+    },
+    "synth_large_32p.pdf": {
+      "sha256": "87303284e14f4afc88ddb7727416b9812950d31fc6d442bcbf263c9e18f73b0e",
+      "bytes": 13998096
+    },
+    "synth_faded_16p.pdf": {
+      "sha256": "e5d508f8c8465b33475b2884b24a494ed188dfb8e0d767dfe49cfc3448029631",
+      "bytes": 3888947
+    },
+    "synth_oversized_6p.pdf": {
+      "sha256": "0b1d0ac9fcc058164309ae660cd7ae6bc6c1a6197392312c28a34c3e329bf2bb",
+      "bytes": 5931478
+    },
+    "synth_color_1p.pdf": {
+      "sha256": "f3ed1eabfd9dd5dcab05ed0be4fad2e562339ebc560b01013a2d8c422eb7f408",
+      "bytes": 412486
+    }
+  },
+  "parity": {
+    "cases": 31,
+    "pdf_cases": 28,
+    "json_contract_cases": 3,
+    "result": "all_match"
+  },
+  "bench": {
+    "rounds": 5,
+    "workloads": {
+      "split16": {"baseline_s": 0.268, "candidate_s": 0.296, "speedup": 0.904, "rss_baseline_mib": 752.3, "rss_candidate_mib": 749.5, "delta_rss_mib": -2.8, "max_load": 4.76, "recheck_9rounds": {"baseline_s": 0.279, "candidate_s": 0.280, "speedup": 0.997, "note": "host noise; unchanged code path is flat"}},
+      "clean16": {"baseline_s": 1.114, "candidate_s": 1.113, "speedup": 1.001, "rss_baseline_mib": 703.4, "rss_candidate_mib": 729.2, "delta_rss_mib": 25.8, "max_load": 4.62},
+      "whiten16": {"baseline_s": 1.883, "candidate_s": 1.646, "speedup": 1.144, "rss_baseline_mib": 726.1, "rss_candidate_mib": 731.9, "delta_rss_mib": 5.8, "max_load": 5.21},
+      "darken16": {"baseline_s": 1.561, "candidate_s": 1.314, "speedup": 1.188, "rss_baseline_mib": 726.6, "rss_candidate_mib": 790.2, "delta_rss_mib": 63.6, "max_load": 5.21},
+      "enhance16": {"baseline_s": 2.904, "candidate_s": 2.603, "speedup": 1.116, "rss_baseline_mib": 844.9, "rss_candidate_mib": 978.9, "delta_rss_mib": 134.0, "max_load": 5.69},
+      "despeckle16": {"baseline_s": 1.519, "candidate_s": 1.232, "speedup": 1.233, "rss_baseline_mib": 737.8, "rss_candidate_mib": 726.2, "delta_rss_mib": -11.6, "max_load": 5.95},
+      "whiten-faded16": {"baseline_s": 2.167, "candidate_s": 1.881, "speedup": 1.152, "rss_baseline_mib": 737.7, "rss_candidate_mib": 727.5, "delta_rss_mib": -10.2, "max_load": 6.44},
+      "darken-faded16": {"baseline_s": 3.0, "candidate_s": 2.72, "speedup": 1.103, "rss_baseline_mib": 784.5, "rss_candidate_mib": 879.4, "delta_rss_mib": 94.9, "max_load": 6.81},
+      "enhance-faded16": {"baseline_s": 3.379, "candidate_s": 3.013, "speedup": 1.122, "rss_baseline_mib": 838.8, "rss_candidate_mib": 970.1, "delta_rss_mib": 131.3, "max_load": 6.98},
+      "despeckle-faded16": {"baseline_s": 1.456, "candidate_s": 1.248, "speedup": 1.168, "rss_baseline_mib": 737.8, "rss_candidate_mib": 729.1, "delta_rss_mib": -8.7, "max_load": 7.38},
+      "ocr1": {"baseline_s": 1.258, "candidate_s": 1.252, "speedup": 1.005, "rss_baseline_mib": 553.5, "rss_candidate_mib": 553.4, "delta_rss_mib": -0.1, "max_load": 7.38},
+      "ocr16": {"baseline_s": 7.273, "candidate_s": 7.299, "speedup": 0.996, "rss_baseline_mib": 1053.8, "rss_candidate_mib": 1036.8, "delta_rss_mib": -17.0, "max_load": 7.84},
+      "ocr32": {"baseline_s": 14.998, "candidate_s": 15.176, "speedup": 0.988, "rss_baseline_mib": 1055.6, "rss_candidate_mib": 1055.9, "delta_rss_mib": 0.3, "max_load": 9.24},
+      "sr1": {"baseline_s": 5.891, "candidate_s": 5.862, "speedup": 1.005, "rss_baseline_mib": 1672.2, "rss_candidate_mib": 1708.1, "delta_rss_mib": 35.9, "max_load": 8.36}
+    }
+  },
+  "ocr_fixed_cost": {
+    "engine": "orono-tiny",
+    "ocr_args": ["--ocr", "--direction", "ltr"],
+    "resolve_hash_ms": [22.3, 12.0],
+    "session_build_ms": [287.3, 299.2],
+    "session_build_breakdown_ms": {"tract_optimizer_passes": 150, "model_load_graph_build": 140},
+    "recognize_page_stream_ms": {"ocr1_2pages": 786, "ocr16_16pages": 6610},
+    "per_page_parallel5_ms": 413,
+    "pp_ocrv6_comparison_ms": {"resolve_hash": 92, "session_build": 48, "warmup": 152, "recognize_per_page": [2150, 2400]}
+  },
+  "notes": [
+    "Source of truth: pbi/2027-01-01-01-backlog-v0.11.1-perf-round2.md",
+    "Per-round raw times were lost during post-merge cleanup; medians above are from the recovered bench table."
+  ]
+}
