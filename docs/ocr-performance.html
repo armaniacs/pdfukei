@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="color-scheme" content="light dark" />
-<meta name="description" content="pdfukei のオンデバイス OCR 速度が v0.9.4 から v0.11.0 までにどう変わったか、さらに GUI の投機実行（バックグラウンド先読み）で実行ボタン押下後の体感待ち時間がどう短縮されたかを実測とともに解説します。" />
+<meta name="description" content="pdfukei のオンデバイス OCR 速度が v0.9.4 から v0.11.1 までにどう変わったか、さらに GUI の投機実行（バックグラウンド先読み）で実行ボタン押下後の体感待ち時間がどう短縮されたかを実測とともに解説します。" />
 <title>pdfukei | OCR 性能の変遷</title>
 <link rel="icon" type="image/png" href="assets/icon.png" />
 <link rel="stylesheet" href="styles.css" />
@@ -354,6 +354,13 @@
 <span class="perf-version-date">2027-01-01</span>
 </div>
 <p><strong>起動 warmup の省略と前景ページ並列度 5 への引き上げ。</strong><code>plan_cache_capacity</code> 既定 0 では汎用プランのみで上流 <code>warmup()</code> のダミー検出 1 回＋認識 8 回が再利用されないため、<code>orono-tiny</code> バックエンドの起動時 warmup を省略しました。1p の固定費が 1.54 → 1.28 秒（−17%）になります。あわせて 8 論理コア以上では前景 OCR のページ並列度を 3 から 5（メモリ予算 5 × 352 MiB）へ引き上げ、固定合成データセットの交互計測で 16p <strong>11.037 → 9.20 秒（1.20x, −18.1%）</strong>・32p <strong>22.023 → 19.31 秒（1.14x, −15.3%）</strong>となりました。ピーク RSS は 16p 924 → 1085 MiB、32p 958 → 1109 MiB です。出力 PDF の SHA-256・行数・平均信頼度は v0.10.7 と完全一致しています。同じ v0.11.0 には <code>doc-restoration</code> 0.4.3（超解像）と Layer 2 清書 2.3〜3.6 倍高速化も含まれます（<a href="updates.html">更新情報</a>を参照）。</p>
+</li>
+<li class="perf-version">
+<div class="perf-version-head">
+<h3 class="perf-version-tag">v0.11.1</h3>
+<span class="perf-version-date">2027-01-01</span>
+</div>
+<p><strong>OCR は変更なし（固定費の内訳を計測）。</strong>v0.11.1 は Layer 2 清書の高速化が中心で、OCR の速度は変わりません。あわせて計装と <code>sample</code> により OCR 1 実行の固定費を分解し、約 290ms（tract の最適化パス約 150ms＋モデル読み込み約 140ms）であることを確認しました。1 ページ実行（約 1.25 秒）の 2 割強に相当し、16 ページでは並列度 5 で償却されます。この固定費の削減は次回の改善候補です。</p>
 </li>
 </ol>
 </section>

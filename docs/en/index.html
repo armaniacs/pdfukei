@@ -40,7 +40,7 @@
 <div class="hero-actions">
 <a href="https://github.com/armaniacs/pdfukei/releases/latest" class="btn-primary">Download the latest release</a>
 <a href="guide.html" class="btn-secondary">Read the user guide</a>
-<a href="updates.html" class="btn-secondary">What's new in v0.11.0</a>
+<a href="updates.html" class="btn-secondary">What's new in v0.11.1</a>
 </div>
 <div class="stage-showcase"><div class="mac-frame">
 <img src="../assets/shot-compare.png" alt="pdfukei v0.11.0 Before / Compare / After slider overlaying a dim, soft scan on the left and a whitened, crisp 2x super-resolved page on the right" width="2360" height="1560" fetchpriority="high" />
@@ -90,35 +90,35 @@
 </div>
 </div></section>
 <section id="whats-new" class="band"><div class="band-inner">
-<h2>New in v0.11.0: faster cleanup and OCR, stronger robustness</h2>
-<p class="band-intro">Since v0.10.0, Layer 2 cleanup became 2.3 to 3.6 times faster, and OCR startup overhead and page concurrency were retuned. There are no new CLI options; the default lossless split, existing cleanup contracts, and existing CLI/JSON keys are unchanged.</p>
+<h2>New in v0.11.1: cleanup filters 1.10 to 1.23× faster again</h2>
+<p class="band-intro">Building on the v0.11.0 speedups, a second round of optimizations makes the Layer 2 cleanup filters another 1.10 to 1.23× faster. There are no new CLI options, and output PDFs are byte-identical to v0.11.0 (verified with 31 parity cases).</p>
 <div class="principles-grid">
 <div class="principle">
-<h3>Faster Layer 2 cleanup</h3>
-<p>Parallel pixel kernels, precomputed bilinear lookup tables, and a three-stage render, filter, and encode pipeline cut 16-page <code>--whiten</code> from 8.32 to 2.29 s (3.64×), <code>--enhance-text</code> from 11.81 to 3.61 s (3.27×), and <code>--despeckle</code> from 4.13 to 1.79 s (2.31×). Output PDF SHA-256 hashes match exactly.</p>
+<h3>Second round of cleanup filter speedups</h3>
+<p>On 16 pages (vs v0.11.0), <code>--despeckle</code> drops from 1.52 to 1.23 s (1.233×), <code>--darken-ink</code> from 1.56 to 1.31 s (1.188×), <code>--whiten</code> from 1.88 to 1.65 s (1.144×), and <code>--enhance-text</code> from 2.90 to 2.60 s (1.116×). Faded 16-page scans improve 1.10 to 1.17× as well. Peak RSS grows by at most +134 MiB, and output PDFs match exactly.</p>
 </div>
 <div class="principle">
-<h3>Faster OCR</h3>
-<p><code>orono-tiny</code> skips its startup warmup, and foreground OCR raises page concurrency to 5 on 8+ cores. The 1-page fixed cost drops from 1.54 to 1.28 s, 16 pages from 11.24 to 9.20 s (-18.1%), and 32 pages from 22.80 to 19.31 s (-15.3%), with identical output PDFs.</p>
+<h3>Five optimizations</h3>
+<p>Two encoder workers, two-page render lookahead, fused two-radius box mean with cache-blocked transpose, run-length union-find despeckle, and band-parallel figure-protection downscale.</p>
 </div>
 <div class="principle">
-<h3>Super-resolution and dependencies</h3>
-<p><code>doc-restoration</code> moves to <code>=0.4.3</code> and <code>orono-tiny</code> to <code>=0.2.9</code>; the official 2x model manifest and SHA-256 are unchanged. Since v0.10.6, the bounded 2-worker pipeline and thin LTO make 16-page super-resolution 1.55× faster and shrink the binaries by about 20%.</p>
+<h3>Bit-identity enforced by tests</h3>
+<p>In addition to 31 parity cases (byte-identical to v0.11.0), parallelized paths gained bit-identical tests against serial reference implementations. The parity check caught two bugs in the parallel downscale before release (non-deterministic output from a reused histogram and an off-by-one band boundary).</p>
 </div>
 <div class="principle">
-<h3>Batch stop and panic containment</h3>
-<p>The GUI batch gets a stop button and rejects double runs. CLI single, batch, and dry-run plus GUI batch contain per-file panics and continue, exposing <code>panicked</code> and <code>panic_location</code> in batch JSON for machine-readable diagnostics.</p>
+<h3>A reproducible measurement method</h3>
+<p>Six deterministically generated synthetic PDFs with pinned SHA-256 hashes, alternating 5-round medians with warm-up discarded, a quiet gate at load &lt; 5, and peak RSS from <code>wait4</code>. The scripts ship in <code>tools/perf/</code> and the results are published in <code>docs/release-metrics/v0.11.1.md</code>.</p>
 </div>
 <div class="principle">
-<h3>Robustness and safety</h3>
-<p>Fixes cover EPIPE misreporting, leaked rename reservations, OCR and super-resolution backend reuse after a panic, Layer 2 worker cancellation and panic propagation, aborts on huge MediaBox values, and AI communication log growth.</p>
+<h3>Includes the v0.11.0 speedups</h3>
+<p>16-page <code>--whiten</code> takes 8.32 s in v0.10.7; together with the v0.11.0 three-stage pipeline and the v0.11.1 second round it reaches 1.65 s (about 5×; values compared across measurement sessions).</p>
 </div>
 <div class="principle">
 <h3>v0.10.0 features remain</h3>
 <p>2x super-resolution with paper whitening, the Before / Compare / After slider, speculative execution ON/OFF, model provisioning with progress, dewarping, OCR sidecars, and AI metadata assistance all stay available.</p>
 </div>
 </div>
-<p class="cta-note"><a href="updates.html">Read every change since v0.10.0 (Updates)</a></p>
+<p class="cta-note"><a href="updates.html">Read every v0.11.1 change and measurement method (Updates)</a></p>
 </div></section>
 <section id="steps" class="band band-surface"><div class="band-inner">
 <h2>Three steps</h2>
