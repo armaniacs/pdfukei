@@ -362,6 +362,60 @@ pub(super) fn box_mean_separable_f32(
     if width == 0 || height == 0 || src.len() < width.saturating_mul(height) {
         return Vec::new();
     }
+    let horizontal = box_mean_horizontal_pass(src, width, height, radius);
+    box_mean_vertical_pass(&horizontal, width, height, radius)
+}
+
+/// Two box means over the same source with different radii, sharing a single
+/// row-prefix pass. Both outputs are bit-identical to calling
+/// [`box_mean_separable_f32`] twice because every f64 add, subtract, divide,
+/// and cast happens in the same order per row and per column.
+pub(super) fn box_mean_separable_pair_f32(
+    src: &[f32],
+    width: usize,
+    height: usize,
+    radius_a: usize,
+    radius_b: usize,
+) -> (Vec<f32>, Vec<f32>) {
+    if width == 0 || height == 0 || src.len() < width.saturating_mul(height) {
+        return (Vec::new(), Vec::new());
+    }
+    let n = width * height;
+    let mut out_a = vec![0.0f32; n];
+    let mut out_b = vec![0.0f32; n];
+    out_a
+        .par_chunks_mut(width)
+        .zip(out_b.par_chunks_mut(width))
+        .enumerate()
+        .for_each_init(
+            || vec![0.0f64; width + 1],
+            |prefix, (y, (row_a, row_b))| {
+                let row = &src[y * width..(y + 1) * width];
+                prefix[0] = 0.0;
+                for x in 0..width {
+                    prefix[x + 1] = prefix[x] + f64::from(row[x]);
+                }
+                for (x, slot) in row_a.iter_mut().enumerate() {
+                    let x0 = x.saturating_sub(radius_a);
+                    let x1 = (x + radius_a).min(width - 1);
+                    let sum = prefix[x1 + 1] - prefix[x0];
+                    *slot = (sum / (x1 - x0 + 1) as f64) as f32;
+                }
+                for (x, slot) in row_b.iter_mut().enumerate() {
+                    let x0 = x.saturating_sub(radius_b);
+                    let x1 = (x + radius_b).min(width - 1);
+                    let sum = prefix[x1 + 1] - prefix[x0];
+                    *slot = (sum / (x1 - x0 + 1) as f64) as f32;
+                }
+            },
+        );
+    let vertical_a = box_mean_vertical_pass(&out_a, width, height, radius_a);
+    let vertical_b = box_mean_vertical_pass(&out_b, width, height, radius_b);
+    (vertical_a, vertical_b)
+}
+
+/// Row-parallel horizontal box mean with clamped edges (prefix sums per row).
+fn box_mean_horizontal_pass(src: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
     let n = width * height;
     let mut out = vec![0.0f32; n];
     out.par_chunks_mut(width).enumerate().for_each_init(
@@ -380,10 +434,21 @@ pub(super) fn box_mean_separable_f32(
             }
         },
     );
-    // Vertical pass: each column is independent. Write the column-major result
-    // into a scratch buffer, then scatter back to row-major in parallel. Every
-    // column replays the exact same f64 running-window operations as the serial
-    // loop, preserving bit-identical output.
+    out
+}
+
+/// Vertical sliding-window box mean over the horizontal pass result.
+///
+/// Each column replays the exact same f64 running-window operations as the
+/// serial loop, preserving bit-identical output. Results land in a
+/// column-major scratch that [`scatter_transpose_f32`] moves back to row-major.
+fn box_mean_vertical_pass(
+    horizontal: &[f32],
+    width: usize,
+    height: usize,
+    radius: usize,
+) -> Vec<f32> {
+    let n = width * height;
     let mut columns = vec![0.0f32; n];
     columns
         .par_chunks_mut(height)
@@ -391,16 +456,16 @@ pub(super) fn box_mean_separable_f32(
         .for_each(|(x, column)| {
             let mut window = 0.0f64;
             for y in 0..=radius.min(height - 1) {
-                window += f64::from(out[y * width + x]);
+                window += f64::from(horizontal[y * width + x]);
             }
             for (y, slot) in column.iter_mut().enumerate() {
                 if y > 0 {
                     if y > radius {
-                        window -= f64::from(out[(y - radius - 1) * width + x]);
+                        window -= f64::from(horizontal[(y - radius - 1) * width + x]);
                     }
                     let add = y + radius;
                     if add < height {
-                        window += f64::from(out[add * width + x]);
+                        window += f64::from(horizontal[add * width + x]);
                     }
                 }
                 let y0 = y.saturating_sub(radius);
@@ -408,12 +473,49 @@ pub(super) fn box_mean_separable_f32(
                 *slot = (window / (y1 - y0 + 1) as f64) as f32;
             }
         });
-    out.par_chunks_mut(width).enumerate().for_each(|(y, row)| {
-        for (x, slot) in row.iter_mut().enumerate() {
-            *slot = columns[x * height + y];
-        }
-    });
+    let mut out = vec![0.0f32; n];
+    scatter_transpose_f32(&columns, &mut out, width, height);
     out
+}
+
+/// Transpose the column-major scratch (`columns[x * height + y]`) into the
+/// row-major `out[y * width + x]` with cache-blocked tiles.
+///
+/// Pure data movement, so the result is bit-identical to the previous
+/// element-wise scatter. The tile walk keeps both the scratch reads and the
+/// output writes contiguous instead of fetching a full cache line per element
+/// at a `height * 4` byte stride.
+fn scatter_transpose_f32(columns: &[f32], out: &mut [f32], width: usize, height: usize) {
+    const TILE: usize = 32;
+    if width == 0 || height == 0 {
+        return;
+    }
+    out.par_chunks_mut(TILE * width)
+        .enumerate()
+        .for_each(|(ty, band_rows)| {
+            let y0 = ty * TILE;
+            let rows = band_rows.len() / width;
+            let mut tile = [0.0f32; TILE * TILE];
+            for tx in 0..width.div_ceil(TILE) {
+                let x0 = tx * TILE;
+                let x1 = (x0 + TILE).min(width);
+                let band_width = x1 - x0;
+                // Read the source tile column by column: contiguous per column.
+                for x in x0..x1 {
+                    let base = x * height;
+                    for (yi, y) in (y0..y0 + rows).enumerate() {
+                        tile[yi * band_width + (x - x0)] = columns[base + y];
+                    }
+                }
+                // Write the staged tile row by row: contiguous per row.
+                for yi in 0..rows {
+                    let out_row = &mut band_rows[yi * width..(yi + 1) * width];
+                    for (xi, slot) in out_row[x0..x1].iter_mut().enumerate() {
+                        *slot = tile[yi * band_width + xi];
+                    }
+                }
+            }
+        });
 }
 
 /// Minimum fraction of bright, low-chroma pixels required to trust the page
@@ -969,9 +1071,15 @@ pub(super) fn enhance_text_rgb_impl(
             }
         });
 
-    // Full-res f32 buffers 2/3 and 3/3: 3x3 and 7x7 local means.
-    let mean_small = box_mean_separable_f32(&y_norm, width, height, ENHANCE_DETAIL_RADIUS_SMALL);
-    let mean_large = box_mean_separable_f32(&y_norm, width, height, ENHANCE_DETAIL_RADIUS_LARGE);
+    // Full-res f32 buffers 2/3 and 3/3: 3x3 and 7x7 local means. Both share
+    // one row-prefix pass over `y_norm` (see `box_mean_separable_pair_f32`).
+    let (mean_small, mean_large) = box_mean_separable_pair_f32(
+        &y_norm,
+        width,
+        height,
+        ENHANCE_DETAIL_RADIUS_SMALL,
+        ENHANCE_DETAIL_RADIUS_LARGE,
+    );
 
     let s = strength.clamp(0.0, 1.0);
     let dark_gain = ENHANCE_DARK_GAIN * s * dark_gain_scale.clamp(0.0, 1.0);
@@ -1037,6 +1145,117 @@ pub(super) fn enhance_text_rgb_impl(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Serial per-column reference of the vertical pass plus the original
+    /// element-wise row-major scatter, used to prove the strip/tile parallel
+    /// rewrite is bit-identical.
+    fn box_mean_serial_reference(
+        src: &[f32],
+        width: usize,
+        height: usize,
+        radius: usize,
+    ) -> Vec<f32> {
+        let n = width * height;
+        let mut out = vec![0.0f32; n];
+        for y in 0..height {
+            let row = &src[y * width..(y + 1) * width];
+            let mut prefix = vec![0.0f64; width + 1];
+            for x in 0..width {
+                prefix[x + 1] = prefix[x] + f64::from(row[x]);
+            }
+            for (x, slot) in out[y * width..(y + 1) * width].iter_mut().enumerate() {
+                let x0 = x.saturating_sub(radius);
+                let x1 = (x + radius).min(width - 1);
+                let sum = prefix[x1 + 1] - prefix[x0];
+                *slot = (sum / (x1 - x0 + 1) as f64) as f32;
+            }
+        }
+        let mut columns = vec![0.0f32; n];
+        for x in 0..width {
+            let mut window = 0.0f64;
+            for y in 0..=radius.min(height - 1) {
+                window += f64::from(out[y * width + x]);
+            }
+            for y in 0..height {
+                if y > 0 {
+                    if y > radius {
+                        window -= f64::from(out[(y - radius - 1) * width + x]);
+                    }
+                    let add = y + radius;
+                    if add < height {
+                        window += f64::from(out[add * width + x]);
+                    }
+                }
+                let y0 = y.saturating_sub(radius);
+                let y1 = (y + radius).min(height - 1);
+                columns[x * height + y] = (window / (y1 - y0 + 1) as f64) as f32;
+            }
+        }
+        for y in 0..height {
+            for x in 0..width {
+                out[y * width + x] = columns[x * height + y];
+            }
+        }
+        out
+    }
+
+    /// Small deterministic pseudo-random f32 values that stay well-formed for
+    /// f64 accumulation (no NaN/inf amplification).
+    fn pseudo_random_buffer(width: usize, height: usize, seed: u64) -> Vec<f32> {
+        let n = width * height;
+        let mut state = seed | 1;
+        (0..n)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                ((state >> 33) % 4096) as f32 / 16.0
+            })
+            .collect()
+    }
+
+    #[test]
+    fn box_mean_matches_serial_reference_across_shapes_and_radii() {
+        let shapes = [
+            (1usize, 1usize),
+            (7, 5),
+            (32, 32),
+            (33, 17),
+            (64, 3),
+            (3, 64),
+            (129, 65),
+            (70, 130),
+        ];
+        let radii = [0usize, 1, 3, 7, 40];
+        for (width, height) in shapes {
+            let src = pseudo_random_buffer(width, height, (width as u64) << 8 | height as u64);
+            for radius in radii {
+                let got = box_mean_separable_f32(&src, width, height, radius);
+                let want = box_mean_serial_reference(&src, width, height, radius);
+                assert_eq!(got.len(), want.len(), "len {width}x{height} r{radius}");
+                if got != want {
+                    panic!("bit mismatch at {width}x{height} r{radius}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn box_mean_pair_matches_two_single_calls_bit_for_bit() {
+        let shapes = [(7usize, 5usize), (33, 17), (129, 65), (70, 130)];
+        let radii = [(1usize, 3usize), (0, 7), (7, 1)];
+        for (width, height) in shapes {
+            let src = pseudo_random_buffer(width, height, (width as u64) << 16 | height as u64);
+            for (radius_a, radius_b) in radii {
+                let (got_a, got_b) =
+                    box_mean_separable_pair_f32(&src, width, height, radius_a, radius_b);
+                let want_a = box_mean_separable_f32(&src, width, height, radius_a);
+                let want_b = box_mean_separable_f32(&src, width, height, radius_b);
+                assert_eq!(got_a, want_a, "pair a {width}x{height} r{radius_a}");
+                assert_eq!(got_b, want_b, "pair b {width}x{height} r{radius_b}");
+            }
+        }
+    }
 
     #[test]
     fn high_luma_chroma_gate_and_weight_match_boundaries() {
