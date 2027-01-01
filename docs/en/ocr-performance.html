@@ -52,7 +52,7 @@
 </ul></aside>
 <article class="guide-article">
 <h1>Why OCR speed changed</h1>
-<p class="guide-lead">Even with the same PDF, processing time can rise or fall when the engine, inference implementation, or page scheduling changes. Measurements on 2026-12-16 and 2026-12-26 show OCR on 9 pages (16 output pages) dropping from 50.1 s in v0.9.5 to 9.2 s in v0.10.0. In the GUI, speculative execution pre-computes splitting, cleanup, and local OCR in the background while you inspect the preview—cutting perceived wait time after clicking Run even further. On 2027-01-01, v0.11.0 skipped startup warmup and raised foreground page concurrency to 5 on 8+ cores, cutting the fixed synthetic 16-page run from 11.037 s in v0.10.7 to 9.20 s (1.20×).</p>
+<p class="guide-lead">Even with the same PDF, processing time can rise or fall when the engine, inference implementation, or page scheduling changes. Measurements on 2026-12-16 and 2026-12-26 show OCR on 9 pages (16 output pages) dropping from 50.1 s in v0.9.5 to 9.2 s in v0.10.0. In the GUI, speculative execution pre-computes splitting, cleanup, and local OCR in the background while you inspect the preview—cutting perceived wait time after clicking Run even further. On 2027-01-01, v0.11.0 skipped startup warmup and raised foreground page concurrency to 5 on 8+ cores, cutting the fixed synthetic 16-page run from 11.037 s in v0.10.7 to 9.20 s (1.20×). On the same day, v0.11.1 leaves OCR itself unchanged but breaks down the per-run fixed cost at about 290 ms with instrumentation and <code>sample</code> (roughly 150 ms of tract optimizer passes plus 140 ms of model loading), making it the next improvement candidate (see <a href="#fixed-cost">the fixed cost breakdown in section 2</a>).</p>
 
 <div class="perf-metrics-grid" role="list" aria-label="Key measurement results">
 <div class="perf-metric" role="listitem">
@@ -80,7 +80,7 @@
 <ul>
 <li><strong>Model and inference implementation</strong>: PP-OCRv6 <code>medium</code> uses about 139 MB of detection and recognition models in total, while orono-tiny uses four files totaling about 22 MB. pdfukei runs both with pure-Rust inference, but model size, computation graphs, and internal parallelism differ.</li>
 <li><strong>Image size and page count</strong>: OCR rasterizes each output page at 250 DPI (up to 4096 px) before inference. Higher resolution helps catch small characters, but increases pixels and inference time. In long documents, per-page inference dominates; in short documents, startup and model loading stand out.</li>
-<li><strong>Fixed cost versus per-page cost</strong>: process startup, model loading, warm-up, and inference plan construction happen once per document. A one-page document is dominated by that fixed cost, so a change that increases it, as in v0.9.6, looks slower. In longer documents, per-page work and parallelism take over.</li>
+<li><strong>Fixed cost versus per-page cost</strong>: process startup, model loading, warm-up, and inference plan construction happen once per document. A one-page document is dominated by that fixed cost, so a change that increases it, as in v0.9.6, looks slower. In longer documents, per-page work and parallelism take over. In the v0.11.1 measurement, the per-run fixed cost of <code>orono-tiny</code> was about 290 ms (roughly 150 ms of tract optimizer passes plus 140 ms of model loading and graph build), more than a fifth of a 1-page run (about 1.25 s). On 16 pages it is amortized at concurrency 5 to about 413 ms per page.</li>
 <li><strong>Memory trade-offs</strong>: caching fixed-shape inference plans or processing multiple pages at once makes things faster, but tends to raise peak RSS. Higher resolution and detector settings for accuracy also trade speed for quality.</li>
 </ul>
 <p>Because of this, “which version is faster” can flip with document size. In the measurements below, v0.9.6 is faster than v0.9.5 on 9 pages but slower on 1 page. Also note that the benchmarks on this page measure pure CLI compute time; in the GUI, speculative execution overlaps work with preview review so the perceived wait feels even shorter (<a href="#speculative">section 4</a>).</p>
@@ -273,6 +273,22 @@
 </div>
 
 <p>The scans may contain personal or copyrighted material, so the dataset is not in the repository. There is no ground-truth transcription, so CER (character error rate) is not reported here. Line counts and mean confidence mean different things across engines, so this page compares speed and memory only. The raw data is in the <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.0.md">v0.10.0 record</a>, the <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 record</a>, the <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 record</a>, and the <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/2026-12-16-v0.9.5-v0.9.6-main.md">v0.9.5/v0.9.6 record</a> on GitHub.</p>
+<h3 id="fixed-cost">Fixed cost breakdown (v0.11.1 measurement)</h3>
+<p>v0.11.1 does not change the OCR implementation, but an instrumented binary (temporary interval timers) plus macOS <code>sample</code> (1 ms interval, 3 runs) broke down the fixed cost for <code>--ocr --direction ltr</code> with a warm model cache and the default <code>orono-tiny</code> engine. Output remains identical to v0.11.0.</p>
+<div class="spec-table-wrap"><table class="spec-table"><thead><tr>
+<th>Interval</th>
+<th>ocr-1p (2 pages after split)</th>
+<th>ocr-16p</th>
+</tr></thead><tbody>
+<tr><td>Model resolve + hash verification</td><td>22.3 ms</td><td>12.0 ms</td></tr>
+<tr><td>Session build (<code>OronoOcr::from_dir</code>)</td><td>287.3 ms</td><td>299.2 ms</td></tr>
+<tr><td><code>recognize_page_stream</code> (all pages)</td><td>786 ms</td><td>6.61 s (16 pages)</td></tr>
+</tbody></table></div>
+<ul>
+<li><strong>About 290 ms is the per-run fixed cost</strong>: session build breaks down into roughly 150 ms of tract <code>OptimizerSession</code> passes plus 140 ms of model loading and graph construction. That is more than a fifth of a 1-page run (about 1.25 s); on 16 pages it is amortized at concurrency 5 to about 413 ms per page.</li>
+<li><strong>Comparison with pp_ocrv6</strong> (<code>--ocr-engine pp-ocrv6</code>): model resolve + hash 92 ms, session build 48 ms, warmup (first plan build) 152 ms, inference 2.15 to 2.40 s per page. <code>orono-tiny</code> has a session build about 6× heavier but inference about 5× faster.</li>
+<li><strong>Inference concurrency layout</strong>: 4 detector threads plus 8 recognizer workers (rayon). Cutting the fixed cost is a candidate for the next round (fewer tract optimizer passes, memory-mapped model loading, and session reuse in the GUI or a daemon).</li>
+</ul>
 </section>
 
 <section id="history" class="guide-section">
@@ -360,7 +376,7 @@
 <h3 class="perf-version-tag">v0.11.1</h3>
 <span class="perf-version-date">2027-01-01</span>
 </div>
-<p><strong>OCR unchanged (fixed cost profiled).</strong> v0.11.1 focuses on faster Layer 2 cleanup and leaves OCR speed unchanged. Instrumentation plus <code>sample</code> broke down the per-run fixed cost of OCR at about 290 ms (roughly 150 ms of tract optimizer passes plus 140 ms of model loading). That is more than a fifth of a 1-page run (about 1.25 s), and on 16 pages it is amortized at concurrency 5. Cutting this fixed cost is a candidate for the next round.</p>
+<p><strong>OCR unchanged (fixed cost profiled).</strong> v0.11.1 focuses on faster Layer 2 cleanup and leaves OCR speed unchanged. Instrumentation plus <code>sample</code> broke down the per-run fixed cost of about 290 ms (roughly 150 ms of tract optimizer passes plus 140 ms of model loading), recorded in <a href="#fixed-cost">the fixed cost breakdown</a>. That is more than a fifth of a 1-page run (about 1.25 s), and on 16 pages it is amortized at concurrency 5 to about 413 ms per page. Against pp_ocrv6, <code>orono-tiny</code> has a session build about 6× heavier but inference about 5× faster. Cutting this fixed cost (fewer tract optimizer passes, memory-mapped model loading, and session reuse in the GUI or a daemon) is a candidate for the next round.</p>
 </li>
 </ol>
 </section>
@@ -434,6 +450,11 @@
 <td>Pre-computes split, cleanup, and local OCR during preview review to cut perceived wait after clicking Run (instant save when ready, join-in-progress when running)</td>
 <td>Uses up to 2 cached files / ~256 MiB LRU and background CPU capped at half of logical cores (can be turned off in settings)</td>
 </tr>
+<tr>
+<th scope="row">Fixed cost breakdown and session reuse (v0.11.1 measurement)</th>
+<td>The per-run fixed cost of <code>orono-tiny</code> is about 290 ms (roughly 150 ms of tract optimizer passes plus 140 ms of model loading). Multi-page documents amortize it at concurrency 5 to about 413 ms per page on 16 pages</td>
+<td>A 1-page run spends more than a fifth of its time on fixed cost. Cutting it further needs fewer tract optimizer passes, memory-mapped model loading, and session reuse in the GUI or a daemon (candidate for the next round)</td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -442,9 +463,9 @@
 
 <section id="tracking" class="guide-section">
 <h2>6. How we track it</h2>
-<p>The real-scan numbers on this page are a snapshot as of 2026-12-26, and the synthetic multi-page v0.10.4–v0.10.6 comparison is a snapshot as of 2026-12-31. For future releases, we measure the previous and new release binaries on the same fixed PDFs on the same machine and store the results as Markdown and JSON under <code>docs/release-metrics/</code>. The benchmark script measures both split-only and OCR-enabled runs and records the engine, model, line count, and mean confidence. When a dataset has ground-truth text, it also records CER so accuracy regressions can be tracked alongside speed.</p>
+<p>The real-scan numbers on this page are a snapshot as of 2026-12-26, and the synthetic multi-page v0.10.4–v0.10.6 comparison is a snapshot as of 2026-12-31. The v0.11.1 fixed-cost breakdown is a measurement as of 2027-01-01. For future releases, we measure the previous and new release binaries on the same fixed PDFs on the same machine and store the results as Markdown and JSON under <code>docs/release-metrics/</code>. The benchmark script measures both split-only and OCR-enabled runs and records the engine, model, line count, and mean confidence. When a dataset has ground-truth text, it also records CER so accuracy regressions can be tracked alongside speed.</p>
 <p>To separate the effect of changing the default engine from optimizations within one engine, pin <code>--ocr-engine</code> and <code>--ocr-model</code> in the comparison. Because numbers vary with host load and thermal state, we value the same-procedure old-versus-new difference and output parity over absolute values.</p>
-<p><a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/README.md">Procedure and records (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.6.md">v0.10.6 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.1.md">v0.10.1 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.0.md">v0.10.0 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/scripts/benchmark-ocr-release.py">Benchmark script (GitHub)</a></p>
+<p><a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/README.md">Procedure and records (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.11.1.md">v0.11.1 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.6.md">v0.10.6 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.1.md">v0.10.1 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.10.0.md">v0.10.0 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.8.md">v0.9.8 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/docs/release-metrics/v0.9.7.md">v0.9.7 measurement record (GitHub)</a> / <a href="https://github.com/armaniacs/pdfukei/blob/main/scripts/benchmark-ocr-release.py">Benchmark script (GitHub)</a></p>
 </section>
 </article></div>
 <footer class="site-footer">
