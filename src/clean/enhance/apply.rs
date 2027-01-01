@@ -618,10 +618,12 @@ fn apply_layer2_pages_serial(
     let mut pending: BTreeMap<usize, Result<Layer2ProcessedPage>> = BTreeMap::new();
 
     // Dedicated renderer worker: hayro rendering of page N+1 overlaps with
-    // parallel pixel filtering of page N on the main worker.
+    // parallel pixel filtering of page N on the main worker. A buffered
+    // channel (depth 1) lets the renderer run one page further ahead so a
+    // slow page's render does not stall the filter stage's next recv.
     let request_count = requests.len();
     let (render_tx, render_rx) =
-        mpsc::sync_channel::<(usize, Result<(Layer2PageRequest, PageRaster)>)>(0);
+        mpsc::sync_channel::<(usize, Result<(Layer2PageRequest, PageRaster)>)>(1);
     let cancel = job.cancel;
 
     // Scoped threads: if the main thread returns early or unwinds, the local
@@ -637,26 +639,42 @@ fn apply_layer2_pages_serial(
                 PdfukeiError::CleanEncode(format!("Failed to start Layer 2 renderer worker: {e}"))
             })?;
 
-        // Dedicated encoder worker: serial JPEG/CCITT encoding of page N overlaps
-        // with rendering of page N+1 and filtering of page N.
+        // Dedicated encoder workers: serial JPEG/CCITT encoding of page N overlaps
+        // with rendering of page N+1 and filtering of page N. Two workers keep
+        // encoding off the critical path for fast-filter workloads such as
+        // `--despeckle`, where the encode stage dominates per-page time.
+        const LAYER2_ENCODE_WORKERS: usize = 2;
         let (encode_tx, encode_rx) = mpsc::sync_channel::<(usize, PreparedLayer2Page)>(1);
         let (result_tx, result_rx) = mpsc::channel::<(usize, Result<Layer2ProcessedPage>)>();
-        let encoder = match std::thread::Builder::new()
-            .name("pdfukei-layer2-encoder".to_string())
-            .spawn_scoped(scope, move || {
-                run_serial_encoder(cancel, encode_rx, result_tx)
-            }) {
-            Ok(encoder) => encoder,
-            Err(err) => {
-                // Close the renderer channel and join it before reporting the
-                // spawn failure, matching the previous cleanup order.
-                drop(render_rx);
-                let _ = renderer.join();
-                return Err(PdfukeiError::CleanEncode(format!(
-                    "Failed to start Layer 2 encoder worker: {err}"
-                )));
+        let shared_encode_rx = Arc::new(Mutex::new(encode_rx));
+        let mut encoders = Vec::with_capacity(LAYER2_ENCODE_WORKERS);
+        for worker_index in 0..LAYER2_ENCODE_WORKERS {
+            let rx = Arc::clone(&shared_encode_rx);
+            let tx = result_tx.clone();
+            let encoder = std::thread::Builder::new()
+                .name(format!("pdfukei-layer2-encoder-{worker_index}"))
+                .spawn_scoped(scope, move || run_encoder_worker(cancel, rx, tx));
+            match encoder {
+                Ok(handle) => encoders.push(handle),
+                Err(err) => {
+                    // Close both channels so already-running workers can exit,
+                    // then join them before reporting the spawn failure.
+                    drop(encode_tx);
+                    drop(shared_encode_rx);
+                    drop(render_rx);
+                    for handle in encoders {
+                        let _ = handle.join();
+                    }
+                    let _ = renderer.join();
+                    return Err(PdfukeiError::CleanEncode(format!(
+                        "Failed to start Layer 2 encoder worker: {err}"
+                    )));
+                }
             }
-        };
+        }
+        // The collect loop below ends when every sender is gone; the main
+        // thread's copy of `result_tx` must not keep the channel open.
+        drop(result_tx);
 
         let pipeline_outcome: Result<()> = (|| -> Result<()> {
             check_cancel(job.cancel)?;
@@ -725,7 +743,9 @@ fn apply_layer2_pages_serial(
         };
 
         join_worker(renderer);
-        join_worker(encoder);
+        for encoder in encoders {
+            join_worker(encoder);
+        }
         Ok::<_, PdfukeiError>((pipeline_outcome, collect_outcome))
     })?;
     pipeline_outcome?;
@@ -779,13 +799,22 @@ fn run_serial_renderer(
     })
 }
 
-fn run_serial_encoder(
+fn run_encoder_worker(
     cancel: Option<&AtomicBool>,
-    encode_rx: mpsc::Receiver<(usize, PreparedLayer2Page)>,
+    encode_rx: Arc<Mutex<mpsc::Receiver<(usize, PreparedLayer2Page)>>>,
     result_tx: mpsc::Sender<(usize, Result<Layer2ProcessedPage>)>,
 ) -> std::result::Result<(), WorkerPanic> {
     catch_worker_panic(|| {
-        while let Ok((slot_pos, prepared)) = encode_rx.recv() {
+        loop {
+            // Hold the mutex only while receiving so both workers can encode
+            // different pages at the same time.
+            let next = {
+                let guard = encode_rx.lock().unwrap_or_else(|e| e.into_inner());
+                guard.recv()
+            };
+            let Ok((slot_pos, prepared)) = next else {
+                break;
+            };
             if let Err(err) = check_cancel(cancel) {
                 let _ = result_tx.send((slot_pos, Err(err)));
                 break;
@@ -1986,8 +2015,10 @@ mod tests {
         let (encode_tx, encode_rx) = mpsc::sync_channel(1);
         let (result_tx, result_rx) = mpsc::channel();
         let worker_cancel = Arc::clone(&cancel);
+        let shared_rx = Arc::new(Mutex::new(encode_rx));
+        let rx = Arc::clone(&shared_rx);
         let encoder = std::thread::spawn(move || {
-            run_serial_encoder(Some(worker_cancel.as_ref()), encode_rx, result_tx)
+            run_encoder_worker(Some(worker_cancel.as_ref()), rx, result_tx)
         });
 
         encode_tx.send((0, prepared_page_for_encode(128))).unwrap();
