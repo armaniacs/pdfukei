@@ -467,8 +467,9 @@ fn blend_with_protection(
 }
 
 /// Separable box mean over a `width x height` f32 buffer with clamped edges.
-/// Uses per-row prefix sums plus a vertical sliding window so total work is
-/// `O(W * H)` and only one output buffer is allocated.
+/// Uses per-row prefix sums plus an in-place vertical sliding window so total
+/// work is `O(W * H)` and peak memory is the output buffer plus one reusable
+/// column-major scratch buffer.
 pub(super) fn box_mean_separable_f32(
     src: &[f32],
     width: usize,
@@ -478,14 +479,18 @@ pub(super) fn box_mean_separable_f32(
     if width == 0 || height == 0 || src.len() < width.saturating_mul(height) {
         return Vec::new();
     }
-    let horizontal = box_mean_horizontal_pass(src, width, height, radius);
-    box_mean_vertical_pass(&horizontal, width, height, radius)
+    let n = width * height;
+    let mut buf = box_mean_horizontal_pass(src, width, height, radius);
+    let mut columns = vec![0.0f32; n];
+    box_mean_vertical_pass_in_place(&mut buf, &mut columns, width, height, radius);
+    buf
 }
 
 /// Two box means over the same source with different radii, sharing a single
 /// row-prefix pass. Both outputs are bit-identical to calling
 /// [`box_mean_separable_f32`] twice because every f64 add, subtract, divide,
 /// and cast happens in the same order per row and per column.
+#[cfg(test)]
 pub(super) fn box_mean_separable_pair_f32(
     src: &[f32],
     width: usize,
@@ -496,6 +501,51 @@ pub(super) fn box_mean_separable_pair_f32(
     if width == 0 || height == 0 || src.len() < width.saturating_mul(height) {
         return (Vec::new(), Vec::new());
     }
+    let n = width * height;
+    let (mut out_a, mut out_b) =
+        box_mean_horizontal_pair_pass(src, width, height, radius_a, radius_b);
+    let mut columns = vec![0.0f32; n];
+    box_mean_vertical_pass_in_place(&mut out_a, &mut columns, width, height, radius_a);
+    box_mean_vertical_pass_in_place(&mut out_b, &mut columns, width, height, radius_b);
+    (out_a, out_b)
+}
+
+/// Two box means over the same owned source with different radii, sharing a
+/// single row-prefix pass. Consumes `src` and drops it before allocating the
+/// reusable column-major vertical-pass scratch buffer, keeping peak memory at
+/// 3 full-resolution `f32` buffers instead of 6.
+///
+/// Both outputs are bit-identical to calling [`box_mean_separable_f32`] twice
+/// because every f64 add, subtract, divide, and cast happens in the same order
+/// per row and per column.
+pub(super) fn box_mean_separable_pair_f32_consuming(
+    src: Vec<f32>,
+    width: usize,
+    height: usize,
+    radius_a: usize,
+    radius_b: usize,
+) -> (Vec<f32>, Vec<f32>) {
+    if width == 0 || height == 0 || src.len() < width.saturating_mul(height) {
+        return (Vec::new(), Vec::new());
+    }
+    let n = width * height;
+    let (mut out_a, mut out_b) =
+        box_mean_horizontal_pair_pass(&src, width, height, radius_a, radius_b);
+    drop(src);
+    let mut columns = vec![0.0f32; n];
+    box_mean_vertical_pass_in_place(&mut out_a, &mut columns, width, height, radius_a);
+    box_mean_vertical_pass_in_place(&mut out_b, &mut columns, width, height, radius_b);
+    (out_a, out_b)
+}
+
+/// Row-parallel horizontal box mean for two radii sharing one prefix-sum pass.
+fn box_mean_horizontal_pair_pass(
+    src: &[f32],
+    width: usize,
+    height: usize,
+    radius_a: usize,
+    radius_b: usize,
+) -> (Vec<f32>, Vec<f32>) {
     let n = width * height;
     let mut out_a = vec![0.0f32; n];
     let mut out_b = vec![0.0f32; n];
@@ -525,9 +575,7 @@ pub(super) fn box_mean_separable_pair_f32(
                 }
             },
         );
-    let vertical_a = box_mean_vertical_pass(&out_a, width, height, radius_a);
-    let vertical_b = box_mean_vertical_pass(&out_b, width, height, radius_b);
-    (vertical_a, vertical_b)
+    (out_a, out_b)
 }
 
 /// Row-parallel horizontal box mean with clamped edges (prefix sums per row).
@@ -553,35 +601,35 @@ fn box_mean_horizontal_pass(src: &[f32], width: usize, height: usize, radius: us
     out
 }
 
-/// Vertical sliding-window box mean over the horizontal pass result.
+/// Vertical sliding-window box mean executed in place using caller-provided
+/// column-major scratch (`columns.len() == width * height`).
 ///
 /// Each column replays the exact same f64 running-window operations as the
-/// serial loop, preserving bit-identical output. Results land in a
-/// column-major scratch that [`scatter_transpose_f32`] moves back to row-major.
-fn box_mean_vertical_pass(
-    horizontal: &[f32],
+/// serial loop, preserving bit-identical output. Results land in `columns`,
+/// then [`scatter_transpose_f32`] moves them back to row-major in `buf`.
+fn box_mean_vertical_pass_in_place(
+    buf: &mut [f32],
+    columns: &mut [f32],
     width: usize,
     height: usize,
     radius: usize,
-) -> Vec<f32> {
-    let n = width * height;
-    let mut columns = vec![0.0f32; n];
+) {
     columns
         .par_chunks_mut(height)
         .enumerate()
         .for_each(|(x, column)| {
             let mut window = 0.0f64;
             for y in 0..=radius.min(height - 1) {
-                window += f64::from(horizontal[y * width + x]);
+                window += f64::from(buf[y * width + x]);
             }
             for (y, slot) in column.iter_mut().enumerate() {
                 if y > 0 {
                     if y > radius {
-                        window -= f64::from(horizontal[(y - radius - 1) * width + x]);
+                        window -= f64::from(buf[(y - radius - 1) * width + x]);
                     }
                     let add = y + radius;
                     if add < height {
-                        window += f64::from(horizontal[add * width + x]);
+                        window += f64::from(buf[add * width + x]);
                     }
                 }
                 let y0 = y.saturating_sub(radius);
@@ -589,9 +637,7 @@ fn box_mean_vertical_pass(
                 *slot = (window / (y1 - y0 + 1) as f64) as f32;
             }
         });
-    let mut out = vec![0.0f32; n];
-    scatter_transpose_f32(&columns, &mut out, width, height);
-    out
+    scatter_transpose_f32(columns, buf, width, height);
 }
 
 /// Transpose the column-major scratch (`columns[x * height + y]`) into the
@@ -1131,9 +1177,10 @@ pub(super) fn darken_ink_rgb_impl(
 /// Apply PBI-18 C2 text readability enhancement in place (single-pass multi-scale
 /// asymmetric USM with a fixed dead-zone and a paper-background output ceiling).
 ///
-/// Peak memory: 3 persistent full-resolution `f32` buffers (`y_norm` plus the
-/// two box-mean outputs), plus one transient column-major scratch buffer while
-/// the vertical box-mean pass runs; the illumination map is 1/8-scale.
+/// Peak memory: 3 full-resolution `f32` buffers (`y_norm` is dropped once both
+/// horizontal box-mean buffers are populated, before allocating one reusable
+/// column-major scratch buffer for the in-place vertical pass); the
+/// illumination map is 1/8-scale.
 /// Deterministic, O(W*H) on a fixed arithmetic order.
 pub(crate) fn enhance_text_rgb_in_place(
     rgb: &mut [u8],
@@ -1187,10 +1234,10 @@ pub(super) fn enhance_text_rgb_impl(
             }
         });
 
-    // Full-res f32 buffers 2/3 and 3/3: 3x3 and 7x7 local means. Both share
-    // one row-prefix pass over `y_norm` (see `box_mean_separable_pair_f32`).
-    let (mean_small, mean_large) = box_mean_separable_pair_f32(
-        &y_norm,
+    // Consume `y_norm` so it is dropped before allocating the vertical-pass
+    // column scratch buffer, keeping peak memory at 3 full-res f32 buffers.
+    let (mean_small, mean_large) = box_mean_separable_pair_f32_consuming(
+        y_norm,
         width,
         height,
         ENHANCE_DETAIL_RADIUS_SMALL,
@@ -1371,6 +1418,51 @@ mod tests {
                 assert_eq!(got_b, want_b, "pair b {width}x{height} r{radius_b}");
             }
         }
+    }
+
+    #[test]
+    fn box_mean_pair_consuming_matches_serial_reference_bit_for_bit() {
+        let shapes = [
+            (1usize, 1usize),
+            (7, 5),
+            (32, 32),
+            (33, 17),
+            (64, 3),
+            (3, 64),
+            (129, 65),
+            (70, 130),
+        ];
+        let radii = [(0usize, 0usize), (1, 3), (0, 7), (7, 1), (3, 40)];
+        for (width, height) in shapes {
+            let src = pseudo_random_buffer(width, height, (width as u64) << 24 | height as u64);
+            for (radius_a, radius_b) in radii {
+                let (got_a, got_b) = box_mean_separable_pair_f32_consuming(
+                    src.clone(),
+                    width,
+                    height,
+                    radius_a,
+                    radius_b,
+                );
+                let want_a = box_mean_serial_reference(&src, width, height, radius_a);
+                let want_b = box_mean_serial_reference(&src, width, height, radius_b);
+                assert_eq!(
+                    got_a, want_a,
+                    "consuming pair a {width}x{height} r{radius_a}"
+                );
+                assert_eq!(
+                    got_b, want_b,
+                    "consuming pair b {width}x{height} r{radius_b}"
+                );
+            }
+        }
+        assert_eq!(
+            box_mean_separable_pair_f32_consuming(vec![1.0; 10], 4, 4, 1, 3),
+            (Vec::new(), Vec::new())
+        );
+        assert_eq!(
+            box_mean_separable_pair_f32_consuming(Vec::new(), 0, 4, 1, 3),
+            (Vec::new(), Vec::new())
+        );
     }
 
     /// Legacy DFS-based despeckle reference (the original decision logic) used
