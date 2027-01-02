@@ -9,8 +9,10 @@ import {
   commFinished,
   commStarted,
   createSuggestProgressState,
+  formatFallbackReason,
   getSessionApiKey,
   needsEngineChoice,
+  normalizeFilenameInput,
   reconcileOcrSettings,
   sanitizeSuggestion,
   saveAiSettings,
@@ -180,7 +182,11 @@ export function createOcrAiController({
       return;
     }
     el.proposalCard.hidden = false;
-    if (el.proposalFilename) el.proposalFilename.value = suggestion.suggestedFilename;
+    if (el.proposalFilename) {
+      const cleanName = normalizeFilenameInput(suggestion.suggestedFilename);
+      el.proposalFilename.value = cleanName;
+      el.proposalFilename.title = cleanName;
+    }
     if (el.proposalCategory) el.proposalCategory.textContent = suggestion.category || "その他";
     if (el.proposalProvider) {
       el.proposalProvider.textContent = `via ${suggestion.providerUsed || "?"}`;
@@ -188,11 +194,34 @@ export function createOcrAiController({
     if (el.proposalSummary) el.proposalSummary.textContent = suggestion.summary || "";
     if (el.proposalFallback) {
       if (suggestion.fallbackReason) {
+        const formatted = formatFallbackReason(suggestion.fallbackReason);
         el.proposalFallback.hidden = false;
-        el.proposalFallback.textContent = `フォールバック: ${suggestion.fallbackReason}`;
+        if (el.proposalFallbackSummary) {
+          el.proposalFallbackSummary.textContent = formatted.summary;
+          if (el.proposalFallbackDetails) {
+            el.proposalFallbackDetails.hidden = !formatted.detail;
+            el.proposalFallbackDetails.open = false;
+          }
+          if (el.proposalFallbackRaw) {
+            el.proposalFallbackRaw.textContent = formatted.detail ?? "";
+          }
+        } else {
+          el.proposalFallback.textContent = formatted.summary;
+        }
       } else {
         el.proposalFallback.hidden = true;
-        el.proposalFallback.textContent = "";
+        if (el.proposalFallbackSummary) {
+          el.proposalFallbackSummary.textContent = "";
+          if (el.proposalFallbackDetails) {
+            el.proposalFallbackDetails.hidden = true;
+            el.proposalFallbackDetails.open = false;
+          }
+          if (el.proposalFallbackRaw) {
+            el.proposalFallbackRaw.textContent = "";
+          }
+        } else {
+          el.proposalFallback.textContent = "";
+        }
       }
     }
     const decision = item ? state.renameDecisions[item.path] : null;

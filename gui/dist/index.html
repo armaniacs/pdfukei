@@ -403,14 +403,20 @@
             <div id="proposal-card" class="proposal-card" hidden>
               <div class="field-row">
                 <label for="proposal-filename">ファイル名案</label>
-                <input type="text" id="proposal-filename" class="text-input" autocomplete="off" spellcheck="false" />
+                <textarea id="proposal-filename" class="text-input proposal-filename-input" rows="2" autocomplete="off" spellcheck="false"></textarea>
               </div>
               <div class="proposal-meta">
                 <span id="proposal-category" class="category-badge"></span>
                 <span id="proposal-provider" class="provider-label"></span>
               </div>
               <p id="proposal-summary" class="proposal-summary"></p>
-              <p id="proposal-fallback" class="proposal-fallback" hidden></p>
+              <div id="proposal-fallback" class="proposal-fallback" hidden>
+                <p id="proposal-fallback-summary" class="proposal-fallback-summary"></p>
+                <details id="proposal-fallback-details" class="proposal-fallback-details" hidden>
+                  <summary>詳細</summary>
+                  <pre id="proposal-fallback-raw" class="proposal-fallback-raw"></pre>
+                </details>
+              </div>
               <div class="button-row">
                 <button type="button" id="btn-approve-rename" class="btn-secondary">承認して出力名に使う</button>
                 <button type="button" id="btn-reject-rename" class="text-action">却下</button>

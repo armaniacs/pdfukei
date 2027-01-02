@@ -22,10 +22,12 @@ import {
   createSuggestProgressState,
   extractOutputFilename,
   formatElapsedProgressMessage,
+  formatFallbackReason,
   getSessionApiKey,
   applyEngineChoice,
   loadAiSettings,
   needsEngineChoice,
+  normalizeFilenameInput,
   reconcileOcrSettings,
   sanitizeAiSettings,
   sanitizeSuggestion,
@@ -531,4 +533,41 @@ test("default OCR engine and min score match the Rust core constants", () => {
   assert.ok(minScore, "DEFAULT_OCR_MIN_SCORE must exist in src/ocr/mod.rs");
   assert.equal(engineId[1], DEFAULT_OCR_SETTINGS.engine);
   assert.equal(Number(minScore[1]), DEFAULT_OCR_SETTINGS.minScore);
+});
+
+test("formatFallbackReason maps all 13 coded reasons and preserves legacy strings", () => {
+  const cases = [
+    ["apple_unavailable", "not_enabled", /Apple Intelligence がオフ/],
+    ["apple_unavailable", "model_not_ready", /モデル準備中/],
+    ["apple_unavailable", "device_not_eligible", /利用できない/],
+    ["apple_unavailable", "unavailable", /利用できない/],
+    ["apple_unavailable", "not_compiled", /利用できない/],
+    ["apple_failed", "context_exceeded", /上限を超えた/],
+    ["apple_failed", "guardrail", /自動要約を制限/],
+    ["apple_failed", "refusal", /自動要約を制限/],
+    ["apple_failed", "rate_limited", /利用制限が一時的に/],
+    ["apple_failed", "timeout", /タイムアウト/],
+    ["apple_failed", "unsupported_locale", /言語に対応していない/],
+    ["apple_failed", "empty_context", /OCR をオン/],
+    ["apple_failed", "inference_error", /処理中にエラー/],
+  ];
+  assert.equal(cases.length, 13);
+  for (const [prefix, code, pattern] of cases) {
+    const raw = `${prefix}: [${code}] detail for ${code}`;
+    const out = formatFallbackReason(raw);
+    assert.match(out.summary, pattern, `${code}: ${out.summary}`);
+    assert.equal(out.detail, raw);
+  }
+  assert.deepEqual(formatFallbackReason("fallback"), {
+    summary: "フォールバック: fallback",
+    detail: null,
+  });
+  assert.deepEqual(formatFallbackReason(""), { summary: "", detail: null });
+  assert.deepEqual(formatFallbackReason(null), { summary: "", detail: null });
+});
+
+test("normalizeFilenameInput strips newlines and outer whitespace", () => {
+  assert.equal(normalizeFilenameInput("  2026年度_\r\n江戸川学園\n社会  "), "2026年度_江戸川学園社会");
+  assert.equal(normalizeFilenameInput(""), "");
+  assert.equal(normalizeFilenameInput(null), "");
 });

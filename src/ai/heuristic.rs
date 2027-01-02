@@ -236,7 +236,10 @@ pub fn distill_apple_context(context: &str, max_chars: usize) -> String {
         current_lines.push(line);
     }
     if !current_lines.is_empty() {
-        blocks.push((if saw_marker { current_header } else { None }, current_lines));
+        blocks.push((
+            if saw_marker { current_header } else { None },
+            current_lines,
+        ));
     }
     if blocks.is_empty() {
         return String::new();
@@ -245,7 +248,11 @@ pub fn distill_apple_context(context: &str, max_chars: usize) -> String {
 }
 
 fn filter_noise_or_keep_raw<'a>(lines: &[&'a str]) -> Vec<&'a str> {
-    let kept: Vec<&str> = lines.iter().copied().filter(|l| !is_noise_line(l)).collect();
+    let kept: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|l| !is_noise_line(l))
+        .collect();
     if kept.is_empty() {
         lines.to_vec()
     } else {
@@ -1277,22 +1284,65 @@ fn is_noise_line(line: &str) -> bool {
     false
 }
 
+fn tidy_cover_part(text: &str) -> String {
+    let collapse_spaces = |input: &str| -> String {
+        let mut out = String::with_capacity(input.len());
+        let mut prev_space = false;
+        for ch in input.chars() {
+            if ch == ' ' || ch == '\u{3000}' {
+                if !prev_space && !out.is_empty() {
+                    out.push(' ');
+                }
+                prev_space = true;
+            } else {
+                out.push(ch);
+                prev_space = false;
+            }
+        }
+        out.trim().to_string()
+    };
+
+    let mut s = collapse_spaces(text);
+    loop {
+        let next = s
+            .replace("()", " ")
+            .replace("（）", " ")
+            .replace("( )", " ")
+            .replace("（ ）", " ");
+        let tidied = collapse_spaces(&next);
+        if tidied == s {
+            break;
+        }
+        s = tidied;
+    }
+    s
+}
+
+fn compact_cover_key(text: &str) -> String {
+    text.chars()
+        .filter(|c| !matches!(c, ' ' | '\u{3000}'))
+        .collect()
+}
+
 fn strip_period_from_line(line: &str, period: Option<&str>) -> String {
     let mut s = line.trim().to_string();
     if let Some(p) = period {
-        if let Some(rest) = s.strip_prefix(p) {
-            s = rest.trim().to_string();
-        } else if let Some(rest) = s.strip_suffix(p) {
-            s = rest.trim().to_string();
+        if s.contains(p) {
+            s = s.replace(p, " ");
+        } else {
+            let era_norm = normalize_era_kanji(&s);
+            if era_norm.contains(p) {
+                s = era_norm.replace(p, " ");
+            }
         }
     }
     // Also strip normalized full-width / kanji period prefix if present at start.
     if let Some(fy) = extract_fiscal_year(&s)
         && let Some(rest) = s.strip_prefix(&fy)
     {
-        s = rest.trim().to_string();
+        s = rest.to_string();
     }
-    s
+    tidy_cover_part(&s)
 }
 
 fn section_cover_score(section: &PageSection<'_>) -> i32 {
@@ -1382,14 +1432,16 @@ fn extract_cover_parts(sections: &[PageSection<'_>], period: Option<&str>) -> Ve
         if cleaned.chars().count() < 2 || is_noise_line(&cleaned) {
             continue;
         }
-        // Clean trailing "発行元: " prefix if present.
+        // Clean trailing "発行元: " prefix if present, tidy spaces/empty parens,
+        // and deduplicate parts that match after whitespace normalization.
         let cleaned = cleaned
             .strip_prefix("発行元:")
             .or_else(|| cleaned.strip_prefix("発行元："))
             .map(str::trim)
-            .unwrap_or(&cleaned)
-            .to_string();
-        if cleaned.is_empty() || parts.iter().any(|p| p == &cleaned) {
+            .unwrap_or(&cleaned);
+        let cleaned = tidy_cover_part(cleaned);
+        let key = compact_cover_key(&cleaned);
+        if cleaned.is_empty() || parts.iter().any(|p| compact_cover_key(p) == key) {
             continue;
         }
         parts.push(cleaned);
@@ -2307,5 +2359,47 @@ mod tests {
         assert!(distilled.contains("見出し二行目"), "{distilled}");
         assert!(!distilled.contains("とても長い"), "{distilled}");
         assert!(!distilled.contains("はみ出る"), "{distilled}");
+    }
+
+    #[test]
+    fn strip_period_from_line_handles_midline_parenthesized_and_kanji_eras() {
+        assert_eq!(
+            strip_period_from_line(
+                "江戸川学園取手中学校 2026年度 入学試験 (第1回)",
+                Some("2026年度")
+            ),
+            "江戸川学園取手中学校 入学試験 (第1回)"
+        );
+        assert_eq!(
+            strip_period_from_line("江戸川学園取手中学校（2026年度）社会", Some("2026年度")),
+            "江戸川学園取手中学校 社会"
+        );
+        assert_eq!(
+            strip_period_from_line("国語試問 平成三十一年度 解答用紙", Some("平成31年度")),
+            "国語試問 解答用紙"
+        );
+        assert_eq!(
+            strip_period_from_line("江戸川学園取手中学校　２０２６年度　社会", Some("2026年度")),
+            "江戸川学園取手中学校 社会"
+        );
+    }
+
+    #[test]
+    fn exam_filename_does_not_duplicate_midline_fiscal_year_or_spaces() {
+        let pages = [
+            "江戸川学園取手中学校 2026年度 入学試験問題（第1回）\n江戸川学園取手中学校　2026年度　入学試験問題（第1回）\n社会",
+        ];
+        let ctx = sample_context(&pages);
+        let s = suggest_for_text(&ctx);
+        assert_eq!(
+            s.suggested_filename.matches("2026年度").count(),
+            1,
+            "fiscal year must appear once: {}",
+            s.suggested_filename
+        );
+        assert_eq!(
+            s.suggested_filename,
+            "2026年度_江戸川学園取手中学校 入学試験問題（第1回）_社会"
+        );
     }
 }

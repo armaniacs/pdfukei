@@ -298,3 +298,45 @@ test("comm log opening, network badges, suggestion progress, and measurement rep
   rejectMeasurement = true;
   assert.equal(await controller.fetchOcrMeasurementReport(), null);
 });
+
+test("renderProposalCard displays Japanese guidance, collapsible raw details, and filename title", () => {
+  const path = "/tmp/exam.pdf";
+  const item = { path, name: "exam.pdf" };
+  const state = makeState({ queue: [item], selectedPath: path });
+  const el = {
+    ...makeEl(),
+    proposalFilename: { value: "", title: "" },
+    proposalFallbackSummary: { textContent: "" },
+    proposalFallbackDetails: { hidden: true, open: true },
+    proposalFallbackRaw: { textContent: "" },
+  };
+  const { controller } = createController(state, el, async () => null);
+  const rawReason = "apple_unavailable: [not_enabled] Apple Intelligence is not enabled";
+  const longName = "2026年度_江戸川学園取手中学校_入学試験問題（第1回）_社会";
+  controller.renderProposalCard(item, {
+    suggestedFilename: `  ${longName}\n`,
+    category: "試験・評価",
+    summary: "要約",
+    providerUsed: "heuristic",
+    fallbackReason: rawReason,
+  });
+  assert.equal(el.proposalFilename.value, longName);
+  assert.equal(el.proposalFilename.title, longName);
+  assert.equal(el.proposalFallback.hidden, false);
+  assert.match(el.proposalFallbackSummary.textContent, /Apple Intelligence がオフ/);
+  assert.equal(el.proposalFallbackDetails.hidden, false);
+  assert.equal(el.proposalFallbackDetails.open, false);
+  assert.equal(el.proposalFallbackRaw.textContent, rawReason);
+
+  controller.renderProposalCard(item, {
+    suggestedFilename: longName,
+    category: "試験・評価",
+    summary: "要約",
+    providerUsed: "apple",
+    fallbackReason: null,
+  });
+  assert.equal(el.proposalFallback.hidden, true);
+  assert.equal(el.proposalFallbackSummary.textContent, "");
+  assert.equal(el.proposalFallbackDetails.hidden, true);
+  assert.equal(el.proposalFallbackRaw.textContent, "");
+});
