@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Layer 2 清書の `box_mean` 縦パスを in-place 化し、`--enhance-text` の `y_norm` バッファを水平パス直後に解放することでピーク同時確保バッファを削減した（`enhance_text` 6→3 面、`darken_ink` 4→3 面）。出力 PDF はベースライン（`1353e40`）と 31/31 ケース SHA-256 完全一致のまま、`enhance16` ピーク RSS `-86.8 MiB`（`957.3 → 870.5 MiB`）・`enhance-faded16` `-140.4 MiB`（`988.7 → 848.3 MiB`）・`darken-faded16` `-31.6 MiB`（`867.1 → 835.5 MiB`、静穏再計測）を達成し、wall 時間も同等〜微改善（`1.006〜1.024x`、バイナリサイズ +80 B）
+
 ### Fixed
 - Apple Intelligence（`--ai-provider auto` / `apple`）が長文の日本語スキャン PDF で 4,096 トークン窓を超過して失敗していた不具合を修正した。ノイズ行除去・行境界切り詰めのオンデバイス向けコンテキスト蒸留（上限 900 文字）、Apple 向けの圧縮指示文（通常 260 文字 / 最小 100 文字）、`maximumResponseTokens = 320` の予約、`SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)` と事前 `availability` 確認、`build.rs` での `.swiftinterface` 能力検出による macOS 26.4+ 実トークン事前予算調整、macOS 26/27 クロス SDK エラー分類と 4 試行の段階縮小リトライ（後半で最小指示とプロンプト内スキーマ省略へ切替）を導入し、二重プレフィックスを廃した 13 種の構造化エラーコード（`apple_unavailable: [<code>]` / `apple_failed: [<code>]`）でフォールバック理由を記録するようにした（`--ai-provider apple` 明示時の非サイレント縮退および `auto` のゼロネットワーク原則は維持）
 - ルールベース縮退時の `strip_period_from_line` / `extract_cover_parts` を改善し、行中の年度表記（全角数字・漢数字和暦含む）の重複除去・空括弧除去・連続空白と重複トークンの正規化を追加した
