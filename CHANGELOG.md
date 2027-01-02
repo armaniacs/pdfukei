@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.2] - 2027-01-03
+
 ### Changed
 - `orono-tiny` を `0.2.9` から `0.2.10` に更新した（検出器 expand 活性化の `TransposeBiasRelu` 融合・LayerNorm affine の `LastAxisAffine` 融合・マスク選択の `WhereScalar` 融合・CTC argmax の NEON 化を取り込み、固定モデルのリビジョン・4 ファイル SHA-256・公開 API・CLI/GUI 契約は不変。固定合成データセットの OCR JSON 3 ケースを含む 31 ケース parity 完全一致。交互 5 ラウンド計測で `ocr16` `6.895 → 6.732s`（1.024x）・CPU -2.3%、`ocr32` `14.162 → 13.763s`（1.029x）・CPU -2.5%）
 - 開発用の性能計測スクリプト `tools/perf/bench.py` / `parity.py` の既定データセットパスが `tools/perf-dataset` を指していた誤りを修正し、リポジトリ直下の `perf-dataset/` を参照するようにした（`tools/perf/tests/test_dataset_path.py` と `make check` でガード）
