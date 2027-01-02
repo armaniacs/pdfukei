@@ -93,3 +93,10 @@
 - `orono-tiny` / `tract` の新バージョン公開時: チューニング再検証（`detector_threads` は CPU 効率を伴う再評価が必要）。
 - `hayro` のレンダリングセッションが `Send` 化された時: streaming path の二重 parse / first_render の直列実行を見直す。
 - `orono-tiny` の `plan_cache_capacity` が Mutex 直列化を解消した時: plan cache を再評価。
+
+## v0.11.2 リリース記録（2027-01-03）
+
+- 本ラウンド（PBI 09〜10）と第3ラウンドの未リリース変更を含め、`v0.11.2` としてリリース準備を実施した。
+- バージョン: `0.11.1` → `0.11.2`（`Cargo.toml` / `gui/src-tauri/Cargo.toml` / `gui/src-tauri/tauri.conf.json` / `Cargo.lock` / `/Producer` golden）。
+- リリース間計測: [docs/release-metrics/v0.11.2.md](../../docs/release-metrics/v0.11.2.md) / [JSON](../../docs/release-metrics/v0.11.2.json)。`v0.11.1` と `v0.11.2` の release バイナリを固定合成 PDF 6 本で比較し、交互追試で `ocr16` 1.024x / `ocr32` 1.042x（CPU -3.4% / -2.7%）、CER・行数・平均信頼度は完全一致。
+- 検証: `RUSTC_WRAPPER="" make ci` 1124 passed / 0 skipped、`make e2e-app` green、`cargo publish -p pdfukei --dry-run --locked` 成功。
