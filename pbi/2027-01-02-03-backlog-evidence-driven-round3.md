@@ -24,8 +24,8 @@
 |---|---|---|---|---|---|---|---|---|
 | 1 | [2027-01-02-05](archive/2027-01-02-05-chore-ai-error-codes-parity-guard.md)（3 者 `AppleErrorCode` parity ガード＋PR #216 PBI アーカイブ） | 9 | 2 | 1.00 | 1 | 18.00 | なし | DONE（PR #218） |
 | 2 | [2027-01-02-04](archive/2027-01-02-04-perf-layer2-box-mean-inplace-rss.md)（Layer 2 `box_mean` in-place 縦パス＋`y_norm` 早期ドロップ） | 7 | 2 | 0.95 | 1 | 13.30 | なし | DONE（PR #217） |
-| 3 | `2027-01-02-07`（GUI AI 提案プレビューの OCR 対象を `sampled_page_indices` 最大 5 ページに限定） | 8 | 3 | 0.95 | 2 | 11.40 | PBI 06（`sampled_page_indices` SSOT） | READY |
-| 4 | [2027-01-02-06](archive/2027-01-02-06-refactor-ai-apple-context-distillation.md)（Apple Intelligence 蒸留経路統一＋`sampled_page_indices` SSOT） | 8 | 2 | 0.95 | 1.5 | 10.13 | なし | DONE |
+| 3 | [2027-01-02-07](archive/2027-01-02-07-perf-gui-suggest-preview-sampled-ocr.md)（GUI AI 提案プレビューの OCR 対象を `sampled_page_indices` 最大 5 ページに限定） | 8 | 3 | 0.95 | 2 | 11.40 | PBI 06（`sampled_page_indices` SSOT） | DONE |
+| 4 | [2027-01-02-06](archive/2027-01-02-06-refactor-ai-apple-context-distillation.md)（Apple Intelligence 蒸留経路統一＋`sampled_page_indices` SSOT） | 8 | 2 | 0.95 | 1.5 | 10.13 | なし | DONE（PR #219） |
 | 5 | `2027-01-02-08`（GUI バッチ OCR セッション再利用 `RebuildingOcrBackend`） | 7 | 2 | 0.95 | 2 | 6.65 | PBI 07（`gui/src-tauri/src/ocr.rs`・`tests.rs` 共有） | READY |
 
 ## 実行順（最終）
@@ -92,3 +92,12 @@
 | 1 回バッチ起動（`batch_1x`） | 5.3398（**-1.1061s / 1.207x**） | 15.8114（**-2.1625s**） | 0.4988 | 584.03（-3.44） |
 
 追加セッションあたり約 `369 ms` wall・約 `721 ms` CPU を削減できることを確認。
+
+### GUI AI 提案プレビュー 16p → 5p OCR 計測（PBI 07 根拠、`pdfukei-base`、`orono-tiny`、`split16.pdf`）
+
+1 回ウォームアップ破棄・交互 3 ラウンド中央値（`--no-split --ocr --direction ltr`、5p は `--drop-pages 4,5,6,7,8,9,10,11,12,13,14` で出力ページ `1,2,3,15,16`）:
+
+| 実行形態 | 中央値 wall (s) | 中央値 CPU 合計 (s) | ピーク RSS (MiB) |
+|---|---:|---:|---:|
+| 全 16 ページ（`full_16p`） | 6.4147 | 36.8897 | 935.83 |
+| 5 ページ限定（`sampled_5p`） | **2.4523（2.616x / -3.9624s）** | **11.3047（3.263x 削減）** | **833.67（-102.16）** |
