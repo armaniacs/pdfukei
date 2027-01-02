@@ -93,6 +93,70 @@ pub fn metadata_context(pages: &[String]) -> String {
     heuristic::sample_context(&refs)
 }
 
+const APPLE_UNAVAILABLE_NOT_COMPILED: &str =
+    "apple_unavailable: [not_compiled] backend not available on this system";
+
+/// Resolve a metadata suggestion directly from per-page texts.
+///
+/// On-device Apple Intelligence receives [`heuristic::sample_apple_context`]
+/// directly so low-signal noise lines are distilled before truncation instead
+/// of double-truncating [`metadata_context`]. Heuristic, OpenAI-compatible,
+/// fallback, and post-refinement paths continue to use [`metadata_context`].
+pub fn suggest_for_pages(
+    pages: &[String],
+    request: &SuggestionRequest,
+) -> Result<MetadataSuggestion> {
+    suggest_for_pages_using(pages, request, &AppleAdvisor)
+}
+
+/// Like [`suggest_for_pages`] with an injectable Apple provider seam.
+pub(crate) fn suggest_for_pages_using(
+    pages: &[String],
+    request: &SuggestionRequest,
+    apple: &dyn AppleProvider,
+) -> Result<MetadataSuggestion> {
+    let full_context = metadata_context(pages);
+    let suggestion = match request.provider {
+        AiProvider::Apple => {
+            let refs: Vec<&str> = pages.iter().map(String::as_str).collect();
+            let apple_context = heuristic::sample_apple_context(&refs);
+            apple.suggest(&apple_context)?
+        }
+        AiProvider::Auto => {
+            if apple.is_available() {
+                let refs: Vec<&str> = pages.iter().map(String::as_str).collect();
+                let apple_context = heuristic::sample_apple_context(&refs);
+                match apple.suggest(&apple_context) {
+                    Ok(mut suggestion) => {
+                        suggestion.provider_used = apple.provider_name().to_string();
+                        suggestion.fallback_reason = None;
+                        suggestion
+                    }
+                    Err(err) => heuristic_fallback(
+                        &full_context,
+                        &HeuristicAdvisor,
+                        format_apple_fallback_reason(&err),
+                    ),
+                }
+            } else {
+                heuristic_fallback(
+                    &full_context,
+                    &HeuristicAdvisor,
+                    APPLE_UNAVAILABLE_NOT_COMPILED.to_string(),
+                )
+            }
+        }
+        AiProvider::Heuristic | AiProvider::OpenAiCompat => {
+            return suggest_for_request(&full_context, request);
+        }
+    };
+    Ok(apply_heuristic_refine(
+        suggestion,
+        &full_context,
+        request.heuristic_refine,
+    ))
+}
+
 /// Resolve a metadata suggestion with the shared provider policy.
 ///
 /// This is the single place where provider dispatch, OpenAI-compatible
@@ -379,7 +443,7 @@ pub fn suggest_with_fallback(
         None => heuristic_fallback(
             context,
             heuristic,
-            "apple_unavailable: [not_compiled] backend not available on this system".to_string(),
+            APPLE_UNAVAILABLE_NOT_COMPILED.to_string(),
         ),
     }
 }
@@ -813,5 +877,97 @@ mod tests {
                 .unwrap();
         assert_eq!(out, apple_fixture());
         assert_eq!(out.fallback_reason, None);
+    }
+
+    struct CapturingAppleProvider {
+        available: bool,
+        captured: std::cell::RefCell<Option<String>>,
+        error: Option<String>,
+    }
+
+    impl MetadataAdvisor for CapturingAppleProvider {
+        fn provider_name(&self) -> &'static str {
+            "apple"
+        }
+
+        fn suggest(&self, context: &str) -> Result<MetadataSuggestion> {
+            *self.captured.borrow_mut() = Some(context.to_string());
+            if let Some(err) = &self.error {
+                return Err(PdfukeiError::AiMetadata(err.clone()));
+            }
+            Ok(apple_fixture())
+        }
+    }
+
+    impl AppleProvider for CapturingAppleProvider {
+        fn is_available(&self) -> bool {
+            self.available
+        }
+    }
+
+    #[test]
+    fn suggest_for_pages_distills_noise_before_truncation_for_apple_and_preserves_full_fallback() {
+        let noise = "氏名\n受験番号\n評点\n1 2 3 4 5\n".repeat(70);
+        let pages = vec![
+            format!("{noise}2026年度 テスト中学校 入学試験問題 社会"),
+            "試験上の注意".to_string(),
+            "解答方法".to_string(),
+            "中間ページ3".to_string(),
+            "中間ページ4".to_string(),
+            "テスト中学校 解答用紙".to_string(),
+        ];
+        // Prove the legacy metadata_context truncation dropped the title behind noise.
+        let full_context = metadata_context(&pages);
+        assert!(
+            !full_context.contains("2026年度 テスト中学校"),
+            "expected noise to push title past metadata_context budget: {full_context}"
+        );
+
+        let capturing = CapturingAppleProvider {
+            available: true,
+            captured: std::cell::RefCell::new(None),
+            error: None,
+        };
+        let auto_req = SuggestionRequest {
+            provider: AiProvider::Auto,
+            heuristic_refine: false,
+            openai: None,
+        };
+        let out = suggest_for_pages_using(&pages, &auto_req, &capturing).unwrap();
+        assert_eq!(out.provider_used, "apple");
+        let fed = capturing
+            .captured
+            .borrow()
+            .clone()
+            .expect("Apple provider must receive distilled context");
+        assert!(fed.chars().count() <= heuristic::APPLE_MAX_CONTEXT_CHARS);
+        assert!(
+            fed.contains("2026年度 テスト中学校 入学試験問題 社会"),
+            "title must survive noise distillation: {fed}"
+        );
+        assert!(
+            fed.contains("テスト中学校 解答用紙"),
+            "tail header must survive noise distillation: {fed}"
+        );
+        assert!(!fed.contains("\n氏名\n"), "noise must be stripped: {fed}");
+
+        // Under Auto failure, fallback still runs against metadata_context(&pages)
+        // with the structured error code preserved.
+        let failing = CapturingAppleProvider {
+            available: true,
+            captured: std::cell::RefCell::new(None),
+            error: Some(
+                match apple::format_apple_error(apple::AppleErrorCode::Timeout, "timed out") {
+                    PdfukeiError::AiMetadata(msg) => msg,
+                    other => panic!("unexpected error: {other}"),
+                },
+            ),
+        };
+        let fallback = suggest_for_pages_using(&pages, &auto_req, &failing).unwrap();
+        assert_eq!(fallback.provider_used, "heuristic");
+        assert_eq!(
+            fallback.fallback_reason.as_deref(),
+            Some("apple_failed: [timeout] timed out")
+        );
     }
 }

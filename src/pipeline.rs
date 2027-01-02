@@ -13,7 +13,7 @@ use lopdf::Document;
 use crate::PdfukeiError;
 use crate::Result;
 use crate::ai::heuristic::sanitize_filename;
-use crate::ai::{MetadataSuggestion, SuggestionRequest, metadata_context, suggest_for_request};
+use crate::ai::{MetadataSuggestion, SuggestionRequest, suggest_for_pages};
 use crate::metadata::embed_ai_metadata;
 use crate::ocr::measurement::OcrMeasurement;
 use crate::ocr::sidecar::{
@@ -194,13 +194,12 @@ pub fn resolve_output_path(
     }
 }
 
-/// Resolve one metadata suggestion from sampled page texts through the shared provider policy.
+/// Resolve one metadata suggestion from page texts through the shared provider policy.
 pub fn suggest_metadata_for_pages(
     pages: &[String],
     request: &SuggestionRequest,
 ) -> Result<MetadataSuggestion> {
-    let context = metadata_context(pages);
-    suggest_for_request(&context, request)
+    suggest_for_pages(pages, request)
 }
 
 /// Validate the final output target (overwrite guard) before committing a document.

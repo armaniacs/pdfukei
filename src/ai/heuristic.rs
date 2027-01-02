@@ -145,30 +145,42 @@ pub fn sample_context(page_texts: &[&str]) -> String {
     sample_context_with_limit(page_texts, MAX_CONTEXT_CHARS)
 }
 
+/// 0-based page indices sampled by metadata context builders for a
+/// `total`-page document: all pages when `total <= 5`, otherwise the
+/// opening 3 pages and closing 2 pages (`0, 1, 2, total - 2, total - 1`).
+pub fn sampled_page_indices(total: usize) -> Vec<usize> {
+    if total <= 5 {
+        (0..total).collect()
+    } else {
+        vec![0, 1, 2, total - 2, total - 1]
+    }
+}
+
 fn sample_context_with_limit(page_texts: &[&str], max_chars: usize) -> String {
     let total = page_texts.len();
     if total == 0 || max_chars == 0 {
         return String::new();
     }
 
-    let (front_indices, tail_indices): (Vec<usize>, Vec<usize>) = if total <= 5 {
-        ((0..total).collect(), Vec::new())
+    let sampled = sampled_page_indices(total);
+    let (front_indices, tail_indices): (&[usize], &[usize]) = if total <= 5 {
+        (&sampled, &[])
     } else {
-        (vec![0, 1, 2], vec![total - 2, total - 1])
+        sampled.split_at(3)
     };
 
     if tail_indices.is_empty() {
-        return format_page_zone(page_texts, &front_indices, total, max_chars);
+        return format_page_zone(page_texts, front_indices, total, max_chars);
     }
 
     // Reserve ~35% for the closing pages; if the opening zone uses less than its
     // 65% share, pass the leftover budget to the closing zone.
     let front_budget = (max_chars * 65) / 100;
-    let front = format_page_zone(page_texts, &front_indices, total, front_budget);
+    let front = format_page_zone(page_texts, front_indices, total, front_budget);
     let front_chars = front.chars().count();
     let separator_cost = usize::from(!front.is_empty());
     let tail_budget = max_chars.saturating_sub(front_chars + separator_cost);
-    let tail = format_page_zone(page_texts, &tail_indices, total, tail_budget);
+    let tail = format_page_zone(page_texts, tail_indices, total, tail_budget);
 
     match (front.is_empty(), tail.is_empty()) {
         (true, true) => String::new(),
@@ -186,10 +198,10 @@ pub fn sample_apple_context(page_texts: &[&str]) -> String {
     if total == 0 {
         return String::new();
     }
-    let blocks: Vec<(Option<String>, Vec<&str>)> = page_texts
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, page)| {
+    let blocks: Vec<(Option<String>, Vec<&str>)> = sampled_page_indices(total)
+        .into_iter()
+        .filter_map(|idx| {
+            let page = page_texts.get(idx)?;
             let lines: Vec<&str> = page
                 .lines()
                 .map(str::trim)
@@ -2401,5 +2413,40 @@ mod tests {
             s.suggested_filename,
             "2026年度_江戸川学園取手中学校 入学試験問題（第1回）_社会"
         );
+    }
+
+    #[test]
+    fn sampled_page_indices_covers_boundaries() {
+        assert_eq!(sampled_page_indices(0), Vec::<usize>::new());
+        assert_eq!(sampled_page_indices(1), vec![0]);
+        assert_eq!(sampled_page_indices(5), vec![0, 1, 2, 3, 4]);
+        assert_eq!(sampled_page_indices(6), vec![0, 1, 2, 4, 5]);
+        assert_eq!(sampled_page_indices(12), vec![0, 1, 2, 10, 11]);
+        assert_eq!(sampled_page_indices(21), vec![0, 1, 2, 19, 20]);
+    }
+
+    #[test]
+    fn sample_apple_context_matches_sparse_sampled_pages() {
+        let full: Vec<&str> = vec![
+            "2026年度 テスト中学校 入学試験問題\n社会",
+            "試験上の注意",
+            "解答方法",
+            "中間ページ3の本文",
+            "中間ページ4の本文",
+            "中間ページ5の本文",
+            "中間ページ6の本文",
+            "中間ページ7の本文",
+            "中間ページ8の本文",
+            "中間ページ9の本文",
+            "社会 解答用紙（表）",
+            "テスト中学校 解答用紙（裏）",
+        ];
+        let mut sparse = full.clone();
+        for slot in &mut sparse[3..10] {
+            *slot = "";
+        }
+        assert_eq!(sample_apple_context(&full), sample_apple_context(&sparse));
+        assert!(sample_apple_context(&full).contains("テスト中学校 解答用紙（裏）"));
+        assert!(!sample_apple_context(&full).contains("中間ページ"));
     }
 }
