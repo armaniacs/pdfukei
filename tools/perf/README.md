@@ -44,6 +44,7 @@ python3 tools/perf/bench.py \
 
 ## 運用ルール（実測で得た教訓）
 
+- **`--dataset` を省略した既定パスはリポジトリ直下の `perf-dataset/`。** `tools/perf/bench.py` / `parity.py` は `tools/perf/tests/test_dataset_path.py` でパスをガードし、`make check` から実行される。
 - **ビルドは常に `RUSTC_WRAPPER="" CARGO_TARGET_DIR=<専用パス>` を明示する。** 共有の `~/.cargo/config.toml`（sccache・共有 target-dir）を使うと baseline と candidate の成果物を誤用する。
 - **計測成果物はリポジトリ直下の除外ディレクトリ（`perf-round-<ver>/`）か `docs/release-metrics/` に置く。** 一時 worktree 内に置くと `git worktree remove` で未追跡ファイルごと消える。
 - bench の開始には load < 5 の静穏ゲートがある。計測中は CPU 競合を避ける。

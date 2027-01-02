@@ -1200,8 +1200,8 @@ fn orono_tiny_is_exact_pinned_without_download_or_native_features() {
     let cargo_toml =
         std::fs::read_to_string(manifest_dir().join("Cargo.toml")).expect("read Cargo.toml");
     assert!(
-        cargo_toml.contains("orono-tiny = \"=0.2.9\""),
-        "Cargo.toml must exact-pin orono-tiny = \"=0.2.9\" with default features only"
+        cargo_toml.contains("orono-tiny = \"=0.2.10\""),
+        "Cargo.toml must exact-pin orono-tiny = \"=0.2.10\" with default features only"
     );
     let lock_text =
         std::fs::read_to_string(manifest_dir().join("Cargo.lock")).expect("read Cargo.lock");

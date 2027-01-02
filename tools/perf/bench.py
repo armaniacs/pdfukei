@@ -24,7 +24,7 @@ import tempfile
 import time
 from pathlib import Path
 
-DATASET_DIR = Path(__file__).resolve().parent.parent / "perf-dataset"
+DATASET_DIR = Path(__file__).resolve().parent.parent.parent / "perf-dataset"
 
 # (name, sample, extra CLI args)
 WORKLOADS = [

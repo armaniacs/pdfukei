@@ -3621,9 +3621,9 @@ dependencies = [
 
 [[package]]
 name = "orono-tiny"
-version = "0.2.9"
+version = "0.2.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ef7118e80cd467feffb86b05d16c43df12e24e6c69e64028a4b4f28f622422d"
+checksum = "ed3c259fdc352b50442927b106fba2eecc0d6b70390ed7d416b556868ebdb798"
 dependencies = [
  "image",
  "rayon",

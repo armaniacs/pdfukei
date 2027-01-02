@@ -68,6 +68,7 @@ check: ## Run fmt check, clippy, JS, shell, Python and JSON checks (no duplicate
 	bash -n scripts/build-macos-app.sh scripts/e2e-gui.sh
 	python3 -m py_compile scripts/render-package-manifests.py scripts/benchmark-ocr-release.py
 	python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+	python3 -m unittest discover -s tools/perf/tests -p 'test_*.py'
 	python3 -c 'import json; [json.load(open(p, encoding="utf-8")) for p in ("bucket/pdfukei.json", "bucket/pdfukei-gui.json")]'
 
 test: ## Run all unit, integration, guard, E2E, and GUI backend tests once

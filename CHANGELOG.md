@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- `orono-tiny` を `0.2.9` から `0.2.10` に更新した（検出器 expand 活性化の `TransposeBiasRelu` 融合・LayerNorm affine の `LastAxisAffine` 融合・マスク選択の `WhereScalar` 融合・CTC argmax の NEON 化を取り込み、固定モデルのリビジョン・4 ファイル SHA-256・公開 API・CLI/GUI 契約は不変。固定合成データセットの OCR JSON 3 ケースを含む 31 ケース parity 完全一致。交互 5 ラウンド計測で `ocr16` `6.895 → 6.732s`（1.024x）・CPU -2.3%、`ocr32` `14.162 → 13.763s`（1.029x）・CPU -2.5%）
+- 開発用の性能計測スクリプト `tools/perf/bench.py` / `parity.py` の既定データセットパスが `tools/perf-dataset` を指していた誤りを修正し、リポジトリ直下の `perf-dataset/` を参照するようにした（`tools/perf/tests/test_dataset_path.py` と `make check` でガード）
 - GUI の複数ファイル OCR バッチ処理で、ファイルごとの OCR バックエンド再構築をやめ、バッチスコープの `GuiBatchOcrSession`（`RebuildingOcrBackend`）で遅延構築・再利用するようにした（包含 panic 時はダウンロードなしのローカルモデル再構築、バッチ終了時にメモリ解放、公開 `OcrBackend` `!Send` 契約維持。4 ファイル実測根拠: 個別起動 `6.4459s / 17.9739s CPU` → 再利用バッチ `5.3398s / 15.8114s CPU`、追加セッションあたり約 `369 ms` wall・`721 ms` CPU 削減）
 - GUI の AI メタデータ提案プレビューで OCR 対象ページを `sampled_page_indices`（冒頭 3 ページ＋末尾 2 ページの最大 5 ページ）に限定し、不要な中間ページ OCR を廃止した（提案結果は全ページ OCR 時と同一。`orono-tiny` 16p 実測で wall `6.4147 → 2.4523s` **`2.616x` 高速化**・CPU `36.8897 → 11.3047s` **`3.263x` 削減**・ピーク RSS `-102.16 MiB`）
 - Apple Intelligence（`auto` / `apple`）のメタデータ提案経路で、1,500 文字の `metadata_context` による事前切り詰めを廃止し、ページ配列から直接 `sample_apple_context`（ノイズ行除去→上限 900 文字）を呼ぶ `suggest_for_pages` へ統一した。サンプリング対象ページの定義も `sampled_page_indices` の単一情報源へ集約し、ヒューリスティック縮退・OpenAI 互換・後補正は従来どおり `metadata_context` を維持する
