@@ -10,6 +10,7 @@ use lopdf::Document;
 use pdfukei::ocr::measurement::OcrMeasurement;
 use pdfukei::ocr::{
     ModelDownloadProgress, OcrDocumentResult, OcrOptions, build_backend_with_progress,
+    extract_ocr_on_selected_pages_with_progress_and_cancel,
     extract_ocr_on_split_document_with_progress_and_cancel,
 };
 use pdfukei::splitter::OutputPageLayout;
@@ -73,35 +74,43 @@ pub(crate) fn format_model_download_message(
     format_download_message(OCR_MODEL_DOWNLOAD_LABEL, idx, total_files, p)
 }
 
-/// Build the OCR backend with model-download progress and extract OCR text.
+/// Build the OCR backend with model-download progress and extract OCR text only
+/// for the 0-based `selected_indices` within `output_layout`.
 ///
-/// Shared by metadata-suggestion preview. Preview callers pass a local
-/// measurement slot so suggestion preview never affects the latest-batch OCR
-/// measurement report. Delegates to [`extract_with_progress_and_cancel`]
-/// without a cancel flag: the preview is bounded by the suggestion timeout
-/// and has no stop surface of its own.
-pub(crate) fn extract_with_progress(
+/// Used by metadata-suggestion previews, which write no PDF and discard middle
+/// pages beyond [`pdfukei::ai::heuristic::sampled_page_indices`].
+/// Placed above [`extract_with_progress_and_cancel`] so the source-order
+/// measurement-window guard stays anchored on the batch wrapper.
+pub(crate) fn extract_selected_pages_with_progress(
     doc: &mut Document,
     output_layout: &[OutputPageLayout],
+    selected_indices: &[usize],
     ocr_options: &OcrOptions,
     on_model: &dyn Fn(&ModelDownloadProgress),
     on_page: &dyn Fn(usize, usize),
     ocr_measurement: &mut Option<OcrMeasurement>,
 ) -> Result<OcrDocumentResult, String> {
-    extract_with_progress_and_cancel(
+    let mut backend =
+        build_backend_with_progress(ocr_options, Some(on_model)).map_err(format_gui_error)?;
+    let started = Instant::now();
+    let result = extract_ocr_on_selected_pages_with_progress_and_cancel(
         doc,
         output_layout,
+        selected_indices,
         ocr_options,
-        on_model,
-        on_page,
-        ocr_measurement,
+        &mut *backend,
+        Some(on_page),
         None,
     )
+    .map_err(|e| format!("{:#}", format_gui_error(e)))?;
+    OcrMeasurement::accumulate(ocr_measurement, &result, started.elapsed());
+    Ok(result)
 }
 
-/// [`extract_with_progress`] with cooperative cancellation: `cancel`, when
-/// set, flows into the core OCR page-boundary checks (rendering and per-page
-/// inference) so batch processing stops at the next page boundary.
+/// [`extract_selected_pages_with_progress`] over every output page with
+/// cooperative cancellation: `cancel`, when set, flows into the core OCR
+/// page-boundary checks (rendering and per-page inference) so batch processing
+/// stops at the next page boundary.
 ///
 /// Measurement accumulation matches the shared `extract_ocr_after_split`
 /// core exactly (success-only, same elapsed window).

@@ -186,17 +186,23 @@ pub(crate) fn suggest_metadata_impl(
             );
         };
         // A preview writes no PDF and must not affect the latest-batch
-        // OCR measurement report.
+        // OCR measurement report. Sample only the pages metadata context uses.
         let mut preview_measurement = None;
-        let extracted = super::ocr::extract_with_progress(
+        let selected = pdfukei::ai::heuristic::sampled_page_indices(report.output_layout.len());
+        let extracted = super::ocr::extract_selected_pages_with_progress(
             &mut doc,
             &report.output_layout,
+            &selected,
             &ocr_options,
             &on_model,
             &on_page,
             &mut preview_measurement,
         )?;
-        extracted.pages.iter().map(|p| p.full_text()).collect()
+        let mut pages = vec![String::new(); report.output_layout.len()];
+        for (&page_idx, page) in selected.iter().zip(&extracted.pages) {
+            pages[page_idx] = page.full_text();
+        }
+        pages
     } else {
         progress(
             true,
