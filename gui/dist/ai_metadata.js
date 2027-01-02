@@ -305,7 +305,7 @@ export function extractOutputFilename(outputPath) {
 
 // --- Suggestion DTO validation & display helpers (backend contract) ---
 
-const FALLBACK_REASON_MESSAGES = Object.freeze({
+export const FALLBACK_REASON_MESSAGES = Object.freeze({
   not_enabled:
     "Apple Intelligence がオフのため、ルールベースで作成しました（システム設定で有効化できます）",
   model_not_ready: "Apple Intelligence のモデル準備中のため、ルールベースで作成しました",

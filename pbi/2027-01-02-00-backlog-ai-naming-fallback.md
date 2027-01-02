@@ -8,8 +8,8 @@
 
 | 順位 | PBI | Reach | Impact | Conf. | Effort | RICE | 依存 | ステータス |
 |---|---|---|---|---|---|---|---|---|
-| 1 | [2027-01-02-01-fix-apple-intelligence-token-budget-retry.md](2027-01-02-01-fix-apple-intelligence-token-budget-retry.md) | 8（macOS 26+ オンデバイス AI 利用者） | 3（最大：AI 命名の完走・超過リトライ・可用性判定） | 0.90 | 3 | 7.20 | なし（先頭） | DONE |
-| 2 | [2027-01-02-02-fix-ai-fallback-quality-and-gui-ux.md](2027-01-02-02-fix-ai-fallback-quality-and-gui-ux.md) | 7（フォールバック発生時・長い日本語ファイル名確認利用者） | 2（大：年度重複解消・分かりやすい日本語案内・全文確認） | 0.95 | 2 | 6.65 | PBI 01（構造化エラーコード契約を共有） | DONE |
+| 1 | [2027-01-02-01-fix-apple-intelligence-token-budget-retry.md](archive/2027-01-02-01-fix-apple-intelligence-token-budget-retry.md) | 8（macOS 26+ オンデバイス AI 利用者） | 3（最大：AI 命名の完走・超過リトライ・可用性判定） | 0.90 | 3 | 7.20 | なし（先頭） | DONE（PR #216・アーカイブ済み） |
+| 2 | [2027-01-02-02-fix-ai-fallback-quality-and-gui-ux.md](archive/2027-01-02-02-fix-ai-fallback-quality-and-gui-ux.md) | 7（フォールバック発生時・長い日本語ファイル名確認利用者） | 2（大：年度重複解消・分かりやすい日本語案内・全文確認） | 0.95 | 2 | 6.65 | PBI 01（構造化エラーコード契約を共有） | DONE（PR #216・アーカイブ済み） |
 
 ## 実行順（最終）
 
