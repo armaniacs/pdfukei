@@ -22,8 +22,8 @@
 
 | 順位 | PBI | Reach | Impact | Conf. | Effort | RICE | 依存 | ステータス |
 |---|---|---|---|---|---|---|---|---|
-| 1 | `2027-01-02-05`（3 者 `AppleErrorCode` parity ガード＋PR #216 PBI アーカイブ） | 9 | 2 | 1.00 | 1 | 18.00 | なし | READY |
-| 2 | [2027-01-02-04](archive/2027-01-02-04-perf-layer2-box-mean-inplace-rss.md)（Layer 2 `box_mean` in-place 縦パス＋`y_norm` 早期ドロップ） | 7 | 2 | 0.95 | 1 | 13.30 | なし | DONE |
+| 1 | [2027-01-02-05](archive/2027-01-02-05-chore-ai-error-codes-parity-guard.md)（3 者 `AppleErrorCode` parity ガード＋PR #216 PBI アーカイブ） | 9 | 2 | 1.00 | 1 | 18.00 | なし | DONE |
+| 2 | [2027-01-02-04](archive/2027-01-02-04-perf-layer2-box-mean-inplace-rss.md)（Layer 2 `box_mean` in-place 縦パス＋`y_norm` 早期ドロップ） | 7 | 2 | 0.95 | 1 | 13.30 | なし | DONE（PR #217） |
 | 3 | `2027-01-02-07`（GUI AI 提案プレビューの OCR 対象を `sampled_page_indices` 最大 5 ページに限定） | 8 | 3 | 0.95 | 2 | 11.40 | PBI 06（`sampled_page_indices` SSOT） | READY |
 | 4 | `2027-01-02-06`（Apple Intelligence 蒸留経路統一＋`sampled_page_indices` SSOT） | 8 | 2 | 0.95 | 1.5 | 10.13 | なし | READY |
 | 5 | `2027-01-02-08`（GUI バッチ OCR セッション再利用 `RebuildingOcrBackend`） | 7 | 2 | 0.95 | 2 | 6.65 | PBI 07（`gui/src-tauri/src/ocr.rs`・`tests.rs` 共有） | READY |
