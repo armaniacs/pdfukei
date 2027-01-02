@@ -473,6 +473,169 @@ fn e2e_apply_rename_requires_suggest_metadata() {
     );
 }
 
+fn encode_utf16be_with_bom(text: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(2 + text.len() * 2);
+    bytes.extend_from_slice(&[0xFE, 0xFF]);
+    for unit in text.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_be_bytes());
+    }
+    bytes
+}
+
+fn write_multipage_utf16_pdf(path: &Path, pages: &[&[&str]]) {
+    let mut doc = Document::with_version("1.7");
+    let pages_id = doc.new_object_id();
+    let mut kids = Vec::with_capacity(pages.len());
+
+    for lines in pages {
+        let mut ops = vec![Operation::new("BT", vec![])];
+        for (i, line) in lines.iter().enumerate() {
+            ops.push(Operation::new(
+                "Tj",
+                vec![Object::String(
+                    encode_utf16be_with_bom(line),
+                    lopdf::StringFormat::Hexadecimal,
+                )],
+            ));
+            if i + 1 < lines.len() {
+                ops.push(Operation::new(
+                    "Td",
+                    vec![Object::Integer(0), Object::Integer(-30)],
+                ));
+            }
+        }
+        ops.push(Operation::new("ET", vec![]));
+        let content_id = doc.add_object(Stream::new(
+            dictionary! {},
+            Content { operations: ops }.encode().unwrap(),
+        ));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+            "Contents" => content_id,
+            "Resources" => dictionary! {},
+        });
+        kids.push(Object::Reference(page_id));
+    }
+
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => kids,
+            "Count" => pages.len() as i64,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    let mut buf = Vec::new();
+    doc.save_to(&mut buf).unwrap();
+    std::fs::write(path, buf).unwrap();
+}
+
+#[test]
+fn e2e_real_apple_long_japanese_exam_succeeds_without_context_overflow() {
+    if std::env::var("PDFUKEI_TEST_REAL_APPLE").as_deref() != Ok("1") {
+        eprintln!("skipping real Apple Intelligence E2E; set PDFUKEI_TEST_REAL_APPLE=1");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("shakai-mondai.pdf");
+    let body_paragraph = "次の文章を読み、地形図と歴史年表および統計資料を参考にしながら、江戸時代から明治時代にかけての農業生産・交通網・都市人口の変化について説明しなさい。また、令和3年10月1日現在の都道府県別人口データと比較し、地域ごとの産業構造の違いが生活様式や環境保全に与えた影響を具体例を挙げて論じなさい。";
+    let body_block: Vec<String> = (1..=4)
+        .map(|i| format!("問{i} {body_paragraph}"))
+        .collect();
+    let body_refs: Vec<&str> = body_block.iter().map(String::as_str).collect();
+    let page1: &[&str] = &["16"];
+    let page2: &[&str] = &[
+        "江戸川学園取手中学校",
+        "2026年度 入学試験問題（第1回）",
+        "社会",
+        "氏名",
+        "受験番号",
+        "1．試験開始の指示があるまで問題用紙を開けてはいけません。",
+        "2．答えはすべて解答用紙に記入しなさい。",
+    ];
+    let page7: &[&str] = &[
+        "下書き用（使っても使わなくてもかまいません）",
+        "氏名",
+        "受験番号",
+        "評点",
+        "問1",
+    ];
+    let page8: &[&str] = &[
+        "江戸川学園取手中学校 2026年度 入学試験（第1回）",
+        "社会 解答用紙",
+        "氏名",
+        "受験番号",
+        "評点",
+        "問1",
+        "問2",
+        "問3",
+    ];
+    let pages: Vec<&[&str]> = vec![
+        page1,
+        page2,
+        body_refs.as_slice(),
+        body_refs.as_slice(),
+        body_refs.as_slice(),
+        body_refs.as_slice(),
+        page7,
+        page8,
+    ];
+    let total_chars: usize = pages
+        .iter()
+        .flat_map(|p| p.iter())
+        .map(|s| s.chars().count())
+        .sum();
+    assert!(
+        total_chars >= 2500,
+        "regression fixture must be >= 2500 chars, got {total_chars}"
+    );
+    write_multipage_utf16_pdf(&input, &pages);
+
+    let out = Command::new(pdfukei_bin())
+        .args([
+            "--suggest-metadata",
+            "--ai-provider",
+            "auto",
+            "--dry-run",
+            "--format",
+            "json",
+            input.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run pdfukei");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let meta = json["metadata"].as_object().expect("metadata object");
+    assert_eq!(
+        meta["provider_used"], "apple",
+        "expected Apple Intelligence to succeed, got meta={meta:?}"
+    );
+    assert_eq!(
+        meta.get("fallback_reason"),
+        Some(&serde_json::Value::Null),
+        "fallback_reason must be null, got meta={meta:?}"
+    );
+    assert_eq!(
+        meta["category"], "試験・評価",
+        "unexpected category in meta={meta:?}"
+    );
+    let filename = meta["suggested_filename"].as_str().unwrap_or("");
+    let summary = meta["summary"].as_str().unwrap_or("");
+    assert!(!filename.is_empty() && filename != "untitled", "{meta:?}");
+    assert!(!summary.is_empty(), "{meta:?}");
+}
+
 #[test]
 fn e2e_explicit_apple_never_silently_falls_back() {
     if std::env::var("PDFUKEI_TEST_REAL_APPLE").as_deref() != Ok("1") {

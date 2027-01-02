@@ -237,6 +237,34 @@ fn apply_heuristic_refine(
     }
 }
 
+/// Upper bound (chars) for compact on-device Apple Intelligence instructions.
+#[cfg(test)]
+pub(crate) const APPLE_INSTRUCTIONS_MAX_CHARS: usize = 260;
+/// Upper bound (chars) for minimal retry instructions on Apple Intelligence.
+#[cfg(test)]
+pub(crate) const APPLE_MINIMAL_INSTRUCTIONS_MAX_CHARS: usize = 100;
+
+/// Compact instructions for Apple Intelligence (`FoundationModels`).
+///
+/// The 12-category vocabulary is enforced by `DynamicGenerationSchema`'s
+/// `anyOf`, so listing all 12 categories and their descriptions again here
+/// wastes on-device context budget. Keep only disambiguation hints and output
+/// rules.
+pub(crate) fn build_apple_metadata_instructions() -> String {
+    "日本語PDF整理アシスタントとして表紙・見出し・解答用紙ヘッダー・奥付から文書全体のメタデータを作成。\
+     分類はスキーマの12種から選択（入試・解答用紙=試験・評価、問題集=教材・学習資料、IT/専門書=技術書）。\
+     本文にない学校名・企業名・日付は捏造せず不明項目は省略。\
+     suggested_filenameは日本語で「年度または日付_発行元や学校名_文書種別や科目」（算用数字・拡張子なし・_区切り・汎用名とローマ字禁止）。\
+     summaryは文書全体の自然な日本語1文（200字以内）。"
+        .to_string()
+}
+
+/// Minimal instructions used on the final Apple Intelligence retry steps.
+pub(crate) fn build_apple_minimal_instructions() -> String {
+    "表紙と末尾から文書全体の分類・日本語ファイル名(年度/日付_発行元_種別、算用数字、拡張子なし)・日本語1文要約を作成。本文にない固有名詞は書かない。"
+        .to_string()
+}
+
 /// Build the shared Japanese instructions describing the 12-category taxonomy,
 /// filename convention, and whole-document summary rules.
 pub(crate) fn build_metadata_instructions() -> String {
@@ -317,6 +345,15 @@ pub(crate) fn normalize_category(category: &str) -> String {
     .to_string()
 }
 
+fn format_apple_fallback_reason(err: &PdfukeiError) -> String {
+    if let PdfukeiError::AiMetadata(msg) = err
+        && let Some((code, detail)) = apple::parse_coded_error(msg)
+    {
+        return format!("{}: [{}] {detail}", code.fallback_prefix(), code.as_str());
+    }
+    format!("apple_failed: {err:#}")
+}
+
 /// `auto` provider policy: try `apple` first, fall back to `heuristic` with
 /// a recorded reason when Apple Intelligence is unavailable or fails.
 ///
@@ -335,13 +372,12 @@ pub fn suggest_with_fallback(
                 suggestion.fallback_reason = None;
                 suggestion
             }
-            Err(err) => heuristic_fallback(context, heuristic, format!("apple_failed: {err:#}")),
+            Err(err) => heuristic_fallback(context, heuristic, format_apple_fallback_reason(&err)),
         },
         None => heuristic_fallback(
             context,
             heuristic,
-            "apple_unavailable: Apple Intelligence backend not available on this system"
-                .to_string(),
+            "apple_unavailable: [not_compiled] backend not available on this system".to_string(),
         ),
     }
 }
@@ -702,6 +738,55 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(format!("{err}"), expected);
+    }
+
+    #[test]
+    fn apple_instructions_stay_within_char_budgets_and_keep_core_rules() {
+        let normal = build_apple_metadata_instructions();
+        let minimal = build_apple_minimal_instructions();
+        assert!(
+            normal.chars().count() <= APPLE_INSTRUCTIONS_MAX_CHARS,
+            "normal instructions too long: {} chars",
+            normal.chars().count()
+        );
+        assert!(
+            minimal.chars().count() <= APPLE_MINIMAL_INSTRUCTIONS_MAX_CHARS,
+            "minimal instructions too long: {} chars",
+            minimal.chars().count()
+        );
+        assert!(normal.contains("suggested_filename"));
+        assert!(normal.contains("捏造"));
+        assert!(normal.contains("算用数字"));
+        // Normal Apple prompt delegates the full 12-category list to schema anyOf.
+        assert!(!normal.contains("チケット・パンフレット"));
+        assert!(minimal.contains("算用数字"));
+        assert!(minimal.contains("書かない"));
+    }
+
+    #[test]
+    fn coded_apple_errors_map_without_double_prefix() {
+        for code in apple::AppleErrorCode::ALL {
+            let provider = StubAppleProvider {
+                available: true,
+                suggestion: None,
+                error: Some(match apple::format_apple_error(code, "sample detail") {
+                    PdfukeiError::AiMetadata(msg) => msg,
+                    other => panic!("unexpected error: {other}"),
+                }),
+            };
+            let out = suggest_for_provider_with_options_using(
+                AiProvider::Auto,
+                "請求書 2026年1月5日",
+                false,
+                &provider,
+            )
+            .unwrap();
+            let reason = out.fallback_reason.expect("fallback reason");
+            let expected_prefix = format!("{}: [{}] sample detail", code.fallback_prefix(), code.as_str());
+            assert_eq!(reason, expected_prefix);
+            assert!(!reason.contains("AI metadata suggestion failed:"), "{reason}");
+            assert!(!reason.contains("Apple Intelligence inference error:"), "{reason}");
+        }
     }
 
     #[test]

@@ -15,9 +15,43 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+include!("src/ai/apple_sdk_flags.rs");
+
+fn collect_foundation_models_flags(framework_dir: &std::path::Path) -> Vec<&'static str> {
+    let candidates = [
+        framework_dir.join("Versions/A/Modules/FoundationModels.swiftmodule"),
+        framework_dir.join("Modules/FoundationModels.swiftmodule"),
+    ];
+    let mut flags = Vec::new();
+    for dir in candidates {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("swiftinterface") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            for flag in detect_foundation_models_flags(&text) {
+                if !flags.contains(&flag) {
+                    flags.push(flag);
+                }
+            }
+        }
+        if !flags.is_empty() {
+            break;
+        }
+    }
+    flags
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/ai/apple_bridge.swift");
+    println!("cargo:rerun-if-changed=src/ai/apple_sdk_flags.rs");
     println!("cargo:rerun-if-env-changed=PDFUKEI_REQUIRE_APPLE_INTELLIGENCE");
     println!("cargo::rustc-check-cfg=cfg(pdfukei_apple_intelligence)");
 
@@ -66,19 +100,26 @@ fn try_enable_apple_intelligence() -> Result<(), String> {
 
     let object = out_dir.join("apple_bridge.o");
     let archive = out_dir.join("libpdfukei_apple_bridge.a");
+    let sdk_flags = collect_foundation_models_flags(&framework);
+    let mut swiftc_args = vec![
+        "-c".to_string(),
+        "-O".to_string(),
+        "-parse-as-library".to_string(),
+        "-target".to_string(),
+        "arm64-apple-macosx11.0".to_string(),
+        "-sdk".to_string(),
+        sdk_path.clone(),
+    ];
+    for flag in &sdk_flags {
+        swiftc_args.push("-D".to_string());
+        swiftc_args.push((*flag).to_string());
+    }
+    swiftc_args.push(bridge.to_str().ok_or("non-UTF8 bridge path")?.to_string());
+    swiftc_args.push("-o".to_string());
+    swiftc_args.push(object.to_str().ok_or("non-UTF8 OUT_DIR")?.to_string());
+
     let compile = Command::new("swiftc")
-        .args([
-            "-c",
-            "-O",
-            "-parse-as-library",
-            "-target",
-            "arm64-apple-macosx11.0",
-            "-sdk",
-            &sdk_path,
-            bridge.to_str().ok_or("non-UTF8 bridge path")?,
-            "-o",
-            object.to_str().ok_or("non-UTF8 OUT_DIR")?,
-        ])
+        .args(&swiftc_args)
         .output()
         .map_err(|e| format!("failed to spawn swiftc: {e}"))?;
     if !compile.status.success() {
