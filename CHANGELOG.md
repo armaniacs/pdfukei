@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- GUI の複数ファイル OCR バッチ処理で、ファイルごとの OCR バックエンド再構築をやめ、バッチスコープの `GuiBatchOcrSession`（`RebuildingOcrBackend`）で遅延構築・再利用するようにした（包含 panic 時はダウンロードなしのローカルモデル再構築、バッチ終了時にメモリ解放、公開 `OcrBackend` `!Send` 契約維持。4 ファイル実測根拠: 個別起動 `6.4459s / 17.9739s CPU` → 再利用バッチ `5.3398s / 15.8114s CPU`、追加セッションあたり約 `369 ms` wall・`721 ms` CPU 削減）
 - GUI の AI メタデータ提案プレビューで OCR 対象ページを `sampled_page_indices`（冒頭 3 ページ＋末尾 2 ページの最大 5 ページ）に限定し、不要な中間ページ OCR を廃止した（提案結果は全ページ OCR 時と同一。`orono-tiny` 16p 実測で wall `6.4147 → 2.4523s` **`2.616x` 高速化**・CPU `36.8897 → 11.3047s` **`3.263x` 削減**・ピーク RSS `-102.16 MiB`）
 - Apple Intelligence（`auto` / `apple`）のメタデータ提案経路で、1,500 文字の `metadata_context` による事前切り詰めを廃止し、ページ配列から直接 `sample_apple_context`（ノイズ行除去→上限 900 文字）を呼ぶ `suggest_for_pages` へ統一した。サンプリング対象ページの定義も `sampled_page_indices` の単一情報源へ集約し、ヒューリスティック縮退・OpenAI 互換・後補正は従来どおり `metadata_context` を維持する
 - Layer 2 清書の `box_mean` 縦パスを in-place 化し、`--enhance-text` の `y_norm` バッファを水平パス直後に解放することでピーク同時確保バッファを削減した（`enhance_text` 6→3 面、`darken_ink` 4→3 面）。出力 PDF はベースライン（`1353e40`）と 31/31 ケース SHA-256 完全一致のまま、`enhance16` ピーク RSS `-86.8 MiB`（`957.3 → 870.5 MiB`）・`enhance-faded16` `-140.4 MiB`（`988.7 → 848.3 MiB`）・`darken-faded16` `-31.6 MiB`（`867.1 → 835.5 MiB`、静穏再計測）を達成し、wall 時間も同等〜微改善（`1.006〜1.024x`、バイナリサイズ +80 B）

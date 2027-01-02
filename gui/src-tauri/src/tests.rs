@@ -2943,6 +2943,7 @@ fn batch_super_res_missing_model_returns_japanese_error_and_leaves_no_output() {
     core_opts.clean.super_res_model_dir = Some(missing_model);
     let mut used_names = std::collections::HashSet::new();
     let mut measurement = None;
+    let mut ocr_session = ocr::GuiBatchOcrSession::new();
     let input_str = input.to_string_lossy().to_string();
     let err = batch::process_single_file(batch::SingleFileContext {
         progress: &emitter,
@@ -2962,6 +2963,7 @@ fn batch_super_res_missing_model_returns_japanese_error_and_leaves_no_output() {
         force_ocr_overrides: None,
         used_names: &mut used_names,
         ocr_measurement: &mut measurement,
+        ocr_session: &mut ocr_session,
     })
     .err()
     .expect("missing model dir must fail");
@@ -3443,6 +3445,7 @@ fn single_file_failure_paths_restore_speculative_cache() {
     };
     let mut used_names = std::collections::HashSet::new();
     let mut measurement = None;
+    let mut ocr_session = ocr::GuiBatchOcrSession::new();
     let err = batch::process_single_file(batch::SingleFileContext {
         progress: &emitter,
         network_sink: None,
@@ -3461,6 +3464,7 @@ fn single_file_failure_paths_restore_speculative_cache() {
         force_ocr_overrides: None,
         used_names: &mut used_names,
         ocr_measurement: &mut measurement,
+        ocr_session: &mut ocr_session,
     })
     .err()
     .expect("AI request without app network sink must fail");
@@ -3498,6 +3502,7 @@ fn single_file_failure_paths_restore_speculative_cache() {
     let input2_str = input2.to_string_lossy().to_string();
     let mut used_names2 = std::collections::HashSet::new();
     let mut measurement2 = None;
+    let mut ocr_session2 = ocr::GuiBatchOcrSession::new();
     let err2 = batch::process_single_file(batch::SingleFileContext {
         progress: &emitter,
         network_sink: None,
@@ -3516,6 +3521,7 @@ fn single_file_failure_paths_restore_speculative_cache() {
         force_ocr_overrides: None,
         used_names: &mut used_names2,
         ocr_measurement: &mut measurement2,
+        ocr_session: &mut ocr_session2,
     })
     .err()
     .expect("existing output without force must fail after AI stage");
@@ -3558,6 +3564,7 @@ fn single_file_commit_failure_restores_speculative_cache() {
     let emitter = batch::ProgressEmitter::new(&emit);
     let mut used_names = std::collections::HashSet::new();
     let mut measurement = None;
+    let mut ocr_session = ocr::GuiBatchOcrSession::new();
     let input_str = input.to_string_lossy().to_string();
     let err = batch::process_single_file(batch::SingleFileContext {
         progress: &emitter,
@@ -3577,6 +3584,7 @@ fn single_file_commit_failure_restores_speculative_cache() {
         force_ocr_overrides: None,
         used_names: &mut used_names,
         ocr_measurement: &mut measurement,
+        ocr_session: &mut ocr_session,
     })
     .err()
     .expect("commit onto a directory must fail at the save stage");
@@ -3651,6 +3659,7 @@ fn single_file_commit_failure_releases_renamed_reservation_for_later_files() {
     let emitter = batch::ProgressEmitter::new(&emit);
     let mut measurement = None;
     let mut used_names = std::collections::HashSet::new();
+    let mut ocr_session = ocr::GuiBatchOcrSession::new();
     {
         let input1_str = input1.to_string_lossy().to_string();
         let err = batch::process_single_file(batch::SingleFileContext {
@@ -3671,6 +3680,7 @@ fn single_file_commit_failure_releases_renamed_reservation_for_later_files() {
             force_ocr_overrides: None,
             used_names: &mut used_names,
             ocr_measurement: &mut measurement,
+            ocr_session: &mut ocr_session,
         })
         .err()
         .expect("file one must fail at the save stage");
@@ -3707,6 +3717,7 @@ fn single_file_commit_failure_releases_renamed_reservation_for_later_files() {
         force_ocr_overrides: None,
         used_names: &mut used_names,
         ocr_measurement: &mut measurement,
+        ocr_session: &mut ocr_session,
     })
     .expect("file two must save under the freed name");
     assert!(
@@ -3739,6 +3750,7 @@ fn single_file_commit_failure_releases_renamed_reservation_for_later_files() {
         force_ocr_overrides: None,
         used_names: &mut used_names,
         ocr_measurement: &mut measurement,
+        ocr_session: &mut ocr_session,
     })
     .expect("file three must save with the _2 suffix");
     assert!(
@@ -3827,4 +3839,243 @@ fn download_message_formatter_is_shared_for_ocr_and_super_res_labels() {
     let event = preview::super_res_model_progress_event(&p);
     assert_eq!(event.message, sr_single_0);
     assert_eq!(ocr::format_model_download_message(1, 3, &p), ocr_msg);
+}
+
+fn build_single_page_ocr_doc() -> (
+    lopdf::Document,
+    Vec<pdfukei::splitter::OutputPageLayout>,
+    OcrOptions,
+) {
+    use lopdf::dictionary;
+    let mut doc = lopdf::Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let content_id = doc.add_object(lopdf::Stream::new(dictionary! {}, Vec::new()));
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 200.into(), 200.into()],
+        "Contents" => content_id,
+        "Resources" => dictionary! {},
+    });
+    doc.objects.insert(
+        pages_id,
+        lopdf::Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![lopdf::Object::Reference(page_id)],
+            "Count" => 1,
+        }),
+    );
+    let cat_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", cat_id);
+    let layout = vec![pdfukei::splitter::OutputPageLayout {
+        output_page_number: 1,
+        source_input_page: 1,
+        crop_box: pdfukei::geometry::PdfRect::new(0.0, 0.0, 200.0, 200.0),
+        rotation: pdfukei::geometry::Rotation::Deg0,
+    }];
+    let opts = OcrOptions {
+        dpi: 72.0,
+        ..OcrOptions::default()
+    };
+    (doc, layout, opts)
+}
+
+struct SessionMockOcrBackend {
+    label: &'static str,
+    panic_on_recognize: bool,
+}
+
+impl pdfukei::ocr::OcrBackend for SessionMockOcrBackend {
+    fn engine_id(&self) -> &str {
+        "mock-session"
+    }
+
+    fn model_variant(&self) -> &str {
+        "tiny"
+    }
+
+    fn recognize_image(
+        &mut self,
+        _image: &image::DynamicImage,
+    ) -> pdfukei::Result<Vec<pdfukei::ocr::OcrRawLine>> {
+        if self.panic_on_recognize {
+            panic!("simulated OCR inference panic");
+        }
+        Ok(vec![pdfukei::ocr::OcrRawLine {
+            text: self.label.to_string(),
+            confidence: 0.95,
+            quad: [[10.0, 20.0], [90.0, 20.0], [90.0, 40.0], [10.0, 40.0]],
+            polygon: vec![[10.0, 20.0], [90.0, 20.0], [90.0, 40.0], [10.0, 40.0]],
+        }])
+    }
+}
+
+#[test]
+fn gui_batch_ocr_session_reuses_backend_lazily_and_rebuilds_locally_after_panic() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    // 1. Unused session (e.g. all speculative hits) performs zero backend builds.
+    let unused = ocr::GuiBatchOcrSession::new();
+    assert!(!unused.is_initialized());
+
+    // 2. Three-file batch builds once, reuses across all three files, and accumulates metrics.
+    let mut session = ocr::GuiBatchOcrSession::new();
+    assert!(!session.is_initialized());
+    let build_count = Rc::new(Cell::new(0usize));
+    let rebuild_count = Rc::new(Cell::new(0usize));
+    let mut measurement = None;
+    for expected_label in ["file1", "file2", "file3"] {
+        let (mut doc, layout, opts) = build_single_page_ocr_doc();
+        let bc = Rc::clone(&build_count);
+        let rc = Rc::clone(&rebuild_count);
+        let res = session
+            .extract_with_factories(
+                &mut doc,
+                &layout,
+                &opts,
+                &|_done, _total| {},
+                &mut measurement,
+                None,
+                move || {
+                    bc.set(bc.get() + 1);
+                    Ok(Box::new(SessionMockOcrBackend {
+                        label: expected_label,
+                        panic_on_recognize: false,
+                    }))
+                },
+                move || {
+                    rc.set(rc.get() + 1);
+                    Ok(Box::new(SessionMockOcrBackend {
+                        label: "rebuilt",
+                        panic_on_recognize: false,
+                    }))
+                },
+            )
+            .expect("reuse extraction should succeed");
+        assert!(session.is_initialized());
+        assert_eq!(res.pages[0].lines[0].text, "file1");
+    }
+    assert_eq!(build_count.get(), 1);
+    assert_eq!(rebuild_count.get(), 0);
+    assert!(measurement.is_some());
+
+    // 3. File 1 succeeds, file 2 panics inside catch_panic containment,
+    // and file 3 lazily rebuilds locally once (initial builder never re-called).
+    let mut session2 = ocr::GuiBatchOcrSession::new();
+    let b2 = Rc::new(Cell::new(0usize));
+    let r2 = Rc::new(Cell::new(0usize));
+    let panic_flag = Rc::new(Cell::new(false));
+    let mut m2 = None;
+
+    let (mut d1, l1, o1) = build_single_page_ocr_doc();
+    let b_c = Rc::clone(&b2);
+    let r_c = Rc::clone(&r2);
+    let pf_init = Rc::clone(&panic_flag);
+    struct FlaggableMockOcrBackend {
+        label: &'static str,
+        panic_flag: Rc<Cell<bool>>,
+    }
+    impl pdfukei::ocr::OcrBackend for FlaggableMockOcrBackend {
+        fn engine_id(&self) -> &str {
+            "mock-flaggable"
+        }
+        fn model_variant(&self) -> &str {
+            "tiny"
+        }
+        fn recognize_image(
+            &mut self,
+            _image: &image::DynamicImage,
+        ) -> pdfukei::Result<Vec<pdfukei::ocr::OcrRawLine>> {
+            if self.panic_flag.get() {
+                panic!("simulated file 2 inference panic");
+            }
+            Ok(vec![pdfukei::ocr::OcrRawLine {
+                text: self.label.to_string(),
+                confidence: 0.95,
+                quad: [[10.0, 20.0], [90.0, 20.0], [90.0, 40.0], [10.0, 40.0]],
+                polygon: vec![[10.0, 20.0], [90.0, 20.0], [90.0, 40.0], [10.0, 40.0]],
+            }])
+        }
+    }
+    let res1 = session2
+        .extract_with_factories(
+            &mut d1,
+            &l1,
+            &o1,
+            &|_d, _t| {},
+            &mut m2,
+            None,
+            move || {
+                b_c.set(b_c.get() + 1);
+                Ok(Box::new(FlaggableMockOcrBackend {
+                    label: "initial",
+                    panic_flag: pf_init,
+                }))
+            },
+            move || {
+                r_c.set(r_c.get() + 1);
+                Ok(Box::new(SessionMockOcrBackend {
+                    label: "rebuilt_after_panic",
+                    panic_on_recognize: false,
+                }))
+            },
+        )
+        .expect("file 1 succeeds");
+    assert_eq!(res1.pages[0].lines[0].text, "initial");
+
+    // File 2 panics inside catch_panic containment boundary.
+    panic_flag.set(true);
+    let (mut d2, l2, o2) = build_single_page_ocr_doc();
+    let b_c2 = Rc::clone(&b2);
+    let r_c2 = Rc::clone(&r2);
+    let err2 = pdfukei::panic_guard::catch_panic(|| {
+        session2.extract_with_factories(
+            &mut d2,
+            &l2,
+            &o2,
+            &|_d, _t| {},
+            &mut m2,
+            None,
+            move || {
+                b_c2.set(b_c2.get() + 1);
+                unreachable!("must reuse existing session")
+            },
+            move || {
+                r_c2.set(r_c2.get() + 1);
+                unreachable!("must reuse existing rebuild closure")
+            },
+        )
+    })
+    .expect_err("file 2 panic must be contained");
+    assert!(matches!(err2, PdfukeiError::Panic { .. }), "{err2:?}");
+
+    // File 3 lazily invokes rebuild once (build_initial is never re-called).
+    let (mut d3, l3, o3) = build_single_page_ocr_doc();
+    let b_c3 = Rc::clone(&b2);
+    let r_c3 = Rc::clone(&r2);
+    let res3 = session2
+        .extract_with_factories(
+            &mut d3,
+            &l3,
+            &o3,
+            &|_d, _t| {},
+            &mut m2,
+            None,
+            move || {
+                b_c3.set(b_c3.get() + 1);
+                unreachable!("must not call initial builder after panic")
+            },
+            move || {
+                r_c3.set(r_c3.get() + 1);
+                unreachable!("must call original rebuild closure")
+            },
+        )
+        .expect("file 3 must rebuild locally and succeed");
+    assert_eq!(res3.pages[0].lines[0].text, "rebuilt_after_panic");
+    assert_eq!(b2.get(), 1);
+    assert_eq!(r2.get(), 1);
 }
