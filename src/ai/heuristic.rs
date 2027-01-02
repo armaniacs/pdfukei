@@ -7,9 +7,10 @@
 use super::{MetadataAdvisor, MetadataSuggestion};
 use crate::Result;
 
-/// Maximum sampled context length (chars) fed to any provider.
-/// Sized to stay comfortably inside on-device 4,096-token windows for Japanese text.
+/// Maximum sampled context length (chars) fed to heuristic and OpenAI-compat providers.
 pub const MAX_CONTEXT_CHARS: usize = 1500;
+/// Maximum distilled context length (chars) fed to on-device Apple Intelligence.
+pub const APPLE_MAX_CONTEXT_CHARS: usize = 900;
 /// Maximum suggested filename length (chars, pre-extension).
 pub const MAX_FILENAME_CHARS: usize = 100;
 /// Maximum summary length (chars).
@@ -175,6 +176,213 @@ fn sample_context_with_limit(page_texts: &[&str], max_chars: usize) -> String {
         (true, false) => tail,
         (false, false) => format!("{front}\n{tail}"),
     }
+}
+
+/// Build a distilled, noise-filtered context for on-device Apple Intelligence
+/// directly from per-page texts, keeping opening and closing sections within
+/// [`APPLE_MAX_CONTEXT_CHARS`] along line boundaries.
+pub fn sample_apple_context(page_texts: &[&str]) -> String {
+    let total = page_texts.len();
+    if total == 0 {
+        return String::new();
+    }
+    let blocks: Vec<(Option<String>, Vec<&str>)> = page_texts
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, page)| {
+            let lines: Vec<&str> = page
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect();
+            if lines.is_empty() {
+                None
+            } else {
+                Some((Some(format!("[ページ {}/{total}]", idx + 1)), lines))
+            }
+        })
+        .collect();
+    format_distilled_blocks(&blocks, APPLE_MAX_CONTEXT_CHARS)
+}
+
+/// Distill an already-sampled (possibly `[ページ i/N]`-marked) context string
+/// for on-device Apple Intelligence by dropping low-signal noise lines first,
+/// preserving opening/closing sections (65:35) and breaking only on line
+/// boundaries unless a single block's first line exceeds its budget.
+pub fn distill_apple_context(context: &str, max_chars: usize) -> String {
+    let trimmed = context.trim();
+    if trimmed.is_empty() || max_chars == 0 {
+        return String::new();
+    }
+    let mut blocks: Vec<(Option<String>, Vec<&str>)> = Vec::new();
+    let mut current_header: Option<String> = None;
+    let mut current_lines: Vec<&str> = Vec::new();
+    let mut saw_marker = false;
+
+    for raw in trimmed.lines() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if is_page_marker(line) {
+            if !current_lines.is_empty() {
+                blocks.push((current_header.take(), current_lines));
+                current_lines = Vec::new();
+            }
+            current_header = Some(line.to_string());
+            saw_marker = true;
+            continue;
+        }
+        current_lines.push(line);
+    }
+    if !current_lines.is_empty() {
+        blocks.push((
+            if saw_marker { current_header } else { None },
+            current_lines,
+        ));
+    }
+    if blocks.is_empty() {
+        return String::new();
+    }
+    format_distilled_blocks(&blocks, max_chars)
+}
+
+fn filter_noise_or_keep_raw<'a>(lines: &[&'a str]) -> Vec<&'a str> {
+    let kept: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|l| !is_noise_line(l))
+        .collect();
+    if kept.is_empty() {
+        lines.to_vec()
+    } else {
+        kept
+    }
+}
+
+fn format_distilled_blocks(blocks: &[(Option<String>, Vec<&str>)], max_chars: usize) -> String {
+    if blocks.is_empty() || max_chars == 0 {
+        return String::new();
+    }
+    let distilled: Vec<(Option<&str>, Vec<&str>)> = blocks
+        .iter()
+        .map(|(header, lines)| (header.as_deref(), filter_noise_or_keep_raw(lines)))
+        .filter(|(_, lines)| !lines.is_empty())
+        .collect();
+    if distilled.is_empty() {
+        return String::new();
+    }
+    let n = distilled.len();
+    let (front_indices, tail_indices): (Vec<usize>, Vec<usize>) = if n > 5 {
+        (vec![0, 1, 2], vec![n - 2, n - 1])
+    } else if n >= 4 {
+        ((0..n - 2).collect(), vec![n - 2, n - 1])
+    } else {
+        ((0..n).collect(), Vec::new())
+    };
+    if tail_indices.is_empty() {
+        return format_distilled_zone(&distilled, &front_indices, max_chars);
+    }
+    let front_budget = (max_chars * 65) / 100;
+    let front = format_distilled_zone(&distilled, &front_indices, front_budget);
+    let front_chars = front.chars().count();
+    let sep_cost = usize::from(!front.is_empty());
+    let tail_budget = max_chars.saturating_sub(front_chars + sep_cost);
+    let tail = format_distilled_zone(&distilled, &tail_indices, tail_budget);
+
+    match (front.is_empty(), tail.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => front,
+        (true, false) => tail,
+        (false, false) => format!("{front}\n{tail}"),
+    }
+}
+
+fn format_distilled_zone(
+    blocks: &[(Option<&str>, Vec<&str>)],
+    indices: &[usize],
+    zone_budget: usize,
+) -> String {
+    if indices.is_empty() || zone_budget == 0 {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut used = 0usize;
+
+    for (pos, &idx) in indices.iter().enumerate() {
+        let Some((header, lines)) = blocks.get(idx) else {
+            continue;
+        };
+        if lines.is_empty() {
+            continue;
+        }
+        let remaining_blocks = indices.len() - pos;
+        let remaining_budget = zone_budget.saturating_sub(used);
+        if remaining_budget == 0 {
+            break;
+        }
+        let sep = usize::from(!out.is_empty());
+        let avail_for_block = remaining_budget.saturating_sub(sep);
+        if avail_for_block == 0 {
+            break;
+        }
+        let page_cap = (avail_for_block / remaining_blocks).max(1);
+        let mut block_buf = String::new();
+        let mut block_used = 0usize;
+        if let Some(h) = header {
+            let h_chars = h.chars().count();
+            if h_chars + 2 > avail_for_block {
+                break;
+            }
+            block_buf.push_str(h);
+            block_used = h_chars;
+        }
+
+        let mut added_content = false;
+        for line in lines {
+            let line_chars = line.chars().count();
+            let line_sep = usize::from(!block_buf.is_empty());
+            if block_used + line_sep + line_chars <= page_cap {
+                if line_sep > 0 {
+                    block_buf.push('\n');
+                }
+                block_buf.push_str(line);
+                block_used += line_sep + line_chars;
+                added_content = true;
+            } else {
+                // Only truncate when the block has no content lines yet; otherwise stop cleanly on a line boundary.
+                if !added_content {
+                    let room = page_cap.saturating_sub(block_used + line_sep);
+                    let fallback_room = if room >= 2 {
+                        room
+                    } else {
+                        avail_for_block.saturating_sub(block_used + line_sep)
+                    };
+                    if fallback_room >= 2 {
+                        if line_sep > 0 {
+                            block_buf.push('\n');
+                        }
+                        let clipped: String = line.chars().take(fallback_room).collect();
+                        block_used += line_sep + clipped.chars().count();
+                        block_buf.push_str(&clipped);
+                        added_content = true;
+                    }
+                }
+                break;
+            }
+        }
+
+        if !added_content {
+            continue;
+        }
+        if sep > 0 {
+            out.push('\n');
+        }
+        out.push_str(&block_buf);
+        used += sep + block_used;
+    }
+
+    out
 }
 
 fn format_page_zone(
@@ -1076,22 +1284,65 @@ fn is_noise_line(line: &str) -> bool {
     false
 }
 
+fn tidy_cover_part(text: &str) -> String {
+    let collapse_spaces = |input: &str| -> String {
+        let mut out = String::with_capacity(input.len());
+        let mut prev_space = false;
+        for ch in input.chars() {
+            if ch == ' ' || ch == '\u{3000}' {
+                if !prev_space && !out.is_empty() {
+                    out.push(' ');
+                }
+                prev_space = true;
+            } else {
+                out.push(ch);
+                prev_space = false;
+            }
+        }
+        out.trim().to_string()
+    };
+
+    let mut s = collapse_spaces(text);
+    loop {
+        let next = s
+            .replace("()", " ")
+            .replace("（）", " ")
+            .replace("( )", " ")
+            .replace("（ ）", " ");
+        let tidied = collapse_spaces(&next);
+        if tidied == s {
+            break;
+        }
+        s = tidied;
+    }
+    s
+}
+
+fn compact_cover_key(text: &str) -> String {
+    text.chars()
+        .filter(|c| !matches!(c, ' ' | '\u{3000}'))
+        .collect()
+}
+
 fn strip_period_from_line(line: &str, period: Option<&str>) -> String {
     let mut s = line.trim().to_string();
     if let Some(p) = period {
-        if let Some(rest) = s.strip_prefix(p) {
-            s = rest.trim().to_string();
-        } else if let Some(rest) = s.strip_suffix(p) {
-            s = rest.trim().to_string();
+        if s.contains(p) {
+            s = s.replace(p, " ");
+        } else {
+            let era_norm = normalize_era_kanji(&s);
+            if era_norm.contains(p) {
+                s = era_norm.replace(p, " ");
+            }
         }
     }
     // Also strip normalized full-width / kanji period prefix if present at start.
     if let Some(fy) = extract_fiscal_year(&s)
         && let Some(rest) = s.strip_prefix(&fy)
     {
-        s = rest.trim().to_string();
+        s = rest.to_string();
     }
-    s
+    tidy_cover_part(&s)
 }
 
 fn section_cover_score(section: &PageSection<'_>) -> i32 {
@@ -1181,14 +1432,16 @@ fn extract_cover_parts(sections: &[PageSection<'_>], period: Option<&str>) -> Ve
         if cleaned.chars().count() < 2 || is_noise_line(&cleaned) {
             continue;
         }
-        // Clean trailing "発行元: " prefix if present.
+        // Clean trailing "発行元: " prefix if present, tidy spaces/empty parens,
+        // and deduplicate parts that match after whitespace normalization.
         let cleaned = cleaned
             .strip_prefix("発行元:")
             .or_else(|| cleaned.strip_prefix("発行元："))
             .map(str::trim)
-            .unwrap_or(&cleaned)
-            .to_string();
-        if cleaned.is_empty() || parts.iter().any(|p| p == &cleaned) {
+            .unwrap_or(&cleaned);
+        let cleaned = tidy_cover_part(cleaned);
+        let key = compact_cover_key(&cleaned);
+        if cleaned.is_empty() || parts.iter().any(|p| compact_cover_key(p) == key) {
             continue;
         }
         parts.push(cleaned);
@@ -2061,5 +2314,92 @@ mod tests {
                 "{sample}"
             );
         }
+    }
+
+    #[test]
+    fn apple_context_drops_noise_and_keeps_cover_and_tail_within_limit() {
+        let body = "次の文章を読んで、以下の問いに答えなさい。".repeat(30);
+        let pages = [
+            "16",
+            "江戸川学園取手中学校\n2026年度 入学試験問題（第1回）\n社会\n氏名\n受験番号\n問1\n1．試験開始の指示があるまで問題用紙を開けてはいけません。",
+            body.as_str(),
+            "問2\n氏名\n評点\n4X 4Y",
+            body.as_str(),
+            "江戸川学園取手中学校 2026年度 入学試験（第1回）\n社会 解答用紙\n氏名\n受験番号\n評点",
+        ];
+        let sampled = sample_apple_context(&pages);
+        assert!(sampled.chars().count() <= APPLE_MAX_CONTEXT_CHARS);
+        assert!(sampled.contains("江戸川学園取手中学校"));
+        assert!(sampled.contains("社会 解答用紙"));
+        assert!(!sampled.contains("\n氏名\n"));
+        assert!(!sampled.contains("\n受験番号"));
+        assert!(!sampled.contains("\n問1"));
+        assert!(!sampled.contains("開けてはいけません"));
+
+        let from_sampled = distill_apple_context(&sample_context(&pages), APPLE_MAX_CONTEXT_CHARS);
+        assert!(from_sampled.chars().count() <= APPLE_MAX_CONTEXT_CHARS);
+        assert!(from_sampled.contains("江戸川学園取手中学校"));
+        assert!(from_sampled.contains("社会 解答用紙"));
+    }
+
+    #[test]
+    fn apple_context_all_noise_page_falls_back_to_raw_lines() {
+        let pages = ["16\n氏名\n受験番号", "請求書\n株式会社テスト"];
+        let sampled = sample_apple_context(&pages);
+        assert!(sampled.contains("氏名"), "{sampled}");
+        assert!(sampled.contains("請求書"), "{sampled}");
+    }
+
+    #[test]
+    fn apple_context_truncates_on_line_boundaries_and_respects_max_chars() {
+        let ctx = "[ページ 1/1]\n見出し一行目\n見出し二行目\nとても長い三行目の本文テキストでここからはみ出る想定です";
+        let distilled = distill_apple_context(ctx, 32);
+        assert!(distilled.chars().count() <= 32, "{distilled}");
+        assert!(distilled.contains("見出し一行目"), "{distilled}");
+        assert!(distilled.contains("見出し二行目"), "{distilled}");
+        assert!(!distilled.contains("とても長い"), "{distilled}");
+        assert!(!distilled.contains("はみ出る"), "{distilled}");
+    }
+
+    #[test]
+    fn strip_period_from_line_handles_midline_parenthesized_and_kanji_eras() {
+        assert_eq!(
+            strip_period_from_line(
+                "江戸川学園取手中学校 2026年度 入学試験 (第1回)",
+                Some("2026年度")
+            ),
+            "江戸川学園取手中学校 入学試験 (第1回)"
+        );
+        assert_eq!(
+            strip_period_from_line("江戸川学園取手中学校（2026年度）社会", Some("2026年度")),
+            "江戸川学園取手中学校 社会"
+        );
+        assert_eq!(
+            strip_period_from_line("国語試問 平成三十一年度 解答用紙", Some("平成31年度")),
+            "国語試問 解答用紙"
+        );
+        assert_eq!(
+            strip_period_from_line("江戸川学園取手中学校　２０２６年度　社会", Some("2026年度")),
+            "江戸川学園取手中学校 社会"
+        );
+    }
+
+    #[test]
+    fn exam_filename_does_not_duplicate_midline_fiscal_year_or_spaces() {
+        let pages = [
+            "江戸川学園取手中学校 2026年度 入学試験問題（第1回）\n江戸川学園取手中学校　2026年度　入学試験問題（第1回）\n社会",
+        ];
+        let ctx = sample_context(&pages);
+        let s = suggest_for_text(&ctx);
+        assert_eq!(
+            s.suggested_filename.matches("2026年度").count(),
+            1,
+            "fiscal year must appear once: {}",
+            s.suggested_filename
+        );
+        assert_eq!(
+            s.suggested_filename,
+            "2026年度_江戸川学園取手中学校 入学試験問題（第1回）_社会"
+        );
     }
 }

@@ -2175,6 +2175,14 @@ progress {
   color: var(--text-secondary);
 }
 
+.proposal-filename-input {
+  resize: vertical;
+  min-height: 2.8em;
+  line-height: 1.35;
+  word-break: break-all;
+  font-family: inherit;
+}
+
 .proposal-summary {
   font-size: var(--text-sm);
   color: var(--text-primary);
@@ -2185,6 +2193,24 @@ progress {
   font-size: var(--text-sm);
   color: var(--text-secondary);
   margin: 6px 0;
+}
+
+.proposal-fallback-summary {
+  margin: 0;
+}
+
+.proposal-fallback-details {
+  margin-top: 4px;
+  font-size: var(--text-xs, 12px);
+}
+
+.proposal-fallback-raw {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  color: var(--text-secondary);
 }
 
 .text-layer-badge {

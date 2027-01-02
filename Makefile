@@ -85,6 +85,7 @@ e2e-gui: e2e-app ## Alias for e2e-app
 
 e2e-real-apple: ## Run opt-in Apple Intelligence E2E tests (macOS 26+ with Apple Intelligence)
 	PDFUKEI_TEST_REAL_APPLE=1 $(CARGO) test -p pdfukei --test e2e e2e_ai_metadata::e2e_explicit_apple_never_silently_falls_back
+	PDFUKEI_TEST_REAL_APPLE=1 $(CARGO) test -p pdfukei --test e2e e2e_ai_metadata::e2e_real_apple_long_japanese_exam_succeeds_without_context_overflow
 	PDFUKEI_TEST_REAL_APPLE=1 $(CARGO) test -p pdfukei --test e2e e2e_ai_provider::e2e_auto_never_touches_the_network
 
 ci: check test ## Run fast, zero-duplication local CI gate (use `make e2e-app` for release .app bundling)

@@ -28,6 +28,7 @@ import {
   createSuggestProgressState,
   getSessionApiKey,
   loadAiSettings,
+  normalizeFilenameInput,
   setRenameDecision,
   setSessionApiKey,
 } from "./ai_metadata.js";
@@ -177,6 +178,9 @@ const el = {
   proposalProvider: document.getElementById("proposal-provider"),
   proposalSummary: document.getElementById("proposal-summary"),
   proposalFallback: document.getElementById("proposal-fallback"),
+  proposalFallbackSummary: document.getElementById("proposal-fallback-summary"),
+  proposalFallbackDetails: document.getElementById("proposal-fallback-details"),
+  proposalFallbackRaw: document.getElementById("proposal-fallback-raw"),
   btnApproveRename: document.getElementById("btn-approve-rename"),
   btnRejectRename: document.getElementById("btn-reject-rename"),
   aiStatusLine: document.getElementById("ai-status-line"),
@@ -919,10 +923,19 @@ function registerAiEvents() {
   el.btnSuggest.addEventListener("click", () => runSuggestPreview());
   el.btnOpenCommLog.addEventListener("click", () => openCommLog());
 
+  el.proposalFilename?.addEventListener("input", () => {
+    if (/[\r\n]/.test(el.proposalFilename.value)) {
+      el.proposalFilename.value = el.proposalFilename.value.replace(/[\r\n]+/g, "");
+    }
+    el.proposalFilename.title = el.proposalFilename.value;
+  });
+
   el.btnApproveRename.addEventListener("click", () => {
     const item = selectedItem();
     if (!item || !el.proposalFilename) return;
-    const name = el.proposalFilename.value.trim();
+    const name = normalizeFilenameInput(el.proposalFilename.value);
+    el.proposalFilename.value = name;
+    el.proposalFilename.title = name;
     if (!name) {
       setAiStatus("ファイル名案が空です", true);
       return;

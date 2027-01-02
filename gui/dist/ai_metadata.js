@@ -303,7 +303,50 @@ export function extractOutputFilename(outputPath) {
   return name.length > 0 ? name : null;
 }
 
-// --- Suggestion DTO validation (backend contract) ---
+// --- Suggestion DTO validation & display helpers (backend contract) ---
+
+const FALLBACK_REASON_MESSAGES = Object.freeze({
+  not_enabled:
+    "Apple Intelligence がオフのため、ルールベースで作成しました（システム設定で有効化できます）",
+  model_not_ready: "Apple Intelligence のモデル準備中のため、ルールベースで作成しました",
+  device_not_eligible: "この環境では Apple Intelligence が利用できないため、ルールベースで作成しました",
+  unavailable: "この環境では Apple Intelligence が利用できないため、ルールベースで作成しました",
+  not_compiled: "この環境では Apple Intelligence が利用できないため、ルールベースで作成しました",
+  context_exceeded: "文書の文字数がオンデバイス AI の上限を超えたため、ルールベースで作成しました",
+  guardrail: "オンデバイス AI が内容の自動要約を制限したため、ルールベースで作成しました",
+  refusal: "オンデバイス AI が内容の自動要約を制限したため、ルールベースで作成しました",
+  rate_limited: "オンデバイス AI の利用制限が一時的にかかったため、ルールベースで作成しました",
+  timeout: "オンデバイス AI の応答がタイムアウトしたため、ルールベースで作成しました",
+  unsupported_locale: "オンデバイス AI がこの言語に対応していないため、ルールベースで作成しました",
+  empty_context:
+    "PDF からテキストを取得できなかったため、ルールベースで作成しました（スキャン PDF は OCR をオンにしてください）",
+  inference_error: "オンデバイス AI の処理中にエラーが発生したため、ルールベースで作成しました",
+});
+
+export function normalizeFilenameInput(value) {
+  return typeof value === "string" ? value.replace(/[\r\n]+/g, "").trim() : "";
+}
+
+export function formatFallbackReason(reason) {
+  if (typeof reason !== "string") {
+    return { summary: "", detail: null };
+  }
+  const trimmed = reason.trim();
+  if (!trimmed) {
+    return { summary: "", detail: null };
+  }
+  const match = trimmed.match(/^apple_(?:unavailable|failed):\s*\[([a-z0-9_]+)\]\s*/);
+  if (match && Object.hasOwn(FALLBACK_REASON_MESSAGES, match[1])) {
+    return {
+      summary: FALLBACK_REASON_MESSAGES[match[1]],
+      detail: trimmed,
+    };
+  }
+  return {
+    summary: `フォールバック: ${trimmed}`,
+    detail: null,
+  };
+}
 
 export function sanitizeSuggestion(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;

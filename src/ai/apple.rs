@@ -7,12 +7,135 @@
 
 use super::{MetadataAdvisor, MetadataSuggestion, normalize_category, parse_model_json};
 use crate::ai::heuristic::{
-    MAX_CONTEXT_CHARS, MAX_SUMMARY_CHARS, sanitize_filename, truncate_chars,
+    APPLE_MAX_CONTEXT_CHARS, MAX_SUMMARY_CHARS, distill_apple_context, sanitize_filename,
+    truncate_chars,
 };
 use crate::{PdfukeiError, Result};
 
 /// Backend id for [`AppleAdvisor`].
 pub const PROVIDER_NAME: &str = "apple";
+
+/// Structured error codes produced by the Apple Intelligence backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AppleErrorCode {
+    NotEnabled,
+    ModelNotReady,
+    DeviceNotEligible,
+    Unavailable,
+    NotCompiled,
+    ContextExceeded,
+    Guardrail,
+    Refusal,
+    RateLimited,
+    Timeout,
+    UnsupportedLocale,
+    EmptyContext,
+    InferenceError,
+}
+
+impl AppleErrorCode {
+    #[cfg(test)]
+    pub(crate) const ALL: [Self; 13] = [
+        Self::NotEnabled,
+        Self::ModelNotReady,
+        Self::DeviceNotEligible,
+        Self::Unavailable,
+        Self::NotCompiled,
+        Self::ContextExceeded,
+        Self::Guardrail,
+        Self::Refusal,
+        Self::RateLimited,
+        Self::Timeout,
+        Self::UnsupportedLocale,
+        Self::EmptyContext,
+        Self::InferenceError,
+    ];
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::NotEnabled => "not_enabled",
+            Self::ModelNotReady => "model_not_ready",
+            Self::DeviceNotEligible => "device_not_eligible",
+            Self::Unavailable => "unavailable",
+            Self::NotCompiled => "not_compiled",
+            Self::ContextExceeded => "context_exceeded",
+            Self::Guardrail => "guardrail",
+            Self::Refusal => "refusal",
+            Self::RateLimited => "rate_limited",
+            Self::Timeout => "timeout",
+            Self::UnsupportedLocale => "unsupported_locale",
+            Self::EmptyContext => "empty_context",
+            Self::InferenceError => "inference_error",
+        }
+    }
+
+    pub(crate) fn from_code(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "not_enabled" => Some(Self::NotEnabled),
+            "model_not_ready" => Some(Self::ModelNotReady),
+            "device_not_eligible" => Some(Self::DeviceNotEligible),
+            "unavailable" => Some(Self::Unavailable),
+            "not_compiled" => Some(Self::NotCompiled),
+            "context_exceeded" => Some(Self::ContextExceeded),
+            "guardrail" => Some(Self::Guardrail),
+            "refusal" => Some(Self::Refusal),
+            "rate_limited" => Some(Self::RateLimited),
+            "timeout" => Some(Self::Timeout),
+            "unsupported_locale" => Some(Self::UnsupportedLocale),
+            "empty_context" => Some(Self::EmptyContext),
+            "inference_error" => Some(Self::InferenceError),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn fallback_prefix(self) -> &'static str {
+        match self {
+            Self::NotEnabled
+            | Self::ModelNotReady
+            | Self::DeviceNotEligible
+            | Self::Unavailable
+            | Self::NotCompiled => "apple_unavailable",
+            Self::ContextExceeded
+            | Self::Guardrail
+            | Self::Refusal
+            | Self::RateLimited
+            | Self::Timeout
+            | Self::UnsupportedLocale
+            | Self::EmptyContext
+            | Self::InferenceError => "apple_failed",
+        }
+    }
+}
+
+/// Format an Apple Intelligence error carrying a machine-readable `[<code>]` tag
+/// while retaining `"Apple Intelligence"` for explicit-provider error contracts.
+pub(crate) fn format_apple_error(code: AppleErrorCode, detail: &str) -> PdfukeiError {
+    let clean = detail.trim();
+    let body = clean.strip_prefix("Apple Intelligence: ").unwrap_or(clean);
+    PdfukeiError::AiMetadata(format!("[{}] Apple Intelligence: {body}", code.as_str()))
+}
+
+/// Parse a coded Apple error message back into `(code, detail)` without the
+/// outer `PdfukeiError::AiMetadata` or `"Apple Intelligence: "` prefixes.
+pub(crate) fn parse_coded_error(msg: &str) -> Option<(AppleErrorCode, &str)> {
+    let rest = msg.trim().strip_prefix('[')?;
+    let end = rest.find(']')?;
+    let code = AppleErrorCode::from_code(&rest[..end])?;
+    let tail = rest[end + 1..].trim();
+    let detail = tail.strip_prefix("Apple Intelligence: ").unwrap_or(tail);
+    Some((code, detail))
+}
+
+fn parse_bridge_error(raw: &str) -> Option<PdfukeiError> {
+    let v = serde_json::from_str::<serde_json::Value>(raw).ok()?;
+    let err = v.get("error").and_then(|e| e.as_str())?;
+    let code = v
+        .get("code")
+        .and_then(|c| c.as_str())
+        .and_then(AppleErrorCode::from_code)
+        .unwrap_or(AppleErrorCode::InferenceError);
+    Some(format_apple_error(code, err))
+}
 
 /// On-device Apple Intelligence advisor (or an always-unavailable stub).
 pub struct AppleAdvisor;
@@ -32,18 +155,15 @@ impl MetadataAdvisor for AppleAdvisor {
     fn suggest(&self, context: &str) -> Result<MetadataSuggestion> {
         let trimmed = context.trim();
         if trimmed.is_empty() {
-            return Err(PdfukeiError::AiMetadata(
-                "empty document context".to_string(),
+            return Err(format_apple_error(
+                AppleErrorCode::EmptyContext,
+                "empty document context",
             ));
         }
-        let bounded = truncate_chars(trimmed, MAX_CONTEXT_CHARS);
+        let bounded = distill_apple_context(trimmed, APPLE_MAX_CONTEXT_CHARS);
         let raw = bridge_suggest(&bounded)?;
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw)
-            && let Some(err) = v.get("error").and_then(|e| e.as_str())
-        {
-            return Err(PdfukeiError::AiMetadata(format!(
-                "Apple Intelligence inference error: {err}"
-            )));
+        if let Some(err) = parse_bridge_error(&raw) {
+            return Err(err);
         }
         let (filename, category, summary) = parse_model_json(&raw)?;
         Ok(MetadataSuggestion {
@@ -109,8 +229,9 @@ fn suggest_from_raw(
     // by the bridge; `free` is the matching deallocator. Ownership moves into
     // the guard, which frees it exactly once when dropped (success or error).
     let guard = unsafe { OwnedFmString::from_raw(out, free) }.ok_or_else(|| {
-        crate::PdfukeiError::AiMetadata(
-            "Apple Intelligence unavailable, disabled, or timed out".to_string(),
+        format_apple_error(
+            AppleErrorCode::Unavailable,
+            "unavailable, disabled, or timed out",
         )
     })?;
     // SAFETY: the guard guarantees a non-NULL, NUL-terminated string that
@@ -128,8 +249,8 @@ mod bridge {
     use std::os::raw::c_char;
 
     use super::suggest_from_raw;
-    use crate::ai::build_metadata_instructions;
     use crate::ai::heuristic::CATEGORIES;
+    use crate::ai::{build_apple_metadata_instructions, build_apple_minimal_instructions};
 
     unsafe extern "C" {
         unsafe fn pdfukei_fm_available() -> bool;
@@ -146,7 +267,8 @@ mod bridge {
         let payload = serde_json::json!({
             "context": context,
             "categories": CATEGORIES,
-            "instructions": build_metadata_instructions(),
+            "instructions": build_apple_metadata_instructions(),
+            "minimal_instructions": build_apple_minimal_instructions(),
         })
         .to_string();
         let input = CString::new(payload)
@@ -167,8 +289,9 @@ mod bridge {
     }
 
     pub(super) fn bridge_suggest(_context: &str) -> crate::Result<String> {
-        Err(crate::PdfukeiError::AiMetadata(
-            "Apple Intelligence backend not compiled into this binary".to_string(),
+        Err(super::format_apple_error(
+            super::AppleErrorCode::NotCompiled,
+            "backend not compiled into this binary",
         ))
     }
 }
@@ -176,8 +299,71 @@ mod bridge {
 use bridge::{bridge_available, bridge_suggest};
 
 #[cfg(test)]
+#[path = "apple_sdk_flags.rs"]
+mod apple_sdk_flags;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn apple_error_codes_roundtrip_and_classify_prefix() {
+        let unavailable = [
+            AppleErrorCode::NotEnabled,
+            AppleErrorCode::ModelNotReady,
+            AppleErrorCode::DeviceNotEligible,
+            AppleErrorCode::Unavailable,
+            AppleErrorCode::NotCompiled,
+        ];
+        for code in AppleErrorCode::ALL {
+            assert_eq!(AppleErrorCode::from_code(code.as_str()), Some(code));
+            let expected_prefix = if unavailable.contains(&code) {
+                "apple_unavailable"
+            } else {
+                "apple_failed"
+            };
+            assert_eq!(code.fallback_prefix(), expected_prefix, "{code:?}");
+            let err = format_apple_error(code, "detail text");
+            let PdfukeiError::AiMetadata(msg) = err else {
+                panic!("expected AiMetadata");
+            };
+            assert!(msg.contains("Apple Intelligence"), "{msg}");
+            assert_eq!(parse_coded_error(&msg), Some((code, "detail text")));
+        }
+        assert_eq!(AppleErrorCode::from_code("unknown_code"), None);
+        assert_eq!(parse_coded_error("plain error"), None);
+    }
+
+    #[test]
+    fn parse_bridge_error_handles_coded_and_uncoded_payloads() {
+        let coded = r#"{"code":"context_exceeded","error":"4099 > 4096"}"#;
+        let PdfukeiError::AiMetadata(msg) = parse_bridge_error(coded).unwrap() else {
+            panic!("expected AiMetadata");
+        };
+        assert_eq!(
+            parse_coded_error(&msg),
+            Some((AppleErrorCode::ContextExceeded, "4099 > 4096"))
+        );
+
+        let uncoded = r#"{"error":"boom"}"#;
+        let PdfukeiError::AiMetadata(msg) = parse_bridge_error(uncoded).unwrap() else {
+            panic!("expected AiMetadata");
+        };
+        assert_eq!(
+            parse_coded_error(&msg),
+            Some((AppleErrorCode::InferenceError, "boom"))
+        );
+
+        let unknown = r#"{"code":"future_code","error":"boom"}"#;
+        let PdfukeiError::AiMetadata(msg) = parse_bridge_error(unknown).unwrap() else {
+            panic!("expected AiMetadata");
+        };
+        assert_eq!(
+            parse_coded_error(&msg),
+            Some((AppleErrorCode::InferenceError, "boom"))
+        );
+        assert!(parse_bridge_error(r#"{"suggested_filename":"x"}"#).is_none());
+    }
 
     #[test]
     fn parses_fenced_and_bare_model_json() {
