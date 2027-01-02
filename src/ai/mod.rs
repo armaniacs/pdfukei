@@ -250,6 +250,7 @@ pub(crate) const APPLE_MINIMAL_INSTRUCTIONS_MAX_CHARS: usize = 100;
 /// `anyOf`, so listing all 12 categories and their descriptions again here
 /// wastes on-device context budget. Keep only disambiguation hints and output
 /// rules.
+#[cfg(any(pdfukei_apple_intelligence, test))]
 pub(crate) fn build_apple_metadata_instructions() -> String {
     "日本語PDF整理アシスタントとして表紙・見出し・解答用紙ヘッダー・奥付から文書全体のメタデータを作成。\
      分類はスキーマの12種から選択（入試・解答用紙=試験・評価、問題集=教材・学習資料、IT/専門書=技術書）。\
@@ -260,6 +261,7 @@ pub(crate) fn build_apple_metadata_instructions() -> String {
 }
 
 /// Minimal instructions used on the final Apple Intelligence retry steps.
+#[cfg(any(pdfukei_apple_intelligence, test))]
 pub(crate) fn build_apple_minimal_instructions() -> String {
     "表紙と末尾から文書全体の分類・日本語ファイル名(年度/日付_発行元_種別、算用数字、拡張子なし)・日本語1文要約を作成。本文にない固有名詞は書かない。"
         .to_string()

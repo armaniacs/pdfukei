@@ -220,8 +220,6 @@ public func pdfukeiFmAvailable() -> Bool {
             return ("model_not_ready", "Apple Intelligence model assets are not ready yet")
         case .unavailable:
             return ("unavailable", "Apple Intelligence is currently unavailable")
-        @unknown default:
-            return ("unavailable", "Apple Intelligence is currently unavailable")
         }
     }
 
