@@ -173,7 +173,7 @@
 ### 4.5 `build.rs` の SDK 能力検出
 
 - `try_enable_apple_intelligence()` が解決した `FoundationModels.framework/Versions/A/Modules/FoundationModels.swiftmodule/*.swiftinterface` を読み取り、実シンボル有無で `swiftc` に定義フラグを追加する（関数 `detect_foundation_models_flags(swiftinterface_contents: &str) -> Vec<&'static str>` として単体テスト可能に分離）:
-  - `tokenCount(for:` かつ `var contextSize` を含む → `-D PDFUKEI_FM_SDK_26_4`
+  - `func tokenCount(for ` かつ `var contextSize` を含む → `-D PDFUKEI_FM_SDK_26_4`
   - `enum LanguageModelError` を含む → `-D PDFUKEI_FM_SDK_27`
 - macOS 26 CI ランナー（`PDFUKEI_REQUIRE_APPLE_INTELLIGENCE=1`）と macOS 27 ローカル環境の双方でコンパイル・リンクが通ることを保証する。
 - `gui/src-tauri/build.rs` の既存リンク引数（`-Wl,-weak_framework,FoundationModels`, `-Wl,-rpath,/usr/lib/swift`）は変更しない。
@@ -272,7 +272,7 @@
    - `ocr_ai_controller.test.mjs`: 構造化コード時の要約＋折りたたみ原文表示、未知文字列 `"fallback"` の後方互換、`proposalFilename` の `title` 同期。
 3. **実機 Apple Intelligence 回帰 E2E（`tests/e2e/e2e_ai_metadata.rs` / `Makefile` `e2e-real-apple`）**:
    - `PDFUKEI_TEST_REAL_APPLE=1` でのみ実行される回帰テストを追加する。
-   - `tests/e2e/e2e_ai_metadata.rs` に `ToUnicode` CMap 付きマルチページ PDF 生成ヘルパーを追加して 2,500〜4,000 文字級の日本語入試問題テキスト（表紙＋長文設問＋解答用紙ヘッダー）を入力 PDF へ埋め込み、`--suggest-metadata --ai-provider auto --dry-run --format json` を実行して `provider_used == "apple"`・`fallback_reason == null`・`category == "試験・評価"` で完走することを実機検証する。
+   - `tests/e2e/e2e_ai_metadata.rs` に UTF-16BE BOM 付きマルチページ日本語 PDF 生成ヘルパーを追加して 2,500〜4,000 文字級の日本語入試問題テキスト（表紙＋長文設問＋解答用紙ヘッダー）を入力 PDF へ埋め込み、`--suggest-metadata --ai-provider auto --dry-run --format json` を実行して `provider_used == "apple"`・`fallback_reason == null`・`category == "試験・評価"` で完走することを実機検証する。
    - `Makefile` の `e2e-real-apple` フィルタを既存の `e2e_explicit_apple_never_silently_falls_back` に加えて上記回帰テストも実行する形へ更新する。
 4. **全体検証**:
    - `make ci` 全パス（fmt / clippy `-D warnings` / JS・Python・shell・JSON 検査 / 全 Rust ユニット・統合・ガード・CLI E2E・GUI バックエンドテスト）。
