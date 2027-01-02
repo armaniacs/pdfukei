@@ -9,8 +9,8 @@ use std::time::Instant;
 use lopdf::Document;
 use pdfukei::ocr::measurement::OcrMeasurement;
 use pdfukei::ocr::{
-    ModelDownloadProgress, OcrDocumentResult, OcrOptions, build_backend_with_progress,
-    extract_ocr_on_selected_pages_with_progress_and_cancel,
+    ModelDownloadProgress, OcrBackend, OcrDocumentResult, OcrOptions, RebuildingOcrBackend,
+    build_backend_with_progress, extract_ocr_on_selected_pages_with_progress_and_cancel,
     extract_ocr_on_split_document_with_progress_and_cancel,
 };
 use pdfukei::splitter::OutputPageLayout;
@@ -107,24 +107,122 @@ pub(crate) fn extract_selected_pages_with_progress(
     Ok(result)
 }
 
-/// [`extract_selected_pages_with_progress`] over every output page with
-/// cooperative cancellation: `cancel`, when set, flows into the core OCR
-/// page-boundary checks (rendering and per-page inference) so batch processing
-/// stops at the next page boundary.
+type RebuildFn = Box<dyn FnMut() -> anyhow::Result<Box<dyn OcrBackend>>>;
+
+/// Batch-scoped OCR backend holder reusing one warmed-up backend across files
+/// in a single batch run and dropping it automatically when the batch ends.
 ///
-/// Measurement accumulation matches the shared `extract_ocr_after_split`
-/// core exactly (success-only, same elapsed window).
-pub(crate) fn extract_with_progress_and_cancel(
+/// Wraps the backend in [`RebuildingOcrBackend`] so a contained panic unwinding
+/// through inference drops the tainted instance and lazily rebuilds from local
+/// model files only (never re-downloading) before the next file.
+pub(crate) struct GuiBatchOcrSession {
+    backend: Option<RebuildingOcrBackend<RebuildFn>>,
+}
+
+impl GuiBatchOcrSession {
+    pub(crate) fn new() -> Self {
+        Self { backend: None }
+    }
+
+    /// Lazily build (on first use) and run OCR over every output page with
+    /// cooperative cancellation: `cancel`, when set, flows into the core OCR
+    /// page-boundary checks (rendering and per-page inference) so batch
+    /// processing stops at the next page boundary.
+    ///
+    /// Measurement accumulation matches the shared `extract_ocr_after_split`
+    /// core exactly (success-only, same elapsed window starting after the
+    /// backend is built).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn extract_with_progress_and_cancel(
+        &mut self,
+        doc: &mut Document,
+        output_layout: &[OutputPageLayout],
+        ocr_options: &OcrOptions,
+        on_model: &dyn Fn(&ModelDownloadProgress),
+        on_page: &dyn Fn(usize, usize),
+        ocr_measurement: &mut Option<OcrMeasurement>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<OcrDocumentResult, String> {
+        if self.backend.is_none() {
+            let initial = build_backend_with_progress(ocr_options, Some(on_model))
+                .map_err(format_gui_error)?;
+            let rebuild_opts = ocr_options.clone();
+            self.backend = Some(RebuildingOcrBackend::new(
+                initial,
+                Box::new(move || {
+                    pdfukei::ocr::engine::build_local_backend(&rebuild_opts)
+                        .map_err(anyhow::Error::from)
+                }),
+            ));
+        }
+        let backend = self
+            .backend
+            .as_mut()
+            .expect("OCR session backend initialized before use");
+        extract_with_backend_and_cancel(
+            doc,
+            output_layout,
+            ocr_options,
+            backend,
+            on_page,
+            ocr_measurement,
+            cancel,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_initialized(&self) -> bool {
+        self.backend.is_some()
+    }
+
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn extract_with_factories(
+        &mut self,
+        doc: &mut Document,
+        output_layout: &[OutputPageLayout],
+        ocr_options: &OcrOptions,
+        on_page: &dyn Fn(usize, usize),
+        ocr_measurement: &mut Option<OcrMeasurement>,
+        cancel: Option<&AtomicBool>,
+        build_initial: impl FnOnce() -> Result<Box<dyn OcrBackend>, String>,
+        rebuild: impl FnMut() -> anyhow::Result<Box<dyn OcrBackend>> + 'static,
+    ) -> Result<OcrDocumentResult, String> {
+        if self.backend.is_none() {
+            let initial = build_initial()?;
+            self.backend = Some(RebuildingOcrBackend::new(initial, Box::new(rebuild)));
+        }
+        let backend = self
+            .backend
+            .as_mut()
+            .expect("OCR session backend initialized before use");
+        extract_with_backend_and_cancel(
+            doc,
+            output_layout,
+            ocr_options,
+            backend,
+            on_page,
+            ocr_measurement,
+            cancel,
+        )
+    }
+}
+
+/// Run OCR using an already-constructed backend and accumulate elapsed time
+/// strictly after backend initialization.
+///
+/// Placed below [`GuiBatchOcrSession::extract_with_progress_and_cancel`] so the
+/// source-order measurement-window guard matches
+/// `build_backend_with_progress` -> `Instant::now()` -> `accumulate`.
+pub(crate) fn extract_with_backend_and_cancel<B: OcrBackend + ?Sized>(
     doc: &mut Document,
     output_layout: &[OutputPageLayout],
     ocr_options: &OcrOptions,
-    on_model: &dyn Fn(&ModelDownloadProgress),
+    backend: &mut B,
     on_page: &dyn Fn(usize, usize),
     ocr_measurement: &mut Option<OcrMeasurement>,
     cancel: Option<&AtomicBool>,
 ) -> Result<OcrDocumentResult, String> {
-    let mut backend =
-        build_backend_with_progress(ocr_options, Some(on_model)).map_err(format_gui_error)?;
     // The elapsed window starts after the backend is built so model download
     // and initialization are not counted as OCR time (matching
     // pipeline::extract_ocr_after_split, which starts its timer after the
@@ -134,7 +232,7 @@ pub(crate) fn extract_with_progress_and_cancel(
         doc,
         output_layout,
         ocr_options,
-        &mut *backend,
+        backend,
         Some(on_page),
         cancel,
     )

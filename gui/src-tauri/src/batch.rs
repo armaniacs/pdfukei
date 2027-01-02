@@ -426,6 +426,7 @@ pub(crate) fn process_batch_impl(
     let mut failed = 0usize;
     let mut used_names = HashSet::new();
     let mut measurement: Option<OcrMeasurement> = None;
+    let mut ocr_session = super::ocr::GuiBatchOcrSession::new();
 
     for (idx, file_str) in files.into_iter().enumerate() {
         // Stop requested before this file started: it is never processed
@@ -490,6 +491,7 @@ pub(crate) fn process_batch_impl(
                 force_ocr_overrides: force_ocr_overrides.as_ref(),
                 used_names: &mut used_names,
                 ocr_measurement: &mut measurement,
+                ocr_session: &mut ocr_session,
             })
         }) {
             Ok(inner) => inner,
@@ -589,6 +591,7 @@ pub(crate) struct SingleFileContext<'a> {
     pub(crate) force_ocr_overrides: Option<&'a BTreeMap<String, bool>>,
     pub(crate) used_names: &'a mut HashSet<String>,
     pub(crate) ocr_measurement: &'a mut Option<OcrMeasurement>,
+    pub(crate) ocr_session: &'a mut super::ocr::GuiBatchOcrSession,
 }
 
 /// Output of the validation/preparation stage.
@@ -821,7 +824,7 @@ impl SingleFileContext<'_> {
                         message,
                     );
                 };
-                super::ocr::extract_with_progress_and_cancel(
+                self.ocr_session.extract_with_progress_and_cancel(
                     doc,
                     &report.output_layout,
                     &ocr_options,

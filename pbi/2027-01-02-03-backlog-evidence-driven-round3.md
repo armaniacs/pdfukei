@@ -24,13 +24,13 @@
 |---|---|---|---|---|---|---|---|---|
 | 1 | [2027-01-02-05](archive/2027-01-02-05-chore-ai-error-codes-parity-guard.md)（3 者 `AppleErrorCode` parity ガード＋PR #216 PBI アーカイブ） | 9 | 2 | 1.00 | 1 | 18.00 | なし | DONE（PR #218） |
 | 2 | [2027-01-02-04](archive/2027-01-02-04-perf-layer2-box-mean-inplace-rss.md)（Layer 2 `box_mean` in-place 縦パス＋`y_norm` 早期ドロップ） | 7 | 2 | 0.95 | 1 | 13.30 | なし | DONE（PR #217） |
-| 3 | [2027-01-02-07](archive/2027-01-02-07-perf-gui-suggest-preview-sampled-ocr.md)（GUI AI 提案プレビューの OCR 対象を `sampled_page_indices` 最大 5 ページに限定） | 8 | 3 | 0.95 | 2 | 11.40 | PBI 06（`sampled_page_indices` SSOT） | DONE |
+| 3 | [2027-01-02-07](archive/2027-01-02-07-perf-gui-suggest-preview-sampled-ocr.md)（GUI AI 提案プレビューの OCR 対象を `sampled_page_indices` 最大 5 ページに限定） | 8 | 3 | 0.95 | 2 | 11.40 | PBI 06（`sampled_page_indices` SSOT） | DONE（PR #220） |
 | 4 | [2027-01-02-06](archive/2027-01-02-06-refactor-ai-apple-context-distillation.md)（Apple Intelligence 蒸留経路統一＋`sampled_page_indices` SSOT） | 8 | 2 | 0.95 | 1.5 | 10.13 | なし | DONE（PR #219） |
-| 5 | `2027-01-02-08`（GUI バッチ OCR セッション再利用 `RebuildingOcrBackend`） | 7 | 2 | 0.95 | 2 | 6.65 | PBI 07（`gui/src-tauri/src/ocr.rs`・`tests.rs` 共有） | READY |
+| 5 | [2027-01-02-08](archive/2027-01-02-08-perf-gui-batch-ocr-session-reuse.md)（GUI バッチ OCR セッション再利用 `RebuildingOcrBackend`） | 7 | 2 | 0.95 | 2 | 6.65 | PBI 07（`gui/src-tauri/src/ocr.rs`・`tests.rs` 共有） | DONE（PR 5） |
 
 ## 実行順（最終）
 
-**04 → 05 → 06 → 07 → 08**
+**04 → 05 → 06 → 07 → 08**（**全 5 件 DONE・本ラウンド完了**。）
 
 - `04` を `05` より先に実行する理由: Phase 2 で単一変数プロトタイプと 6 軸実測（31/31 parity・5 ラウンド bench・総 CPU・静穏再計測）が `perf/layer2-box-mean-inplace-rss` 上で完了済みのため。
 - `06` を `07` より先に実行する理由: `07` が `06` で導入する `sampled_page_indices` を単一情報源として参照するため（スコア順を上書き）。
