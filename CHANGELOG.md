@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Apple Intelligence（`--ai-provider auto` / `apple`）が長文の日本語スキャン PDF で 4,096 トークン窓を超過して失敗していた不具合を修正した。ノイズ行除去・行境界切り詰めのオンデバイス向けコンテキスト蒸留（上限 900 文字）、Apple 向けの圧縮指示文（通常 260 文字 / 最小 100 文字）、`maximumResponseTokens = 320` の予約、`SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)` と事前 `availability` 確認、`build.rs` での `.swiftinterface` 能力検出による macOS 26.4+ 実トークン事前予算調整、macOS 26/27 クロス SDK エラー分類と 4 試行の段階縮小リトライ（後半で最小指示とプロンプト内スキーマ省略へ切替）を導入し、二重プレフィックスを廃した 13 種の構造化エラーコード（`apple_unavailable: [<code>]` / `apple_failed: [<code>]`）でフォールバック理由を記録するようにした（`--ai-provider apple` 明示時の非サイレント縮退および `auto` のゼロネットワーク原則は維持）
+- ルールベース縮退時の `strip_period_from_line` / `extract_cover_parts` を改善し、行中の年度表記（全角数字・漢数字和暦含む）の重複除去・空括弧除去・連続空白と重複トークンの正規化を追加した
+- GUI の AI 提案カードで構造化フォールバック理由を行動可能な日本語案内＋`<details>` 折りたたみ原文表示へ改善し、ファイル名案の入力欄を 2 行 `<textarea>`（改行自動除去・`title` 全文同期）に変更した
+
 ## [0.11.1] - 2027-01-01
 
 ### Changed

@@ -1,6 +1,6 @@
 # PBI: フォールバック時の年度重複除去と日本語案内・2 行ファイル名入力欄を改善する
 
-> **ステータス**: **READY**
+> **ステータス**: **DONE**（コミット: `ebfea18`）
 > **ラウンド**: AI 命名・2 段階フォールバック（2027-01-02）— 台帳: [2027-01-02-00-backlog-ai-naming-fallback.md](2027-01-02-00-backlog-ai-naming-fallback.md)
 
 ## ユーザーストーリー
@@ -32,12 +32,12 @@ Scenario: 長い日本語ファイル名案を 2 行入力欄で全文確認・�
 ```
 
 ## 受け入れ基準
-- [ ] `src/ai/heuristic.rs::strip_period_from_line` が行の任意位置（先頭・末尾・行中、全角数字/漢数字和暦の同値表現含む）の `period` を除去し、連続空白と空括弧 `()` / `（）` を整形する
-- [ ] `src/ai/heuristic.rs::extract_cover_parts` が連続空白・空括弧を整形し、正規化後同一となる重複トークンを除外する。既存ゴールデンテスト全件が変更なしでパスする
-- [ ] `gui/dist/ai_metadata.js` に純粋関数 `formatFallbackReason(reason)`（全 13 コード対応＋未知文字列後方互換）と `normalizeFilenameInput(value)` を追加する
-- [ ] `gui/dist/index.html`・`gui/dist/styles.css`・`gui/dist/ocr_ai_controller.js`・`gui/dist/app.js` を更新し、要約＋`<details>` 原文表示、2 行 `<textarea>` 化、`title` 同期、入力・承認時の改行除去を実装する
-- [ ] 既存の `gui/tests/ocr_ai_controller.test.mjs` の全アサーションが変更なしでパスし、新規テスト（13 コード＋未知文字列＋詳細折りたたみ＋`title` 同期＋改行除去）が追加・パスする
-- [ ] `PDFUKEI_REQUIRE_APPLE_INTELLIGENCE=1 make ci` がパスする
+- [x] `src/ai/heuristic.rs::strip_period_from_line` が行の任意位置（先頭・末尾・行中、全角数字/漢数字和暦の同値表現含む）の `period` を除去し、連続空白と空括弧 `()` / `（）` を整形する
+- [x] `src/ai/heuristic.rs::extract_cover_parts` が連続空白・空括弧を整形し、正規化後同一となる重複トークンを除外する。既存ゴールデンテスト全件が変更なしでパスする
+- [x] `gui/dist/ai_metadata.js` に純粋関数 `formatFallbackReason(reason)`（全 13 コード対応＋未知文字列後方互換）と `normalizeFilenameInput(value)` を追加する
+- [x] `gui/dist/index.html`・`gui/dist/styles.css`・`gui/dist/ocr_ai_controller.js`・`gui/dist/app.js` を更新し、要約＋`<details>` 原文表示、2 行 `<textarea>` 化、`title` 同期、入力・承認時の改行除去を実装する
+- [x] 既存の `gui/tests/ocr_ai_controller.test.mjs` の全アサーションが変更なしでパスし、新規テスト（13 コード＋未知文字列＋詳細折りたたみ＋`title` 同期＋改行除去）が追加・パスする
+- [x] `PDFUKEI_REQUIRE_APPLE_INTELLIGENCE=1 make ci` がパスする
 
 ## テスト戦略（t_wada スタイル）
 
@@ -83,9 +83,15 @@ gui/tests/ocr_ai_controller.test.mjs:246 /^フォールバック: fallback$/ の
 - `normalize_era_kanji` は全角数字を半角へ変換するが、`（第1回）` のような全角括弧は維持される。既存の `2023年度_〇〇学園中学校_入学試験問題（第1回）_社会` テストがそのまま通ることを必ず確認すること
 - `innerHTML` は使わず、必ず `textContent` で描画すること
 
+## 検証記録（2027-01-02）
+- `node --test gui/tests/*.test.mjs`: 360 passed, 0 failed
+- `cargo test -p pdfukei --lib ai::heuristic::tests`: 21 passed, 0 failed
+- `RUSTC_WRAPPER="" PDFUKEI_REQUIRE_APPLE_INTELLIGENCE=1 CLANG_MODULE_CACHE_PATH=/tmp/pdfukei-clang-module-cache make ci`: exit 0
+- `RUSTC_WRAPPER="" PDFUKEI_REQUIRE_APPLE_INTELLIGENCE=1 CLANG_MODULE_CACHE_PATH=/tmp/pdfukei-clang-module-cache TEST_RUNNER=cargo-test make test`: 計 1,127 passed, 0 failed, 0 ignored
+
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 既存ゴールデンテストおよび GUI テストが削減・緩和なしでパスする
-- [ ] `PDFUKEI_REQUIRE_APPLE_INTELLIGENCE=1 make ci` がパスする
-- [ ] コードレビューおよびリファクタリング確認完了
-- [ ] `CHANGELOG.md` および本 PBI ステータス更新済み
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 既存ゴールデンテストおよび GUI テストが削減・緩和なしでパスする
+- [x] `PDFUKEI_REQUIRE_APPLE_INTELLIGENCE=1 make ci` がパスする
+- [ ] コードレビューおよびリファクタリング確認完了（PR レビュー待ち）
+- [x] `CHANGELOG.md` および本 PBI ステータス更新済み

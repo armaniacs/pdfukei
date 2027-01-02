@@ -1,6 +1,6 @@
 # PBI: Apple Intelligence のトークン予算制御・クロス SDK 分類・段階縮小リトライを実装する
 
-> **ステータス**: **READY**
+> **ステータス**: **DONE**（コミット: `96e6bba`, `aa90da0`）
 > **ラウンド**: AI 命名・2 段階フォールバック（2027-01-02）— 台帳: [2027-01-02-00-backlog-ai-naming-fallback.md](2027-01-02-00-backlog-ai-naming-fallback.md)
 
 ## ユーザーストーリー
@@ -34,13 +34,13 @@ Scenario: Apple Intelligence が利用不可または明示指定失敗時にサ
 ```
 
 ## 受け入れ基準
-- [ ] `src/ai/apple_sdk_flags.rs` と `build.rs` で `.swiftinterface` の実シンボル（`func tokenCount(for ` + `var contextSize` / `enum LanguageModelError`）を検出し、macOS 26 CI と macOS 27 ローカル双方で `-D PDFUKEI_FM_SDK_26_4` / `-D PDFUKEI_FM_SDK_27` が正しく切り替わる
-- [ ] `src/ai/heuristic.rs` に `APPLE_MAX_CONTEXT_CHARS = 900`、`sample_apple_context`、`distill_apple_context` を追加し、既存 `sample_context`（`MAX_CONTEXT_CHARS = 1500`）は不変維持する
-- [ ] `src/ai/mod.rs` に `build_apple_metadata_instructions()`（上限 260 文字）と `build_apple_minimal_instructions()`（上限 100 文字）を追加し、既存 `build_metadata_instructions()`（OpenAI 互換用）は不変維持する
-- [ ] `src/ai/apple_bridge.swift` で `SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)`、事前 `availability` 検査、事前トークン予算調整（`maximumResponseTokens = 320`, `systemSafetyMarginTokens = 450`）、`GenerationOptions(sampling: .greedy)` 互換、3 層クロス SDK エラー分類、4 試行段階縮小リトライを実装する
-- [ ] `src/ai/apple.rs` と `src/ai/mod.rs` で 13 種の `AppleErrorCode` を `apple_unavailable: [<code>] <detail>` / `apple_failed: [<code>] <detail>` へ正規化し、二重プレフィックス（`AI metadata suggestion failed: Apple Intelligence inference error:`）を排除する
-- [ ] `tests/e2e/e2e_ai_metadata.rs` に `e2e_real_apple_long_japanese_exam_succeeds_without_context_overflow` を追加し、`Makefile` の `e2e-real-apple` から実行できるようにする
-- [ ] `PDFUKEI_REQUIRE_APPLE_INTELLIGENCE=1 make ci` および `make e2e-real-apple` が全パスする
+- [x] `src/ai/apple_sdk_flags.rs` と `build.rs` で `.swiftinterface` の実シンボル（`func tokenCount(for ` + `var contextSize` / `enum LanguageModelError`）を検出し、macOS 26 CI と macOS 27 ローカル双方で `-D PDFUKEI_FM_SDK_26_4` / `-D PDFUKEI_FM_SDK_27` が正しく切り替わる
+- [x] `src/ai/heuristic.rs` に `APPLE_MAX_CONTEXT_CHARS = 900`、`sample_apple_context`、`distill_apple_context` を追加し、既存 `sample_context`（`MAX_CONTEXT_CHARS = 1500`）は不変維持する
+- [x] `src/ai/mod.rs` に `build_apple_metadata_instructions()`（上限 260 文字）と `build_apple_minimal_instructions()`（上限 100 文字）を追加し、既存 `build_metadata_instructions()`（OpenAI 互換用）は不変維持する
+- [x] `src/ai/apple_bridge.swift` で `SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)`、事前 `availability` 検査、事前トークン予算調整（`maximumResponseTokens = 320`, `systemSafetyMarginTokens = 450`）、`GenerationOptions(sampling: .greedy)` 互換、3 層クロス SDK エラー分類、4 試行段階縮小リトライを実装する
+- [x] `src/ai/apple.rs` と `src/ai/mod.rs` で 13 種の `AppleErrorCode` を `apple_unavailable: [<code>] <detail>` / `apple_failed: [<code>] <detail>` へ正規化し、二重プレフィックス（`AI metadata suggestion failed: Apple Intelligence inference error:`）を排除する
+- [x] `tests/e2e/e2e_ai_metadata.rs` に `e2e_real_apple_long_japanese_exam_succeeds_without_context_overflow` を追加し、`Makefile` の `e2e-real-apple` から実行できるようにする
+- [x] `PDFUKEI_REQUIRE_APPLE_INTELLIGENCE=1 make ci` および `make e2e-real-apple` が全パスする
 
 ## テスト戦略（t_wada スタイル）
 
@@ -99,10 +99,15 @@ tests/e2e/e2e_ai_metadata.rs:475 e2e_explicit_apple_never_silently_falls_back
 - リトライ時は必ず新規 `LanguageModelSession` を生成すること（失敗セッションの履歴汚染を防ぐため）
 - `src/pipeline.rs` は変更しないこと
 
+## 検証記録（2027-01-02）
+- `RUSTC_WRAPPER="" PDFUKEI_REQUIRE_APPLE_INTELLIGENCE=1 CLANG_MODULE_CACHE_PATH=/tmp/pdfukei-clang-module-cache make ci`: exit 0（fmt / clippy `-D warnings` / `node --check` / JS 360 passed / `bash -n` / `py_compile` / Python 40 passed / JSON / workspace nextest）
+- `RUSTC_WRAPPER="" PDFUKEI_REQUIRE_APPLE_INTELLIGENCE=1 CLANG_MODULE_CACHE_PATH=/tmp/pdfukei-clang-module-cache TEST_RUNNER=cargo-test make test`: 計 1,127 passed, 0 failed, 0 ignored（lib 698 / bin 9 / e2e 99 / guards 64 / integration 162 / pdfukei-gui 86 / doc-tests 9）
+- `RUSTC_WRAPPER="" PDFUKEI_REQUIRE_APPLE_INTELLIGENCE=1 CLANG_MODULE_CACHE_PATH=/tmp/pdfukei-clang-module-cache make e2e-real-apple`: 3/3 passed（`e2e_explicit_apple_never_silently_falls_back` 12.23s、`e2e_real_apple_long_japanese_exam_succeeds_without_context_overflow` 4.66s、`e2e_auto_never_touches_the_network` 9.76s）
+
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスする
-- [ ] 既存テスト（`architecture_guard.rs` を含む）が削減・緩和なしでパスする
-- [ ] `PDFUKEI_REQUIRE_APPLE_INTELLIGENCE=1 make ci` がパスする
-- [ ] `make e2e-real-apple`（長文日本語入試 PDF 回帰含む）がパスする
-- [ ] コードレビューおよびリファクタリング確認完了
-- [ ] `CHANGELOG.md` および本 PBI ステータス更新済み
+- [x] 全 BDD シナリオが自動テストとして実装されパスする
+- [x] 既存テスト（`architecture_guard.rs` を含む）が削減・緩和なしでパスする
+- [x] `PDFUKEI_REQUIRE_APPLE_INTELLIGENCE=1 make ci` がパスする
+- [x] `make e2e-real-apple`（長文日本語入試 PDF 回帰含む）がパスする
+- [ ] コードレビューおよびリファクタリング確認完了（PR レビュー待ち）
+- [x] `CHANGELOG.md` および本 PBI ステータス更新済み
