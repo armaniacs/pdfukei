@@ -782,10 +782,20 @@ mod tests {
             )
             .unwrap();
             let reason = out.fallback_reason.expect("fallback reason");
-            let expected_prefix = format!("{}: [{}] sample detail", code.fallback_prefix(), code.as_str());
+            let expected_prefix = format!(
+                "{}: [{}] sample detail",
+                code.fallback_prefix(),
+                code.as_str()
+            );
             assert_eq!(reason, expected_prefix);
-            assert!(!reason.contains("AI metadata suggestion failed:"), "{reason}");
-            assert!(!reason.contains("Apple Intelligence inference error:"), "{reason}");
+            assert!(
+                !reason.contains("AI metadata suggestion failed:"),
+                "{reason}"
+            );
+            assert!(
+                !reason.contains("Apple Intelligence inference error:"),
+                "{reason}"
+            );
         }
     }
 

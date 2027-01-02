@@ -546,9 +546,7 @@ fn e2e_real_apple_long_japanese_exam_succeeds_without_context_overflow() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("shakai-mondai.pdf");
     let body_paragraph = "次の文章を読み、地形図と歴史年表および統計資料を参考にしながら、江戸時代から明治時代にかけての農業生産・交通網・都市人口の変化について説明しなさい。また、令和3年10月1日現在の都道府県別人口データと比較し、地域ごとの産業構造の違いが生活様式や環境保全に与えた影響を具体例を挙げて論じなさい。";
-    let body_block: Vec<String> = (1..=4)
-        .map(|i| format!("問{i} {body_paragraph}"))
-        .collect();
+    let body_block: Vec<String> = (1..=4).map(|i| format!("問{i} {body_paragraph}")).collect();
     let body_refs: Vec<&str> = body_block.iter().map(String::as_str).collect();
     let page1: &[&str] = &["16"];
     let page2: &[&str] = &[

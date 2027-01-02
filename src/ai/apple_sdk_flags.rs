@@ -61,7 +61,8 @@ mod tests {
 
     #[test]
     fn partial_token_count_without_context_size_does_not_enable_flag() {
-        let iface = "public func tokenCount(for prompt: some PromptRepresentable) async throws -> Int";
+        let iface =
+            "public func tokenCount(for prompt: some PromptRepresentable) async throws -> Int";
         assert!(detect_foundation_models_flags(iface).is_empty());
     }
 }
