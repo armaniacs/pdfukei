@@ -20,7 +20,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-DATASET_DIR = Path(__file__).resolve().parent.parent / "perf-dataset"
+DATASET_DIR = Path(__file__).resolve().parent.parent.parent / "perf-dataset"
 
 DENSE = "synth_single_dense.pdf"
 SPREAD16 = "synth_spread_16p.pdf"
